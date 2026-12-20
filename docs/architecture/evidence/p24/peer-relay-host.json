@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "baseline": "d8fcf406daa1aa603bd5136d4296ce723b9cec3c",
+  "scope": "isolated Linux processes, real QUIC and PTYs; independent physical-machine acceptance remains separate",
+  "rust": "1.100.1",
+  "profile": "dev debug=0",
+  "feature": "khor-cli/peer-relay",
+  "baseline_missing_entry": {
+    "binary_source": "050bc75bfcfe802b8ca2550231b60ba8de3717d5",
+    "result": "new serve-terminal-relay command unavailable; not an existing terminal regression"
+  },
+  "negative_cleanup_controls": [
+    {
+      "mode": "first-loop links/outer close before inner drain",
+      "result": "after 1/2 second one-way outage, close exceeded 5s; independent QA observed delayed release, not a permanent leak"
+    },
+    {
+      "mode": "keep links and outer alive, unchanged native drain",
+      "result": "2 second one-way outage followed by acknowledged receipt still exceeded 5s"
+    }
+  ],
+  "cleanup_solution": {
+    "patch": "docs/architecture/evidence/p24/iroh-carrier-close.patch",
+    "native_default_close": "unchanged",
+    "scope": "one dedicated inner Endpoint per active authorized flow",
+    "drain_ms": 1000,
+    "completion": "await existing Socket actor and Runtime shutdown, then adapter shutdown and node slot release; outstanding business reply never becomes success merely because close completed"
+  },
+  "automated": {
+    "host_unit": 31,
+    "host_peer_integration": 14,
+    "network_unit": 22,
+    "architecture": "passed",
+    "clippy_all_targets_all_features": "passed",
+    "ordinary_terminal_cases": 13,
+    "original_70_input_batches_ms": {
+      "p50": 15.019,
+      "p95": 16.18
+    },
+    "peer_groups": 8,
+    "capacity_rounds": 3,
+    "live_capacity_per_node": 8,
+    "ninth": "refused without interrupting eight active readers",
+    "memory_check": "after three rounds RSS delta <64MiB and thread delta <=8 per service on Linux",
+    "vendor_audit": "complete source and archive checks, reverse patches, registry advisory mirrors and actual test-only vulnerability negatives passed"
+  },
+  "fault_matrix": [
+    {
+      "one_way_outage_s": 0.2,
+      "ending": "eof",
+      "close_and_resume_s": 1.016,
+      "all_node_slots_reclaimed": true,
+      "effect_once": true
+    },
+    {
+      "one_way_outage_s": 0.2,
+      "ending": "signal",
+      "close_and_resume_s": 0.476,
+      "all_node_slots_reclaimed": true,
+      "effect_once": true
+    },
+    {
+      "one_way_outage_s": 1,
+      "ending": "eof",
+      "close_and_resume_s": 1.017,
+      "all_node_slots_reclaimed": true,
+      "effect_once": true
+    },
+    {
+      "one_way_outage_s": 1,
+      "ending": "signal",
+      "close_and_resume_s": 0.478,
+      "all_node_slots_reclaimed": true,
+      "effect_once": true
+    },
+    {
+      "one_way_outage_s": 2,
+      "ending": "eof",
+      "close_and_resume_s": 1.018,
+      "all_node_slots_reclaimed": true,
+      "effect_once": true
+    },
+    {
+      "one_way_outage_s": 2,
+      "ending": "signal",
+      "close_and_resume_s": 0.536,
+      "all_node_slots_reclaimed": true,
+      "effect_once": true
+    }
+  ],
+  "independent_first_loop": {
+    "binary_sha256": "20f3ad3c9d82ffd1603a26da7840455538fd755ebf2b8ffa35edff200d758baa",
+    "fixture": "three isolated network namespaces, A-M and M-B allowed, A-B blocked",
+    "full_capacity_ninth_refused_ms": 23.88,
+    "middle_restart": "old authorization refused; explicit regrant resumes original Shell; original request deduplicated, new input once; slots return to zero",
+    "cleanup_outage_failure_retained": true
+  },
+  "not_completed": [
+    "automatic Peer Relay selection and failover",
+    "SSH",
+    "mobile suspend and energy",
+    "multiple opt-in QAD sources",
+    "active Relay-to-Direct retry after NAT reachability restoration"
+  ]
+}

@@ -30,6 +30,9 @@ const MAX_LEASE: Duration = Duration::from_secs(300);
 pub fn address(id: EndpointId) -> TransportAddr {
     TransportAddr::Custom(custom_address(id))
 }
+pub(super) fn is_address(address: &CustomAddr) -> bool {
+    peer(address).is_some()
+}
 fn custom_address(id: EndpointId) -> CustomAddr {
     CustomAddr::from((TRANSPORT, &id.as_bytes()[..]))
 }
@@ -38,6 +41,114 @@ fn peer(address: &CustomAddr) -> Option<EndpointId> {
         return None;
     }
     EndpointId::from_bytes(address.data().try_into().ok()?).ok()
+}
+
+/// An explicit carrier-only business endpoint. It has no IP socket, Relay or
+/// address lookup, and accepts only the existing terminal ALPN. Its identity
+/// remains the owner's normal device identity. Host owns forwarding admission.
+pub struct CarrierEndpoint {
+    endpoint: iroh::Endpoint,
+    links: Links,
+    closing: tokio::sync::Mutex<()>,
+}
+impl CarrierEndpoint {
+    pub async fn bind(identity: &super::Identity) -> super::Result<Self> {
+        let links = Links::new(identity.id());
+        let endpoint = tokio::time::timeout(
+            super::WITHIN,
+            iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+                .secret_key(identity.key())
+                .keylog(false)
+                .clear_address_lookup()
+                .clear_ip_transports()
+                .relay_mode(iroh::RelayMode::Disabled)
+                .add_custom_transport(links.transport())
+                .transport_config(super::stream_config(false))
+                .alpns(vec![super::TERMINAL_ALPN.to_vec()])
+                .bind(),
+        )
+        .await??;
+        if !endpoint.bound_sockets().is_empty() || endpoint.addr().relay_urls().next().is_some() {
+            super::close_failed(endpoint);
+            return super::error("carrier-only endpoint enabled an unexpected transport");
+        }
+        Ok(Self {
+            endpoint,
+            links,
+            closing: tokio::sync::Mutex::new(()),
+        })
+    }
+    pub fn id(&self) -> EndpointId {
+        self.endpoint.id()
+    }
+    pub fn links(&self) -> &Links {
+        &self.links
+    }
+    pub async fn incoming(&self) -> Option<super::Incoming> {
+        self.endpoint.accept().await
+    }
+    pub async fn close(&self) -> super::Result<()> {
+        self.finish_close().await
+    }
+    /// An owned retirement task must drive this to completion and retain the
+    /// node slot. Bounded QUIC drain never certifies an outstanding reply.
+    pub async fn finish_close(&self) -> super::Result<()> {
+        let _closing = self.closing.lock().await;
+        self.endpoint
+            .close_with_drain_timeout(Duration::from_secs(1))
+            .await;
+        self.links.shutdown().await?;
+        Ok(())
+    }
+    pub async fn connect_terminal(
+        &self,
+        target: EndpointId,
+    ) -> super::Result<super::OpenedConnection> {
+        let serial = self
+            .links
+            .lock()
+            .links
+            .get(&target)
+            .filter(|link| tokio::time::Instant::now() < link.deadline)
+            .map(|link| link.serial);
+        let Some(serial) = serial else {
+            return super::error("target has no current carrier");
+        };
+        let hint = iroh::EndpointAddr::new(target).with_addrs([address(target)]);
+        let connection = tokio::time::timeout(
+            super::WITHIN,
+            self.endpoint.connect(hint, super::TERMINAL_ALPN),
+        )
+        .await??;
+        if !self.links.current(target, serial) || self.endpoint.is_closed()
+            || connection.remote_id() != target || connection.paths().is_empty()
+            || connection.paths().iter().any(|path|
+                !matches!(path.remote_addr(), TransportAddr::Custom(custom) if peer(custom)==Some(target))) {
+            connection.close(1u32.into(), b"carrier identity or path mismatch");
+            return super::error("carrier identity or path mismatch");
+        }
+        Ok(super::OpenedConnection {
+            connection,
+            _owner: None,
+            recovery: None,
+            delivery_progress: std::sync::atomic::AtomicU64::new(0),
+            transport: super::TransportInfo {
+                isolated: false,
+                local_addresses: Vec::new(),
+                mode: "peer_relay",
+                paths: Vec::new(),
+                address_discovery: None,
+                recoveries: 0,
+                probe_attempts: 0,
+            },
+            config: super::NetworkConfig::default(),
+        })
+    }
+}
+impl Drop for CarrierEndpoint {
+    fn drop(&mut self) {
+        self.links.stop();
+    }
 }
 
 #[derive(Debug)]
@@ -59,6 +170,7 @@ struct State {
     inbox: Option<mpsc::Sender<Frame>>,
     serial: u64,
     dropped: u64,
+    closed: bool,
 }
 #[derive(Debug)]
 struct Inner {
@@ -134,6 +246,25 @@ impl Links {
     pub fn dropped(&self) -> u64 {
         self.lock().dropped
     }
+    fn stop(&self) {
+        let mut state = self.lock();
+        state.closed = true;
+        state.links.clear();
+    }
+    /// Permanent manual shutdown. Confirmation means no carrier IO task keeps
+    /// a slot; a stopped factory cannot silently bind again or admit new links.
+    pub async fn shutdown(&self) -> io::Result<()> {
+        self.stop();
+        let permits = tokio::time::timeout(
+            Duration::from_millis(500),
+            self.0.slots.clone().acquire_many_owned(MAX_LINKS as u32),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "carrier shutdown deadline"))?
+        .map_err(|_| io::Error::other("carrier capacity closed"))?;
+        drop(permits);
+        Ok(())
+    }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -172,7 +303,7 @@ impl Links {
         let (stop, stopped) = oneshot::channel();
         let serial = {
             let mut state = self.lock();
-            if state.inbox.is_none() {
+            if state.closed || state.inbox.is_none() {
                 return Err(io::Error::other("carrier endpoint not bound"));
             }
             if state.links.get(&target).map(|l| l.serial) != expected {
@@ -319,7 +450,7 @@ async fn write_frames<W: AsyncWrite + Unpin>(
 impl CustomTransport for Links {
     fn bind(&self) -> io::Result<Box<dyn CustomEndpoint>> {
         let mut state = self.lock();
-        if state.inbox.is_some() {
+        if state.closed || state.inbox.is_some() {
             return Err(io::Error::other("carrier endpoint already bound"));
         }
         let (tx, inbox) = mpsc::channel(QUEUE);
@@ -448,6 +579,23 @@ mod tests {
     use std::future::poll_fn;
     use tokio::io::{duplex, split};
     const TTL: Duration = Duration::from_secs(30);
+
+    #[tokio::test]
+    async fn carrier_endpoint_close_stops_live_links_and_refuses_reuse() {
+        let directory = tempfile::tempdir().unwrap();
+        let identity = super::super::PrivateStore::initialize(&directory.path().join("identity"))
+            .unwrap()
+            .identity()
+            .unwrap();
+        let endpoint = CarrierEndpoint::bind(&identity).await.unwrap();
+        let (attached, _stream) = attachment(endpoint.links(), id(2), None, TTL);
+        let attached = attached.unwrap();
+        endpoint.close().await.unwrap();
+        assert_eq!(endpoint.links().active(), 0);
+        assert!(attachment(endpoint.links(), id(2), None, TTL).0.is_err());
+        assert!(endpoint.links().transport().bind().is_err());
+        attached.close().await.unwrap();
+    }
     fn id(seed: u8) -> EndpointId {
         SecretKey::from_bytes(&[seed; 32]).public()
     }
@@ -884,8 +1032,13 @@ mod tests {
         Ok((client?, server?))
     }
     async fn native_two_legs(ip: std::net::IpAddr) -> super::super::Result<()> {
-        let a_key = SecretKey::from_bytes(&[21; 32]);
-        let b_key = SecretKey::from_bytes(&[22; 32]);
+        let data = tempfile::tempdir()?;
+        let a_identity =
+            super::super::PrivateStore::initialize(&data.path().join("a"))?.identity()?;
+        let b_identity =
+            super::super::PrivateStore::initialize(&data.path().join("b"))?.identity()?;
+        let a_key = a_identity.key();
+        let b_key = b_identity.key();
         let m_key = SecretKey::from_bytes(&[23; 32]);
         let a = outer(&a_key, ip).await?;
         let m = outer(&m_key, ip).await?;
@@ -910,36 +1063,27 @@ mod tests {
                 tokio::io::copy(&mut m_b_recv, &mut m_a_send)
             )
         });
-        let a_links = Links::new(a.id());
-        let b_links = Links::new(b.id());
-        let inner_a = Endpoint::builder(presets::Minimal)
-            .secret_key(a_key)
-            .clear_ip_transports()
-            .relay_mode(RelayMode::Disabled)
-            .add_custom_transport(a_links.transport())
-            .alpns(vec![b"khor/inner-test/1".to_vec()])
-            .bind()
-            .await?;
-        let inner_b = Endpoint::builder(presets::Minimal)
-            .secret_key(b_key)
-            .clear_ip_transports()
-            .relay_mode(RelayMode::Disabled)
-            .add_custom_transport(b_links.transport())
-            .alpns(vec![b"khor/inner-test/1".to_vec()])
-            .bind()
-            .await?;
-        assert!(inner_a.bound_sockets().is_empty() && inner_b.bound_sockets().is_empty());
+        let inner_a = CarrierEndpoint::bind(&a_identity).await?;
+        let inner_b = CarrierEndpoint::bind(&b_identity).await?;
+        assert_eq!(inner_a.id(), a.id());
+        assert_eq!(inner_b.id(), b.id());
+        assert!(inner_a.connect_terminal(b.id()).await.is_err());
+        let a_links = inner_a.links().clone();
+        let b_links = inner_b.links().clone();
         let a_attached = a_links.attach(b.id(), None, a_recv, a_send, TTL)?;
         let b_attached = b_links.attach(a.id(), None, b_recv, b_send, TTL)?;
-        let target = EndpointAddr::new(b.id()).with_addrs([address(b.id())]);
-        let (client, server) = tokio::join!(inner_a.connect(target, b"khor/inner-test/1"), async {
-            inner_b.accept().await.unwrap().await
+        let (client, server) = tokio::join!(inner_a.connect_terminal(b.id()), async {
+            inner_b.incoming().await.unwrap().await
         });
         let client = client?;
         let server = server?;
         assert_eq!(client.remote_id(), b.id());
         assert_eq!(server.remote_id(), a.id());
         assert!(client.paths().iter().all(|p| !p.is_ip() && !p.is_relay()));
+        let observed = client.diagnostics();
+        assert_eq!(observed.mode, "peer_relay");
+        assert!(observed.local_addresses.is_empty());
+        assert!(observed.paths.iter().all(|path| path.kind == "peer_relay"));
         let serving = tokio::spawn(async move {
             let (mut send, mut recv) = server.accept_bi().await.unwrap();
             assert_eq!(recv.read_to_end(32).await.unwrap(), b"one-request");
@@ -954,18 +1098,22 @@ mod tests {
         serving.await?;
         // The middle's authenticated identity cannot substitute for final B.
         let wrong = EndpointAddr::new(m.id()).with_addrs([address(b.id())]);
-        let (rejected, _server) =
-            tokio::join!(inner_a.connect(wrong, b"khor/inner-test/1"), async {
-                inner_b.accept().await.unwrap().await
-            });
+        let (rejected, _server) = tokio::join!(
+            inner_a.endpoint.connect(wrong, super::super::TERMINAL_ALPN),
+            async { inner_b.incoming().await.unwrap().await }
+        );
         assert!(rejected.is_err());
+        let (first, concurrent, other) =
+            tokio::join!(inner_a.close(), inner_a.finish_close(), inner_b.close());
+        first?;
+        concurrent?;
+        other?;
+        assert!(inner_a.endpoint.is_closed() && inner_b.endpoint.is_closed());
         a_attached.close().await?;
         b_attached.close().await?;
         assert_eq!(a_links.active() + b_links.active(), 0);
         forward.abort();
         let _ = forward.await;
-        inner_a.close().await;
-        inner_b.close().await;
         a.close().await;
         m.close().await;
         b.close().await;

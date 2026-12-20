@@ -1,6 +1,7 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
 pub mod catalog;
+pub mod peer_relay;
 pub mod routing;
 pub mod sharing;
 pub mod terminal;
@@ -29,6 +30,8 @@ struct PairRecord {
     admissions: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     terminals: Vec<terminal::Grant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forwarding: Option<peer_relay::Record>,
 }
 impl Default for PairRecord {
     fn default() -> Self {
@@ -38,6 +41,7 @@ impl Default for PairRecord {
             peers: BTreeSet::new(),
             admissions: Default::default(),
             terminals: Vec::new(),
+            forwarding: None,
         }
     }
 }
@@ -65,6 +69,9 @@ impl PairRecord {
         }
         for grant in &self.terminals {
             grant.validate(&self.peers)?;
+        }
+        if let Some(forwarding) = &self.forwarding {
+            forwarding.validate(node)?;
         }
         Ok(())
     }
@@ -94,6 +101,12 @@ pub struct PeerHost {
     routing_endpoint: Option<Arc<DirectEndpoint>>,
     routing_epoch: Arc<std::sync::Mutex<Option<String>>>,
     routing_owner: Option<Arc<std::fs::File>>,
+    #[cfg(feature = "peer-relay")]
+    forwarding: Option<Arc<peer_relay::Gateway>>,
+    #[cfg(feature = "peer-relay")]
+    forward_context: Option<Arc<peer_relay::Proof>>,
+    #[cfg(feature = "peer-relay")]
+    carrier_admission: Option<Arc<peer_relay::ClientAdmission>>,
     #[cfg(feature = "tasks")]
     tasks: Option<Arc<routing::tasks::Service>>,
 }
@@ -126,6 +139,12 @@ impl PeerHost {
             routing_endpoint: None,
             routing_epoch: Arc::new(std::sync::Mutex::new(None)),
             routing_owner: None,
+            #[cfg(feature = "peer-relay")]
+            forwarding: None,
+            #[cfg(feature = "peer-relay")]
+            forward_context: None,
+            #[cfg(feature = "peer-relay")]
+            carrier_admission: None,
             #[cfg(feature = "tasks")]
             tasks: None,
         })
@@ -141,13 +160,24 @@ impl PeerHost {
         if peer == self.id {
             return error("cannot pair this device with itself");
         }
-        let record: PairRecord = self.store.read_record()?.unwrap_or_default();
-        let sessions: BTreeSet<_> = record
+        let existing: Option<PairRecord> = self.store.read_record()?;
+        if let Some(record) = &existing {
+            record.validate(self.id)?;
+        }
+        let record = existing.unwrap_or_default();
+        let mut sessions: BTreeSet<_> = record
             .terminals
             .iter()
             .filter(|g| g.subject == peer.to_string())
             .map(|g| g.session.clone())
             .collect();
+        sessions.extend(
+            record
+                .forwarding
+                .iter()
+                .flat_map(|r| &r.grants)
+                .filter_map(|g| g.locked_session(self.id, peer).map(str::to_owned)),
+        );
         let _locks: Vec<_> = if allow {
             Vec::new()
         } else {
@@ -177,40 +207,68 @@ impl PeerHost {
                 {
                     return error("terminal policy changed; retry revocation");
                 }
+                if record
+                    .forwarding
+                    .iter()
+                    .flat_map(|r| &r.grants)
+                    .filter_map(|g| g.locked_session(self.id, peer))
+                    .any(|session| !sessions.contains(session))
+                {
+                    return error("forwarding policy changed; retry revocation");
+                }
                 record.terminals.retain(|g| g.subject != peer.to_string());
+                if let Some(forwarding) = &mut record.forwarding {
+                    forwarding.grants.retain(|grant| !grant.involves(peer));
+                }
                 record.peers.remove(&peer.to_string());
                 record.admissions.remove(&peer.to_string());
             }
             record.validate(self.id)
         })
     }
-    async fn identity(&self) -> Result<Identity> {
-        let store = self.store.clone();
+    // An explicitly enabled forwarding gateway has a bounded disk executor.
+    // Other entry points retain the existing general-purpose IO admission.
+    async fn record_io<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        #[cfg(feature = "peer-relay")]
+        if let Some(gateway) = &self.forwarding {
+            return gateway.checks.run(work).await;
+        }
         let permit = self.io.clone().acquire_owned().await?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            store.identity()
+            work()
         })
         .await?
+    }
+    async fn identity(&self) -> Result<Identity> {
+        let store = self.store.clone();
+        self.record_io(move || store.identity()).await
     }
     async fn authorize(&self, peer: DeviceId) -> Result<()> {
         let store = self.store.clone();
         let node = self.id;
+        #[cfg(feature = "peer-relay")]
+        let admission = self.carrier_admission.clone();
         // A timed-out NFS job keeps its own slot until the real call returns.
-        let permit = self.io.clone().acquire_owned().await?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+        self.record_io(move || {
             if store.identity()?.id() != node {
                 return error("identity changed; restart explicitly");
             }
             let record: PairRecord = store.read_record()?.ok_or("device is not paired")?;
             record.validate(node)?;
+            #[cfg(feature = "peer-relay")]
+            if let Some(admission) = admission {
+                admission.check(&record)?;
+            }
             if !record.allows(peer) {
                 return error("device is not paired");
             }
             Ok(())
         })
-        .await?
+        .await
     }
     pub async fn bind(&self, bind: SocketAddr) -> Result<DirectEndpoint> {
         self.bind_address(Address::Ip(bind)).await
@@ -225,6 +283,14 @@ impl PeerHost {
         }
         let endpoint =
             DirectEndpoint::bind_until(&identity, bind, self.network.clone(), deadline).await?;
+        #[cfg(feature = "peer-relay")]
+        if let Some(gateway) = &self.forwarding {
+            *gateway
+                .dialer
+                .lock()
+                .map_err(|_| "forwarding dialer poisoned")? = Some(endpoint.peer_relay_dialer());
+            return Ok(endpoint.enable_peer_relay(self.terminal.is_some()));
+        }
         Ok(if self.sharing.is_some() {
             endpoint.enable_sharing()
         } else if self.terminal.is_some() {
@@ -311,6 +377,12 @@ impl PeerHost {
                                 let Ok(permit) = guests.try_acquire_owned() else { connection.close(1u32.into(),b"guest capacity reached"); return; };
                                 Some(permit)
                             } else { None };
+                            #[cfg(feature = "peer-relay")]
+                            if connection.alpn()==khor_network::p2p::PEER_RELAY_ALPN {
+                                let _ = host.serve_peer_relay_connection(&connection).await;
+                                connection.close(0u32.into(), b"forwarding ended");
+                                return;
+                            }
                             let result = if connection.alpn()==khor_network::p2p::TERMINAL_ALPN {Ok(host.serve_connection(&connection).await)}else{tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await};
                             let reason = if matches!(result, Ok(Ok(()))) { b"finished".as_slice() } else { b"access denied or invalid request".as_slice() };
                             connection.close(1u32.into(), reason);
@@ -329,6 +401,10 @@ impl PeerHost {
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {
         self.network.check_connection(connection)?;
         let peer = VerifiedPeer::of(connection);
+        #[cfg(feature = "peer-relay")]
+        if connection.alpn() == khor_network::p2p::PEER_RELAY_ALPN {
+            return error("forwarding requires its endpoint-aware service dispatcher");
+        }
         if connection.alpn() == khor_network::p2p::ROUTING_ALPN {
             return self.serve_routing_connection(connection, peer.id()).await;
         }

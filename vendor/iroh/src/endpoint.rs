@@ -1,5 +1,5 @@
-// Khor: bounded per-connection business-path recovery extension.
-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+// Khor: reviewed native extensions.
+// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
 //! The [`Endpoint`] allows establishing connections to other iroh endpoints.
 //!
 //! The [`Endpoint`] is the main API interface to manage a local iroh endpoint.  It allows
@@ -1765,6 +1765,28 @@ impl Endpoint {
             .await
     }
 
+    /// Ask the existing NAT-traversal implementation to retry Direct on this
+    /// live client connection after foreground application activity. This only
+    /// uses authenticated candidates already exchanged on that connection.
+    /// It never closes a path, opens a new connection, or changes candidates.
+    /// `true` means a round started, not that a Direct path or delivery succeeded.
+    pub async fn reprobe_direct_after_activity(
+        &self,
+        peer: EndpointId,
+        connection: crate::endpoint::WeakConnectionHandle,
+        relay_path: noq_proto::PathId,
+        within: std::time::Duration,
+    ) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let expires =
+            n0_future::time::Instant::now() + within.min(std::time::Duration::from_millis(500));
+        self.inner
+            .reprobe_direct_after_activity(peer, connection, relay_path, expires)
+            .await
+    }
+
     // # Methods for less common state updates.
 
     /// Notifies the system of potential network changes.
@@ -1843,6 +1865,19 @@ impl Endpoint {
     /// the respective [`Endpoint`] are dropped.
     pub async fn close(&self) {
         self.inner.close().await;
+    }
+
+    /// Close a dedicated custom-transport endpoint with a bounded best-effort
+    /// QUIC drain. This may leave peers observing a timeout instead of a close
+    /// code. It does not establish delivery of an outstanding application reply.
+    ///
+    /// After the drain interval, the existing socket actor and runtime shutdown
+    /// are still awaited. Drive this future to completion. Concurrent calls join
+    /// the first shutdown; a later limit does not shorten an earlier shutdown.
+    /// Do not use this to retire one connection on a shared business endpoint.
+    #[cfg(feature = "unstable-custom-transports")]
+    pub async fn close_with_drain_timeout(&self, within: std::time::Duration) {
+        self.inner.close_with_drain_timeout(within).await;
     }
 
     /// Check if this endpoint is still alive, or already closed.

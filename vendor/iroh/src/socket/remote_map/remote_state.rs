@@ -1,5 +1,5 @@
-// Khor: bounded per-connection business-path recovery extension.
-// Changes are recorded in docs/architecture/evidence/p24/iroh-recovery.patch.
+// Khor: reviewed native extensions.
+// Exact baseline and reversible patches: docs/architecture/evidence/p24/iroh-vendor.json.
 use std::{
     collections::{BTreeSet, VecDeque},
     net::SocketAddr,
@@ -148,6 +148,7 @@ struct State {
     paths: RemotePathState,
     /// Information about the last holepunching attempt.
     last_holepunch: Option<HolepunchAttempt>,
+    last_activity_probe: Option<Instant>,
 
     /// The path we currently consider the preferred path to the remote endpoint.
     ///
@@ -199,6 +200,7 @@ impl RemoteStateActor {
                 addr_events: Default::default(),
                 paths: RemotePathState::new(metrics),
                 last_holepunch: None,
+                last_activity_probe: None,
                 selected_path: Default::default(),
                 scheduled_holepunch: None,
                 scheduled_open_path: None,
@@ -389,6 +391,17 @@ impl RemoteStateActor {
             RemoteStateMessage::ResolveRemote(addrs, tx) => {
                 self.state.handle_msg_resolve_remote(addrs, tx);
             }
+            RemoteStateMessage::ActiveDirectProbe {
+                connection,
+                relay_path,
+                expires,
+                reply,
+            } => {
+                let started = !reply.is_closed()
+                    && Instant::now() < expires
+                    && self.reprobe_direct_after_activity(connection, relay_path, expires);
+                let _ = reply.send(started);
+            }
             RemoteStateMessage::PreparePath {
                 connection,
                 path,
@@ -503,6 +516,62 @@ impl RemoteStateActor {
         self.trigger_holepunching();
         self.select_path();
         tx.send(path_state_receiver).ok();
+    }
+
+    fn reprobe_direct_after_activity(
+        &mut self,
+        handle: crate::endpoint::WeakConnectionHandle,
+        relay_path: PathId,
+        expires: Instant,
+    ) -> bool {
+        let now = Instant::now();
+        if now >= expires
+            || self
+                .state
+                .last_activity_probe
+                .is_some_and(|at| now < at + HOLEPUNCH_ATTEMPTS_INTERVAL)
+            || self
+                .state
+                .last_holepunch
+                .as_ref()
+                .is_some_and(|at| now < at.when + HOLEPUNCH_ATTEMPTS_INTERVAL)
+        {
+            return false;
+        }
+        let Some(candidate) = handle.upgrade() else {
+            return false;
+        };
+        if candidate.remote_id() != self.state.endpoint_id
+            || candidate.close_reason().is_some()
+            || !candidate
+                .paths()
+                .iter()
+                .any(|p| p.id() == relay_path && p.is_selected())
+        {
+            return false;
+        }
+        let Some(state) = self.connections.get(&ConnId(candidate.stable_id())) else {
+            return false;
+        };
+        if state.recovery.is_some() || !state.paths.get(&relay_path).is_some_and(|p| p.is_relay()) {
+            return false;
+        }
+        let Some(conn) = state.handle.upgrade() else {
+            return false;
+        };
+        if !conn.side().is_client()
+            || conn.close_reason().is_some()
+            || conn
+                .get_remote_nat_traversal_addresses()
+                .map_or(true, |a| a.is_empty())
+            || self.state.local_candidates().is_empty()
+        {
+            return false;
+        }
+        // One peer-wide admission, regardless of how many of its connections
+        // request activity. Failure must not schedule a later idle retry.
+        self.state.last_activity_probe = Some(now);
+        self.state.do_holepunching_with_retry(conn, false)
     }
 
     fn begin_path_preparation(
@@ -642,11 +711,14 @@ impl RemoteStateActor {
     ) -> bool {
         macro_rules! rejected {
             ($reason:literal) => {{
-                eprintln!("{}",concat!(
-                    "{\"native_path_guard\":{\"accepted\":false,\"reason\":\"",
-                    $reason,
-                    "\"}}"
-                ));
+                eprintln!(
+                    "{}",
+                    concat!(
+                        "{\"native_path_guard\":{\"accepted\":false,\"reason\":\"",
+                        $reason,
+                        "\"}}"
+                    )
+                );
                 return false;
             }};
         }
@@ -1385,6 +1457,10 @@ impl State {
     /// Unconditionally perform holepunching.
     #[instrument(skip_all)]
     fn do_holepunching(&mut self, conn: noq::Connection) {
+        let _ = self.do_holepunching_with_retry(conn, true);
+    }
+
+    fn do_holepunching_with_retry(&mut self, conn: noq::Connection, retry: bool) -> bool {
         self.metrics.holepunch_attempts.inc();
         let local_candidates = self.local_candidates();
         match conn.initiate_nat_traversal_round() {
@@ -1405,6 +1481,7 @@ impl State {
                     local_candidates,
                     remote_candidates,
                 });
+                true
             }
             Err(err) => {
                 debug!("failed to initiate NAT traversal: {err:#}");
@@ -1416,14 +1493,16 @@ impl State {
                     | Error::ExtensionNotNegotiated => {
                         // Fatal, no need to retry for now
                     }
-                    Error::Multipath(_) | Error::NotEnoughAddresses => {
+                    Error::Multipath(_) | Error::NotEnoughAddresses if retry => {
                         // Retry in a bit
                         let now = Instant::now();
                         let next_hp = now + Duration::from_millis(100);
                         trace!(scheduled_in = ?(next_hp - now), "holepunching retry");
                         self.scheduled_holepunch = Some(next_hp);
                     }
+                    Error::Multipath(_) | Error::NotEnoughAddresses => {}
                 }
+                false
             }
         }
     }
@@ -1669,6 +1748,12 @@ pub(crate) enum RemoteStateMessage {
     ///
     /// This currently only includes a list of all known transport addresses for the remote.
     RemoteInfo(oneshot::Sender<RemoteInfo>),
+    ActiveDirectProbe {
+        connection: crate::endpoint::WeakConnectionHandle,
+        relay_path: PathId,
+        expires: Instant,
+        reply: oneshot::Sender<bool>,
+    },
     PreparePath {
         connection: crate::endpoint::WeakConnectionHandle,
         path: PathId,

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""A real B→M UDP outage, acknowledged input, then EOF or process termination."""
+import sys
+from pathlib import Path
+args=sys.argv[:]
+gate=str(Path(args[5]).resolve());duration=float(args[6]);ending=args[7]
+sys.argv=args[:5]
+# Shared fixture helpers only; do not execute verify.py's test body.
+exec(compile(Path(__file__).with_name('verify.py').read_text().split('runtime=work_root')[0],str(Path(__file__).with_name('verify.py')),'exec'))
+import threading
+original_launch=launch
+mapping=root/'udp-gate';mapping.write_bytes(struct.pack('QQQ',0,0,0))
+def launch(binary,*args):
+    if args[0]!='serve-terminal-relay':return original_launch(binary,*args)
+    log=(root/f'process-{len(children)}.stderr').open('wb')
+    env=os.environ.copy();env.update(LD_PRELOAD=gate,KHOR_TEST_UDP_GATE=str(mapping))
+    p=subprocess.Popen([binary,*map(str,args)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,env=env)
+    log.close();children.append(p);buffers[p.pid]=b'';return p
+runtime=work_root/'runtime';runtime.mkdir(mode=0o700)
+try:
+    serving_node=launch(node,'serve',runtime,host_binary)
+    until=time.monotonic()+10
+    while not (runtime/'node.json').exists():
+        if time.monotonic()>until:raise TimeoutError('node startup')
+        time.sleep(.02)
+    session=run(node,'request',runtime,json.dumps({'Create':{'request':'forward-fault','cwd':str(work_root),'program':'/bin/sh','args':['-i']}}))[0]['value'];sessions.append(session)
+    a,m,b=[work_root/x for x in ['source','middle','target']]
+    aid,mid,bid=[run(peer,'init',d)[0]['id'] for d in [a,m,b]]
+    for data,ids in [(a,[mid,bid]),(m,[aid,bid]),(b,[aid,mid])]:
+        for identity in ids:run(peer,'pair',data,identity)
+    target=launch(peer,'serve-terminal-relay',b,'127.0.0.1:0',runtime);baddr=receive(target)['addresses'][0]
+    middle=launch(peer,'serve-peer-relay',m,'127.0.0.1:0');maddr=receive(middle)['addresses'][0]
+    run(peer,'grant-terminal',b,runtime,aid,session['id'],'write')
+    bg=run(peer,'forward-allow',b,'target',cfg('target.json',dict(source=aid,middle=mid,session=session['id'],generation=session['generation'])),120000)[0]['grant']
+    mg=run(peer,'forward-allow',m,'middle',cfg('middle.json',dict(source=aid,target=bid,target_hint=baddr,target_grant=bg,session=session['id'],generation=session['generation'])),120000)[0]['grant']
+    writer=via(session,mg);assert receive(writer)['ok']
+    counter=work_root/'effect';command=b'printf X >> effect\n'
+    with mapping.open('r+b') as file:file.write(struct.pack('Q',1))
+    def restore():
+        time.sleep(duration)
+        with mapping.open('r+b') as file:file.write(struct.pack('Q',0))
+    timer=threading.Thread(target=restore);timer.start()
+    reply=act(writer,{'op':'input','request':'21','bytes':list(command)});assert reply['ok']
+    timer.join()
+    assert act(writer,{'op':'receipt','request':'21'})['value']['state']=='delivered'
+    assert counter.read_bytes()==b'X'
+    started=time.monotonic()
+    if ending=='eof':writer.stdin.close();assert writer.wait(timeout=7)==0
+    elif ending=='signal':
+        stop(writer)
+        resumed=via(session,mg,'resume');assert receive(resumed)['ok']
+        assert act(resumed,{'op':'receipt','request':'21'})['value']['state']=='delivered'
+        assert act(resumed,{'op':'input','request':'21','bytes':list(command)})['ok']
+        assert counter.read_bytes()==b'X'
+        resumed.stdin.close();assert resumed.wait(timeout=7)==0
+    else:raise ValueError('ending eof|signal')
+    elapsed=time.monotonic()-started
+    reclaimed()
+    assert struct.unpack('QQQ',mapping.read_bytes())[1]>0
+    print(json.dumps({'outage_s':duration,'ending':ending,'close_and_resume_s':round(elapsed,3),'all_slots_reclaimed':True,'effect_once':True}))
+finally:
+    for s in sessions:
+        try:run(node,'request',runtime,json.dumps({'End':{'session':s['id'],'generation':s['generation']}}))
+        except Exception:pass
+    for p in reversed(children):
+        try:stop(p)
+        except Exception:
+            if p.poll() is None:p.kill();p.wait(timeout=5)
