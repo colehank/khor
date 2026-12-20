@@ -8,6 +8,15 @@ pub struct SelectedTerminal {
     client: terminal::TerminalClient,
 }
 impl SelectedTerminal {
+    pub fn supports_renewal(&self) -> bool {
+        self.client.supports_renewal()
+    }
+    pub fn keep_alive_at(&self) -> Option<tokio::time::Instant> {
+        self.client.keep_alive_at()
+    }
+    pub async fn keep_alive(&mut self) -> Result<bool> {
+        self.client.keep_alive().await
+    }
     pub fn selection(&self) -> &Selection {
         &self.selection
     }

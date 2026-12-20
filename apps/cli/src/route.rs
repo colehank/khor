@@ -1,5 +1,7 @@
 //! Explicit accessor, execution device, and independent authorized exit.
 #[cfg(unix)]
+mod terminal_input;
+#[cfg(unix)]
 use khor_host::peer::{PeerHost, Result};
 
 #[cfg(unix)]
@@ -108,7 +110,6 @@ async fn main() -> Result<()> {
         }
         "terminal" if args.len() == 9 => {
             use khor_workbench::routing::{Selection, Target};
-            use tokio::io::AsyncReadExt;
             let capability = if args[8] == "read" {
                 "view"
             } else if matches!(args[8].as_str(), "write" | "resume") {
@@ -144,22 +145,21 @@ async fn main() -> Result<()> {
             use std::io::Write;
             std::io::stdout().flush()?;
             if reply.ok {
-                let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
-                for _ in 0..127 {
-                    let mut line = Vec::new();
-                    let mut byte = [0];
-                    while line.len() <= 65536 && stdin.read(&mut byte).await? != 0 {
-                        if byte[0] == b'\n' {
-                            break;
+                let mut input = terminal_input::Input::new(65536, true);
+                loop {
+                    let line = match input
+                        .next(terminal.supports_renewal(), terminal.keep_alive_at())
+                        .await?
+                    {
+                        terminal_input::Event::Command(line) => line,
+                        terminal_input::Event::Renew => {
+                            if !terminal.keep_alive().await? {
+                                eprintln!("terminal view renewal denied; current view retained");
+                            }
+                            continue;
                         }
-                        line.push(byte[0]);
-                    }
-                    if line.is_empty() {
-                        break;
-                    }
-                    if line.len() > 65536 {
-                        return Err("terminal command budget exceeded".into());
-                    }
+                        terminal_input::Event::Eof => break,
+                    };
                     let action = serde_json::from_slice(&line)?;
                     let mut reply = terminal.act(action).await?;
                     if let Some(value) = reply.value.as_object_mut() {
