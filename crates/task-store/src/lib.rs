@@ -434,10 +434,7 @@ impl Store {
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let key = format!("task:{}", task.task);
-        let mut head: Head = get(&records, &key)?.ok_or(Error::NotVisible)?;
-        if head.task != *task {
-            return Err(Error::Corrupt);
-        }
+        let mut head = self.load_head(&records, task)?;
         let previous = head.view;
         head.view = allowed;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
@@ -467,13 +464,33 @@ impl Store {
         principal: &Principal,
         task: &TaskRef,
     ) -> Result<Head, Error> {
-        self.check_ref(task)?;
-        let head: Head = get(records, &format!("task:{}", task.task))?.ok_or(Error::NotVisible)?;
-        if head.task != *task || head.revision == 0 || head.revision > MAX_REVISIONS {
-            return Err(Error::Corrupt);
-        }
+        let head = self.load_head(records, task)?;
         if (head.creator != *principal || !head.view) && !self.is_owner(principal) {
             return Err(Error::NotVisible);
+        }
+        Ok(head)
+    }
+    fn load_head(
+        &self,
+        records: &impl ReadableTable<&'static str, &'static [u8]>,
+        task: &TaskRef,
+    ) -> Result<Head, Error> {
+        self.check_ref(task)?;
+        let head: Head = get(records, &format!("task:{}", task.task))?.ok_or(Error::NotVisible)?;
+        if head.task != *task
+            || head.revision == 0
+            || head.revision > MAX_REVISIONS
+            || head.runs > MAX_RUNS
+            || (head.runs == 0) != head.latest_run.is_none()
+            || head.latest_run.as_ref().is_some_and(|s| !valid_id(s))
+            || head.creator.validate().is_err()
+            || !valid_digest(&head.creation_fingerprint)
+            || !head
+                .creation
+                .strip_prefix("submit:")
+                .is_some_and(valid_digest)
+        {
+            return Err(Error::Corrupt);
         }
         Ok(head)
     }

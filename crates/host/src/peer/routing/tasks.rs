@@ -1,0 +1,357 @@
+//! One authoritative store with explicitly requested, bounded Host execution.
+use super::*;
+use durable::{ArtifactKind, ArtifactRef, Definition, Principal, RunPhase, TaskRef};
+pub use khor_task_store::durable;
+use khor_task_store::{Output, Store};
+use serde_json::{Value, json};
+mod admin;
+mod execution;
+#[cfg(test)]
+mod tests;
+pub use admin::TaskAdmin;
+
+pub(in crate::peer) struct Service {
+    store: Arc<Store>,
+    blocking: Arc<Semaphore>,
+    execution: Arc<Semaphore>,
+    jobs: std::sync::Mutex<JoinSet<()>>,
+    admin: admin::Listener,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TaskAction {
+    Info,
+    Submit {
+        store: String,
+        request: String,
+        definition: Definition,
+    },
+    Lookup {
+        request: String,
+    },
+    Inspect {
+        task: TaskRef,
+    },
+    Revise {
+        task: TaskRef,
+        revision: u64,
+        request: String,
+        definition: Definition,
+    },
+    Start {
+        task: TaskRef,
+        revision: u64,
+        request: String,
+        operation: u64,
+    },
+    Run {
+        task: TaskRef,
+        run: String,
+    },
+    RunLookup {
+        task: TaskRef,
+        request: String,
+    },
+    Reconcile {
+        task: TaskRef,
+        run: String,
+    },
+    Abandon {
+        task: TaskRef,
+        run: String,
+    },
+    Body {
+        reference: ArtifactRef,
+    },
+    ProgressAccess {
+        task: TaskRef,
+        allowed: bool,
+    },
+    BodyAccess {
+        reference: ArtifactRef,
+        allowed: bool,
+    },
+    BodyGrant {
+        reference: ArtifactRef,
+        device: String,
+        ttl_seconds: u64,
+    },
+}
+impl TaskAction {
+    fn request(&self) -> Option<String> {
+        let request = match self {
+            Self::Submit { request, .. }
+            | Self::Lookup { request }
+            | Self::Revise { request, .. }
+            | Self::Start { request, .. }
+            | Self::RunLookup { request, .. } => request,
+            _ => return None,
+        };
+        durable::valid_id(request).then(|| request.clone())
+    }
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskReply {
+    pub state: String,
+    pub request: Option<String>,
+    pub value: Option<Value>,
+    pub error: Option<durable::Error>,
+}
+impl TaskReply {
+    fn unknown(request: Option<String>) -> Self {
+        Self {
+            state: "unknown".into(),
+            request,
+            value: None,
+            error: None,
+        }
+    }
+    fn from_result(request: Option<String>, result: Result<Value>) -> Self {
+        match result {
+            Ok(value) => Self {
+                state: "confirmed".into(),
+                request,
+                value: Some(value),
+                error: None,
+            },
+            Err(error) => {
+                let error = error.downcast_ref::<durable::Error>().copied();
+                let state = match error {
+                    Some(durable::Error::NotVisible) => "denied",
+                    Some(durable::Error::Storage) | None => "unknown",
+                    _ => "rejected",
+                };
+                Self {
+                    state: state.into(),
+                    request,
+                    value: None,
+                    error,
+                }
+            }
+        }
+    }
+}
+
+/// The Task input pins an existing authorized P3.2 route and a relative GET path.
+/// The external request number is chosen explicitly for each Run, never auto-retried.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpInput {
+    pub route: RouteInfo,
+    pub path: String,
+}
+
+impl PeerHost {
+    pub fn initialize_tasks(&self, path: &Path) -> Result<()> {
+        let store = Store::initialize(path, &self.id.to_string())?;
+        store.close()?;
+        Ok(())
+    }
+    pub fn with_tasks(mut self, path: &Path) -> Result<Self> {
+        if self.routing_endpoint.is_none() {
+            return error("task execution needs the selected routing endpoint");
+        }
+        let store = Arc::new(Store::open(path, &self.id.to_string())?);
+        let admin = admin::Listener::bind(path)?;
+        self.tasks = Some(Arc::new(Service {
+            store,
+            blocking: Arc::new(Semaphore::new(2)),
+            execution: Arc::new(Semaphore::new(4)),
+            jobs: std::sync::Mutex::new(JoinSet::new()),
+            admin,
+        }));
+        Ok(self)
+    }
+    pub(in crate::peer) fn stop_task_jobs(&self) -> Result<()> {
+        if let Some(service) = &self.tasks {
+            service
+                .jobs
+                .lock()
+                .map_err(|_| "task jobs poisoned")?
+                .abort_all();
+        }
+        Ok(())
+    }
+    fn task_owner(&self) -> Principal {
+        Principal {
+            device: self.id.to_string(),
+            admission: "owner".into(),
+        }
+    }
+    fn task_principal(&self, peer: Option<DeviceId>) -> Result<Principal> {
+        if self.store.identity()?.id() != self.id {
+            return Err(durable::Error::NotVisible.into());
+        }
+        match peer {
+            None => Ok(self.task_owner()),
+            Some(peer) if peer != self.id => Ok(Principal {
+                device: peer.to_string(),
+                admission: durable::fingerprint(&(
+                    "task-admission-v1",
+                    peer.to_string(),
+                    self.admission(peer)?,
+                ))?,
+            }),
+            _ => Err(durable::Error::NotVisible.into()),
+        }
+    }
+    fn task_now(&self) -> Result<u64> {
+        Ok(self.catalog_minimum()? / 1000)
+    }
+    async fn task_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Arc<Store>, PeerHost) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let service = self.tasks.as_ref().ok_or(durable::Error::NotReady)?;
+        let permit = service
+            .blocking
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| durable::Error::Busy)?;
+        let store = service.store.clone();
+        let mut host = self.clone();
+        host.tasks = None;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work(store, host)
+        })
+        .await?
+    }
+    pub(super) async fn task_http(
+        &self,
+        peer: DeviceId,
+        request: Request<Incoming>,
+    ) -> Result<Response<Body>> {
+        self.authorize(peer).await?;
+        if request.method() != hyper::Method::POST || request.uri().query().is_some() {
+            return error("unsupported task operation");
+        }
+        let bytes = Limited::new(request.into_body(), 128 * 1024)
+            .collect()
+            .await?
+            .to_bytes();
+        let action: TaskAction = serde_json::from_slice(&bytes)?;
+        let tag = action.request();
+        let reply = TaskReply::from_result(tag, self.task_action(Some(peer), action).await);
+        Ok(response(StatusCode::OK, serde_json::to_vec(&reply)?))
+    }
+    async fn task_action(&self, peer: Option<DeviceId>, action: TaskAction) -> Result<Value> {
+        match action {
+            TaskAction::Start {
+                task,
+                revision,
+                request,
+                operation,
+            } => {
+                return self
+                    .start_task(peer, task, revision, request, operation)
+                    .await;
+            }
+            TaskAction::Reconcile { task, run } => {
+                return self.reconcile_task(peer, task, run).await;
+            }
+            _ => {}
+        }
+        self.task_blocking(move |store, host| {
+            let principal = host.task_principal(peer)?;
+            let result = match action {
+                TaskAction::Info => json!({"identity":store.identity()}),
+                TaskAction::Submit {
+                    store: generation,
+                    request,
+                    definition,
+                } => serde_json::to_value(store.submit(
+                    &principal,
+                    &generation,
+                    &request,
+                    &definition,
+                )?)?,
+                TaskAction::Lookup { request } => {
+                    serde_json::to_value(store.lookup(&principal, &request)?)?
+                }
+                TaskAction::Inspect { task } => {
+                    serde_json::to_value(store.inspect(&principal, &task)?)?
+                }
+                TaskAction::Revise {
+                    task,
+                    revision,
+                    request,
+                    definition,
+                } => serde_json::to_value(store.revise(
+                    &principal,
+                    &task,
+                    revision,
+                    &request,
+                    &definition,
+                )?)?,
+                TaskAction::Run { task, run } => {
+                    serde_json::to_value(store.inspect_run(&principal, &task, &run)?)?
+                }
+                TaskAction::RunLookup { task, request } => {
+                    serde_json::to_value(store.lookup_run(&principal, &task, &request)?)?
+                }
+                TaskAction::Abandon { task, run } => {
+                    serde_json::to_value(store.abandon_pending(&principal, &task, &run)?)?
+                }
+                TaskAction::ProgressAccess { task, allowed } => {
+                    store.set_progress_access(&principal, &task, allowed)?;
+                    json!({"updated":true})
+                }
+                TaskAction::BodyAccess { reference, allowed } => {
+                    store.set_body_access(&principal, &reference, allowed)?;
+                    json!({"updated":true})
+                }
+                TaskAction::BodyGrant {
+                    reference,
+                    device,
+                    ttl_seconds,
+                } => {
+                    let target = host.task_principal(Some(device.parse()?))?;
+                    let now = host.task_now()?;
+                    let until = if ttl_seconds == 0 {
+                        None
+                    } else {
+                        Some(
+                            now.checked_add(ttl_seconds)
+                                .ok_or(durable::Error::Invalid)?,
+                        )
+                    };
+                    store.grant_body(&principal, &target, &reference, now, until)?;
+                    json!({"updated":true})
+                }
+                TaskAction::Body { reference } => host.task_body(&store, &principal, &reference)?,
+                _ => return Err(durable::Error::Invalid.into()),
+            };
+            if host.task_principal(peer)? != principal {
+                return Err(durable::Error::NotVisible.into());
+            }
+            Ok(result)
+        })
+        .await
+    }
+}
+impl RoutingClient {
+    /// One send; uncertainty preserves the original caller request number. No business retry.
+    pub async fn task(&self, action: &TaskAction) -> TaskReply {
+        let tag = action.request();
+        let result = async {
+            let bytes = self.request("/tasks", serde_json::to_vec(action)?).await?;
+            Ok::<TaskReply, Box<dyn std::error::Error + Send + Sync>>(serde_json::from_slice(
+                &bytes,
+            )?)
+        }
+        .await;
+        match result {
+            Ok(reply) if reply.request == tag => reply,
+            Err(error) if error.downcast_ref::<Denied>().is_some() => TaskReply {
+                state: "denied".into(),
+                request: tag,
+                value: None,
+                error: Some(durable::Error::NotVisible),
+            },
+            _ => TaskReply::unknown(tag),
+        }
+    }
+}

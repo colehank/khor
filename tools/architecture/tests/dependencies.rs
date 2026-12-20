@@ -25,6 +25,7 @@ const RULES: &[(&str, &[&str])] = &[
             "khor-network",
             "khor-resource-graph",
             "khor-workbench",
+            "khor-task-store",
         ],
     ),
     ("khor-text-stats", &["khor-runtime"]),

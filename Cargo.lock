@@ -3592,6 +3592,7 @@ dependencies = [
  "khor-host",
  "khor-text-stats",
  "khor-workbench",
+ "libc",
  "serde_json",
  "tokio",
 ]
@@ -3624,6 +3625,7 @@ dependencies = [
  "khor-protocol",
  "khor-resource-graph",
  "khor-runtime",
+ "khor-task-store",
  "khor-trust",
  "khor-workbench",
  "libc",

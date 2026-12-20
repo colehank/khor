@@ -27,6 +27,34 @@ struct Grant {
 }
 
 impl Store {
+    /// Host-only provenance for checking current body authority; never a progress DTO.
+    pub fn artifact_origin(
+        &self,
+        administrator: &Principal,
+        reference: &ArtifactRef,
+    ) -> Result<Claim, Error> {
+        administrator.validate()?;
+        self.check_ref(&reference.task)?;
+        if !self.is_owner(administrator) {
+            return Err(Error::NotVisible);
+        }
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let evidence = self.evidence(&records, reference)?;
+        let head = self.head(&records, administrator, &reference.task)?;
+        let record = self.run_record(&records, &head, &evidence.artifact.run)?;
+        let definition = self.definition(&records, &reference.task, record.run.task_revision)?;
+        if definition.input_version()?.as_ref() != Some(&record.run.input_version) {
+            return Err(Error::Corrupt);
+        }
+        Ok(Claim {
+            task: reference.task.clone(),
+            run: record.run,
+            definition,
+            principal: record.creator,
+            authority: record.authority,
+        })
+    }
     /// Only a confirmed original operation may complete a claim. This never dispatches work.
     pub fn complete_run(
         &self,
@@ -281,8 +309,7 @@ impl Store {
         {
             return Err(Error::Corrupt);
         }
-        let head: Head =
-            get(records, &format!("task:{}", reference.task.task))?.ok_or(Error::Corrupt)?;
+        let head = self.load_head(records, &reference.task)?;
         if head.task != reference.task || head.creator != evidence.creator {
             return Err(Error::Corrupt);
         }

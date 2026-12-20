@@ -49,6 +49,10 @@ fn immutable_claim_result_and_separate_body_permissions_survive_restart() {
         .unwrap()
         .progress
         .task;
+    assert!(matches!(
+        store.begin_run(&owner, &task, 1, "owner-run", "owner-operation", &authority),
+        Err(Error::NotVisible)
+    ));
     let run = store
         .begin_run(&actor, &task, 1, "start", "operation", &authority)
         .unwrap();
@@ -66,6 +70,10 @@ fn immutable_claim_result_and_separate_body_permissions_survive_restart() {
     assert!(matches!(
         store.begin_run(&actor, &task, 1, "second", "another", &authority),
         Err(Error::NotReady)
+    ));
+    assert!(matches!(
+        store.claim_run(&owner, &task, &run.run.id, &authority),
+        Err(Error::NotVisible)
     ));
     let claim = store
         .claim_run(&actor, &task, &run.run.id, &authority)

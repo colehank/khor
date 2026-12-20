@@ -192,13 +192,15 @@ fn missing_corrupt_and_unsupported_stores_are_never_initialized_by_lookup() {
     let header = std::fs::read(path.join("store.json")).unwrap();
     let database = std::fs::read(path.join("tasks.redb")).unwrap();
     let mut value: serde_json::Value = serde_json::from_slice(&header).unwrap();
-    value["version"] = 999.into();
-    std::fs::write(path.join("store.json"), serde_json::to_vec(&value).unwrap()).unwrap();
-    assert!(matches!(
-        Store::open(&path, "owner"),
-        Err(Error::Unsupported)
-    ));
-    assert_eq!(std::fs::read(path.join("tasks.redb")).unwrap(), database);
+    for version in [1, 999] {
+        value["version"] = version.into();
+        std::fs::write(path.join("store.json"), serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(matches!(
+            Store::open(&path, "owner"),
+            Err(Error::Unsupported)
+        ));
+        assert_eq!(std::fs::read(path.join("tasks.redb")).unwrap(), database);
+    }
     std::fs::write(path.join("store.json"), &header).unwrap();
     assert!(matches!(
         Store::open(&path, "different-owner"),

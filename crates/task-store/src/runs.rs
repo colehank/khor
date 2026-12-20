@@ -31,9 +31,93 @@ pub struct Claim {
     pub task: TaskRef,
     pub run: Run,
     pub definition: Definition,
+    pub principal: Principal,
+    pub authority: String,
 }
 
 impl Store {
+    pub fn lookup_run(
+        &self,
+        principal: &Principal,
+        task: &TaskRef,
+        request: &str,
+    ) -> Result<Option<Run>, Error> {
+        principal.validate()?;
+        self.check_ref(task)?;
+        if !valid_id(request) {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, principal, task)?;
+        let key = format!("run-request:{}", fingerprint(&(principal, task, request))?);
+        let Some(index) = get::<RunIndex>(&records, &key)? else {
+            return Ok(None);
+        };
+        if index.task != *task {
+            return Err(Error::Corrupt);
+        }
+        let record = self.run_record(&records, &head, &index.run)?;
+        if index.fingerprint
+            != fingerprint(&(
+                "run-request-v1",
+                record.run.task_revision,
+                &record.run.operation,
+            ))?
+        {
+            return Err(Error::Corrupt);
+        }
+        Ok(Some(self.run_summary(record)))
+    }
+    /// Private detail for Host validation before accepting an explicit run request.
+    pub fn execution_definition(
+        &self,
+        principal: &Principal,
+        task: &TaskRef,
+        revision: u64,
+    ) -> Result<Definition, Error> {
+        principal.validate()?;
+        self.check_ref(task)?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, principal, task)?;
+        if revision == 0 || revision > head.revision {
+            return Err(Error::NotVisible);
+        }
+        self.definition(&records, task, revision)
+    }
+    /// Return the immutable original input only for read-only receipt reconciliation.
+    /// It does not claim, reset a phase, or grant permission to dispatch that input.
+    pub fn reconciliation(
+        &self,
+        principal: &Principal,
+        task: &TaskRef,
+        run: &str,
+    ) -> Result<Claim, Error> {
+        principal.validate()?;
+        self.check_ref(task)?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, principal, task)?;
+        let record = self.run_record(&records, &head, run)?;
+        if !matches!(
+            record.run.phase,
+            RunPhase::Working | RunPhase::NeedsReconciliation
+        ) {
+            return Err(Error::NotReady);
+        }
+        let definition = self.definition(&records, task, record.run.task_revision)?;
+        if definition.input_version()?.as_ref() != Some(&record.run.input_version) {
+            return Err(Error::Corrupt);
+        }
+        Ok(Claim {
+            task: task.clone(),
+            run: record.run,
+            definition,
+            principal: record.creator,
+            authority: record.authority,
+        })
+    }
     pub fn begin_run(
         &self,
         principal: &Principal,
@@ -53,11 +137,17 @@ impl Store {
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let mut head = self.head(&records, principal, task)?;
+        if head.creator != *principal {
+            return Err(Error::NotVisible);
+        }
         if let Some(index) = get::<RunIndex>(&records, &key)? {
             if index.task != *task || index.fingerprint != expected {
                 return Err(Error::Conflict);
             }
             let record = self.run_record(&records, &head, &index.run)?;
+            if record.run.task_revision != expected_revision || record.run.operation != operation {
+                return Err(Error::Corrupt);
+            }
             return Ok(RunSubmission {
                 applied: false,
                 task: task.clone(),
@@ -170,6 +260,9 @@ impl Store {
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let head = self.head(&records, principal, task)?;
         let mut record = self.run_record(&records, &head, run)?;
+        if record.creator != *principal {
+            return Err(Error::NotVisible);
+        }
         if record.run.phase != RunPhase::Pending || record.epoch != self.epoch {
             return Err(Error::AlreadyClaimed);
         }
@@ -190,6 +283,8 @@ impl Store {
             task: task.clone(),
             run: record.run,
             definition,
+            principal: record.creator,
+            authority: record.authority,
         };
         drop(meta);
         drop(records);
@@ -310,6 +405,39 @@ impl Store {
                 return Err(Error::Corrupt);
             }
         } else if record.reservation != 0 {
+            return Err(Error::Corrupt);
+        }
+        let definition = self.definition(records, &head.task, record.run.task_revision)?;
+        if !definition.ready()
+            || definition
+                .execution
+                .as_ref()
+                .is_none_or(|e| e.node != record.run.executor)
+            || definition.input_version()?.as_ref() != Some(&record.run.input_version)
+        {
+            return Err(Error::Corrupt);
+        }
+        if record.run.phase == RunPhase::Completed {
+            if record.result.as_ref().is_none_or(|s| !valid_digest(s))
+                || record.run.artifacts.is_empty()
+            {
+                return Err(Error::Corrupt);
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for artifact in &record.run.artifacts {
+                if artifact.reference.task != record.task
+                    || !valid_id(&artifact.reference.artifact)
+                    || !valid_digest(&artifact.reference.version)
+                    || !seen.insert(&artifact.reference.artifact)
+                    || artifact.run != id
+                    || artifact.task_revision != record.run.task_revision
+                    || artifact.input_version != record.run.input_version
+                    || artifact.byte_len > MAX_BODY as u64
+                {
+                    return Err(Error::Corrupt);
+                }
+            }
+        } else if record.result.is_some() || !record.run.artifacts.is_empty() {
             return Err(Error::Corrupt);
         }
         Ok(record)

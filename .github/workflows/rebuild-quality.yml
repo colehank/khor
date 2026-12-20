@@ -78,6 +78,13 @@ jobs:
           cargo build --locked -p khor-network --features p2p --example private-relay
           mkdir -m 700 "$RUNNER_TEMP/relay-lab"
           python3 tests/relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay "$RUNNER_TEMP/relay-lab/check"
+      - name: Test durable tasks across real private device processes
+        run: |
+          cargo build --locked --features tasks -p khor-cli --bin khor-task
+          mkdir -m 700 "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/verify.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/task-lab"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
+          python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
@@ -117,7 +124,9 @@ jobs:
       - name: Install fixed core minimum
         run: rustup toolchain install 1.95.0 --profile minimal
       - name: Test core without the desktop toolchain requirement
-        run: cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+        run: |
+          cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+          cargo +1.95.0 test --locked -p khor-host --features tasks
 
   desktop:
     name: Native macOS desktop

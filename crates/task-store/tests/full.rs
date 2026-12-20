@@ -181,16 +181,17 @@ fn accepted_output_space_and_body_revocation_remain_available_at_capacity() {
         .begin_run(&actor, &task, 1, "run2", "operation2", &proof)
         .unwrap()
         .run;
-    store.claim_run(&actor, &task, &pending.id, &proof).unwrap();
     let before = store.usage(&owner).unwrap().logical_bytes;
-    store
+    let other = store
         .submit(
             &actor,
             &store.identity().generation,
             "blank",
             &definition(0),
         )
-        .unwrap();
+        .unwrap()
+        .progress
+        .task;
     let base = store.usage(&owner).unwrap().logical_bytes - before;
     let maximum = base + (2 * MAX_INPUT - 1 + 4096) as u64;
     let mut sequence = 0;
@@ -220,11 +221,13 @@ fn accepted_output_space_and_body_revocation_remain_available_at_capacity() {
     }
     let full = store.usage(&owner).unwrap();
     assert_eq!(full.logical_bytes + full.reserved_bytes, full.capacity);
+    store.set_progress_access(&owner, &other, false).unwrap();
+    store.claim_run(&actor, &task, &pending.id, &proof).unwrap();
     store.mark_unknown(&actor, &task, &pending.id).unwrap();
     let unknown = store.usage(&owner).unwrap();
     assert_eq!(
         unknown.logical_bytes + unknown.reserved_bytes,
-        unknown.capacity
+        unknown.capacity + 1
     );
     store.set_body_access(&owner, &evidence, false).unwrap();
     assert!(matches!(

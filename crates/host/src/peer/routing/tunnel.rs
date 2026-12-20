@@ -105,6 +105,24 @@ impl PeerHost {
     }
 
     pub(super) async fn execute_fetch(&self, actor: DeviceId, request: Fetch) -> Result<Outcome> {
+        self.execute_fetch_checked(actor, request, None).await
+    }
+    #[cfg(feature = "tasks")]
+    pub(super) async fn execute_task_fetch(
+        &self,
+        actor: DeviceId,
+        request: Fetch,
+        ticket: (policy::Route, policy::Access),
+    ) -> Result<Outcome> {
+        self.execute_fetch_checked(actor, request, Some(ticket))
+            .await
+    }
+    async fn execute_fetch_checked(
+        &self,
+        actor: DeviceId,
+        request: Fetch,
+        expected: Option<(policy::Route, policy::Access)>,
+    ) -> Result<Outcome> {
         request.validate()?;
         let host = self.clone();
         let original = request.clone();
@@ -115,6 +133,12 @@ impl PeerHost {
             .await?;
         if ticket.0.info != request.route {
             return error("selected execution or exit changed");
+        }
+        if expected
+            .as_ref()
+            .is_some_and(|expected| *expected != ticket)
+        {
+            return error("original task authority changed");
         }
         let permit = self
             .routing_flows

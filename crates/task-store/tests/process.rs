@@ -43,11 +43,99 @@ fn child_fixture() {
             serde_json::to_vec(&accepted.progress).unwrap(),
         )
         .unwrap();
+        // This is a core persistence fixture, not an external business execution.
+        let definition = Definition {
+            goal: "retain evidence".into(),
+            criteria: vec!["original version".into()],
+            input: Some(Input {
+                bytes: b"process-input".to_vec(),
+                source: None,
+            }),
+            execution: Some(Execution {
+                node: "owner".into(),
+                capability: "http-get".into(),
+            }),
+        };
+        let task = store
+            .submit(
+                &actor(),
+                &store.identity().generation,
+                "execution-task",
+                &definition,
+            )
+            .unwrap()
+            .progress
+            .task;
+        let proof = digest(b"private process fixture");
+        let first = store
+            .begin_run(&actor(), &task, 1, "completed-run", "operation-one", &proof)
+            .unwrap()
+            .run;
+        store.claim_run(&actor(), &task, &first.id, &proof).unwrap();
+        let done = store
+            .complete_run(
+                &actor(),
+                &task,
+                &first.id,
+                &proof,
+                &[khor_task_store::Output {
+                    kind: ArtifactKind::TextReport,
+                    bytes: b"persistent-result".to_vec(),
+                }],
+            )
+            .unwrap();
+        let second = store
+            .begin_run(
+                &actor(),
+                &task,
+                1,
+                "interrupted-run",
+                "operation-two",
+                &proof,
+            )
+            .unwrap()
+            .run;
+        store
+            .claim_run(&actor(), &task, &second.id, &proof)
+            .unwrap();
+        std::fs::write(
+            root.join("execution.json"),
+            serde_json::to_vec(&(
+                task,
+                second.id,
+                done.artifacts[0].reference.clone(),
+                done.input_version,
+            ))
+            .unwrap(),
+        )
+        .unwrap();
     } else if mode == "hold" {
         std::fs::write(root.join("ready"), b"ready").unwrap();
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).unwrap();
     } else if mode == "query" {
+        let (task, run, reference, input_version): (TaskRef, String, ArtifactRef, String) =
+            serde_json::from_slice(&std::fs::read(root.join("execution.json")).unwrap()).unwrap();
+        let progress = store.inspect(&actor(), &task).unwrap();
+        assert_eq!(progress.phase, TaskPhase::NeedsReconciliation);
+        assert_eq!(progress.input_version.as_ref(), Some(&input_version));
+        let original = store
+            .lookup_run(&actor(), &task, "interrupted-run")
+            .unwrap()
+            .unwrap();
+        assert_eq!(original.id, run);
+        assert!(matches!(
+            store.claim_run(&actor(), &task, &run, &digest(b"private process fixture")),
+            Err(Error::AlreadyClaimed)
+        ));
+        let owner = Principal {
+            device: "owner".into(),
+            admission: "owner".into(),
+        };
+        assert_eq!(
+            store.body(&owner, &reference, None, 0).unwrap(),
+            b"persistent-result"
+        );
         let prior: Progress =
             serde_json::from_slice(&std::fs::read(root.join("accepted.json")).unwrap()).unwrap();
         assert_eq!(
