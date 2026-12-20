@@ -2,6 +2,9 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod proxy;
+pub use proxy::{BrowserProxy, ProxyCredentials, ProxyState};
+
 const VERSION: &str = "x-khor-browser";
 const SCOPE: &str = "x-khor-browser-scope";
 #[derive(Serialize, Deserialize)]

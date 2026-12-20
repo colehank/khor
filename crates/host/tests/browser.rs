@@ -243,3 +243,195 @@ async fn expiration_closes_the_original_flow_and_does_not_send_again() {
     drop(binding);
     lab.close().await;
 }
+
+async fn proxy_connect(
+    credentials: &khor_host::peer::routing::ProxyCredentials,
+    target: std::net::SocketAddr,
+    password: Option<&str>,
+) -> (TcpStream, Vec<u8>) {
+    use base64::Engine;
+    let mut client = TcpStream::connect(credentials.address).await.unwrap();
+    let auth = password
+        .map(|password| {
+            format!(
+                "Proxy-Authorization: Basic {}\r\n",
+                base64::engine::general_purpose::STANDARD
+                    .encode(format!("{}:{}", credentials.username, password))
+            )
+        })
+        .unwrap_or_default();
+    let header = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{auth}\r\n");
+    client.write_all(header.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !reply.ends_with(b"\r\n\r\n") {
+            assert!(reply.len() < 8192);
+            reply.push(client.read_u8().await.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    (client, reply)
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_proxy_authenticates_before_probing_and_only_connects_the_fixed_exit() {
+    let lab = Lab::new().await;
+    lab.grant(60_000);
+    let binding = lab.prepare().await;
+    let proxy = binding.proxy().await.unwrap();
+    let credentials = proxy.credentials();
+    let (client, reply) = proxy_connect(credentials, lab.exit.target, None).await;
+    assert!(reply.starts_with(b"HTTP/1.1 407"));
+    drop(client);
+    lab.no_target_connection().await;
+    let (client, reply) = proxy_connect(credentials, lab.exit.target, Some("wrong")).await;
+    assert!(reply.starts_with(b"HTTP/1.1 407"));
+    drop(client);
+    lab.no_target_connection().await;
+    let mut wrong = lab.exit.target;
+    wrong.set_port(if wrong.port() == 1 { 2 } else { 1 });
+    let (client, reply) = proxy_connect(credentials, wrong, Some(&credentials.password)).await;
+    assert!(reply.starts_with(b"HTTP/1.1 403"));
+    drop(client);
+    lab.no_target_connection().await;
+    let (mut client, reply) =
+        proxy_connect(credentials, lab.exit.target, Some(&credentials.password)).await;
+    assert!(reply.starts_with(b"HTTP/1.1 200"));
+    let mut target = lab.target_connection().await;
+    client.write_all(b"one").await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut input = Vec::new();
+    target.read_to_end(&mut input).await.unwrap();
+    assert_eq!(input, b"one");
+    target.write_all(b"answer").await.unwrap();
+    target.shutdown().await.unwrap();
+    let mut output = Vec::new();
+    client.read_to_end(&mut output).await.unwrap();
+    assert_eq!(output, b"answer");
+    drop(client);
+    drop(target);
+    proxy.close().await;
+    drop(binding);
+    lab.no_target_connection().await;
+    lab.close().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_quota_and_cancel_release_listeners_and_active_streams_without_replay() {
+    let lab = Lab::new().await;
+    lab.grant(60_000);
+    let binding = lab.prepare().await;
+    let mut proxies = Vec::new();
+    for _ in 0..4 {
+        proxies.push(binding.proxy().await.unwrap());
+    }
+    assert!(binding.proxy().await.is_err());
+    lab.no_target_connection().await;
+    let active = proxies.pop().unwrap();
+    let (mut client, reply) = proxy_connect(
+        active.credentials(),
+        lab.exit.target,
+        Some(&active.credentials().password),
+    )
+    .await;
+    assert!(reply.starts_with(b"HTTP/1.1 200"));
+    let mut target = lab.target_connection().await;
+    active.close().await;
+    let mut byte = [0];
+    let ended = tokio::time::timeout(Duration::from_secs(5), client.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(matches!(ended, Ok(0) | Err(_)));
+    let ended = tokio::time::timeout(Duration::from_secs(5), target.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(matches!(ended, Ok(0) | Err(_)));
+    drop(client);
+    drop(target);
+    let replacement = binding.proxy().await.unwrap();
+    let mut stalled = Vec::new();
+    for _ in 0..8 {
+        stalled.push(
+            TcpStream::connect(replacement.credentials().address)
+                .await
+                .unwrap(),
+        );
+    }
+    replacement.close().await;
+    for mut client in stalled {
+        let ended = tokio::time::timeout(Duration::from_secs(5), client.read(&mut byte))
+            .await
+            .unwrap();
+        assert!(matches!(ended, Ok(0) | Err(_)));
+    }
+    for proxy in proxies {
+        proxy.close().await;
+    }
+    lab.no_target_connection().await;
+    drop(binding);
+    lab.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn standard_curl_uses_the_authenticated_fixed_exit_without_argv_credentials() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let lab = Lab::new().await;
+    lab.grant(60_000);
+    let binding = lab.prepare().await;
+    let proxy = binding.proxy().await.unwrap();
+    let credential = proxy.credentials();
+    let config = format!(
+        "url = \"http://{}/marker\"\nproxy = \"http://{}\"\nproxy-user = \"{}:{}\"\nproxytunnel\nnoproxy = \"\"\nmax-time = 5\nsilent\nshow-error\n",
+        lab.exit.target, credential.address, credential.username, credential.password
+    );
+    let curl = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new("curl")
+            .args(["--config", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("curl is required for the real proxy interoperability test");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(config.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    });
+    let mut target = lab.target_connection().await;
+    let mut request = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !request.ends_with(b"\r\n\r\n") {
+            assert!(request.len() < 8192);
+            request.push(target.read_u8().await.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    assert!(request.starts_with(b"GET /marker HTTP/1.1\r\n"));
+    assert!(
+        !request
+            .windows(b"Proxy-Authorization".len())
+            .any(|value| value.eq_ignore_ascii_case(b"Proxy-Authorization"))
+    );
+    target
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nmarker")
+        .await
+        .unwrap();
+    target.shutdown().await.unwrap();
+    let result = curl.await.unwrap();
+    assert!(
+        result.status.success(),
+        "curl failed without exposing its config"
+    );
+    assert_eq!(result.stdout, b"marker");
+    drop(target);
+    proxy.close().await;
+    lab.no_target_connection().await;
+    drop(binding);
+    lab.close().await;
+}
