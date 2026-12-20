@@ -116,6 +116,9 @@ pub struct RelayedTerminal {
     outer: Connection,
 }
 impl RelayedTerminal {
+    pub(crate) fn client_ref(&self) -> &terminal::TerminalClient {
+        &self.client
+    }
     pub fn client(&mut self) -> &mut terminal::TerminalClient {
         &mut self.client
     }
