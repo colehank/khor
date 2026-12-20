@@ -1454,6 +1454,18 @@ mod snapshot_boundaries {
         (dir, writer)
     }
 
+    fn large_device_label(peer: u64) -> String {
+        // Incompressible deterministic data approximates certificates and
+        // historical settings; repeating one character compresses unrealistically.
+        (0..64)
+            .map(|part| {
+                blake3::hash(format!("device-{peer}-part-{part}").as_bytes())
+                    .to_hex()
+                    .to_string()
+            })
+            .collect()
+    }
+
     #[test]
     fn slow_device_piles_compact_on_resident_maintenance_with_debounce() {
         let home = crate::testutil::tmpdir("cost-compaction");
@@ -1492,7 +1504,7 @@ mod snapshot_boundaries {
         for peer in 1..=1500 {
             let remote = DeviceDoc::open(peer).unwrap();
             remote
-                .upsert(&format!("device-{peer}"), &"x".repeat(2048), &[])
+                .upsert(&format!("device-{peer}"), &large_device_label(peer), &[])
                 .unwrap();
             seeds.push(remote.snapshot().unwrap());
         }
@@ -1526,7 +1538,7 @@ mod snapshot_boundaries {
         for peer in 10_000..11_500 {
             history.test_writer(peer);
             history
-                .upsert(&format!("device-{peer}"), &"x".repeat(2048), &[])
+                .upsert(&format!("device-{peer}"), &large_device_label(peer), &[])
                 .unwrap();
         }
         writer.doc.merge(&history.snapshot().unwrap()).unwrap();
