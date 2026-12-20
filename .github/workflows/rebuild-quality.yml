@@ -31,7 +31,7 @@ jobs:
       - name: Test authenticated private network feature
         run: |
           cargo test --locked --all-features -p khor-network -p khor-host
-          cargo build --locked --features p2p -p khor-cli --bin khor-peer
+          cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
           mkdir -m 700 "$RUNNER_TEMP/network-lab"
           python3 tests/network/verify.py target/debug/khor-peer "$RUNNER_TEMP/network-lab/check"
       - name: Test real local Runtime processes
@@ -63,6 +63,16 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/sharing-lab"
           python3 tests/sharing/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/sharing-lab/check"
+      - name: Test pinned execution and explicitly delegated fixed exits
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/files.py --route target/debug/khor-route --peer target/debug/khor-peer --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/egress.py --route target/debug/khor-route --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/limits.py --route target/debug/khor-route --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/terminal.py --route target/debug/khor-route --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/pressure.py --route target/debug/khor-route --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --root "$RUNNER_TEMP/routing-lab"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/routing/release_gate.c -ldl -o "$RUNNER_TEMP/routing-lab/release-gate.so"
+          python3 tests/routing/release.py --route target/debug/khor-route --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/routing-lab"
       - name: Test native private Relay and TLS
         run: |
           cargo build --locked -p khor-network --features p2p --example private-relay
