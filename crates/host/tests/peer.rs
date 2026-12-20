@@ -18,6 +18,26 @@ fn fixture() -> (TempDir, PeerHost) {
 fn local() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
 }
+fn replaceable_address() -> (SocketAddr, Option<std::net::UdpSocket>) {
+    #[cfg(target_os = "linux")]
+    {
+        // Keep the port reserved on the address used by other fixtures. Linux
+        // supports the entire 127/8 loopback range, so B and C can hand off the
+        // same port on .2 while anonymous .1/wildcard binds cannot steal it.
+        // Every concurrent fixture owns a distinct reservation until it ends.
+        let reservation = std::net::UdpSocket::bind(local()).unwrap();
+        let address = SocketAddr::new(
+            std::net::Ipv4Addr::new(127, 0, 0, 2).into(),
+            reservation.local_addr().unwrap().port(),
+        );
+        (address, Some(reservation))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Do not assume that another platform supports unconfigured loopback aliases.
+        (local(), None)
+    }
+}
 struct Server {
     endpoint: Arc<DirectEndpoint>,
     stop: oneshot::Sender<()>,
@@ -306,7 +326,8 @@ async fn first_new_hint_succeeds_when_another_identity_occupies_the_old_address(
     let (_b, bob) = fixture();
     let (_c, charlie) = fixture();
     pair(&alice, &bob);
-    let original = Server::start(&bob).await;
+    let (bind, _reservation) = replaceable_address();
+    let original = Server::start_at(&bob, bind).await;
     let old_address = original.address();
     let endpoint = alice.bind(local()).await.unwrap();
     let caller_address = endpoint.addresses();
@@ -325,7 +346,7 @@ async fn first_new_hint_succeeds_when_another_identity_occupies_the_old_address(
             .await
             .is_err()
     );
-    let moved = Server::start(&bob).await;
+    let moved = Server::start_at(&bob, SocketAddr::new(old_address.ip(), 0)).await;
     assert_ne!(moved.address(), old_address);
     let client = alice.connect(&endpoint, bob.id(), moved.address()).await
         .expect("the FIRST new hint must connect to B without retrying or replacing the caller endpoint");
@@ -345,7 +366,8 @@ async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() 
     let (_d, dora) = fixture();
     pair(&alice, &bob);
     pair(&alice, &dora);
-    let original = Server::start(&bob).await;
+    let (bind, _reservation) = replaceable_address();
+    let original = Server::start_at(&bob, bind).await;
     let old_address = original.address();
     let healthy = Server::start(&dora).await;
     let endpoint = alice.bind(local()).await.unwrap();
@@ -368,7 +390,7 @@ async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() 
             .await
             .is_err()
     );
-    let moved = Server::start(&bob).await;
+    let moved = Server::start_at(&bob, SocketAddr::new(old_address.ip(), 0)).await;
     let mut selected = None;
     for _ in 0..5 {
         let client = alice
@@ -406,6 +428,46 @@ async fn changed_hint_preserves_other_peer_and_reuses_the_isolated_generation() 
     occupant.shutdown().await;
     moved.shutdown().await;
     healthy.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replacement_ports_stay_reserved_without_colliding_with_parallel_fixtures() {
+    let (first, _first_reservation) = replaceable_address();
+    let (second, _second_reservation) = replaceable_address();
+    assert_ne!(first.port(), second.port());
+    let original = std::net::UdpSocket::bind(first).unwrap();
+    let parallel = std::net::UdpSocket::bind(second).unwrap();
+    drop(original);
+    for ip in [
+        std::net::Ipv4Addr::LOCALHOST,
+        std::net::Ipv4Addr::UNSPECIFIED,
+    ] {
+        let error = std::net::UdpSocket::bind((ip, first.port())).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    }
+    let occupant = std::net::UdpSocket::bind(first).unwrap();
+    assert_eq!(occupant.local_addr().unwrap(), first);
+    assert_eq!(parallel.local_addr().unwrap(), second);
+}
+
+#[tokio::test]
+async fn occupied_explicit_udp_bind_does_not_fall_back_to_another_port() {
+    let (_directory, host) = fixture();
+    let occupied = std::net::UdpSocket::bind(local()).unwrap();
+    let address = occupied.local_addr().unwrap();
+    let result = host.bind(address).await;
+    let error = match result {
+        Ok(endpoint) => {
+            endpoint.close().await;
+            panic!("occupied explicit bind silently selected another socket");
+        }
+        Err(error) => error,
+    };
+    assert_eq!(error.to_string(), "network ready failed at transport_bind");
+    let independent = host.bind(local()).await.unwrap();
+    assert!(!independent.addresses().contains(&address));
+    independent.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
