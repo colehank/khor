@@ -281,7 +281,7 @@ impl PeerHost {
                                 let Ok(permit) = guests.try_acquire_owned() else { connection.close(1u32.into(),b"guest capacity reached"); return; };
                                 Some(permit)
                             } else { None };
-                            let result = tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await;
+                            let result = if connection.alpn()==khor_network::p2p::TERMINAL_ALPN {Ok(host.serve_connection(&connection).await)}else{tokio::time::timeout(Duration::from_secs(300), host.serve_connection(&connection)).await};
                             let reason = if matches!(result, Ok(Ok(()))) { b"finished".as_slice() } else { b"access denied or invalid request".as_slice() };
                             connection.close(1u32.into(), reason);
                         }
