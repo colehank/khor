@@ -34,6 +34,33 @@ python3 tests/tasks/delegation_compat.py --route "$CARGO_TARGET_DIR/debug/khor-r
 
 这些是单机多进程真实网络/存储/副作用测试。物理三机严格中继、跨机重连与独立回退另行验收；临时 tmpfs 样本不能代表持久盘断电或长稳性能。
 
+## 原回执授权拒绝与瞬断恢复
+
+回执读取仅在原认证执行设备返回请求关联一致的应用级 `denied`／`not_visible`、且无成果值时提前结束等待。此时已领取的原操作转为 `needs_reconciliation`，不推断发送成功或任务失败，不重复业务写入。新的原回执读取授权仍需明确授予，核实只读原操作。通用 HTTP403、错误请求号、忙、不兼容、损坏或丢失答复均不作为这个信号；它们保留既有恢复窗口。
+
+内部 `task_reply` 保留真实交换错误与响应体的区别；公开 Task 客户端继续原有 HTTP 拒绝展示和 wire 形状。三十秒 owner job、五秒请求期限和既有执行/读取授权复核都未放宽。Noq 对照测试验证通用 HTTP403 的原始错误、旧公开返回方式、错误请求关联及正确应用拒绝；纯分类测试覆盖未知、忙和缺损拒绝。
+
+```sh
+python3 tests/tasks/receipt_refusal.py --route "$CARGO_TARGET_DIR/debug/khor-route" \
+  --task "$CARGO_TARGET_DIR/debug/khor-task" --relay "$CARGO_TARGET_DIR/debug/examples/private-relay" --root "$LAB"
+```
+
+该脚本使用三个真实 Host、独占身份、实际 HTTP 发布和受控私有 Relay V3。先等真实 32768 字节效果落盘，再撤权/制造断链；原 B/C 进程不重启。C 的独立发布数据库验证原 POST 与真实效果各一次，原成果精确匹配，重复 dispatch 为 unapplied，另外一个授权清单不受影响。断链超过单次请求期限，断链期间仍为 working；网络恢复后只有明确授权拒绝才提前待核对，未撤权时自动读取原回执完成。
+
+2026-12-20 Linux x86_64、私有 tmpfs、Rust 1.95 debug 的单次最终样本：
+
+| 条件 | 观察起点 | 达到状态 | 耗时 |
+|---|---|---|---:|
+| 在线明确撤权 | C 撤权完成 | needs_reconciliation | 140 ms |
+| 6.3 秒真实 Relay 断链后撤权 | 原两个 Host 重新注册中继 | needs_reconciliation | 556 ms |
+| 同样断链、未撤权 | 原两个 Host 重新注册中继 | complete | 133 ms |
+
+旧版在线撤权的同一夹具在 8038 ms 仍为 working，按新增八秒验收界限判红；没有延长期限或依赖重跑。表中是状态采样的单次观测，不是延迟保证。恢复注册耗时及后续人工只读核实另计。既有完整委派脚本也通过，保留首答丢失、真实到期、在途撤权和两 Host 重启边界。Rust 1.95 的 Host 检查为 23 个库测试、7 个浏览器测试、14 个 peer 测试；1.95／1.100 的 task-fixture Clippy 均通过。
+
+另以未修改的 `a20f02e21` 旧构建核对新 B→旧 C、旧 B→新 C；两份二进制哈希不同，两方向均完成原 32768 字节成果及一笔 POST。存储与网络 wire 未更改。
+
+此新增实测进入既有 required `business_recovery` job，避免继续堆叠已接近期限的 Linux quality job；保留全部旧检查和原 CI 期限。没有执行新的物理三机或 Windows Host 验收。
+
 ## 物理三机操作
 
 A 为访问/批准设备，B 为任务权威，C 为执行设备。三台机器各自建 0700 的独占目录，所有复制的配置、动作和状态文件为 0600；身份仅在本机生成，不复制私钥。以下变量分别在对应机器设置，路径均指向其自己的隔离资料：
