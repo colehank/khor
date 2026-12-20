@@ -6,12 +6,14 @@ use cargo_metadata::{CargoOpt, Metadata, MetadataCommand};
 
 enum Profile {
     Core,
+    Desktop,
     Headless,
     SessionHost,
 }
 
 fn profile(package: &str) -> Option<Profile> {
     match package {
+        "khor-desktop" => Some(Profile::Desktop),
         "khor-session-host" => Some(Profile::SessionHost),
         "khor-protocol"
         | "khor-runtime"
@@ -33,6 +35,7 @@ impl Profile {
         let transport = matches!(family, "iroh" | "noq");
         match self {
             Self::Core => ui || transport,
+            Self::Desktop => matches!(family, "wry" | "tauri"),
             Self::Headless => ui,
             Self::SessionHost => {
                 ui || transport

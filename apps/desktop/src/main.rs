@@ -1,0 +1,101 @@
+#[cfg(target_os = "macos")]
+mod appearance;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(all(target_os = "macos", feature = "qa"))]
+mod qa;
+#[cfg(target_os = "macos")]
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let mut root = None;
+    let mut open_text = None;
+    #[cfg(feature = "qa")]
+    let (mut report_path, mut image_path, mut appearance, mut window_size) =
+        (None, None, None, None);
+    while let Some(flag) = args.next() {
+        let Some(value) = args.next() else {
+            eprintln!("option requires a value");
+            std::process::exit(2);
+        };
+        match flag.to_str() {
+            Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
+            Some("--open-text") => open_text = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--acceptance-report") => report_path = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--acceptance-image") => image_path = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--appearance") => {
+                appearance = match value.to_str() {
+                    Some("light") => Some(gpui::WindowAppearance::Light),
+                    Some("dark") => Some(gpui::WindowAppearance::Dark),
+                    _ => {
+                        eprintln!("appearance must be light or dark");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            #[cfg(feature = "qa")]
+            Some("--window-size") => {
+                window_size = value
+                    .to_str()
+                    .and_then(|value| value.split_once('x'))
+                    .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)));
+                if !window_size.is_some_and(|(w, h)| {
+                    w.is_finite()
+                        && h.is_finite()
+                        && w >= appearance::LIST_MIN * 2.
+                        && h >= appearance::PANE_HEAD * 6.
+                }) {
+                    eprintln!("invalid QA window size");
+                    std::process::exit(2);
+                }
+            }
+            _ => {
+                eprintln!("unknown option");
+                std::process::exit(2);
+            }
+        }
+    }
+    let Some(node_root) = root else {
+        eprintln!("usage: khor-desktop --node-data PRIVATE_NODE_DIRECTORY [--open-text FILE]");
+        std::process::exit(2);
+    };
+    #[cfg(feature = "qa")]
+    let report = report_path
+        .map(|path| {
+            let mut report = qa::Report::create(&path)?;
+            report.publish(serde_json::json!({"pid":std::process::id(),"phase":"starting"}));
+            Ok::<_, std::io::Error>(report)
+        })
+        .transpose()
+        .unwrap_or_else(|_| {
+            eprintln!("QA report must be a new writable file");
+            std::process::exit(2);
+        });
+    #[cfg(feature = "qa")]
+    let image = image_path
+        .map(|path| qa::create_file(&path))
+        .transpose()
+        .unwrap_or_else(|_| {
+            eprintln!("QA image must be a new writable file");
+            std::process::exit(2);
+        });
+    macos::run(macos::Options {
+        node_root,
+        open_text,
+        #[cfg(feature = "qa")]
+        report,
+        #[cfg(feature = "qa")]
+        image,
+        #[cfg(feature = "qa")]
+        appearance,
+        #[cfg(feature = "qa")]
+        window_size,
+    });
+}
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("The native desktop entry currently requires macOS.");
+    std::process::exit(1);
+}
