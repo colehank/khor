@@ -529,19 +529,17 @@ impl PeerHost {
                 if matches!(
                     request.action,
                     Action::Input { .. } | Action::WriteReady | Action::Receipt { .. }
-                ) {
-                    if let Some(view_deadline) = gateway
-                        .active
-                        .lock()
-                        .map_err(|_| "writer registry poisoned")?
-                        .write_deadline(
-                            connection.stable_id(),
-                            &request.scope,
-                            request.grant.as_deref(),
-                        )
-                    {
-                        deadline = deadline.min(view_deadline);
-                    }
+                ) && let Some(view_deadline) = gateway
+                    .active
+                    .lock()
+                    .map_err(|_| "writer registry poisoned")?
+                    .write_deadline(
+                        connection.stable_id(),
+                        &request.scope,
+                        request.grant.as_deref(),
+                    )
+                {
+                    deadline = deadline.min(view_deadline);
                 }
                 if renewal {
                     tokio::time::sleep_until(budget.not_before().into()).await;
@@ -1127,12 +1125,11 @@ impl TerminalClient {
                 Instant::now() + REQUEST,
             )
             .await?;
-        if !reply.ok {
-            if let Ok(mut lease) = self.lease.lock() {
-                if let Some(lease) = lease.as_mut() {
-                    lease.heartbeat = false;
-                }
-            }
+        if !reply.ok
+            && let Ok(mut lease) = self.lease.lock()
+            && let Some(lease) = lease.as_mut()
+        {
+            lease.heartbeat = false;
         }
         Ok(reply.ok)
     }
@@ -1253,10 +1250,10 @@ impl TerminalClient {
             self.connection.check_policy()?;
             let peer = self.connection.remote_id();
             self.host.authorize(peer).await?;
-            if let Ok(mut lease) = self.lease.lock() {
-                if let Some(lease) = lease.as_mut() {
-                    lease.remaining = lease.remaining.saturating_sub(1);
-                }
+            if let Ok(mut lease) = self.lease.lock()
+                && let Some(lease) = lease.as_mut()
+            {
+                lease.remaining = lease.remaining.saturating_sub(1);
             }
             let (mut send, mut recv) = self.connection.open_bi().await?;
             request.within_ms = deadline

@@ -1,5 +1,7 @@
 //! Explicit identity/status CLI and a narrow trusted gateway to an existing local PTY.
 #[cfg(unix)]
+mod terminal_input;
+#[cfg(unix)]
 use khor_host::peer::{DeviceId, PeerHost, Result};
 
 #[cfg(unix)]
@@ -241,20 +243,21 @@ async fn main() -> Result<()> {
                 if !reply.ok {
                     return Err("terminal attachment denied or busy".into());
                 }
-                let mut input = tokio::io::stdin();
-                let mut partial=Vec::new();let mut commands=0usize;
+                let mut input = terminal_input::Input::new(8192, false);
                 loop {
-                    if !client.supports_renewal() && commands==127 {break;}
-                    let keep_alive=client.keep_alive_at();
-                    let line=tokio::select! {biased;
-                        line=terminal_line_buffered(&mut input,&mut partial)=>line?,
-                        _=async{match keep_alive {Some(at)=>tokio::time::sleep_until(at).await,None=>std::future::pending::<()>().await}}=>{
-                            if !client.keep_alive().await? {eprintln!("terminal view renewal denied; current view retained");}
+                    let line = match input
+                        .next(client.supports_renewal(), client.keep_alive_at())
+                        .await?
+                    {
+                        terminal_input::Event::Command(line) => line,
+                        terminal_input::Event::Renew => {
+                            if !client.keep_alive().await? {
+                                eprintln!("terminal view renewal denied; current view retained");
+                            }
                             continue;
                         }
+                        terminal_input::Event::Eof => break,
                     };
-                    let Some(line)=line else {break;};
-                    commands=commands.saturating_add(1);
                     let action: Action = serde_json::from_slice(&line)?;
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
@@ -383,27 +386,7 @@ fn main() {
 
 #[cfg(unix)]
 async fn terminal_line(input: &mut tokio::io::Stdin) -> Result<Option<Vec<u8>>> {
-    terminal_line_buffered(input, &mut Vec::new()).await
-}
-#[cfg(unix)]
-async fn terminal_line_buffered(
-    input: &mut tokio::io::Stdin,
-    line: &mut Vec<u8>,
-) -> Result<Option<Vec<u8>>> {
-    use tokio::io::AsyncReadExt;
-    loop {
-        let mut byte = [0];
-        if input.read(&mut byte).await? == 0 {
-            return Ok((!line.is_empty()).then(|| std::mem::take(line)));
-        }
-        if byte[0] == b'\n' {
-            return Ok(Some(std::mem::take(line)));
-        }
-        if line.len() >= 8192 {
-            return Err("terminal command too large".into());
-        }
-        line.push(byte[0]);
-    }
+    terminal_input::line(input, &mut Vec::new(), 8192).await
 }
 
 #[cfg(unix)]

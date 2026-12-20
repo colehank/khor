@@ -13,12 +13,18 @@ if not __debug__:raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary=[str(Path(p).resolve()) if p!='-' else '-' for p in sys.argv[1:5]]
 root,work=[Path(p).resolve() for p in sys.argv[5:7]]
 case,transport=sys.argv[7:9]
-assert case in ['quota','idle','lifetime'] and transport in ['direct','relay']
-observe=len(sys.argv)>9 and sys.argv[9]=='observe'
+assert case in ['quota','idle','lifetime','compatibility'] and transport in ['direct','relay']
+observe='observe' in sys.argv[9:]
+route=next((str(Path(arg[6:]).resolve()) for arg in sys.argv[9:] if arg.startswith('route=')),None)
+legacy_client=next((str(Path(arg[14:]).resolve()) for arg in sys.argv[9:] if arg.startswith('legacy_client=')),None)
+legacy_server=next((str(Path(arg[14:]).resolve()) for arg in sys.argv[9:] if arg.startswith('legacy_server=')),None)
 os.umask(0o077);root.mkdir(mode=0o700);work.mkdir(mode=0o700)
 children=[];buffers={};session=None;profile=None;completed=0;events=[]
 
 def command(*args):return [peer,*(['--observe-network'] if observe else []),*(['--network',str(profile)] if profile else []),*map(str,args)]
+def controller_command(*args):
+    if legacy_client:return [legacy_client,*(['--network',str(profile)] if profile else []),*map(str,args)]
+    return [route,*(['--network',str(profile)] if profile else []),*map(str,args)] if route else command(*args)
 def launch(argv):
     log=(root/f'process-{len(children)}.stderr').open('wb')
     p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log);log.close()
@@ -71,11 +77,20 @@ try:
     run(command('pair',caller,bid));run(command('pair',owner,aid))
     run(command('grant-terminal',owner,runtime,aid,session['id'],'write'))
     bind='relay' if transport=='relay' else '127.0.0.1:0'
-    gateway=launch(command('serve-terminal',owner,bind,runtime));ready=receive(gateway)
+    gateway_argv=command('serve-terminal',owner,bind,runtime)
+    if legacy_server:gateway_argv=[legacy_server,*(['--network',str(profile)] if profile else []),'serve-terminal',str(owner),bind,str(runtime)]
+    gateway=launch(gateway_argv);ready=receive(gateway)
     hint='relay' if transport=='relay' else ready['addresses'][0]
-    controller=launch(command('terminal',caller,bind,bid,hint,session['id'],session['generation'],'lifetime-view','write'))
+    controller=launch(controller_command('terminal',caller,bind,bid,hint,session['id'],session['generation'],'lifetime-view','write'))
     attached=receive(controller);assert attached['ok'] and attached['value']['session']['shell_pid']==session['shell_pid']
-    grant=attached['value']['grant'];counter=work/'counter'
+    if route:
+        # Preserve route's existing larger JSON-line budget; wire JSON stays compact.
+        controller.stdin.write(b' '*12000+json.dumps({'op':'read','cursor':0}).encode()+b'\n');controller.stdin.flush()
+        assert receive(controller)['ok']
+    grant_record=(owner/'peers.json').read_bytes()
+    grant=json.loads(grant_record)['terminals'][0]['id']
+    if not route:assert attached['value']['grant']==grant
+    counter=work/'counter'
     initial=act(controller,{'op':'input','request':'1','bytes':list(f"printf X >> '{counter}'\n".encode())})
     wait(lambda:counter.exists() and counter.read_bytes()==b'X')
     started=time.monotonic();before=counters(initial,'after');after=None
@@ -92,6 +107,8 @@ try:
         controller.stdin.write(pending[split:]+b'\n');controller.stdin.flush();result=receive(controller);assert result['ok'],result
         after=counters(result,'before');wait(lambda:counter.read_bytes()==b'XY')
         completed=1
+    elif case=='compatibility':
+        result=act(controller,{'op':'read','cursor':0});completed=1
     else:
         while time.monotonic()-started<310:
             target=started+min(310,(completed+1)*4)
@@ -109,12 +126,16 @@ try:
         assert all(value>=0 for value in delta.values())
         traffic={'window_s':35,'quic_delta':delta,'quic_per_minute':{key:round(value*60/35,3) for key,value in delta.items()}}
     else:traffic=None
-    controller.stdin.close();assert controller.wait(timeout=8)==0
+    if route:controller.stdin.write(b'\n');controller.stdin.flush()
+    else:controller.stdin.close()
+    assert controller.wait(timeout=8)==0
+    if route:controller.stdin.close()
     # EOF stops renewal and releases the connection. The explicit attachment reservation remains.
-    other=launch(command('terminal',caller,bind,bid,hint,session['id'],session['generation'],'lifetime-view','write'))
-    reopened=receive(other);assert reopened['ok'] and reopened['value']['grant']==grant
+    other=launch(controller_command('terminal',caller,bind,bid,hint,session['id'],session['generation'],'lifetime-view','write'))
+    reopened=receive(other);assert reopened['ok'] and (owner/'peers.json').read_bytes()==grant_record
+    if not route:assert reopened['value']['grant']==grant
     other.stdin.close();assert other.wait(timeout=8)==0
-    report={'passed':True,'case':case,'transport':transport,'elapsed_s':elapsed,'completed':completed,'same_session_shell_host_generation':True,'same_grant':reopened['value']['grant']==grant,'input_once':True,'eof_releases_connection':True,'idle_traffic':traffic}
+    report={'passed':True,'case':case,'transport':transport,'elapsed_s':elapsed,'completed':completed,'same_session_shell_host_generation':True,'same_grant':(owner/'peers.json').read_bytes()==grant_record,'controller':'route' if route else 'peer','input_once':True,'eof_releases_connection':True,'idle_traffic':traffic}
     (root/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
 except Exception as error:
     (root/'failure.json').write_text(json.dumps({'passed':False,'case':case,'transport':transport,'completed':completed,'error':type(error).__name__,'elapsed_s':time.monotonic()-locals().get('started',time.monotonic())},indent=2)+'\n')
