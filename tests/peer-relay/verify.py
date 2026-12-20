@@ -20,7 +20,7 @@ root.mkdir(mode=0o700)
 work_root=Path(sys.argv[5]).resolve() if len(sys.argv)>5 else root
 if work_root!=root:work_root.mkdir(mode=0o700)
 os.umask(0o077)
-children, buffers, sessions, passed = [], {}, [], []
+children, buffers, sessions, passed, logs = [], {}, [], [], {}
 
 def run(binary, *args, success=True):
     r = subprocess.run([binary, *map(str,args)], capture_output=True, timeout=15)
@@ -29,9 +29,10 @@ def run(binary, *args, success=True):
     return [json.loads(x) for x in r.stdout.splitlines()]
 
 def launch(binary, *args):
-    log = (root / f'process-{len(children)}.stderr').open('wb')
+    path = root / f'process-{len(children)}.stderr'
+    log = path.open('wb')
     p = subprocess.Popen([binary, *map(str,args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
-    log.close(); children.append(p); buffers[p.pid] = b''
+    log.close(); children.append(p); buffers[p.pid] = b''; logs[p.pid] = path
     return p
 
 def receive(p, within=10):
@@ -76,8 +77,9 @@ def grant(session,ttl=60000):
     mg=run(peer,'forward-allow',m,'middle',cfg('middle.json',dict(source=aid,target=bid,target_hint=baddr,target_grant=bg,session=session['id'],generation=session['generation'])),ttl)[0]['grant']
     return bg,mg
 
-def via(session,mg,mode='write',attachment='forward-view'):
-    return launch(peer,'terminal-via',a,'127.0.0.1:0',mid,maddr,mg,bid,session['id'],session['generation'],attachment,mode)
+def via(session,mg,mode='write',attachment='forward-view',observe=False):
+    options=['--observe-network'] if observe else []
+    return launch(peer,*options,'terminal-via',a,'127.0.0.1:0',mid,maddr,mg,bid,session['id'],session['generation'],attachment,mode)
 
 def denied_start(p):
     try:r=receive(p);assert not r['ok']
@@ -120,13 +122,27 @@ try:
     middle=launch(peer,'serve-peer-relay',m,'127.0.0.1:0');maddr=receive(middle)['addresses'][0]
     duplicate=launch(peer,'serve-peer-relay',m,'127.0.0.1:0');assert duplicate.wait(timeout=5)!=0
     # Pairing is neither a forwarding grant nor a terminal grant.
-    denied_start(via(s,'missing-forward-grant'))
+    denied=via(s,'missing-forward-grant',observe=True)
+    denied_start(denied)
+    observations=[json.loads(line)['peer_relay_setup_failure'] for line in logs[denied.pid].read_text().splitlines() if line.startswith('{"peer_relay_setup_failure":')]
+    assert len(observations)==1
+    failure=observations[0]
+    assert failure['error_class']=='operation_failed' and failure['outcome']=='unconfirmed'
+    assert failure['setup']['phase']=='upstream_ready' and not failure['setup']['attach_response_received']
+    for secret in [aid,mid,bid,s['id'],s['generation'],'missing-forward-grant',maddr,baddr]:
+        assert secret not in json.dumps(failure)
     run(peer,'forward-allow',b,'target',cfg('target.json',dict(source=aid,middle=mid,session=s['id'],generation=s['generation'])),60000,success=False)
     passed.append('pairing_neither_terminal_nor_forwarding_authority')
     for session in sessions:run(peer,'grant-terminal',b,runtime,aid,session['id'],'write')
     bg,mg=grant(s)
     denied_start(via(t,mg))
-    writer=via(s,mg);reply=receive(writer);assert reply['ok']
+    writer=via(s,mg,observe=True);reply=receive(writer);assert reply['ok']
+    setup=reply['_network']['setup']
+    assert setup['attach_response_received'] and setup['phase']=='terminal_attach'
+    assert {x['phase'] for x in setup['steps']}=={'endpoint_bind','local_admission','carrier_prepare','outer_connect','upstream_ready','inner_connect','terminal_attach'}
+    assert all(x['calls']==x['completed'] and x['elapsed_ms']>=0 for x in setup['steps'])
+    assert next(x for x in setup['steps'] if x['phase']=='local_admission')['calls']==2
+    passed.append('opt_in_setup_stages_fixed_shape_and_redacted_failure')
     assert reply['value']['session']['shell_pid']==s['shell_pid']
     network=reply['_network']['inner']
     assert network['mode']=='peer_relay' and network['local_addresses']==[]
@@ -144,7 +160,8 @@ try:
         if time.monotonic()>end:raise TimeoutError('real PTY side effect')
         time.sleep(.01)
     writer.kill();writer.wait(timeout=5)
-    resumed=via(s,mg,'resume');assert receive(resumed)['ok']
+    resumed=via(s,mg,'resume');resumed_reply=receive(resumed);assert resumed_reply['ok']
+    assert 'setup' not in resumed_reply['_network']
     receipt=act(resumed,{'op':'receipt','request':'100'});assert receipt['ok'] and receipt['value']['state']=='delivered'
     assert act(resumed,{'op':'input','request':'100','bytes':list(command)})['ok']
     assert counter.read_bytes()==b'X'

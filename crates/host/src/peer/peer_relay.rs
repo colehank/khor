@@ -200,3 +200,8 @@ mod service;
 pub(super) use service::{ClientAdmission, Gateway, Proof};
 #[cfg(feature = "peer-relay")]
 pub use service::{GrantInfo, RelayedTerminal};
+
+#[cfg(feature = "peer-relay")]
+mod diagnostics;
+#[cfg(feature = "peer-relay")]
+pub use diagnostics::{SetupDiagnostics, SetupPhase};

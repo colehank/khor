@@ -58,6 +58,28 @@ khor-peer terminal-via A_DATA A_IP:0 M_ID M_IP:PORT M_GRANT B_ID SESSION GENERAT
 
 本地响应增加 `_network`，其中 `carrier` 为 `peer_relay`，`inner.mode` 为 `peer_relay`，`inner.paths[].kind` 必须全为 `peer_relay`，`inner.local_addresses` 为空。首笔记录建联到 attach 业务回包耗时，后续记录每笔业务回包耗时。M 通过自己的固定 B 地址拨号并认证 B，B 认证实际 M，内层 QUIC 再认证 A/B。载体没有 IP 或标准 Relay 旁路。外层连接遵守各自的 `--network PRIVATE_CONFIG`，未配置基础设施不会被访问。严格中继仍须使用 `relay` 提示，HTTPS 校验保持不变。
 
+### 跨网首连诊断
+
+显式添加 `--observe-network` 时，首个终端响应的 `_network.setup` 增加本机分段耗时。未添加时不采集这些阶段，也不改变原 stdout 字段。现有协议、授权判断和截止不变，可与旧版 M/B 搭配。
+
+| phase | 本机观察范围 |
+|---|---|
+| `endpoint_bind` | 外层端点构造及原配置要求的 Relay 注册 |
+| `local_admission` | A 本机配对与主体复核，Ready 后再次复核，两次累加 |
+| `carrier_prepare` | 节点名额、身份读取与专属内层端点准备 |
+| `outer_connect` | A→M 原生 QUIC 认证 |
+| `upstream_ready` | 打开外层流、发送范围头并等待 M 返回 Ready，包含 M→B 与 B 预检，不能据此断言某条远端路径故障 |
+| `inner_connect` | 通过载体完成 A→B 内层认证 |
+| `terminal_attach` | 原终端 Attach 或 resume 到业务响应 |
+
+每项仅有 `calls`、`completed` 和 `elapsed_ms`，总耗时 `total_ms` 从 CLI 启动计量。`attach_response_received` 表示收到 Attach 响应，允许与否仍看原 `ok`。错误或取消保留最后未完成阶段。失败时 stderr 额外输出一行 `peer_relay_setup_failure`，只有固定错误分类 `deadline` / `operation_failed`、`outcome: unconfirmed` 和这些阶段，不包含地址、身份、授权、载荷或不可信错误文本。它不能证明未发生副作用，输入失答仍按原号查回执。
+
+```sh
+khor-peer --observe-network --network PRIVATE_CONFIG terminal-via A_DATA relay M_ID relay M_GRANT B_ID SESSION GENERATION VIEW resume
+```
+
+双重公网 Relay 可能增加两腿与内层认证的实际耗时。当前只显式选择，不因 M 可见而声称更快，也不扩大首轮 5 秒预算。阶段证据用于区分本机准备、认证、上游响应与业务 Attach，不能把 HTTP 探针或单次新连接成功当作原终端已经恢复。
+
 `forward-revoke DATA GRANT` 是单项手动关闭。撤销或撤配在现有配对记录中生效，不另建许可存储。每笔执行在 B 的原会话锁内检查实际身份、原终端授权号、会话与宿主代次和本载体许可，返回前再核权。已接纳的输入可能已经产生副作用，撤销不能撤回已发生的效果。已失效的结果不再返回，恢复只能查原回执。M 每帧发送前检查当前许可，后台只读监测独立处理空闲、撤权和到期，不用写盘轮询。
 
 转发网关重启会结束旧 epoch。发现系统唤醒或时钟校正超过 2 秒时保守暂停旧授权，可信管理员可在同一进程执行 `forward-reset DATA` 清空旧转发许可，再重新签发。它不修改配对与原终端授权。旧连接、旧快照、旧 grant 或撤配后重配不能借新 epoch 恢复权限。旧内层连接不会复用新授权的 Endpoint。

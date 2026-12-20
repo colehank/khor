@@ -78,7 +78,7 @@ async fn main() -> Result<()> {
     };
     #[cfg(feature = "peer-relay")]
     if peer_forward::handles(&args[0]) {
-        return peer_forward::run(host, &args).await;
+        return peer_forward::run(host, &args, observe, process_started).await;
     }
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),
