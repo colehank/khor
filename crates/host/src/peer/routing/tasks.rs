@@ -237,10 +237,14 @@ impl PeerHost {
         &self,
         peer: DeviceId,
         request: Request<Incoming>,
+        bulk: Arc<tokio::sync::Notify>,
     ) -> Result<Response<Body>> {
         self.authorize(peer).await?;
         if request.method() != hyper::Method::POST || request.uri().query().is_some() {
             return error("unsupported task operation");
+        }
+        if request.uri().path() == "/tasks/effect" {
+            return self.effect_http(peer, request, bulk).await;
         }
         let bytes = Limited::new(request.into_body(), 128 * 1024)
             .collect()
@@ -272,7 +276,7 @@ impl PeerHost {
         self.task_blocking(move |store, host| {
             let principal = host.task_principal(peer)?;
             let result = match action {
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"fixture_publish":cfg!(feature="task-fixture")}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }

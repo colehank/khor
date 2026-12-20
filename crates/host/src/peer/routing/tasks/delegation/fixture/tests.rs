@@ -18,6 +18,9 @@ struct Lab {
 }
 impl Lab {
     async fn new() -> Self {
+        Self::new_bytes(b"isolated actual HTTP effect".to_vec()).await
+    }
+    async fn new_bytes(bytes: Vec<u8>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let a = PeerHost::initialize(&root.path().join("a")).unwrap();
         let bpath = root.path().join("b");
@@ -98,7 +101,6 @@ impl Lab {
             .unwrap()
             .run;
         bs.claim_run(&actor, &task, &run.id, &proof).unwrap();
-        let bytes = b"isolated actual HTTP effect".to_vec();
         let artifact = bs
             .complete_run(
                 &owner,
@@ -564,3 +566,5 @@ async fn an_external_receipt_get_cannot_borrow_a_new_grant_after_a_slow_source_r
     lab.ce.close().await;
     lab.be.close().await;
 }
+
+mod upload;

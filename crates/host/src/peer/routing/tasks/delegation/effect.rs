@@ -243,6 +243,15 @@ impl PeerHost {
         peer: Option<DeviceId>,
         offer: EffectOffer,
     ) -> Result<Value> {
+        self.start_effect_admitted(peer, offer, None).await
+    }
+    #[cfg(feature = "task-fixture")]
+    pub(super) async fn start_effect_admitted(
+        &self,
+        peer: Option<DeviceId>,
+        offer: EffectOffer,
+        admission: Option<upload::Admission>,
+    ) -> Result<Value> {
         use base64::Engine;
         let Some(peer) = peer else {
             return Err(durable::Error::NotVisible.into());
@@ -266,11 +275,17 @@ impl PeerHost {
         }
         let (service, worker) = self.delegation_worker()?;
         let receipts = service.receipts.clone();
-        let permit = service
-            .execution
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| durable::Error::Busy)?;
+        let (permit, witness) = match admission {
+            Some(value) => (value.permit, Some(value.witness)),
+            None => (
+                service
+                    .execution
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| durable::Error::Busy)?,
+                None,
+            ),
+        };
         let (sender, receiver) = tokio::sync::oneshot::channel();
         {
             let mut jobs = service.jobs.lock().map_err(|_| "task jobs poisoned")?;
@@ -299,11 +314,12 @@ impl PeerHost {
                         }
                         // Only an exact native executor grant may consume bounded space.
                         // Durable acceptance must precede any source network callback.
-                        Ok(store.begin_delegated_effect(
+                        Ok(store.begin_delegated_effect_admitted(
                             &original,
                             &target,
                             &id,
                             host.task_now()?,
+                            witness.as_deref(),
                         )?)
                     })
                     .await;

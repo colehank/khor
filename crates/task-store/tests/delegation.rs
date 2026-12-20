@@ -635,3 +635,72 @@ fn only_correlated_claimed_executor_denial_can_close_an_unknown_dispatch() {
         Err(Error::NotVisible)
     ));
 }
+
+#[test]
+fn upload_admission_is_exact_and_checked_in_the_acceptance_transaction() {
+    let f = Fixture::new();
+    let (manifest, decision) = f.authorized();
+    let admission =
+        f.c.delegated_executor_admission(&f.authority, &manifest, 100)
+            .unwrap();
+    assert!(matches!(
+        f.c.begin_delegated_effect_admitted(
+            &f.authority,
+            &manifest,
+            &decision.id,
+            100,
+            Some(&"0".repeat(64))
+        ),
+        Err(Error::NotVisible)
+    ));
+    assert!(matches!(
+        f.c.delegated_effect_owner_origin(&f.cowner, &manifest),
+        Err(Error::NotReady)
+    ));
+    assert!(
+        f.c.begin_delegated_effect_admitted(
+            &f.authority,
+            &manifest,
+            &decision.id,
+            100,
+            Some(&admission)
+        )
+        .unwrap()
+        .applied
+    );
+    assert!(
+        !f.c.begin_delegated_effect_admitted(
+            &f.authority,
+            &manifest,
+            &decision.id,
+            100,
+            Some(&admission)
+        )
+        .unwrap()
+        .applied
+    );
+    f.c.revoke_executor(&f.cowner, &manifest.id).unwrap();
+    assert!(matches!(
+        f.c.begin_delegated_effect_admitted(
+            &f.authority,
+            &manifest,
+            &decision.id,
+            100,
+            Some(&admission)
+        ),
+        Err(Error::NotVisible)
+    ));
+    assert!(matches!(
+        f.c.delegated_executor_admission(&f.authority, &manifest, 100),
+        Err(Error::NotVisible)
+    ));
+    let repaired = principal("b", "new-admission-at-c");
+    assert!(matches!(
+        f.c.delegated_executor_admission(&repaired, &manifest, 100),
+        Err(Error::NotVisible)
+    ));
+    assert!(
+        f.c.grant_executor(&f.cowner, &repaired, &manifest, 100, 170)
+            .is_err()
+    );
+}

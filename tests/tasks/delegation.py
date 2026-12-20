@@ -32,8 +32,9 @@ def wait(check, label, seconds=15):
 
 
 class Lab:
-    def __init__(self,route,task,parent,gate=None,network=None):
+    def __init__(self,route,task,parent,gate=None,network=None,executor_task=None):
         self.route,self.task,self.gate,self.network=route,task,gate,network
+        self.executor_task=executor_task or task
         self.root=Path(tempfile.mkdtemp(prefix='d-',dir=parent));os.chmod(self.root,0o700)
         self.serial=0; self.processes=[]; self.gets=[]
         self.publisher=Publisher(self.root/'publisher').start()
@@ -48,7 +49,7 @@ class Lab:
         self.homes={name:self.root/name for name in 'abc'}
         self.ids={name:self.command(route,'init',home)['id'] for name,home in self.homes.items()}
         for name,other in [('a','b'),('b','a'),('b','c'),('c','b')]:self.command(route,'pair',self.homes[name],self.ids[other])
-        for name in 'bc':self.command(task,'init',self.homes[name])
+        for name in 'bc':self.command(self.executor_task if name=='c' else task,'init',self.homes[name])
         self.destination='127.0.0.1:'+str(self.input.server_port)
         exit_info=self.command(route,'publish-exit',self.homes['c'],'exit',self.destination)
         self.cp,self.caddr=self.serve('c')
@@ -71,7 +72,7 @@ class Lab:
             env=os.environ.copy();env.update(LD_PRELOAD=str(self.gate),KHOR_TASK_TEST_DATABASE=str(self.homes[name]/'tasks'/'tasks.redb'),KHOR_TASK_TEST_GATE=str(self.root/'commit'),KHOR_TASK_TEST_MODE=(injected if isinstance(injected,str) else 'before'))
         if self.network and bind=='127.0.0.1:0':bind='relay'
         prefix=['--network',str(self.network)] if self.network else []
-        process=subprocess.Popen([str(self.task),*prefix,'serve',str(self.homes[name]),bind],stdout=subprocess.PIPE,stderr=(self.root/f'{name}-{self.serial}.log').open('w'),text=True,env=env)
+        process=subprocess.Popen([str(self.executor_task if name=='c' else self.task),*prefix,'serve',str(self.homes[name]),bind],stdout=subprocess.PIPE,stderr=(self.root/f'{name}-{self.serial}.log').open('w'),text=True,env=env)
         self.processes.append(process)
         ready=selectors.DefaultSelector();ready.register(process.stdout,selectors.EVENT_READ)
         assert ready.select(15),'Host not ready'
@@ -81,7 +82,7 @@ class Lab:
         return process,addresses[0]
     def rpc(self,action,admin=None):
         self.serial+=1;path=self.root/f'action-{self.serial}.json';path.write_text(json.dumps(action));os.chmod(path,0o600)
-        if admin:return self.command(self.task,'admin',self.homes[admin],path)
+        if admin:return self.command(self.executor_task if admin=='c' else self.task,'admin',self.homes[admin],path)
         return self.command(self.task,'call',self.homes['a'],'relay' if self.network else '127.0.0.1:0',self.ids['b'],self.baddr,path)
     def ok(self,action,admin=None):
         reply=self.rpc(action,admin);assert reply['state']=='confirmed',reply;return reply['value']

@@ -8,6 +8,7 @@ mod dispatch;
 mod effect;
 #[cfg(feature = "task-fixture")]
 mod fixture;
+mod upload;
 const JOB: Duration = Duration::from_secs(30);
 const CHECK: Duration = Duration::from_millis(250);
 // Explicit fixture builds alone emit stage events, never body, hint or credential.
@@ -26,12 +27,29 @@ impl Trace {
     }
     fn at(&self, stage: &str) {
         #[cfg(feature = "task-fixture")]
-        eprintln!(
-            "{}",
-            json!({"delegation_operation":self.operation,"stage":stage,"elapsed_ms":self.start.elapsed().as_millis()})
-        );
+        {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "{}",
+                json!({"delegation_operation":self.operation,"stage":stage,"elapsed_ms":self.start.elapsed().as_millis()})
+            );
+        }
         #[cfg(not(feature = "task-fixture"))]
         let _ = (&self.start, &self.operation, stage);
+    }
+    fn bytes(&self, stage: &str, bytes: usize) {
+        #[cfg(feature = "task-fixture")]
+        {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "{}",
+                json!({"delegation_operation":self.operation,"stage":stage,"elapsed_ms":self.start.elapsed().as_millis(),"bytes":bytes})
+            );
+        }
+        #[cfg(not(feature = "task-fixture"))]
+        let _ = (stage, bytes);
     }
 }
 

@@ -7,6 +7,16 @@ impl Store {
         decision: &str,
         now: u64,
     ) -> Result<DelegationSubmission, Error> {
+        self.begin_delegated_effect_admitted(authority, manifest, decision, now, None)
+    }
+    pub fn begin_delegated_effect_admitted(
+        &self,
+        authority: &Principal,
+        manifest: &Manifest,
+        decision: &str,
+        now: u64,
+        admission: Option<&str>,
+    ) -> Result<DelegationSubmission, Error> {
         foreign_manifest(self, manifest, authority)?;
         if !valid_digest(decision) {
             return Err(Error::Invalid);
@@ -24,6 +34,11 @@ impl Store {
             return Err(Error::Corrupt);
         }
         let publisher = selected_publisher(&coord, &self.identity.node, manifest)?;
+        if let Some(expected) = admission
+            && admission_fingerprint(&grant, &publisher)? != expected
+        {
+            return Err(Error::NotVisible);
+        }
         match load_effect(self, &coord, authority, manifest) {
             Ok(operation) => {
                 if operation.decision != decision {

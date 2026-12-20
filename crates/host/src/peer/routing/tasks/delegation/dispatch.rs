@@ -137,7 +137,26 @@ impl Worker {
             .await?;
         // Exactly one business send. Every subsequent request is the original receipt.
         trace.at("dispatch.execute_send.start");
-        let reply = client.task(&request).await;
+        // Select the advertised wire form before the single submission. Unknown
+        // or denial never triggers a fallback write to the other endpoint.
+        let exchange = async {
+            if info.get("raw_effect").and_then(Value::as_u64) == Some(1)
+                && let TaskAction::Delegation {
+                    action: DelegationAction::Execute { offer },
+                } = &request
+            {
+                client.effect_upload(offer).await
+            } else {
+                client.task(&request).await
+            }
+        };
+        tokio::pin!(exchange);
+        let reply = loop {
+            tokio::select! {
+                value=&mut exchange=>break value,
+                _=tokio::time::sleep(CHECK)=>self.dispatch_allowed(peer,origin.manifest.id.clone()).await?,
+            }
+        };
         trace.at(match reply.state.as_str() {
             "confirmed" => "dispatch.execute_send.confirmed",
             "denied" => "dispatch.execute_send.denied",
