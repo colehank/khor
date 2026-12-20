@@ -45,49 +45,72 @@ impl PeerHost {
         // headers and the bounded metadata response. No target TCP is dialled.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
         let mut seen = BTreeSet::new();
-        for (label, exit, hint) in references {
-            if exit.target.port() != port {
-                continue;
-            }
-            if !seen.insert((
-                exit.node.clone(),
-                exit.resource.clone(),
-                exit.generation.clone(),
-            )) {
-                continue;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                result.unconfirmed += 1;
-                continue;
-            }
-            let future: Pin<
-                Box<dyn std::future::Future<Output = Result<BrowserChoice>> + Send + '_>,
-            > = Box::pin(async {
-                let binding = self
-                    .prepare_browser_exit(exit.clone(), hint.parse()?)
-                    .await?;
-                binding.current().await?;
-                let scope = binding.origin_scope(&result.authority)?;
-                Ok(BrowserChoice {
-                    label,
-                    selected: BrowserOpen {
-                        exit,
-                        hint,
-                        authority: result.authority.clone(),
-                        original_scope: Some(scope),
-                    },
-                })
-            });
-            let checked = tokio::time::timeout_at(deadline, future).await;
-            let choice = match checked {
-                Ok(Ok(choice)) => choice,
-                _ => {
-                    result.unconfirmed += 1;
-                    continue;
+        let references: Vec<_> = references
+            .into_iter()
+            .filter(|(_, exit, _)| {
+                exit.target.port() == port
+                    && seen.insert((
+                        exit.node.clone(),
+                        exit.resource.clone(),
+                        exit.generation.clone(),
+                    ))
+            })
+            .collect();
+        // Two probes leave capacity inside the four policy-check slots for
+        // foreground work. Equal wave budgets let later entries run even if an
+        // entire earlier wave is silent. All futures are owned here: cancelling
+        // this request drops both probes, their connections and scoped drivers.
+        let quantum = Duration::from_secs(4) / references.len().div_ceil(2).max(1) as u32;
+        for wave in references.chunks(2) {
+            let until = (tokio::time::Instant::now() + quantum).min(deadline);
+            let (first, second) = tokio::join!(
+                probe(self, &result.authority, wave.first(), until),
+                probe(self, &result.authority, wave.get(1), until),
+            );
+            // Preserve configured order, independent of completion order.
+            for checked in [first, second].into_iter().flatten() {
+                match checked {
+                    Ok(choice) => result.choices.push(choice),
+                    Err(_) => result.unconfirmed += 1,
                 }
-            };
-            result.choices.push(choice);
+            }
         }
         Ok(result)
     }
+}
+
+type Reference = (String, ExitInfo, String);
+fn probe<'a>(
+    host: &'a PeerHost,
+    authority: &'a str,
+    reference: Option<&'a Reference>,
+    until: tokio::time::Instant,
+) -> Pin<Box<dyn std::future::Future<Output = Option<Result<BrowserChoice>>> + Send + 'a>> {
+    Box::pin(async move {
+        let (label, exit, hint) = reference?;
+        if tokio::time::Instant::now() >= until {
+            return Some(error("browser choice unconfirmed"));
+        }
+        let preparing: Pin<
+            Box<dyn std::future::Future<Output = Result<BrowserChoice>> + Send + '_>,
+        > = Box::pin(async {
+            let binding = host
+                .prepare_browser_exit(exit.clone(), hint.parse()?)
+                .await?;
+            binding.current().await?;
+            Ok(BrowserChoice {
+                label: label.clone(),
+                selected: BrowserOpen {
+                    exit: exit.clone(),
+                    hint: hint.clone(),
+                    authority: authority.into(),
+                    original_scope: Some(binding.origin_scope(authority)?),
+                },
+            })
+        });
+        Some(match tokio::time::timeout_at(until, preparing).await {
+            Ok(result) => result,
+            Err(_) => error("browser choice unconfirmed"),
+        })
+    })
 }

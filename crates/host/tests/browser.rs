@@ -13,6 +13,8 @@ use tokio::{
     sync::oneshot,
     task::JoinHandle,
 };
+#[path = "browser/choices.rs"]
+mod choices_tests;
 
 struct Lab {
     _root: TempDir,
