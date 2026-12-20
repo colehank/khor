@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""One explicit M, original native business stalled, real inner QUIC and PTY."""
+import fcntl
+import json
+import hashlib
+import mmap
+import os
+from pathlib import Path
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+import threading
+from urllib.parse import urlparse
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recovery'))
+from relay_gate import RelayGate
+from effect import wait_for_effect
+from runtime_gate import RuntimeGate
+
+if not __debug__: raise RuntimeError('run without Python -O')
+peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
+root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
+case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','healthy-500']:
+    raise ValueError('unknown fallback fixture')
+children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None
+
+def launch(argv,env=None):
+    with (root/f'process-{len(children)}.stderr').open('wb') as log:
+        p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,env=env)
+    children.append(p);buffers[p.pid]=b'';return p
+
+def receive(p,within=9):
+    until=time.monotonic()+within
+    while b'\n' not in buffers[p.pid]:
+        left=until-time.monotonic()
+        if left<=0 or not select.select([p.stdout],[],[],left)[0]:raise TimeoutError('business response missing')
+        data=os.read(p.stdout.fileno(),262144)
+        if not data:raise RuntimeError('CLI exited before business response')
+        buffers[p.pid]+=data
+    line,buffers[p.pid]=buffers[p.pid].split(b'\n',1);return json.loads(line)
+
+def call(*argv):
+    p=subprocess.run(list(map(str,argv)),capture_output=True,timeout=15)
+    if p.returncode:raise RuntimeError('fixture command failed: '+p.stderr.decode())
+    return [json.loads(line) for line in p.stdout.splitlines()]
+
+def act(p,value,within=9):
+    at=time.monotonic();p.stdin.write((json.dumps(value)+'\n').encode());p.stdin.flush()
+    return receive(p,within),(time.monotonic()-at)*1000
+
+def wait(predicate,within=8):
+    until=time.monotonic()+within
+    while time.monotonic()<until:
+        if predicate():return
+        time.sleep(.01)
+    raise TimeoutError('fixture prerequisite missing')
+
+def config(name,value):
+    path=root/name;path.write_text(json.dumps(value));return path
+
+def slots(data):
+    used=0
+    for i in range(8):
+        path=data/f'peer-relay-slot-{i}.lock'
+        if not path.exists():continue
+        with path.open('rb') as file:
+            try:fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:used+=1
+    return used
+
+try:
+    token=root/'relay.token';token.write_text(os.urandom(24).hex()+'\n')
+    relay=launch([relay_binary,'http',token,'127.0.0.1:0',gate.url])
+    parsed=urlparse(receive(relay)['listen_url']);gate.backend=(parsed.hostname,parsed.port)
+    profile=config('auto.json',dict(mode='auto_direct_relay',relay_url=gate.url,token_file='relay.token'))
+    runtime=root/'runtime';runtime.mkdir(mode=0o700)
+    serving_node=launch([node,'serve',runtime,host]);wait(lambda:(runtime/'node.json').exists())
+    session=call(node,'request',runtime,json.dumps({'Create':{'request':'fallback','cwd':str(root),'program':'/bin/sh','args':['-i']}}))[0]
+    assert session['ok'];session=session['value']
+    a,m,b=[root/x for x in ['source','middle','target']]
+    aid,mid,bid=[call(peer,'init',d)[0]['id'] for d in [a,m,b]]
+    for data,identities in [(a,[mid,bid]),(m,[aid,bid]),(b,[aid,mid])]:
+        for identity in identities:call(peer,'pair',data,identity)
+    sibling=call(node,'request',runtime,json.dumps({'Create':{'request':'fallback-sibling','cwd':str(root),'program':'/bin/sh','args':['-i']}}))[0]
+    assert sibling['ok'];sibling=sibling['value']
+    runtime_gate=RuntimeGate(root/'gateway-runtime',runtime,session)
+    runtime_gate.add_session(sibling)
+    gateway_runtime=runtime_gate.root
+    call(peer,'grant-terminal',b,gateway_runtime,aid,session['id'],'write')
+    server_path=root/'server-udp-gate';server_path.write_bytes(struct.pack('QQQ',0,0,0))
+    with server_path.open('r+b') as file:server_mapping=mmap.mmap(file.fileno(),24)
+    target=launch([peer,'--network',profile,'serve-terminal-relay',b,'127.0.0.1:0',gateway_runtime],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(server_path)))
+    baddr=receive(target)['addresses'][0]
+    call(peer,'grant-terminal',b,gateway_runtime,aid,sibling['id'],'write')
+    healthy=launch([peer,'terminal',a,'127.0.0.1:0',bid,baddr,sibling['id'],sibling['generation'],'healthy-sibling-view','write']);assert receive(healthy)['ok']
+    middle=launch([peer,'serve-peer-relay',m,'127.0.0.1:0']);maddr=receive(middle)['addresses'][0]
+    bg=call(peer,'forward-allow',b,'target',config('target.json',dict(source=aid,middle=mid,session=session['id'],generation=session['generation'])),60000)[0]['grant']
+    mg=call(peer,'forward-allow',m,'middle',config('middle.json',dict(source=aid,target=bid,target_hint=baddr,target_grant=bg,session=session['id'],generation=session['generation'])),60000)[0]['grant']
+    fallback=config('fallback.json',dict(enabled=True,middle=mid,hint=maddr,grant='missing-grant' if case=='no-grant' else mg))
+    path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',(4|(int(baddr.rsplit(':',1)[1])<<16)) if case=='relay-return' else 0,0,0))
+    with path.open('r+b') as file:mapping=mmap.mmap(file.fileno(),24)
+    client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path)))
+    attached=receive(client);assert attached['ok']
+    assert any(p['selected'] and p['kind']==('relay' if case=='relay-return' else 'ip') for p in attached['_network']['after']['paths'])
+    original_metadata=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
+    caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
+    reply,_=act(client,{'op':'read','cursor':0});assert reply['ok']
+    assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
+    effect=root/'effect'
+    command={'op':'input','request':'1','bytes':list(f"printf X >> '{effect}'\n".encode())}
+    def fault():
+        mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16));gate.wedged=True
+    if case=='unknown-input':
+        runtime_gate.pause=('Input','1')
+        client.stdin.write((json.dumps(command)+'\n').encode());client.stdin.flush()
+        wait(lambda:runtime_gate.entered.is_set());wait_for_effect(effect)
+        fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16));runtime_gate.release.set()
+        at=time.monotonic();reply=receive(client);elapsed=(time.monotonic()-at)*1000
+        assert reply['ok'] and reply['value']['state']=='delivered' and elapsed<5000
+    else:
+        until=time.monotonic()+5
+        reply,_=act(client,command,within=5);assert reply['ok']
+        while reply['value']['state']=='unknown':
+            time.sleep(.05);left=until-time.monotonic();assert left>0
+            reply,_=act(client,{'op':'receipt','request':'1'},within=left);assert reply['ok']
+        assert reply['value']['state']=='delivered'
+        assert reply['value']['generation']==session['generation']
+        assert reply['value']['digest']==hashlib.sha256(bytes(command['bytes'])).hexdigest()
+        wait_for_effect(effect);assert effect.read_bytes()==b'X'
+        if case=='healthy-500':
+            # Cross the 256-wire lease segments with the opt-in controller,
+            # preserving the original two-request cost of every input.
+            for number in range(2,503):
+                payload=b' ' if number<502 else b'\n'
+                limit=time.monotonic()+5
+                result,_=act(client,{'op':'input','request':str(number),'bytes':list(payload)},within=5)
+                assert result['ok']
+                while result['value']['state']=='unknown':
+                    time.sleep(.05);left=limit-time.monotonic();assert left>0
+                    result,_=act(client,{'op':'receipt','request':str(number)},within=left);assert result['ok']
+                assert result['value']['state']=='delivered' and result['value']['generation']==session['generation']
+                assert result['value']['digest']==hashlib.sha256(payload).hexdigest()
+                assert result['_network']['after']['mode']=='auto_direct_relay'
+            assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==502
+            assert effect.read_bytes()==b'X' and [slots(d) for d in [a,m,b]]==[0,0,0]
+            assert json.loads((runtime/'sessions'/session['id']/'session.json').read_text())==original_metadata
+            client.stdin.close();assert client.wait(timeout=7)==0
+            print(json.dumps({'case':case,'passed':True,'input_dispatches':502,'same_shell':True,'no_carrier_started':True}));sys.exit(0)
+        if case=='cancel-restored':
+            entered,release=runtime_gate.pause_operation('Read',cursor=0)
+            fault()
+            client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
+            log=root/f'process-{children.index(client)}.stderr'
+            wait(lambda:b'restored_original_binding' in log.read_bytes(),within=4)
+            wait(entered.is_set)
+            client.send_signal(signal.SIGINT);assert client.wait(timeout=6)==0
+            release.set();wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+            # The candidate's writer is gone: a fresh same-authority connection
+            # can attach without the manual resume/steal operation.
+            fresh=launch([peer,'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'])
+            assert receive(fresh)['ok'];fresh.stdin.close();assert fresh.wait(timeout=7)==0
+            assert json.loads((runtime/'sessions'/session['id']/'session.json').read_text())==original_metadata
+            health,_=act(healthy,{'op':'write_ready'});assert health['ok'] and health['value']['writable'] is True
+            assert effect.read_bytes()==b'X' and sum(kind=='Input' for kind,_ in runtime_gate.calls)==1
+            print(json.dumps({'case':case,'passed':True,'candidate_writer_released':True,'slots_reclaimed':True}));sys.exit(0)
+        if case in ['preflight-old-id','conflicting-input','preflight-then-input']:
+            next_command={'op':'input','request':'2' if case=='preflight-then-input' else '1','bytes':list(f"printf Y >> '{effect}'\n".encode())}
+            if case=='preflight-old-id':
+                receipts=sum(kind=='Receipt' for kind,_ in runtime_gate.calls)
+                fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
+                result,elapsed=act(client,next_command)
+                assert not result['ok'] and result['value']['state']=='not_dispatched'
+                assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==1
+                assert sum(kind=='Receipt' for kind,_ in runtime_gate.calls)==receipts
+                assert effect.read_bytes()==b'X'
+            elif case=='conflicting-input':
+                receipts_before=len(runtime_gate.receipts)
+                entered,release=runtime_gate.pause_operation('Input','1')
+                client.stdin.write((json.dumps(next_command)+'\n').encode());client.stdin.flush()
+                wait(entered.is_set)
+                fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16));release.set()
+                try:
+                    result=receive(client)
+                    assert not result['ok'], 'old content receipt reported new input success'
+                except RuntimeError:pass
+                assert client.wait(timeout=9)!=0
+                queried=runtime_gate.receipts[receipts_before:]
+                assert len(queried)==1 and queried[0]['request']=='1' and queried[0]['ok'] is True
+                assert queried[0]['state']=='delivered' and queried[0]['generation']==session['generation']
+                assert queried[0]['digest']==hashlib.sha256(bytes(command['bytes'])).hexdigest()
+                assert queried[0]['digest']!=hashlib.sha256(bytes(next_command['bytes'])).hexdigest()
+                fixed_rejection=b'input receipt does not match this input and generation'
+                assert fixed_rejection in (root/f'process-{children.index(client)}.stderr').read_bytes()
+                assert effect.read_bytes()==b'X'
+                assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==2
+                wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+                print(json.dumps({'case':case,'passed':True,'original_receipt_observed':True,'rejection':'input_receipt_binding_mismatch'}));sys.exit(0)
+            else:
+                ready_entered,ready_release=runtime_gate.pause_operation('Read',cursor=2**64-1)
+                input_entered,input_release=runtime_gate.pause_operation('Input','2')
+                at=time.monotonic()
+                client.stdin.write((json.dumps(next_command)+'\n').encode());client.stdin.flush()
+                wait(ready_entered.is_set)
+                fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
+                wait(lambda:slots(a)>0,within=3)
+                mapping[:8]=struct.pack('Q',0);server_mapping[:8]=struct.pack('Q',0);ready_release.set()
+                wait(input_entered.is_set)
+                wait(lambda:effect.read_bytes()==b'XY')
+                fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16));input_release.set()
+                result=receive(client);elapsed=(time.monotonic()-at)*1000
+                assert result['ok'] and result['value']['state']=='delivered' and elapsed<5000
+                assert result['value']['digest']==hashlib.sha256(bytes(next_command['bytes'])).hexdigest()
+                assert result['_network']['after']['mode']=='peer_relay'
+                assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==2 and effect.read_bytes()==b'XY'
+            health,_=act(healthy,{'op':'write_ready'});assert health['ok'] and health['value']['writable'] is True
+            client.stdin.close();assert client.wait(timeout=7)==0
+            healthy.stdin.close();assert healthy.wait(timeout=7)==0
+            wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+            print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'explicit_inputs_only':True,'slots_reclaimed':True}));sys.exit(0)
+        if case in ['ready-race','relay-return']:
+            runtime_gate.pause=('Read',None);runtime_gate.pause_cursor=0
+            client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
+            wait(lambda:runtime_gate.entered.is_set())
+            fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
+            def release_at_ready():
+                log=root/f'process-{children.index(client)}.stderr'
+                wait(lambda:b'candidate_ready' in log.read_bytes(),within=4)
+                if case=='relay-return':gate.wedged=False
+                else:mapping[:8]=struct.pack('Q',0);server_mapping[:8]=struct.pack('Q',0)
+                runtime_gate.release.set()
+            timer=threading.Thread(target=release_at_ready);timer.start()
+            at=time.monotonic();reply=receive(client);elapsed=(time.monotonic()-at)*1000;timer.join(timeout=1)
+            assert reply['ok'] and elapsed<5000
+        elif case=='healthy-slow':
+            runtime_gate.pause=('Read',None)
+            timer=threading.Timer(.8,runtime_gate.release.set);timer.start()
+        else:
+            fault()
+            if case in ['native-return','relay-unblock-observe']:
+                def restore():
+                    if case=='native-return':mapping[:8]=struct.pack('Q',0)
+                    else:gate.wedged=False
+                timer=threading.Timer(.9,restore);timer.start()
+        if case in ['revoke','cancel']:
+            client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
+            wait(lambda:slots(a)>0,within=3)
+            if case=='cancel':
+                client.send_signal(signal.SIGINT);assert client.wait(timeout=6)==0
+            else:
+                call(peer,'revoke-terminal',b,aid,session['id'])
+                try:assert not receive(client)['ok']
+                except RuntimeError:pass
+                assert client.wait(timeout=9)!=0
+            wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+            assert effect.read_bytes()==b'X' and sum(kind=='Input' for kind,_ in runtime_gate.calls)==1
+            print(json.dumps({'case':case,'passed':True,'input_once':True,'slots_reclaimed':True}));sys.exit(0)
+        if case in ['no-grant','baseline']:
+            try:
+                reply,elapsed=act(client,{'op':'read','cursor':0})
+                raise AssertionError('ungranted carrier returned a business reply')
+            except RuntimeError:pass
+            assert client.wait(timeout=9)!=0
+            wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+            assert effect.read_bytes()==b'X'
+            print(json.dumps({'case':case,'passed':True,'fallback_disabled_or_ungranted':True}));sys.exit(0)
+        if case not in ['ready-race','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
+        if case in ['native-return','relay-return','relay-unblock-observe','healthy-slow','ready-race']:timer.join(timeout=1)
+        assert reply['ok'] and elapsed<5000, reply
+    actual_mode=reply['_network']['after']['mode']
+    native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case=='relay-unblock-observe' and actual_mode=='auto_direct_relay')
+    if native_won:
+        assert actual_mode=='auto_direct_relay', reply
+        wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+    else:
+        assert reply['_network']['after']['mode']=='peer_relay', reply
+        paths=reply['_network']['after']['paths']
+        assert paths and all(p['kind']=='peer_relay' for p in paths)
+        assert any(p['selected'] and p['stream_frames_rx']>0 for p in paths)
+        assert reply['_network']['after']['local_addresses']==[]
+        assert struct.unpack('QQQ',mapping)[1]>0 and gate.data_dropped>0 and gate.control_pongs>=2
+    receipt,_=act(client,{'op':'receipt','request':'1'})
+    assert receipt['ok'] and receipt['value']['state']=='delivered' and effect.read_bytes()==b'X'
+    assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==1, 'input was replayed'
+    assert json.loads((runtime/'sessions'/session['id']/'session.json').read_text())==original_metadata
+    health,_=act(healthy,{'op':'write_ready'});assert health['ok'] and health['value']['writable'] is True
+    health,_=act(healthy,{'op':'read','cursor':0});assert health['ok']
+    if case in ['ready-race','relay-return']:
+        observed=(root/f'process-{children.index(client)}.stderr').read_bytes()
+        assert b'candidate_ready' in observed and b'restored_original_binding' not in observed
+    client.stdin.close();assert client.wait(timeout=7)==0
+    healthy.stdin.close();assert healthy.wait(timeout=7)==0
+    wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+    print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True}))
+finally:
+    for current in [session,sibling]:
+        if current is not None:
+            try:call(node,'request',runtime,json.dumps({'End':{'session':current['id'],'generation':current['generation']}}))
+            except Exception:pass
+    if mapping is not None:mapping[:8]=struct.pack('Q',0);mapping.close()
+    if server_mapping is not None:server_mapping[:8]=struct.pack('Q',0);server_mapping.close()
+    gate.close()
+    if runtime_gate is not None:runtime_gate.close()
+    for p in reversed(children):
+        if p.poll() is None:
+            p.send_signal(signal.SIGINT)
+            try:p.wait(timeout=8)
+            except subprocess.TimeoutExpired:p.kill();p.wait(timeout=3)

@@ -37,6 +37,8 @@ Host 内部的 `RecoveryBinding` 只能从已认证且完成 attach 的客户端
 
 这一步只共用校验入口，尚未启用自动 Peer Relay。现有默认请求仍由原生连接处理，既有手动双跳命令不变。测试 `cargo test --locked -p khor-host --all-features bound_restore` 使用真实认证连接，覆盖原 epoch 恢复、迟到恢复被围挡、撤权重授、错误主体或目标、错误会话或代次、原截止以及只读上限。原有 `automatic_resume_requires_current_grant_epoch_and_cannot_take_a_new_writer` 和 `recovery_keeps_original_lease_deadline_and_rejects_expired_epoch` 继续核对执行端协议。
 
+默认关闭的[单候选故障接管](single-peer-fallback.md)复用上述恢复绑定。它与手动双跳分开，不改变严格中继或固定策略。
+
 ## 手动双跳终端
 
 A 是访问设备，M 是转发设备，B 是原 Shell 所在设备。三者分别显式配对其余两者。配对本身不授权转发。B 还须用原 `grant-terminal` 授权 A 访问这个会话，读写范围完全沿用原授权。写原 Shell 仍可访问该账号的文件、程序与凭据，仅用于本人可信设备，不是访客沙盒。
@@ -112,7 +114,7 @@ khor-peer --prefetch-peer-initial --observe-network --network PRIVATE_CONFIG ter
 
 组合回归为 `python3 tests/peer-relay/verify.py PEER NODE SESSION_HOST NEW_PRIVATE_DIRECTORY`。它验证真实两跳、原 Shell PID、失答查回执与一次副作用、兄弟会话隔离、M/B 撤权、旧连接活着时同身份重授、绝对到期、同进程重置、撤配重配和三轮满 8 拒第 9、关闭后补位。Linux 同时检查两端服务进程的任务数与 RSS 增量有界。普通终端、路由和限时分享仍由各自原回归保护。
 
-当前不声称载体中断后自动选择新 M，也不共享会话之间的转发许可。断开后由调用者显式重接同一授权范围。活跃中继回探、SSH、多 QAD 来源、移动端休眠与无 IP 传输的空闲唤醒成本另分片验证。
+当前不声称载体中断后自动选择新 M，也不共享会话之间的转发许可。断开后由调用者显式重接同一授权范围。活跃中继回探已在直接终端入口提供默认关闭的[显式试验](active-direct-reprobe.md)，尚未用于 Peer Relay 载体选路。SSH、多 QAD 来源、移动端休眠与无 IP 传输的空闲唤醒成本另分片验证。
 
 
 ## 专属内层的收尾
@@ -121,6 +123,6 @@ khor-peer --prefetch-peer-initial --observe-network --network PRIVATE_CONFIG ter
 
 固定单包新增 [iroh-carrier-close.patch](evidence/p24/iroh-carrier-close.patch)。`close_with_drain_timeout` 仅在原生自定义传输 feature 下提供，默认 `Endpoint::close` 的排空行为不变。专属内层最多给关闭通知 1 秒，随后仍等待原 Socket actor 和 Noq Runtime 退出，再停止适配读写并回收名额。并发调用等待同一关闭完成。它不应用于主服务 Endpoint，也不结束其他会话或其他目标。内层关闭前保持外层通路，未决业务不会因关闭被冒充为成功，输入失答仍只能查询原号。
 
-没有新增上游包、版本或许可证例外。共享 [vendor 审计](vendor-policy.md)按顺序反向应用两个小补丁，校对完整 87 文件及标准发布包，继续对 registry 基线执行 RustSec/yanked 门。上游若提供有界排空并确认运行时停止的等价公开 API，在同条件短断流、强退、未决回执和并发关闭回归通过后移除此增量。每次升级必须重新核对关闭状态机、取消与任务回收，不机械套用补丁。
+没有新增上游包、版本或许可证例外。共享 [vendor 审计](vendor-policy.md)按[审查记录](evidence/p24/iroh-vendor.json)的顺序反向应用三个小补丁（业务恢复、专属内层收尾、显式前台直连回探），校对完整 87 文件及标准发布包，继续对 registry 基线执行 RustSec/yanked 门。上游若提供有界排空并确认运行时停止的等价公开 API，在同条件短断流、强退、未决回执和并发关闭回归通过后移除此增量。每次升级必须重新核对关闭状态机、取消与任务回收，不机械套用补丁。
 
 Linux 故障回归使用现有 `tests/recovery/udp_gate.c`，只拦截独占 B 测试进程的 UDP 发送，不改主机网络。`tests/peer-relay/fault.py PEER NODE SESSION_HOST NEW_PRIVATE_DIRECTORY UDP_GATE_SO SECONDS eof|signal` 验证 0.2/1/2 秒单向间歇，原回执、EOF 或强退后 resume、原号去重与三端名额回收。它与三独立网络命名空间强制 A–B 不可达的独立主审对照分别记录，不能互相替代。

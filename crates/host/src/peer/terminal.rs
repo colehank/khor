@@ -1,6 +1,10 @@
 //! Narrow authenticated gateway to an existing P1 PTY. No remote control-plane forwarding.
 use super::*;
+#[cfg(feature = "peer-relay")]
+mod fallback;
 mod lease;
+#[cfg(feature = "peer-relay")]
+pub use fallback::{FallbackTerminal, SinglePeerFallback};
 use khor_protocol as local;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs::File, path::PathBuf, sync::Mutex, time::Instant};
@@ -1353,6 +1357,13 @@ impl RecoveryBinding {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClientStep {
+    Normal,
+    PrepareInput,
+    InputAfterReady,
+}
+
 pub struct TerminalClient {
     host: PeerHost,
     connection: khor_network::p2p::OpenedConnection,
@@ -1476,6 +1487,17 @@ impl TerminalClient {
         deadline: Instant,
         foreground: bool,
     ) -> Result<Reply> {
+        self.act_observed(action, deadline, foreground, None, ClientStep::Normal)
+            .await
+    }
+    async fn act_observed(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        step: ClientStep,
+    ) -> Result<Reply> {
         if matches!(action, Action::Attach { .. }) {
             return error("use attach for a new view");
         }
@@ -1488,10 +1510,10 @@ impl TerminalClient {
             return error("view is read-only");
         }
         let scope = self.scope.clone().ok_or("not attached")?;
-        if matches!(action, Action::Input { .. }) {
+        if matches!(action, Action::Input { .. }) && step != ClientStep::InputAfterReady {
             self.phase = "preflight";
             let ready = self
-                .exchange_recovering(
+                .exchange_recovering_observed(
                     Request {
                         version: VERSION,
                         scope: scope.clone(),
@@ -1503,6 +1525,7 @@ impl TerminalClient {
                         renew: self.renewal_request(2),
                     },
                     deadline,
+                    observer,
                 )
                 .await?;
             self.writable = ready.ok && self.write_view && ready.value["writable"] == true;
@@ -1513,16 +1536,22 @@ impl TerminalClient {
                 return error("write readiness did not confirm ownership");
             }
         }
-        let renewal = if matches!(action, Action::Input { .. } | Action::Detach) {
+        let renewal = if step == ClientStep::PrepareInput {
+            self.renewal_request(2)
+        } else if matches!(action, Action::Input { .. } | Action::Detach) {
             None
         } else {
             self.renewal_request(1)
         };
         let readiness = matches!(action, Action::WriteReady);
         let detach = matches!(action, Action::Detach);
-        self.phase = "request";
+        self.phase = if step == ClientStep::PrepareInput {
+            "preflight"
+        } else {
+            "request"
+        };
         let reply = self
-            .exchange_recovering(
+            .exchange_recovering_observed(
                 Request {
                     version: VERSION,
                     scope,
@@ -1534,6 +1563,7 @@ impl TerminalClient {
                     renew: renewal,
                 },
                 deadline,
+                observer,
             )
             .await?;
         if !reply.ok {
@@ -1555,7 +1585,12 @@ impl TerminalClient {
         }
         Ok(reply)
     }
-    async fn exchange_recovering(&mut self, request: Request, deadline: Instant) -> Result<Reply> {
+    async fn exchange_recovering_observed(
+        &mut self,
+        request: Request,
+        deadline: Instant,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+    ) -> Result<Reply> {
         let retry = match &request.action {
             Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
             Action::WriteReady => Some(Action::WriteReady),
@@ -1565,11 +1600,15 @@ impl TerminalClient {
             _ => None,
         };
         let scope = request.scope.clone();
-        let result = self.exchange(request, deadline).await;
+        let result = self.exchange_observed(request, deadline, observer).await;
         let Err(failure) = &result else {
             return result;
         };
-        if !self.recovery_version || !failure.is::<Unresponsive>() || retry.is_none() {
+        if observer.is_some()
+            || !self.recovery_version
+            || !failure.is::<Unresponsive>()
+            || retry.is_none()
+        {
             return result;
         }
         let binding = self.recovery_binding()?;
@@ -1665,7 +1704,15 @@ impl TerminalClient {
         Ok(reply)
     }
 
-    async fn exchange(&self, mut request: Request, deadline: Instant) -> Result<Reply> {
+    async fn exchange(&self, request: Request, deadline: Instant) -> Result<Reply> {
+        self.exchange_observed(request, deadline, None).await
+    }
+    async fn exchange_observed(
+        &self,
+        mut request: Request,
+        deadline: Instant,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+    ) -> Result<Reply> {
         let started = Instant::now();
         tokio::time::timeout_at(deadline.into(), async {
             self.connection.check_policy()?;
@@ -1694,13 +1741,14 @@ impl TerminalClient {
                 && !matches!(request.action, Action::Attach { .. } | Action::Detach);
             let bytes = match self
                 .connection
-                .exchange_until(
+                .exchange_until_observed(
                     &bytes,
                     REPLY,
                     deadline.into(),
                     monitor,
                     request.progress,
                     || self.host.authorize(peer),
+                    observer,
                 )
                 .await?
             {

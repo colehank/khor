@@ -6,7 +6,7 @@ mod recovery;
 #[cfg(test)]
 mod recovery_tests;
 mod reprobe;
-pub use recovery::{Exchange, RecoverySnapshot};
+pub use recovery::{DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot};
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,

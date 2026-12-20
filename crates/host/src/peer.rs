@@ -1,11 +1,13 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
-pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
+pub use khor_network::p2p::{
+    Address, DeviceId, DirectEndpoint, NetworkConfig, Result, TransportInfo,
+};
 pub mod catalog;
 pub mod peer_relay;
 pub mod routing;
 pub mod sharing;
 pub mod terminal;
-use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
+use khor_network::p2p::{Identity, PrivateStore, VerifiedPeer, error};
 use khor_trust::PairedDevices;
 use serde::{Deserialize, Serialize};
 use std::{
