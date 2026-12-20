@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::{mpsc, oneshot},
+    sync::{Semaphore, mpsc, oneshot},
 };
 
 const TRANSPORT: u64 = 0x6b68_6f72;
@@ -49,6 +49,7 @@ struct Frame {
 #[derive(Debug)]
 struct Link {
     serial: u64,
+    deadline: tokio::time::Instant,
     out: mpsc::Sender<Vec<u8>>,
     _stop: oneshot::Sender<()>,
 }
@@ -64,6 +65,7 @@ struct Inner {
     me: EndpointId,
     state: Mutex<State>,
     addresses: n0_watcher::Watchable<Vec<CustomAddr>>,
+    slots: Arc<Semaphore>,
 }
 /// Register once on the inner iroh Endpoint. No sockets, discovery or public
 /// facilities are created by this factory.
@@ -116,6 +118,7 @@ impl Links {
             me,
             state: Mutex::default(),
             addresses: n0_watcher::Watchable::new(vec![custom_address(me)]),
+            slots: Arc::new(Semaphore::new(MAX_LINKS)),
         }))
     }
     pub fn transport(&self) -> Arc<dyn CustomTransport> {
@@ -129,6 +132,11 @@ impl Links {
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    fn current(&self, target: EndpointId, serial: u64) -> bool {
+        self.lock().links.get(&target).is_some_and(|link| {
+            link.serial == serial && tokio::time::Instant::now() < link.deadline
+        })
     }
     /// Replace only the exact owner observed by the authorized caller. `None`
     /// requires no existing carrier. A failed admission leaves it untouched.
@@ -149,6 +157,13 @@ impl Links {
             return Err(io::Error::other("invalid carrier admission"));
         }
         let deadline = tokio::time::Instant::now() + lifetime;
+        // Retiring tasks retain their slot until their reader and writer drop.
+        let permit = self
+            .0
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| io::Error::other("carrier capacity exhausted"))?;
         let (out, rx) = mpsc::channel(QUEUE);
         let (stop, stopped) = oneshot::channel();
         let serial = {
@@ -171,6 +186,7 @@ impl Links {
                 target,
                 Link {
                     serial,
+                    deadline,
                     out,
                     _stop: stop,
                 },
@@ -180,12 +196,13 @@ impl Links {
         let (done, ended) = oneshot::channel();
         let links = self.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             tokio::select! {
                 biased;
                 _ = stopped => {},
                 _ = tokio::time::sleep_until(deadline) => {},
                 _ = links.read_frames(target, serial, reader) => {},
-                _ = write_frames(rx, writer) => {},
+                _ = write_frames(rx, writer, &links, target, serial) => {},
             }
             {
                 let mut state = links.lock();
@@ -224,11 +241,9 @@ impl Links {
                 return;
             }
             let mut state = self.lock();
-            if !state
-                .links
-                .get(&target)
-                .is_some_and(|link| link.serial == serial)
-            {
+            if !state.links.get(&target).is_some_and(|link| {
+                link.serial == serial && tokio::time::Instant::now() < link.deadline
+            }) {
                 return;
             }
             if let Some(inbox) = &state.inbox
@@ -245,9 +260,18 @@ impl Links {
         }
     }
 }
-async fn write_frames<W: AsyncWrite + Unpin>(mut rx: mpsc::Receiver<Vec<u8>>, writer: W) {
+async fn write_frames<W: AsyncWrite + Unpin>(
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    writer: W,
+    links: &Links,
+    target: EndpointId,
+    serial: u64,
+) {
     let mut writer = tokio::io::BufWriter::with_capacity(32 * 1024, writer);
     while let Some(frame) = rx.recv().await {
+        if !links.current(target, serial) {
+            return;
+        }
         if writer.write_all(&frame).await.is_err() {
             return;
         }
@@ -255,13 +279,18 @@ async fn write_frames<W: AsyncWrite + Unpin>(mut rx: mpsc::Receiver<Vec<u8>>, wr
             let Ok(frame) = rx.try_recv() else {
                 break;
             };
+            if !links.current(target, serial) {
+                return;
+            }
             if writer.write_all(&frame).await.is_err() {
                 return;
             }
         }
-        if writer.flush().await.is_err() {
+        if !links.current(target, serial) || writer.flush().await.is_err() {
             return;
         }
+        // A continuously ready stream cannot starve cancellation and timers.
+        tokio::task::yield_now().await;
     }
 }
 impl CustomTransport for Links {
@@ -319,16 +348,15 @@ impl CustomEndpoint for Bound {
                 Poll::Pending => return Poll::Pending,
             };
             let mut state = self.links.lock();
-            if !state
-                .links
-                .get(&frame.peer)
-                .is_some_and(|link| link.serial == frame.serial)
-                || frame.bytes.len() > bufs[count].len()
+            if !state.links.get(&frame.peer).is_some_and(|link| {
+                link.serial == frame.serial && tokio::time::Instant::now() < link.deadline
+            }) || frame.bytes.len() > bufs[count].len()
             {
                 state.dropped = state.dropped.saturating_add(1);
                 continue;
             }
             bufs[count][..frame.bytes.len()].copy_from_slice(&frame.bytes);
+            metas[count] = noq_udp::RecvMeta::default();
             metas[count].len = frame.bytes.len();
             metas[count].stride = frame.bytes.len();
             infos[count] = RecvInfo::new(
@@ -359,15 +387,23 @@ impl CustomSender for Links {
         let Some(target) = peer(destination) else {
             return Poll::Ready(Err(io::Error::other("invalid carrier address")));
         };
+        self.send_packets(target, transmit.contents, transmit.segment_size);
+        Poll::Ready(Ok(()))
+    }
+}
+impl Links {
+    fn send_packets(&self, target: EndpointId, contents: &[u8], segment_size: Option<usize>) {
         let mut state = self.lock();
-        let Some(out) = state.links.get(&target).map(|link| link.out.clone()) else {
-            return Poll::Ready(Ok(()));
+        let Some(out) = state
+            .links
+            .get(&target)
+            .filter(|link| tokio::time::Instant::now() < link.deadline)
+            .map(|link| link.out.clone())
+        else {
+            return;
         };
-        let segment = transmit
-            .segment_size
-            .unwrap_or(transmit.contents.len())
-            .max(1);
-        for chunk in transmit.contents.chunks(segment) {
+        let segment = segment_size.unwrap_or(contents.len()).max(1);
+        for chunk in contents.chunks(segment) {
             if chunk.len() > MAX_FRAME {
                 state.dropped = state.dropped.saturating_add(1);
                 continue;
@@ -379,7 +415,6 @@ impl CustomSender for Links {
                 state.dropped = state.dropped.saturating_add(1);
             }
         }
-        Poll::Ready(Ok(()))
     }
 }
 
@@ -419,6 +454,141 @@ mod tests {
         .unwrap();
         assert_eq!(count, 1);
         bytes[..metas[0].len].to_vec()
+    }
+
+    #[tokio::test]
+    async fn expired_queued_frames_are_denied_before_background_cleanup_runs() {
+        let links = Links::new(id(1));
+        let mut bound = links.transport().bind().unwrap();
+        let (attached, _stream) = attachment(&links, id(2), None, Duration::from_millis(1));
+        let attached = attached.unwrap();
+        links
+            .lock()
+            .inbox
+            .as_ref()
+            .unwrap()
+            .try_send(Frame {
+                peer: id(2),
+                serial: attached.serial(),
+                bytes: b"queued".to_vec(),
+            })
+            .unwrap();
+        // Current-thread runtime: no await has let the spawned cleanup run.
+        std::thread::sleep(Duration::from_millis(10));
+        assert_eq!(links.active(), 1);
+        let mut bytes = [0; 32];
+        let result = bound.poll_recv(
+            &mut Context::from_waker(std::task::Waker::noop()),
+            &mut [io::IoSliceMut::new(&mut bytes)],
+            &mut [noq_udp::RecvMeta::default()],
+            &mut [RecvInfo::default()],
+        );
+        assert!(
+            result.is_pending(),
+            "expired queued data escaped before cleanup was scheduled"
+        );
+        attached.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn expired_sender_does_not_enqueue_even_before_its_timer_runs() {
+        let links = Links::new(id(1));
+        let _bound = links.transport().bind().unwrap();
+        let (attached, _stream) = attachment(&links, id(2), None, TTL);
+        let attached = attached.unwrap();
+        let out = links.lock().links[&id(2)].out.clone();
+        links.send_packets(id(2), b"before", None);
+        assert_eq!(out.capacity(), QUEUE - 1);
+        // Keep the original background timer unpolled, but make the recorded
+        // lease already due. Admission must consult this exact current record.
+        links.lock().links.get_mut(&id(2)).unwrap().deadline = tokio::time::Instant::now();
+        assert_eq!(links.active(), 1);
+        links.send_packets(id(2), b"after", None);
+        assert_eq!(
+            out.capacity(),
+            QUEUE - 1,
+            "expired sender queued another datagram"
+        );
+        attached.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn expired_writer_drops_already_queued_frames_before_the_first_write() {
+        let links = Links::new(id(1));
+        let _bound = links.transport().bind().unwrap();
+        let (attached, _stream) = attachment(&links, id(2), None, Duration::from_millis(1));
+        let attached = attached.unwrap();
+        let (send, queue) = mpsc::channel(1);
+        send.try_send(b"queued".to_vec()).unwrap();
+        drop(send);
+        std::thread::sleep(Duration::from_millis(10));
+        let (writer, mut receiver) = duplex(64);
+        // Poll this writer directly; the attachment's own cleanup is still unscheduled.
+        write_frames(queue, writer, &links, id(2), attached.serial()).await;
+        let mut data = Vec::new();
+        receiver.read_to_end(&mut data).await.unwrap();
+        assert!(data.is_empty(), "expired writer flushed historical data");
+        attached.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn custom_receive_clears_metadata_left_by_an_ip_transport() {
+        let links = Links::new(id(1));
+        let mut bound = links.transport().bind().unwrap();
+        let (attached, _stream) = attachment(&links, id(2), None, TTL);
+        let attached = attached.unwrap();
+        links
+            .lock()
+            .inbox
+            .as_ref()
+            .unwrap()
+            .try_send(Frame {
+                peer: id(2),
+                serial: attached.serial(),
+                bytes: b"custom".to_vec(),
+            })
+            .unwrap();
+        let mut bytes = [0; 32];
+        let mut meta = [noq_udp::RecvMeta::default()];
+        meta[0].addr = "127.0.0.1:19999".parse().unwrap();
+        meta[0].dst_ip = Some(std::net::Ipv4Addr::LOCALHOST.into());
+        meta[0].ecn = Some(noq_udp::EcnCodepoint::Ect0);
+        let result = bound.poll_recv(
+            &mut Context::from_waker(std::task::Waker::noop()),
+            &mut [io::IoSliceMut::new(&mut bytes)],
+            &mut meta,
+            &mut [RecvInfo::default()],
+        );
+        assert!(matches!(result, Poll::Ready(Ok(1))));
+        assert_eq!(meta[0].dst_ip, None);
+        assert_eq!(meta[0].ecn, None);
+        assert_eq!(meta[0].addr, noq_udp::RecvMeta::default().addr);
+        attached.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn replaced_tasks_still_consume_capacity_until_they_finish() {
+        let links = Links::new(id(1));
+        let _bound = links.transport().bind().unwrap();
+        let mut handles: Vec<Attachment> = Vec::new();
+        let mut streams = Vec::new();
+        // Do not yield: all retired tasks are still queued for cleanup.
+        for _ in 0..MAX_LINKS {
+            let expected = handles.last().map(Attachment::serial);
+            let (handle, stream) = attachment(&links, id(2), expected, TTL);
+            handles.push(handle.unwrap());
+            streams.push(stream);
+        }
+        let (extra, _stream) =
+            attachment(&links, id(2), handles.last().map(Attachment::serial), TTL);
+        assert!(
+            extra.is_err(),
+            "retiring tasks escaped the carrier capacity limit"
+        );
+        for handle in handles {
+            handle.close().await.unwrap();
+        }
+        assert_eq!(links.active(), 0);
     }
 
     #[tokio::test]
