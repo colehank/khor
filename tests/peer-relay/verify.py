@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Explicit A→M→B carrier, real inner QUIC and original PTY authorization."""
 import json
+import mmap
 import os
 from pathlib import Path
 import select
@@ -20,11 +21,17 @@ root.mkdir(mode=0o700)
 extra=sys.argv[5:]
 prefetch='--prefetch-peer-initial' in extra
 if prefetch:extra.remove('--prefetch-peer-initial')
+read_gate=None
+if '--grant-io-gate' in extra:
+    index=extra.index('--grant-io-gate')
+    if index+1>=len(extra):raise ValueError('missing grant IO gate')
+    read_gate=str(Path(extra[index+1]).resolve(strict=True));del extra[index:index+2]
 if len(extra)>1:raise ValueError('unexpected Peer Relay fixture arguments')
 work_root=Path(extra[0]).resolve() if extra else root
 if work_root!=root:work_root.mkdir(mode=0o700)
 os.umask(0o077)
 children, buffers, sessions, passed, logs = [], {}, [], [], {}
+grant_control=None;grant_file=None;slow_progress=[]
 
 def run(binary, *args, success=True):
     r = subprocess.run([binary, *map(str,args)], capture_output=True, timeout=15)
@@ -32,10 +39,10 @@ def run(binary, *args, success=True):
         raise RuntimeError(f'{Path(binary).name} {args[0]} exit {r.returncode}: {r.stderr.decode()}')
     return [json.loads(x) for x in r.stdout.splitlines()]
 
-def launch(binary, *args):
+def launch(binary, *args, env=None):
     path = root / f'process-{len(children)}.stderr'
     log = path.open('wb')
-    p = subprocess.Popen([binary, *map(str,args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+    p = subprocess.Popen([binary, *map(str,args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,env=env)
     log.close(); children.append(p); buffers[p.pid] = b''; logs[p.pid] = path
     return p
 
@@ -124,7 +131,12 @@ try:
     for data,ids in [(a,[mid,bid]),(m,[aid,bid]),(b,[aid,mid])]:
         for identity in ids:run(peer,'pair',data,identity)
     target=launch(peer,'serve-terminal-relay',b,'127.0.0.1:0',runtime);baddr=receive(target)['addresses'][0]
-    middle=launch(peer,'serve-peer-relay',m,'127.0.0.1:0');maddr=receive(middle)['addresses'][0]
+    grant_env=None
+    if read_gate:
+        grant_path=root/'grant-io-control';grant_path.write_bytes(bytes(24))
+        grant_file=grant_path.open('r+b');grant_control=mmap.mmap(grant_file.fileno(),24)
+        grant_env=dict(os.environ,LD_PRELOAD=read_gate,KHOR_TEST_PEER_READ_GATE=str(grant_path),KHOR_TEST_PEER_READ_DATA=str(m))
+    middle=launch(peer,'serve-peer-relay',m,'127.0.0.1:0',env=grant_env);maddr=receive(middle)['addresses'][0]
     duplicate=launch(peer,'serve-peer-relay',m,'127.0.0.1:0');assert duplicate.wait(timeout=5)!=0
     # Pairing is neither a forwarding grant nor a terminal grant.
     denied=via(s,'missing-forward-grant',observe=True)
@@ -224,6 +236,11 @@ try:
         fields={line.split(':',1)[0]:line.split(':',1)[1].strip() for line in path.read_text().splitlines() if ':' in line}
         return int(fields['VmRSS'].split()[0])*1024,int(fields['Threads'])
     resident_before=[resident(p) for p in [middle,target]]
+    def resident_bound(sample):
+        for before,after in zip(resident_before,sample):
+            if before is not None:
+                assert after[0]-before[0]<64*1024*1024,(before,after)
+                assert after[1]<=before[1]+8,(before,after)
     for round in range(3):
         readers=[via(s,freshmg,'read',attachment=f'reader-{round}-{i}') for i in range(8)]
         for reader in readers:assert receive(reader)['ok']
@@ -233,14 +250,74 @@ try:
         for reader in readers:reader.stdin.close()
         for reader in readers:assert reader.wait(timeout=10)==0
         reclaimed()
-    resident_after=[resident(p) for p in [middle,target]]
-    for before,after in zip(resident_before,resident_after):
-        if before is not None:
-            assert after[0]-before[0]<64*1024*1024,(before,after)
-            assert after[1]<=before[1]+8,(before,after)
+    resident_after_rounds=[resident(p) for p in [middle,target]]
+    resident_bound(resident_after_rounds)
+    if grant_control is not None:
+        for cancelled in range(8):
+            readers=[via(s,freshmg,'read',attachment=f'slow-{cancelled}-{i}') for i in range(8)]
+            for reader in readers:assert receive(reader)['ok']
+            assert [slots(d) for d in [a,m,b]]==[8]*3
+            grant_control[:]=struct.pack('QQQ',0,0,0)
+            grant_control[:8]=struct.pack('Q',1)
+            until=time.monotonic()+1
+            while struct.unpack('QQQ',grant_control)[1]==0:
+                assert time.monotonic()<until,'no real grant worker read was intercepted'
+                time.sleep(.001)
+            interrupted=time.monotonic()
+            readers[cancelled].stdin.close()
+            live=[reader for i,reader in enumerate(readers) if i!=cancelled]
+            # Keep eight flows admitted and cancel each position in turn.
+            # Do not wait for the canceled client's close ACK.
+            for reader in live:
+                reader.stdin.write(b'{"op":"read","cursor":0}\n');reader.stdin.flush()
+            # The intercepted check may belong to any of these flows. Its own
+            # reply must wait for fresh authorization; a different flow must
+            # complete before release, without waiting for that disk read.
+            ready,_,_=select.select([reader.stdout for reader in live],[],[],.4)
+            assert ready,'one slow grant read blocked all other flows'
+            progressed=next(reader for reader in live if reader.stdout in ready)
+            assert receive(progressed)['ok']
+            assert struct.unpack('QQQ',grant_control)[2]==0
+            slow_progress.append({'cancelled':cancelled,'first_other_reply_ms':(time.monotonic()-interrupted)*1000})
+            grant_control[16:24]=struct.pack('Q',1)
+            for reader in live:
+                if reader is not progressed:assert receive(reader)['ok']
+            assert readers[cancelled].wait(timeout=10)==0
+            reclaimed(7)
+            for reader in live:assert act(reader,{'op':'read','cursor':0})['ok']
+            for reader in live:reader.stdin.close()
+            for reader in live:assert reader.wait(timeout=10)==0
+            reclaimed()
+        passed.append('one_real_slow_grant_read_other_flows_progress_and_eight_cancellation_positions_reclaim')
+        # Only this idle flow remains. Make its authorization disk unavailable
+        # on both worker lanes. The original 500ms watcher must fail closed.
+        stalled=via(s,freshmg,'read',attachment='slow-check-timeout')
+        assert receive(stalled)['ok']
+        grant_control[:]=struct.pack('QQQ',0,0,0)
+        grant_control[:8]=struct.pack('Q',3)
+        until=time.monotonic()+1
+        while struct.unpack('QQQ',grant_control)[1]==0:
+            assert time.monotonic()<until,'no idle authorization read was intercepted'
+            time.sleep(.001)
+        until=time.monotonic()+1.5
+        while slots(m)!=0:
+            assert time.monotonic()<until,'timed-out authorization did not close its carrier'
+            time.sleep(.005)
+        assert struct.unpack('QQQ',grant_control)[2]==0
+        denied_or_closed(stalled,{'op':'read','cursor':0})
+        grant_control[16:24]=struct.pack('Q',1)
+        reclaimed()
+        recovered=via(s,freshmg,'read',attachment='after-check-timeout')
+        assert receive(recovered)['ok'] and act(recovered,{'op':'read','cursor':0})['ok']
+        recovered.stdin.close();assert recovered.wait(timeout=10)==0
+        reclaimed()
+        passed.append('slow_idle_authorization_fails_closed_before_release_and_slot_can_be_reused')
+    resident_after_slow=[resident(p) for p in [middle,target]]
+    resident_bound(resident_after_slow)
     passed.append('three_rounds_eight_live_flows_ninth_refused_slots_tasks_memory_bounded')
-    print(json.dumps({'passed':passed,'shell_identity_preserved':True,'effect_once':counter.read_bytes()==b'X','resource_slots_reclaimed':True}))
+    print(json.dumps({'passed':passed,'shell_identity_preserved':True,'effect_once':counter.read_bytes()==b'X','resource_slots_reclaimed':True,'resident_before':resident_before,'resident_after_rounds':resident_after_rounds,'resident_after_slow':resident_after_slow,'slow_read_progress':slow_progress}))
 finally:
+    if grant_control is not None:grant_control[16:24]=struct.pack('Q',1)
     for session in sessions:
         try:run(node,'request',runtime,json.dumps({'End':{'session':session['id'],'generation':session['generation']}}))
         except Exception:pass
@@ -248,3 +325,5 @@ finally:
         try:stop(p)
         except Exception:
             if p.poll() is None:p.kill();p.wait(timeout=5)
+    if grant_control is not None:grant_control.close()
+    if grant_file is not None:grant_file.close()

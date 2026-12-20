@@ -145,7 +145,6 @@ impl PeerHost {
             return error("invalid forwarding request");
         }
         hello.scope.validate()?;
-        let permit = self.io.clone().acquire_owned().await?;
         let store = self.store.clone();
         let node = self.id;
         let gateway = self
@@ -154,26 +153,28 @@ impl PeerHost {
             .ok_or("forwarding service disabled")?;
         let grant_id = hello.grant.clone();
         let scope = hello.scope.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            if store.identity()?.id() != node {
-                return error("identity changed");
-            }
-            let record: PairRecord = store.read_record()?.ok_or("pairing record missing")?;
-            record.validate(node)?;
-            let now = millis()?;
-            let clock = gateway.clock(&record, now)?;
-            let grant = record
-                .forwarding
-                .as_ref()
-                .and_then(|r| r.grants.iter().find(|g| g.id == grant_id))
-                .filter(|g| g.allows(&record, actor, &scope, now))
-                .ok_or("forwarding not authorized")?
-                .clone();
-            let deadline = Instant::now() + Duration::from_millis(grant.until - now);
-            Ok((grant, clock.epoch, deadline))
-        })
-        .await?
+        let clock = gateway.clock.clone();
+        gateway
+            .checks
+            .run(move || {
+                if store.identity()?.id() != node {
+                    return error("identity changed");
+                }
+                let record: PairRecord = store.read_record()?.ok_or("pairing record missing")?;
+                record.validate(node)?;
+                let now = millis()?;
+                let clock = Gateway::clock(&clock, &record, now)?;
+                let grant = record
+                    .forwarding
+                    .as_ref()
+                    .and_then(|r| r.grants.iter().find(|g| g.id == grant_id))
+                    .filter(|g| g.allows(&record, actor, &scope, now))
+                    .ok_or("forwarding not authorized")?
+                    .clone();
+                let deadline = Instant::now() + Duration::from_millis(grant.until - now);
+                Ok((grant, clock.epoch, deadline))
+            })
+            .await
     }
     async fn forwarding_watch(
         &self,
@@ -198,13 +199,8 @@ impl PeerHost {
         }
     }
     async fn forwarding_slot(&self) -> Result<File> {
-        let permit = self.io.clone().acquire_owned().await?;
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            store.peer_relay_slot()
-        })
-        .await?
+        self.record_io(move || store.peer_relay_slot()).await
     }
     async fn forward_frames(
         &self,

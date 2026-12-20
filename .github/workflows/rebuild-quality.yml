@@ -58,8 +58,9 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
           python3 tests/terminal/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/check"
-          python3 tests/peer-relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/peer-relay"
-          python3 tests/peer-relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/peer-relay-prefetch" --prefetch-peer-initial
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/peer-relay/read_gate.c -ldl -pthread -o "$RUNNER_TEMP/terminal-lab/peer-grant-read.so"
+          python3 tests/peer-relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/peer-relay" --grant-io-gate "$RUNNER_TEMP/terminal-lab/peer-grant-read.so"
+          python3 tests/peer-relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/peer-relay-prefetch" --prefetch-peer-initial --grant-io-gate "$RUNNER_TEMP/terminal-lab/peer-grant-read.so"
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -ldl -o "$RUNNER_TEMP/terminal-lab/peer-relay-udp.so"
           for seconds in 0.2 1 2; do
             for ending in eof signal; do

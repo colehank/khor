@@ -226,14 +226,26 @@ impl PeerHost {
             record.validate(self.id)
         })
     }
-    async fn identity(&self) -> Result<Identity> {
-        let store = self.store.clone();
+    // An explicitly enabled forwarding gateway has a bounded disk executor.
+    // Other entry points retain the existing general-purpose IO admission.
+    async fn record_io<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        #[cfg(feature = "peer-relay")]
+        if let Some(gateway) = &self.forwarding {
+            return gateway.checks.run(work).await;
+        }
         let permit = self.io.clone().acquire_owned().await?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            store.identity()
+            work()
         })
         .await?
+    }
+    async fn identity(&self) -> Result<Identity> {
+        let store = self.store.clone();
+        self.record_io(move || store.identity()).await
     }
     async fn authorize(&self, peer: DeviceId) -> Result<()> {
         let store = self.store.clone();
@@ -241,9 +253,7 @@ impl PeerHost {
         #[cfg(feature = "peer-relay")]
         let admission = self.carrier_admission.clone();
         // A timed-out NFS job keeps its own slot until the real call returns.
-        let permit = self.io.clone().acquire_owned().await?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+        self.record_io(move || {
             if store.identity()?.id() != node {
                 return error("identity changed; restart explicitly");
             }
@@ -258,7 +268,7 @@ impl PeerHost {
             }
             Ok(())
         })
-        .await?
+        .await
     }
     pub async fn bind(&self, bind: SocketAddr) -> Result<DirectEndpoint> {
         self.bind_address(Address::Ip(bind)).await
