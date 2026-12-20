@@ -100,6 +100,7 @@ jobs:
           cp tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
           cargo build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
           KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test delegation -- --ignored old_writer_preserves_operation_fences_and_reserved_completion_space
       - name: Read frozen Core before target binding
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,6 +153,7 @@ jobs:
           cargo +1.95.0 build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
           $env:KHOR_OLD_TASK_STORE_DRIVER = "$env:RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver.exe"
           cargo +1.95.0 test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+          cargo +1.95.0 test --locked -p khor-task-store --test delegation -- --ignored old_writer_preserves_operation_fences_and_reserved_completion_space
       - name: Read frozen Core before target binding
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

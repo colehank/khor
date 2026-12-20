@@ -2,6 +2,7 @@
 use super::*;
 use redb::TableHandle;
 mod approvals;
+pub(super) mod delegation;
 #[cfg(test)]
 mod tests;
 
@@ -376,6 +377,7 @@ impl Store {
             || binding.initiator != *context.actor
             || binding.target_authority.as_deref().is_none()
             || binding.target_authority.as_deref() != context.target_authority
+            || !delegation::dispatch_scope_current(self, coord, &row.manifest, context.now)?
         {
             return Err(Error::NotVisible);
         }
