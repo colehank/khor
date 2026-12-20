@@ -41,3 +41,4 @@
 
 - [0011 · 持久任务、执行记录与输入版本](0011-durable-task-records.md)（P5.1）
 - [0013 · 会话视图与服务端输入意图](0013-session-views.md)
+- [0014 · 委派、版本审批与原操作核实](0014-delegation-and-approval.md)（P5.2实现中）
