@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Narrow P2.1 dependency exceptions; inspect the full unfiltered Cargo graph."""
+"""Narrow P2.1/P4.1 dependency exceptions; inspect the full unfiltered Cargo graph."""
 from copy import deepcopy
 from datetime import date
 import json
@@ -14,6 +14,8 @@ except ImportError:  # Python 3.8-3.10 development hosts; CI uses stdlib tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 REVIEW = json.loads((ROOT / "docs/architecture/evidence/p21/dependency-review.json").read_text())
+DESKTOP_REVIEW = json.loads((ROOT / "docs/architecture/evidence/p41/dependency-review.json").read_text())
+LICENSE_REVIEWS = REVIEW["licenses"] + DESKTOP_REVIEW["licenses"]
 
 
 def require(condition, message):
@@ -41,26 +43,65 @@ def check_graph(graph):
                 target = re.sub(r"\s+", "", kind["target"] or "")
                 require(target == 'cfg(target_os="windows")', "chrono became reachable outside Windows")
     require(parents == REVIEW["windows_parents"], "chrono parent graph changed: reassess exception")
-    for row in REVIEW["licenses"]:
+    for row in LICENSE_REVIEWS:
         found = [p for p in packages.values() if (p["name"], p["version"]) == (row["name"], row["version"])]
         require(len(found) == 1 and found[0]["source"] == chrono["source"], "reviewed license source/version changed")
         require(found[0]["license"] == row["declared_license"], "reviewed SPDX expression changed")
 
 
+    # New desktop exceptions stay bound to their exact direct dependency paths.
+    rows = DESKTOP_REVIEW["licenses"] + [DESKTOP_REVIEW["notification_adapter"], DESKTOP_REVIEW["unmaintained"]]
+    for row in rows:
+        found = [p for p in packages.values() if (p["name"], p["version"]) == (row["name"], row["version"])]
+        require(len(found) == 1 and found[0]["source"] == row["source"], "desktop reviewed source/version changed")
+        package = found[0]
+        require(package["license"] == row["declared_license"], "desktop SPDX expression changed")
+        parents = []
+        for node in graph["resolve"]["nodes"]:
+            for dependency in node["deps"]:
+                if dependency["pkg"] == package["id"]:
+                    parent = packages[node["id"]]
+                    parents.append({"name": parent["name"], "version": parent["version"], "source": parent["source"], "kinds": dependency["dep_kinds"]})
+        require(sorted(parents, key=lambda p: (p["name"], p["version"])) == row["parents"], "desktop reviewed dependency path changed")
+
+
+    # The informational font-parser exception may never enter another product role.
+    reviewed = DESKTOP_REVIEW["unmaintained"]
+    parser_candidates = [p for p in packages.values() if p["name"] == reviewed["name"]]
+    require(len(parser_candidates) == 1, "ttf-parser must have exactly one reviewed version")
+    parser = parser_candidates[0]
+    require(parser["version"] == reviewed["version"] and parser["source"] == reviewed["source"], "ttf-parser version/source changed")
+    nodes = {n["id"]: n for n in graph["resolve"]["nodes"]}
+    reachable_roots = set()
+    for root in graph["workspace_members"]:
+        pending, seen = [root], set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current == parser["id"]:
+                reachable_roots.add(packages[root]["name"])
+            pending.extend(d["pkg"] for d in nodes[current]["deps"])
+    require(reachable_roots == set(reviewed["allowed_workspace_roots"]), "ttf-parser escaped Desktop-only reachability")
+
+
 def check_configuration():
     config = tomllib.loads((ROOT / "deny.toml").read_text())
     ignored = config["advisories"]["ignore"]
-    require(len(ignored) == 1 and ignored[0]["id"] == REVIEW["advisory"] and ignored[0].get("reason"), "advisory exception widened")
+    require(len(ignored) == 2 and {row["id"] for row in ignored} == {REVIEW["advisory"], DESKTOP_REVIEW["unmaintained"]["advisory"]} and all(row.get("reason") for row in ignored), "advisory exception widened")
     require(config["advisories"]["yanked"] == "deny", "yanked checks weakened")
     require(config["advisories"].get("unmaintained", "all") == "all", "unmaintained scope weakened")
     require(set(config["licenses"]["allow"]) == {"Apache-2.0", "MIT", "Unicode-3.0"}, "global license allow widened")
-    expected = {(r["name"], "=" + r["version"], tuple(r["allow"])) for r in REVIEW["licenses"]}
+    expected = {(r["name"], "=" + r["version"], tuple(r["allow"])) for r in LICENSE_REVIEWS}
     actual = {(r["name"], r["version"], tuple(r["allow"])) for r in config["licenses"]["exceptions"]}
     require(actual == expected and len(actual) == len(config["licenses"]["exceptions"]), "license exceptions widened")
     lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
-    for row in REVIEW["licenses"]:
+    for row in LICENSE_REVIEWS + [DESKTOP_REVIEW["notification_adapter"], DESKTOP_REVIEW["unmaintained"]]:
         found = [p for p in lock["package"] if (p["name"], p["version"]) == (row["name"], row["version"])]
         require(len(found) == 1 and found[0]["checksum"] == row["checksum"], "reviewed archive checksum changed")
+    if date.today() >= date.fromisoformat(DESKTOP_REVIEW["unmaintained"]["review_reminder"]):
+        print("Review reminder: reassess Desktop ttf-parser unmaintained exception before distribution", file=sys.stderr)
     # P2.1 intentionally has no Windows product entry. Removing these boundaries needs review.
     for relative, module in [("crates/network/src/lib.rs", "p2p"), ("crates/host/src/lib.rs", "peer")]:
         text = (ROOT / relative).read_text()
@@ -71,10 +112,40 @@ def check_configuration():
 
 def negative_controls(graph):
     # Product graph changes, not a synthetic version of the matching algorithm.
-    for mutation in ("linux", "version", "new-parent", "parent-version"):
+    for mutation in ("linux", "version", "new-parent", "parent-version", "desktop-source", "desktop-license", "desktop-parent", "ttf-version", "ttf-source", "ttf-parent", "ttf-new-headless", "ttf-new-core", "ttf-new-sessionhost", "ttf-second-version"):
         bad = deepcopy(graph)
         chrono = next(p for p in bad["packages"] if p["name"] == "chrono")
-        if mutation == "version":
+        if mutation.startswith("ttf-"):
+            parser = next(p for p in bad["packages"] if p["name"] == "ttf-parser")
+            if mutation == "ttf-second-version":
+                duplicate = deepcopy(parser)
+                duplicate["version"] = "0.24.1"
+                duplicate["id"] = parser["id"].rsplit("@", 1)[0] + "@0.24.1"
+                bad["packages"].append(duplicate)
+                bad["resolve"]["nodes"].append({"id": duplicate["id"], "deps": [], "dependencies": [], "features": []})
+            elif mutation == "ttf-version":
+                parser["version"] = "99.0.0"
+            elif mutation == "ttf-source":
+                parser["source"] = "registry+https://unreviewed.invalid/index"
+            elif mutation == "ttf-parent":
+                edge = next(d for n in bad["resolve"]["nodes"] for d in n["deps"] if d["pkg"] == parser["id"])
+                edge["dep_kinds"] = [{"kind": None, "target": "cfg(target_os = \"unknown\")"}]
+            else:
+                role = {"ttf-new-headless": "khor-host", "ttf-new-core": "khor-runtime", "ttf-new-sessionhost": "khor-session-host"}[mutation]
+                root = next(p for p in bad["packages"] if p["name"] == role)
+                # Reach through an existing parser parent so direct-parent checks remain valid.
+                fontdb = next(p for p in bad["packages"] if p["name"] == "fontdb")
+                node = next(n for n in bad["resolve"]["nodes"] if n["id"] == root["id"])
+                node["deps"].append({"name": "fontdb", "pkg": fontdb["id"], "dep_kinds": [{"kind": None, "target": None}]})
+        elif mutation.startswith("desktop-"):
+            package = next(p for p in bad["packages"] if p["name"] == "option-ext")
+            if mutation == "desktop-source":
+                package["source"] = "registry+https://unreviewed.invalid/index"
+            elif mutation == "desktop-license":
+                package["license"] = "GPL-3.0-only"
+            else:
+                next(p for p in bad["packages"] if p["name"] == "dirs-sys")["version"] = "99.0.0"
+        elif mutation == "version":
             chrono["version"] = "99.0.0"
         elif mutation == "parent-version":
             next(p for p in bad["packages"] if p["name"] == "netwatch")["version"] = "99.0.0"
@@ -97,4 +168,4 @@ if __name__ == "__main__":
     graph = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"], cwd=ROOT))
     check_graph(graph)
     negative_controls(graph)
-    print("Network policy: exact license archives and Windows-only chrono scope verified; 4 negative controls rejected")
+    print("Dependency policy: exact archives, Windows-only chrono and Desktop-only font parser verified; 14 negative controls rejected")
