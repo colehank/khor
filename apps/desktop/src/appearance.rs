@@ -18,6 +18,8 @@ pub struct Palette {
     pub muted: Rgba,
     pub hairline: Rgba,
     pub fill: Rgba,
+    pub selected: Rgba,
+    pub accent: Rgba,
 }
 impl Palette {
     pub fn system(appearance: WindowAppearance) -> Self {
@@ -31,6 +33,8 @@ impl Palette {
                 muted: rgb(0xeeeee7).alpha(0.62),
                 hairline: rgb(0xeeeee7).alpha(0.14),
                 fill: rgb(0xf4f4ef).alpha(0.08),
+                selected: rgb(0xf4f4ef).alpha(0.15),
+                accent: rgb(0x99bb36),
             }
         } else {
             Self {
@@ -39,6 +43,8 @@ impl Palette {
                 muted: rgb(0x1a1a14).alpha(0.70),
                 hairline: rgb(0x1a1a14).alpha(0.12),
                 fill: rgb(0x1a1a14).alpha(0.06),
+                selected: rgb(0x1a1a14).alpha(0.10),
+                accent: rgb(0x5d7b06),
             }
         }
     }
