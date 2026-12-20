@@ -639,6 +639,57 @@ mod tests {
     }
 
     #[test]
+    fn switching_local_shells_reuses_the_resident_while_constructor_admission_is_locked() {
+        let directory = tempfile::tempdir().unwrap();
+        let node = Arc::new(
+            Node::open_hosting(directory.path().to_path_buf(), "local-switch", true).unwrap(),
+        );
+        let ids = [
+            crate::SessionId("shell/switch-one".into()),
+            crate::SessionId("shell/switch-two".into()),
+        ];
+        for (index, id) in ids.iter().enumerate() {
+            node.live
+                .register(
+                    id,
+                    khor_core::kind::SHELL,
+                    "local switch fixture",
+                    Some(std::process::id()),
+                    None,
+                )
+                .unwrap();
+            let host = crate::host::HostFile {
+                port: 20000 + index as u16,
+                cookie: format!("local-cookie-{index}"),
+                host_pid: std::process::id(),
+                child_pid: std::process::id(),
+            };
+            let path = crate::host::host_file_path(&node.live.dir_of(id).unwrap());
+            std::fs::write(path, serde_json::to_vec(&host).unwrap()).unwrap();
+        }
+        let _registration = register(&node).unwrap();
+        // Node::open needs this permit. A regression to constructor admission
+        // fails behaviorally; no elapsed-time assertion or network is needed.
+        let _held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
+        let mut calls = 0;
+        for _ in 0..4 {
+            for (index, id) in ids.iter().enumerate() {
+                let host = with_admitted_node(directory.path(), |current| {
+                    calls += 1;
+                    assert!(std::ptr::eq(current, node.as_ref()));
+                    assert_eq!(current.interactive_route(id)?.0, None);
+                    current.terminal_address(id)
+                })
+                .unwrap();
+                assert_eq!(host.port, 20000 + index as u16);
+                assert_eq!(host.cookie, format!("local-cookie-{index}"));
+                assert_eq!(host.host_pid, std::process::id());
+            }
+        }
+        assert_eq!(calls, 8, "each switch executes its action once");
+    }
+
+    #[test]
     fn publication_revalidation_is_bounded_and_never_retries_authorization_errors() {
         let mut calls = 0;
         let answer = revalidate_publication(|| {
