@@ -1642,17 +1642,18 @@ async fn term_ended(id: String) -> Result<Option<khor_gui_core::term::EndedPage>
 }
 
 #[tauri::command]
-fn term_attach(id: String, lease: String) -> Result<khor_gui_core::term::TermStart, String> {
-    khor_gui_core::term::term_attach(&Node::root_from_env(), &id, &lease)
+async fn term_attach(id: String, lease: String) -> Result<khor_gui_core::term::TermStart, String> {
+    off_main(move || khor_gui_core::term::term_attach(&Node::root_from_env(), &id, &lease)).await
 }
 
 #[tauri::command]
-fn term_stream(
+async fn term_stream(
     id: String,
     lease: String,
     since: u64,
 ) -> Result<khor_gui_core::term::TermChunk, String> {
-    khor_gui_core::term::term_stream(&Node::root_from_env(), &id, &lease, since)
+    off_main(move || khor_gui_core::term::term_stream(&Node::root_from_env(), &id, &lease, since))
+        .await
 }
 
 /// The stream, pushed: held open until the feed grows (`term::term_wait`).

@@ -584,7 +584,7 @@ fn attach(
     khor_node::read_service::with_admitted_node(root, |n| {
         let sid = SessionId(id.to_owned());
         let (far, state) = n.interactive_route(&sid)?;
-        if state == Some(khor_core::State::Failed) || (far.is_none() && n.ended(&sid).is_some()) {
+        if state == Some(khor_core::State::Failed) || (far.is_none() && n.ending(&sid).is_some()) {
             return Err(khor_catalog::msg::chat_ended().into());
         }
         let conn = match &far {

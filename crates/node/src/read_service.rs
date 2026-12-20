@@ -578,9 +578,9 @@ pub fn with_admitted_node<T>(
     if !reader.generation.admitted {
         return Err(changed());
     }
-    reader.check()?;
+    revalidate_publication(|| reader.check())?;
     let value = action(&reader.node)?;
-    reader.check()?;
+    revalidate_publication(|| reader.check())?;
     Ok(value)
 }
 
