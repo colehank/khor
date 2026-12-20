@@ -13,6 +13,9 @@ mod coordination;
 mod files;
 mod runs;
 pub use artifacts::Output;
+pub use coordination::delegation::{
+    DispatchOrigin, DispatchPayload, EffectObservation, EffectOrigin, FixtureTarget, ReceiptAccess,
+};
 pub use runs::{Claim, RunSubmission};
 
 const ROWS: TableDefinition<&str, &[u8]> = TableDefinition::new("task_records_v1");

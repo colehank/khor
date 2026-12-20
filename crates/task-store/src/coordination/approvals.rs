@@ -255,16 +255,26 @@ impl Store {
         let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         self.coordination_header(&meta)?;
         let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
-        let decision = read_decision(&coord, id)?;
-        let row = manifest_row(&coord, &decision.manifest)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        self.manifest_observer(&records, &coord, &row, principal, context.now)?;
-        let source_current = match self.current_manifest(&records, &coord, &row, context) {
+        self.approval_in(&records, &coord, principal, id, context)
+    }
+    pub(super) fn approval_in(
+        &self,
+        records: &impl ReadableTable<&'static str, &'static [u8]>,
+        coord: &impl ReadableTable<&'static str, &'static [u8]>,
+        principal: &Principal,
+        id: &str,
+        context: &ApprovalContext<'_>,
+    ) -> Result<ApprovalDecision, Error> {
+        let decision = read_decision(coord, id)?;
+        let row = manifest_row(coord, &decision.manifest)?;
+        self.manifest_observer(records, coord, &row, principal, context.now)?;
+        let source_current = match self.current_manifest(records, coord, &row, context) {
             Ok(()) => true,
             Err(Error::NotVisible | Error::NotReady | Error::Conflict) => false,
             Err(error) => return Err(error),
         };
-        let applicable = source_current && self.decision_current(&coord, &decision, context)?;
+        let applicable = source_current && self.decision_current(coord, &decision, context)?;
         Ok(summary(decision, applicable))
     }
     pub fn revoke_approval(&self, principal: &Principal, id: &str) -> Result<(), Error> {
