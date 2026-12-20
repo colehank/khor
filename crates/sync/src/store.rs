@@ -1520,6 +1520,39 @@ mod snapshot_boundaries {
     }
 
     #[test]
+    fn large_device_history_with_small_concurrent_frontier_and_62_increments() {
+        let (dir, mut writer) = fixture("snapshot-realistic-history");
+        let history = DeviceDoc::new(10_000).unwrap();
+        for peer in 10_000..11_500 {
+            history.test_writer(peer);
+            history
+                .upsert(&format!("device-{peer}"), &"x".repeat(2048), &[])
+                .unwrap();
+        }
+        writer.doc.merge(&history.snapshot().unwrap()).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        for i in 0..62 {
+            writer
+                .doc
+                .upsert("first", &format!("revision-{i}"), &[])
+                .unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+        }
+        assert!(writer.doc.snapshot().unwrap().len() > 3_000_000);
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        reader.read(&dir, 0x777).unwrap();
+        let before = reads_of(&dir);
+        writer.doc.upsert("first", "updated", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        let refreshed = reader.read(&dir, 0x777).unwrap();
+        assert_eq!(reads_of(&dir).1 - before.1, 1);
+        assert_eq!(refreshed.get("first").unwrap().name, "updated");
+        assert_eq!(refreshed.version(), writer.doc.version());
+        drop(writer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn device_inventory_retains_the_snapshot_for_authority_and_additive_refresh() {
         let (dir, mut writer) = fixture("snapshot-inventory-retention");
         let reader = SnapshotReader::<DeviceDoc>::default();

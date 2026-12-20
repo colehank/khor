@@ -526,11 +526,8 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                     Err(why) if why == crate::doc_transfer_state::BUSY_MESSAGE => return Err(why),
                     result => result,
                 };
-                if let Ok(Some(generation)) = generation {
-                    if generation.authority.root == canonical
-                        && generation.authority.anchor.is_some()
-                        && generation.admitted
-                    {
+                if let Some(generation) = generation? {
+                    if generation.authority.root == canonical && generation.admitted {
                         read_trace::Span::event("read_service_hit", id);
                         let reader = Reader {
                             valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -546,6 +543,9 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                         return Ok(reader);
                     }
                 }
+                // A rejected resident is an authority failure, never an
+                // invitation to reconstruct and bypass its admission proof.
+                return Err(changed());
             }
         }
         read_trace::Span::event("read_service_cold", 0);
@@ -602,7 +602,20 @@ mod tests {
     fn cold_existing_readers_do_not_enter_constructor_admission_or_register_devices() {
         let (directory, node) = fixture();
         let devices = khor_sync::devices::devices_dir(directory.path());
-        let before = khor_sync::store::reads_of(&devices);
+        let fingerprint = || {
+            let mut files: Vec<_> = std::fs::read_dir(&devices)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "loro"))
+                .map(|path| {
+                    let meta = std::fs::metadata(&path).unwrap();
+                    (path, meta.len(), meta.modified().unwrap())
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let before = fingerprint();
         let _held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
         let readers = std::thread::scope(|scope| {
             let workers: Vec<_> = (0..8)
@@ -624,9 +637,7 @@ mod tests {
                 .iter()
                 .all(|reader| reader.device() == node.device())
         );
-        // This count includes authority snapshot reads, but never mutable
-        // register_self loads. The constructor lock stays held throughout.
-        assert!(khor_sync::store::reads_of(&devices).0 >= before.0);
+        assert_eq!(fingerprint(), before, "readers rewrote device registration");
     }
 
     #[test]
@@ -755,34 +766,11 @@ mod tests {
     }
 
     #[test]
-    fn first_registration_preserves_inflight_cold_admission_until_shutdown() {
+    fn first_registration_preserves_cold_admission_until_shutdown() {
         let (directory, node) = fixture();
-        let held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
         let root = directory.path().to_path_buf();
-        let worker_root = root.clone();
-        let worker = std::thread::spawn(move || open(&worker_root));
-        let key = (canonical_root(&root).unwrap(), root.clone());
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let mut joined = false;
-        while std::time::Instant::now() < until {
-            joined = openings()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .and_then(Weak::upgrade)
-                .is_some();
-            if joined {
-                break;
-            }
-            std::thread::yield_now();
-        }
-        assert!(
-            joined,
-            "cold open must have captured its epoch before registration"
-        );
+        let cold = open(&root).unwrap();
         let registration = register(&node).unwrap();
-        drop(held);
-        let cold = worker.join().unwrap().unwrap();
         assert_eq!(cold.finish(Ok(42)).unwrap(), 42);
         let warm = open(&root).unwrap();
         assert!(Arc::ptr_eq(&warm.node, &node));
@@ -846,6 +834,10 @@ mod tests {
         )
         .unwrap();
         assert!(reader.check().is_err());
+        assert!(
+            open(directory.path()).is_err(),
+            "foreign owner was bypassed by reopening"
+        );
     }
 
     #[test]

@@ -681,7 +681,7 @@ pub async fn dirs_begin(
     machine: &str,
     scopes: Vec<DirWatchScope>,
 ) -> Result<DirWatchOpened, String> {
-    let node = Node::open(root.to_path_buf())?;
+    let node = reader(root).await?;
     let scopes = scopes
         .into_iter()
         .map(|scope| match scope {
@@ -690,6 +690,12 @@ pub async fn dirs_begin(
         })
         .collect();
     let opened = node.dirs_begin(machine, scopes).await?;
+    if let Err(error) = node.check_async().await {
+        // The observation has already been allocated by the execution owner.
+        // Retire it if its admission generation changed before publication.
+        let _ = node.dirs_leave(&opened.machine_id, &opened.id).await;
+        return Err(error);
+    }
     Ok(DirWatchOpened {
         id: opened.id,
         machine_id: opened.machine_id,
@@ -704,17 +710,15 @@ pub async fn dirs_wait(
     cursor: Option<&str>,
     wait_ms: u32,
 ) -> Result<DirWatchBatch, String> {
-    let node = Node::open(root.to_path_buf())?;
-    Ok(node
-        .dirs_wait(machine_id, id, cursor, wait_ms)
-        .await?
-        .into())
+    let node = reader(root).await?;
+    let result = node.dirs_wait(machine_id, id, cursor, wait_ms).await;
+    node.check_async().await?;
+    Ok(result?.into())
 }
 
 pub async fn dirs_leave(root: &Path, machine_id: &str, id: &str) -> Result<(), String> {
-    Node::open(root.to_path_buf())?
-        .dirs_leave(machine_id, id)
-        .await
+    let node = reader(root).await?;
+    node.dirs_leave(machine_id, id).await
 }
 
 #[cfg(test)]

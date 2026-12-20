@@ -426,6 +426,12 @@ impl DeviceDoc {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_writer(&self, peer: u64) {
+        self.inner.commit();
+        self.inner.set_peer_id(peer).unwrap();
+    }
+
     fn map(&self) -> LoroMap {
         self.inner.get_map(DEVICES)
     }
@@ -1177,6 +1183,22 @@ fn as_map(v: loro::ValueOrContainer) -> Option<LoroMap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_import_commits_local_transaction_and_preserves_future_writes() {
+        let local = DeviceDoc::new(1).unwrap();
+        let remote = DeviceDoc::new(2).unwrap();
+        local.map().insert("local/name", "uncommitted").unwrap();
+        remote.upsert("remote", "remote", &[]).unwrap();
+        local.merge_batch(&[remote.snapshot().unwrap()]).unwrap();
+        assert_eq!(local.get("local").unwrap().name, "uncommitted");
+        assert!(local.get("remote").is_some());
+        local.upsert("after", "after", &[]).unwrap();
+        let reopened = DeviceDoc::new(3).unwrap();
+        reopened.merge(&local.snapshot().unwrap()).unwrap();
+        assert!(reopened.get("local").is_some());
+        assert!(reopened.get("after").is_some());
+    }
 
     /// The watch list travels like a pin, and an upsert leaves it alone:
     /// pairing writes names and addresses for every peer, and a list
