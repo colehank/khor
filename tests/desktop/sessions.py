@@ -5,7 +5,7 @@ from pathlib import Path
 if not __debug__:raise RuntimeError('run without Python -O')
 bins,root=map(lambda value:Path(value).resolve(),sys.argv[1:3])
 root.mkdir(mode=0o700);os.umask(0o077);(root/'home').mkdir();runtime=root/'runtime'
-node=None;session=None;windows=[];serial=0;restores={};proxy=None;original_record=None
+node=None;session=None;created_sessions=[];windows=[];serial=0;restores={};proxy=None;original_record=None
 def exact(stream,count):
     data=b''
     while len(data)<count:
@@ -67,10 +67,16 @@ def completed(window,number):return wait(lambda:read(window)['command_serial']>=
 def effects(count):return (root/'effects.txt').read_bytes()==b'x'*count
 bundle=root/'KhorP42Lab.app';executable=bundle/'Contents/MacOS/khor-desktop';executable.parent.mkdir(parents=True);executable.symlink_to(bins/'khor-desktop')
 (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'khor-desktop','CFBundleIdentifier':'org.khor.rebuild.p42.lab','CFBundleName':'Khor Shell Lab','CFBundlePackageType':'APPL','NSHighResolutionCapable':True,'NSPrincipalClass':'NSApplication'}))
-def launch(name,size):
+def launch(name,size,*,target=None,restore=None,extra=(),expect_session=True,ready=True,explicit=True):
+    target=target or session
     window={'report':root/f'{name}.json','commands':root/f'{name}-commands.json','image':root/f'{name}.png'};windows.append(window)
-    subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(runtime),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--acceptance-image',str(window['image']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
-    wait(lambda:state(window)['ready_sequence'] and state(window)['row_cells']>10 and read(window)['image_ready']);return window
+    subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(runtime),*(['--session',target['id'],'--session-generation',target['generation']] if explicit else []),*extra,'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--acceptance-image',str(window['image']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
+    if restore:
+        wait(lambda:read(window).get('width',0)>0);assert read(window)['active_session'] is None and read(window)['session_status'] in ({'待载'} if explicit else {'待载','重试'})
+        time.sleep(1);restore[0].write_bytes(restore[1]);restores.pop(restore[0],None)
+    if expect_session:wait(lambda:state(window)['stream_confirmed'] and (not ready or state(window)['ready_sequence']) and state(window)['row_cells']>10 and read(window)['image_ready'])
+    else:wait(lambda:read(window).get('result') is not None and read(window)['image_ready'])
+    return window
 
 def stop_window(window):
     pid=read(window)['pid'];deadline=time.monotonic()+10;signalled=False
@@ -90,11 +96,15 @@ try:
     log=(root/'node.log').open('wb');node=subprocess.Popen([bins/'khor-node','serve',runtime,bins/'khor-session-host'],stdout=log,stderr=log,env={**os.environ,'HOME':str(root/'home')});log.close()
     endpoint=wait(lambda:json.loads((runtime/'node.json').read_text()))
     session=call(endpoint,{'Create':{'request':'native-window-shell','cwd':str(root),'program':'/bin/sh','args':['-i']}})['value']
+    created_sessions.append(session)
+    other=call(endpoint,{'Create':{'request':'native-second-shell','cwd':str(root),'program':'/bin/sh','args':['-i']}})['value'];created_sessions.append(other)
     scope={'session':session['id'],'generation':session['generation']}
     record_path=runtime/'sessions'/session['id']/'session.json';original_record=record_path.read_bytes();record_value=json.loads(original_record)
     proxy=ControlledProxy(record_value['endpoint']);record_value['endpoint']['port']=proxy.port
     record_path.write_text(json.dumps(record_value));record_path.chmod(0o600)
-    wide=launch('wide','820x600');narrow=launch('narrow','400x500')
+    # A requested exact generation recovers after an initial partial record, without a full rescan loop.
+    restores[record_path]=record_path.read_bytes();record_path.write_text('{')
+    wide=launch('wide','820x600',restore=(record_path,restores[record_path]));narrow=launch('narrow','400x500')
     assert state(wide)['ready_sequence']==state(narrow)['ready_sequence']
     # Independent window intents compete for the same live offer; only one executes.
     for window in windows:command(window,text='printf x >> effects.txt',send=True)
@@ -155,6 +165,48 @@ try:
     for window in windows:wait(lambda:state(window)['retired'] and state(window)['input_bytes']==0 and state(window)['output_bytes']==0)
     runtime.chmod(0o700);time.sleep(.4)
     assert all(state(window)['retired'] for window in windows)
+    # A bounded inactive cache audit catches real replacement even if the old record returns later.
+    cached=launch('cached','400x500',ready=False)
+    number=command(cached,text='旧草稿不可复活',focus=True);completed(cached,number)
+    number=command(cached,select_session=other['id']);completed(cached,number);wait(lambda:state(cached)['session']==other['id'])
+    record=runtime/'sessions'/session['id']/'session.json';restores[record]=record.read_bytes()
+    # Mere partial metadata remains uncertainty while this view is inactive.
+    record.write_text('{');time.sleep(3.4)
+    cached_a=lambda:next(item for item in read(cached)['cached_sessions'] if item['session']==session['id'])
+    assert not cached_a()['retired'] and cached_a()['input_bytes']==len('旧草稿不可复活'.encode())
+    record.write_bytes(restores[record]);changed=json.loads(restores[record]);changed['generation']='replaced-during-inactive-view';record.write_text(json.dumps(changed))
+    time.sleep(4.6);assert cached_a()['retired'] and cached_a()['input_bytes']==0 and cached_a()['output_bytes']==0
+    record.write_bytes(restores.pop(record));number=command(cached,refresh_catalog=True);completed(cached,number);wait(lambda:read(cached)['session_count']==2)
+    number=command(cached,select_session=session['id']);completed(cached,number);wait(lambda:state(cached)['session']==session['id'])
+    assert state(cached)['retired'] and state(cached)['input_bytes']==0 and state(cached)['output_bytes']==0
+    # Explicit task navigation cancels a delayed cold-start target, including late results.
+    fixture=root/'startup-task.txt';fixture.write_text('Khor\n中文')
+    restores[record]=record.read_bytes();record.write_text('{')
+    cancelled=launch('cancelled','400x500',extra=('--open-text',str(fixture)),expect_session=False)
+    assert read(cancelled)['session_status']=='待载'
+    number=command(cancelled,select_task=1);completed(cancelled,number)
+    record.write_bytes(restores.pop(record));time.sleep(3.2)
+    assert read(cancelled)['active_session'] is None and read(cancelled)['active_task']==1 and read(cancelled)['result']=='lines=2 chars=7 bytes=11'
+    invalidated=launch('invalidated','400x500',target={'id':session['id'],'generation':'not-current-generation'},extra=('--open-text',str(fixture)),expect_session=False)
+    assert read(invalidated)['session_count']==0 and read(invalidated)['session_status']=='失效'
+    time.sleep(3.2);assert read(invalidated)['active_session'] is None and read(invalidated)['session_status']=='失效'
+    # Ordinary discovery gets one delayed recheck; it does not require --session.
+    restores[record]=record.read_bytes();record.write_text('{')
+    ordinary=launch('ordinary','400x500',explicit=False,restore=(record,restores[record]),extra=('--open-text',str(fixture)),expect_session=False)
+    wait(lambda:read(ordinary)['session_count']==2)
+    assert read(ordinary)['active_session'] is None and read(ordinary)['active_task']==1
+    # Persistent bad rows stop after that one recheck, keep visible retry, and recover on explicit refresh.
+    other_record=runtime/'sessions'/other['id']/'session.json'
+    for path in (record,other_record):restores[path]=path.read_bytes();path.write_text('{')
+    persistent=launch('persistent','400x500',explicit=False,extra=('--open-text',str(fixture)),expect_session=False)
+    wait(lambda:read(persistent)['discovery_passes']==2 and not read(persistent)['discovering'])
+    assert read(persistent)['session_count']==0 and read(persistent)['session_status']=='重试'
+    time.sleep(3.2);assert read(persistent)['discovery_passes']==2
+    for path in (record,other_record):path.write_bytes(restores.pop(path))
+    number=command(persistent,refresh_catalog=True);completed(persistent,number);wait(lambda:read(persistent)['session_count']==2)
+    assert read(persistent)['active_session'] is None and read(persistent)['active_task']==1
+
+
 finally:
     errors=[]
     try:
@@ -173,10 +225,10 @@ finally:
         try:
             if original_record is not None:(runtime/'sessions'/session['id']/'session.json').write_bytes(original_record)
         except Exception as error:errors.append(error)
-        if session:
-            record=runtime/'sessions'/session['id']/'session.json'
+        for owned_session in created_sessions:
+            record=runtime/'sessions'/owned_session['id']/'session.json'
             owned=json.loads(record.read_text())
-            try:call(owned['endpoint'],{'End':{'session':session['id'],'generation':session['generation']}})
+            try:call(owned['endpoint'],{'End':{'session':owned_session['id'],'generation':owned_session['generation']}})
             except (OSError,EOFError,ValueError):pass
             deadline=time.monotonic()+10;signalled=False
             while True:
@@ -198,5 +250,5 @@ finally:
             except subprocess.TimeoutExpired:node.kill();node.wait(timeout=5)
     if errors:raise errors[0]
 for window in windows:subprocess.run([bins/'khor-desktop','--verify-image',window['image']],check=True,timeout=15)
-result={'passed':True,'native_windows':2,'same_offer_single_winner':True,'actual_effects':4,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True,'new_output_preserves_scrolled_draft':True,'host_unreachable_expires_old_offer':True,'output_busy_keeps_fresh_write_confirmation':True}
+result={'passed':True,'native_windows':7,'same_offer_single_winner':True,'actual_effects':4,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True,'new_output_preserves_scrolled_draft':True,'host_unreachable_expires_old_offer':True,'output_busy_keeps_fresh_write_confirmation':True,'cold_requested_partial_record_recovers':True,'inactive_partial_keeps_draft':True,'inactive_replacement_clears_before_restoration':True,'manual_task_selection_cancels_late_startup':True,'empty_narrow_source_shows_waiting_and_revocation':True,'ordinary_partial_discovery_recovers_once':True,'persistent_bad_rows_stop_and_explicit_retry_recovers':True}
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

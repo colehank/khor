@@ -177,6 +177,9 @@ impl LocalSessions {
         self.confirm_root()?;
         Ok(session)
     }
+    pub fn is_retired(&self) -> bool {
+        self.0.retired.load(Ordering::Acquire)
+    }
     pub fn attach(&self, id: &str) -> Result<SessionHandle> {
         Ok(SessionHandle {
             source: self.clone(),

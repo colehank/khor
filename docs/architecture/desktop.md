@@ -73,6 +73,18 @@ local Runtime generation. Both arguments are required together. The desktop
 also discovers owned session records in resumable 512-record/250ms pages, with
 virtualized rows. Direct attachment is independent of the history directory size.
 The UI identifies each Shell by its real PID and a short session identifier.
+An incomplete initial or explicit discovery gets only one delayed recheck after
+two seconds; persistent bad records stop there and keep a visible retry action.
+Discovery generations discard delayed rechecks after a newer explicit refresh.
+An explicitly requested exact generation gets at most eight direct retries with
+backoff, independently of directory scans. Manual navigation cancels that
+startup selection and invalidates late selection results. Every three seconds a
+single background audit checks at most the sixteen cached views, including
+inactive views; it never scans the history directory. Ordinary uncertainty keeps
+their drafts, while confirmed generation or authority changes clear and retire
+the old view even if old metadata is later restored. Waiting, incomplete loading,
+retry and confirmed withdrawal remain visible in the sidebar footer at both
+widths, including when there are no session rows.
 No click starts, recovers or replaces a Host or infers an agent identity.
 
 Live reads follow up a full block in the same background batch, with at most

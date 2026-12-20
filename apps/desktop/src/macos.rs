@@ -13,6 +13,31 @@ use std::{
 };
 actions!(khor_desktop, [NewTask, RefreshNode, Quit]);
 
+#[derive(Clone, Copy)]
+enum SessionAttention {
+    Waiting(&'static str),
+    Retry(&'static str),
+    Revoked(&'static str),
+    Blocked(&'static str),
+}
+impl SessionAttention {
+    fn short(self) -> &'static str {
+        match self {
+            Self::Waiting(_) => "待载",
+            Self::Retry(_) => "重试",
+            Self::Revoked(_) => "失效",
+            Self::Blocked(_) => "已满",
+        }
+    }
+    fn message(self) -> &'static str {
+        match self {
+            Self::Waiting(value)
+            | Self::Retry(value)
+            | Self::Revoked(value)
+            | Self::Blocked(value) => value,
+        }
+    }
+}
 pub struct Options {
     pub node_root: PathBuf,
     pub open_text: Vec<PathBuf>,
@@ -34,9 +59,16 @@ struct Desktop {
     cursor: Option<DiscoveryCursor>,
     discovering: bool,
     discovered: bool,
+    discovery_epoch: u64,
+    automatic_retry_used: bool,
+    #[cfg(feature = "qa")]
+    discovery_passes: u32,
     seen: BTreeSet<SessionKey>,
     selection_epoch: u64,
-    session_notice: &'static str,
+    selecting_epoch: Option<u64>,
+    request_retrying: bool,
+    auditing_cached: bool,
+    session_notice: Option<SessionAttention>,
     sessions: BTreeMap<SessionKey, SessionHandle>,
     order: Vec<SessionKey>,
     views: BTreeMap<SessionKey, gpui::Entity<SessionView>>,
@@ -74,9 +106,16 @@ impl Desktop {
             cursor: None,
             discovering: false,
             discovered: false,
+            discovery_epoch: 0,
+            automatic_retry_used: false,
+            #[cfg(feature = "qa")]
+            discovery_passes: 0,
             seen: BTreeSet::new(),
             selection_epoch: 0,
-            session_notice: "",
+            selecting_epoch: None,
+            request_retrying: false,
+            auditing_cached: false,
+            session_notice: None,
             sessions: BTreeMap::new(),
             order: Vec::new(),
             views: BTreeMap::new(),
@@ -117,7 +156,23 @@ impl Desktop {
                                         command.get("serial").and_then(|value| value.as_u64())
                                     && serial > this.command_serial
                                 {
-                                    if let Some(id) = command
+                                    if command
+                                        .get("refresh_catalog")
+                                        .and_then(|value| value.as_bool())
+                                        == Some(true)
+                                    {
+                                        this.refresh(cx);
+                                        this.retry_requested(window, cx);
+                                        this.refresh_sessions(window, cx);
+                                        this.command_serial = serial;
+                                        cx.notify();
+                                    } else if let Some(id) =
+                                        command.get("select_task").and_then(|value| value.as_u64())
+                                    {
+                                        this.select_task(id, window, cx);
+                                        this.command_serial = serial;
+                                        cx.notify();
+                                    } else if let Some(id) = command
                                         .get("select_session")
                                         .and_then(|value| value.as_str())
                                     {
@@ -155,15 +210,29 @@ impl Desktop {
             .detach();
         }
         this.refresh(cx);
-        this.discover(window, cx);
+        if this.requested.is_some() {
+            this.retry_requested(window, cx);
+        } else {
+            this.discover(window, cx);
+        }
         for path in options.open_text {
             this.run_task(path, cx);
         }
         let executor = cx.background_executor().clone();
-        cx.spawn(async move |weak, cx| {
+        cx.spawn_in(window, async move |weak, cx| {
             loop {
                 executor.timer(Duration::from_secs(3)).await;
-                if weak.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                if cx
+                    .update(|window, app| {
+                        weak.update(app, |this, cx| {
+                            this.refresh(cx);
+                            this.audit_cached(window, cx);
+                        })
+                    })
+                    .ok()
+                    .and_then(|value| value.ok())
+                    .is_none()
+                {
                     break;
                 }
             }
@@ -171,20 +240,219 @@ impl Desktop {
         .detach();
         this
     }
+    fn session_attention(&self) -> Option<SessionAttention> {
+        self.session_notice.or_else(|| {
+            if self.requested.is_some() {
+                Some(if self.request_retrying {
+                    SessionAttention::Waiting("正在等候指定会话")
+                } else {
+                    SessionAttention::Retry("指定会话尚未加载，可刷新重试")
+                })
+            } else if self.discovering {
+                Some(SessionAttention::Waiting("正在发现本机会话"))
+            } else if !self.discovered {
+                Some(SessionAttention::Retry("会话列表尚未完整加载，可刷新重试"))
+            } else {
+                None
+            }
+        })
+    }
+    fn retry_requested(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.request_retrying || self.requested.is_none() {
+            return;
+        }
+        self.request_retrying = true;
+        self.session_notice = None;
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |weak, cx| {
+            for delay in [0, 250, 500, 1000, 2000, 4000, 8000, 8000] {
+                if delay != 0 {
+                    executor.timer(Duration::from_millis(delay)).await;
+                }
+                let state = cx
+                    .update(|_, app| {
+                        weak.update(app, |this, _| {
+                            this.requested.clone().map(|target| {
+                                (
+                                    this.source.clone(),
+                                    this.node_root.clone(),
+                                    target,
+                                    this.selecting_epoch.is_some(),
+                                )
+                            })
+                        })
+                    })
+                    .ok()
+                    .and_then(|value| value.ok())
+                    .flatten();
+                let Some((source, root, target, selecting)) = state else {
+                    break;
+                };
+                if selecting {
+                    continue;
+                }
+                let expected = target.clone();
+                let work = executor.spawn(async move {
+                    let source = source
+                        .map(Ok)
+                        .unwrap_or_else(|| LocalSessions::open(&root))?;
+                    let handle = source.attach(&target.0).ok();
+                    let mismatch = handle
+                        .as_ref()
+                        .is_some_and(|handle| handle.key().generation != target.1);
+                    Ok::<_, khor_desktop::local_sessions::ReadFailure>((
+                        source,
+                        handle.filter(|handle| handle.key().generation == target.1),
+                        mismatch,
+                    ))
+                });
+                let result = work.await;
+                let keep = cx
+                    .update(|window, app| {
+                        weak.update(app, |this, cx| {
+                            if this.requested.as_ref() != Some(&expected) {
+                                return false;
+                            }
+                            if let Ok((source, handle, mismatch)) = result {
+                                if mismatch || source.is_retired() {
+                                    this.requested = None;
+                                    this.session_notice =
+                                        Some(SessionAttention::Revoked("指定会话的访问已失效"));
+                                    cx.notify();
+                                    return false;
+                                }
+                                let first_source = this.source.is_none();
+                                this.source = Some(source);
+                                if let Some(handle) = handle {
+                                    let key = handle.key();
+                                    if !this.sessions.contains_key(&key) {
+                                        this.order.push(key.clone());
+                                        this.sessions.insert(key.clone(), handle);
+                                    }
+                                    this.select_verified_session(key, window, cx);
+                                }
+                                if first_source {
+                                    this.discover(window, cx);
+                                }
+                            }
+                            true
+                        })
+                    })
+                    .ok()
+                    .and_then(|value| value.ok())
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+            let _ = cx.update(|_, app| {
+                weak.update(app, |this, cx| {
+                    this.request_retrying = false;
+                    if this.requested.is_some() {
+                        this.session_notice =
+                            Some(SessionAttention::Retry("指定会话暂不可用，可刷新重试"));
+                        cx.notify();
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+    fn audit_cached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.auditing_cached || self.views.is_empty() {
+            return;
+        }
+        self.auditing_cached = true;
+        let handles = self
+            .views
+            .keys()
+            .filter_map(|key| {
+                self.sessions
+                    .get(key)
+                    .cloned()
+                    .map(|handle| (key.clone(), handle))
+            })
+            .take(16)
+            .collect::<Vec<_>>();
+        let work = cx.background_executor().spawn(async move {
+            handles
+                .into_iter()
+                .filter_map(|(key, handle)| {
+                    (handle.validate() == Err(khor_desktop::local_sessions::ReadFailure::Revoked))
+                        .then_some(key)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let withdrawn = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    this.auditing_cached = false;
+                    let changed = !withdrawn.is_empty();
+                    for key in withdrawn {
+                        if let Some(view) = this.views.get(&key) {
+                            view.update(cx, |view, cx| view.revoke(window, cx));
+                        }
+                        this.sessions.remove(&key);
+                        this.order.retain(|item| item != &key);
+                    }
+                    if changed {
+                        this.session_notice =
+                            Some(SessionAttention::Revoked("已清除失效会话的缓存内容"));
+                        cx.notify();
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+    fn select_task(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.tasks.iter().any(|task| task.id == id) {
+            return;
+        }
+        if let Some(view) = self
+            .active_session
+            .as_ref()
+            .and_then(|key| self.views.get(key))
+        {
+            view.update(cx, |view, _| view.deactivate());
+        }
+        self.active_session = None;
+        self.requested = None;
+        self.session_notice = None;
+        self.selection_epoch = self.selection_epoch.saturating_add(1);
+        self.selecting_epoch = None;
+        self.state.active_task = Some(id);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
     fn select_session(&mut self, key: SessionKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.requested = None;
+        self.select_verified_session(key, window, cx);
+    }
+    fn select_verified_session(
+        &mut self,
+        key: SessionKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(handle) = self.sessions.get(&key).cloned() else {
             return;
         };
         self.selection_epoch = self.selection_epoch.saturating_add(1);
         let epoch = self.selection_epoch;
+        self.selecting_epoch = Some(epoch);
         let work = cx
             .background_executor()
             .spawn(async move { handle.validate() });
-        self.session_notice = "正在确认目标会话";
+        self.session_notice = Some(SessionAttention::Waiting("正在确认目标会话"));
         cx.spawn_in(window, async move |weak, cx| {
             let result = work.await;
             let _ = cx.update(|window, app| {
                 weak.update(app, |this, cx| {
+                    if this.selecting_epoch == Some(epoch) {
+                        this.selecting_epoch = None;
+                    }
                     if epoch != this.selection_epoch {
                         return;
                     }
@@ -194,12 +462,14 @@ impl Desktop {
                         }
                         this.sessions.remove(&key);
                         this.order.retain(|item| item != &key);
-                        this.session_notice = "目标会话的访问已失效";
+                        this.session_notice =
+                            Some(SessionAttention::Revoked("目标会话的访问已失效"));
                         cx.notify();
                         return;
                     }
                     if result.is_err() {
-                        this.session_notice = "暂时无法确认目标，保留当前页面";
+                        this.session_notice =
+                            Some(SessionAttention::Retry("暂时无法确认目标，保留当前页面"));
                         cx.notify();
                         return;
                     }
@@ -215,7 +485,9 @@ impl Desktop {
                         if let Some(evict) = evict {
                             this.views.remove(&evict);
                         } else {
-                            this.session_notice = "已有 16 个保留视图，请先处理草稿或未决输入";
+                            this.session_notice = Some(SessionAttention::Blocked(
+                                "已有 16 个保留视图，请先处理草稿或未决输入",
+                            ));
                             cx.notify();
                             return;
                         }
@@ -236,7 +508,8 @@ impl Desktop {
                         .or_insert_with(|| cx.new(|cx| SessionView::new(handle, cx)))
                         .clone();
                     this.active_session = Some(key);
-                    this.session_notice = "";
+                    this.requested = None;
+                    this.session_notice = None;
                     view.update(cx, |view, cx| view.activate(window, cx));
                     cx.notify();
                 })
@@ -278,31 +551,55 @@ impl Desktop {
         })
         .detach();
     }
+    fn refresh_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.discovering || self.cursor.is_some() {
+            return;
+        }
+        self.discovery_epoch = self.discovery_epoch.saturating_add(1);
+        self.automatic_retry_used = false;
+        self.discover(window, cx);
+    }
+    fn retry_discovery_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.automatic_retry_used {
+            return;
+        }
+        self.automatic_retry_used = true;
+        let epoch = self.discovery_epoch;
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |weak, cx| {
+            executor.timer(Duration::from_secs(2)).await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    if this.discovery_epoch == epoch && !this.discovering && this.cursor.is_none() {
+                        this.discover(window, cx);
+                    }
+                })
+            });
+        })
+        .detach();
+    }
     fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.discovering {
+        if self.discovering || (self.source.is_none() && self.request_retrying) {
             return;
         }
         if self.cursor.is_none() {
+            #[cfg(feature = "qa")]
+            {
+                self.discovery_passes = self.discovery_passes.saturating_add(1);
+            }
             self.seen.clear();
         }
         self.discovering = true;
         let root = self.node_root.clone();
         let source = self.source.clone();
         let cursor = self.cursor.take();
-        let requested = self.requested.clone();
         let work = cx.background_executor().spawn(async move {
             let source = source
                 .map(Ok)
                 .unwrap_or_else(|| LocalSessions::open(&root))?;
-            let target = requested.and_then(|(id, generation)| {
-                source
-                    .attach(&id)
-                    .ok()
-                    .filter(|handle| handle.key().generation == generation)
-            });
             let mut cursor = cursor.map(Ok).unwrap_or_else(|| source.discovery())?;
             let page = cursor.next_page()?;
-            Ok::<_, khor_desktop::local_sessions::ReadFailure>((source, cursor, page, target))
+            Ok::<_, khor_desktop::local_sessions::ReadFailure>((source, cursor, page))
         });
         cx.spawn_in(window, async move |weak, cx| {
             let result = work.await;
@@ -310,18 +607,9 @@ impl Desktop {
                 weak.update(app, |this, cx| {
                     this.discovering = false;
                     match result {
-                        Ok((source, cursor, page, target)) => {
+                        Ok((source, cursor, page)) => {
                             this.source = Some(source);
                             this.cursor = Some(cursor);
-                            if let Some(handle) = target {
-                                let key = handle.key();
-                                if !this.sessions.contains_key(&key) {
-                                    this.order.push(key.clone());
-                                    this.sessions.insert(key.clone(), handle);
-                                }
-                                this.requested = None;
-                                this.select_session(key, window, cx);
-                            }
                             if let Some(page) = page {
                                 this.discovered = page.complete;
                                 for handle in page.sessions {
@@ -337,13 +625,23 @@ impl Desktop {
                                 } else {
                                     this.cursor = None;
                                     this.audit_sessions(window, cx);
+                                    if !page.complete {
+                                        this.retry_discovery_once(window, cx);
+                                    }
                                 }
                             }
                         }
-                        Err(_) => {
+                        Err(error) => {
+                            if error == khor_desktop::local_sessions::ReadFailure::Revoked {
+                                this.session_notice =
+                                    Some(SessionAttention::Revoked("本机会话的访问已失效"));
+                            }
                             this.cursor = None;
                             this.discovered = false;
                             this.audit_sessions(window, cx);
+                            if error != khor_desktop::local_sessions::ReadFailure::Revoked {
+                                this.retry_discovery_once(window, cx);
+                            }
                         }
                     }
                     cx.notify();
@@ -354,6 +652,7 @@ impl Desktop {
     }
     #[cfg(feature = "qa")]
     fn publish_report(&mut self, window: &Window, cx: &App) {
+        let session_status = self.session_attention().map(|attention| attention.short());
         if let Some(report) = self.report.as_mut() {
             let viewport = window.viewport_size();
             let active = self
@@ -365,7 +664,7 @@ impl Desktop {
                 TaskState::Finished(artifact) => Some(artifact.content.clone()),
                 _ => None,
             });
-            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"command_serial":self.command_serial,"view_count":self.views.len(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
+            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
             report.publish(snapshot);
         }
     }
@@ -401,7 +700,21 @@ impl Desktop {
             if let Ok(Ok(Some(paths))) = selected.await
                 && let Some(path) = paths.into_iter().next()
             {
-                let _ = weak.update(cx, |this, cx| this.run_task(path, cx));
+                let _ = weak.update(cx, |this, cx| {
+                    this.requested = None;
+                    this.session_notice = None;
+                    this.selection_epoch = this.selection_epoch.saturating_add(1);
+                    this.selecting_epoch = None;
+                    if let Some(view) = this
+                        .active_session
+                        .as_ref()
+                        .and_then(|key| this.views.get(key))
+                    {
+                        view.update(cx, |view, _| view.deactivate());
+                    }
+                    this.active_session = None;
+                    this.run_task(path, cx);
+                });
             }
         })
         .detach();
@@ -535,18 +848,9 @@ impl Render for Desktop {
                             colors.fill
                         })
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(view) = this
-                            .active_session
-                            .as_ref()
-                            .and_then(|key| this.views.get(key))
-                        {
-                            view.update(cx, |view, _| view.deactivate());
-                        }
-                        this.active_session = None;
-                        this.state.active_task = Some(id);
-                        cx.notify();
-                    }))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.select_task(id, window, cx)),
+                    )
                     .child(div().w_full().truncate().child(if compact {
                         format!("#{}", id)
                     } else {
@@ -615,6 +919,38 @@ impl Render for Desktop {
         {
             node_details = node_details.child(format!("{} 秒前的读数", time.elapsed().as_secs()));
         }
+        let mut node_status = if compact {
+            div()
+                .text_size(px(CAPTION))
+                .child(match self.state.connection {
+                    Connection::Online => "在线",
+                    Connection::Disconnected => "离线",
+                    _ => "未知",
+                })
+        } else {
+            node_details
+        };
+        if let Some(attention) = self.session_attention() {
+            node_status = node_status.child(
+                div()
+                    .id("session-attention")
+                    .mt(px(GAP_IN))
+                    .text_size(px(CAPTION))
+                    .whitespace_normal()
+                    .child(if compact {
+                        format!("会话\n{}", attention.short())
+                    } else {
+                        attention.message().to_owned()
+                    })
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.retry_requested(window, cx);
+                            this.refresh_sessions(window, cx);
+                        }),
+                    ),
+            );
+        }
         div()
             .size_full()
             .flex()
@@ -626,7 +962,8 @@ impl Render for Desktop {
             .on_action(cx.listener(|this, _: &NewTask, _, cx| this.choose_task(cx)))
             .on_action(cx.listener(|this, _: &RefreshNode, window, cx| {
                 this.refresh(cx);
-                this.discover(window, cx);
+                this.retry_requested(window, cx);
+                this.refresh_sessions(window, cx);
             }))
             .child(
                 div()
@@ -672,20 +1009,12 @@ impl Render for Desktop {
                                 .py(px(GAP_IN))
                                 .text_size(px(CAPTION))
                                 .text_color(colors.muted)
-                                .child(if compact {
-                                    "会话"
-                                } else if !self.session_notice.is_empty() {
-                                    self.session_notice
-                                } else if self.discovering {
-                                    "本机会话 · 继续发现中"
-                                } else if self.discovered {
-                                    "本机会话"
-                                } else {
-                                    "本机会话 · 可重试"
-                                })
+                                .child(if compact { "会话" } else { "本机会话" })
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| this.discover(window, cx)),
+                                    cx.listener(|this, _, window, cx| {
+                                        this.refresh_sessions(window, cx)
+                                    }),
                                 ),
                         )
                     })
@@ -773,17 +1102,7 @@ impl Render for Desktop {
                             .p(px(GAP_ROW))
                             .border_t(px(HAIRLINE))
                             .border_color(colors.hairline)
-                            .child(if compact {
-                                div()
-                                    .text_size(px(CAPTION))
-                                    .child(match self.state.connection {
-                                        Connection::Online => "在线",
-                                        Connection::Disconnected => "离线",
-                                        _ => "未知",
-                                    })
-                            } else {
-                                node_details
-                            }),
+                            .child(node_status),
                     ),
             )
             .child(
@@ -822,7 +1141,8 @@ impl Render for Desktop {
                                     .hover(|s| s.bg(colors.fill))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.refresh(cx);
-                                        this.discover(window, cx);
+                                        this.retry_requested(window, cx);
+                                        this.refresh_sessions(window, cx);
                                     }))
                                     .child("刷新节点"),
                             ),
