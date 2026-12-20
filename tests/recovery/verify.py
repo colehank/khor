@@ -286,14 +286,23 @@ try:
             if time.monotonic()>until:raise AssertionError('native Relay backup was never verified')
             time.sleep(.05)
         phase='backup_fault'
+        relay_drop_before=gate.data_dropped;control_pongs_before=gate.control_pongs
         gate.probing=True;gate.wedged=True
         block_udp(True,only='server-udp')
         started=time.monotonic();client.stdin.write(b'{"op":"read","cursor":0}\n');client.stdin.flush()
+        evidence_deadline=started+3
         caller_log=root/f"process-{children.index(client)}.stderr"
         phase='backup_wait_report'
-        wait(lambda:caller_log.exists() and '"path_report":"accepted"' in caller_log.read_text(),within=3)
-        native_report_observed=True
-        assert gate.data_dropped>0 and gate.control_pongs>=2
+        wait(lambda:caller_log.exists() and '"path_report":"accepted"' in caller_log.read_text(),within=max(0,evidence_deadline-time.monotonic()))
+        native_report_observed=True;native_report_ms=(time.monotonic()-started)*1000
+        # Native path feedback and actual Relay frame observation run on
+        # independent workers. Neither proves the other's progress. Preserve
+        # the original total observation deadline while requiring both.
+        phase='backup_wait_evidence'
+        wait(lambda:gate.data_dropped>relay_drop_before and gate.control_pongs>=control_pongs_before+2,
+             within=max(0,evidence_deadline-time.monotonic()))
+        fault_evidence_ms=(time.monotonic()-started)*1000
+        assert gate.data_dropped>relay_drop_before and gate.control_pongs>=control_pongs_before+2
         phase='backup_restore'
         block_udp(False,only='server-udp');main_restored_ms=(time.monotonic()-started)*1000
         # A distinct paired status-only device proves the original direct service
@@ -312,7 +321,7 @@ try:
         phase='backup_receipt'
         receipt,_=act(client,{'op':'receipt','request':'1'})
         assert receipt['ok'] and receipt['value']['state']=='delivered' and counter.read_bytes()==b'X'
-        results.append({'case':direction,'passed':True,'response_ms':elapsed,'main_restored_ms':main_restored_ms,'fresh_direct_status':fresh_direct_status,'fresh_direct_ms':fresh_direct_ms,'relay_data_dropped':gate.data_dropped,'control_pongs':gate.control_pongs,'same_shell':True,'input_once':True})
+        results.append({'case':direction,'passed':True,'response_ms':elapsed,'main_restored_ms':main_restored_ms,'native_report_ms':native_report_ms,'fault_evidence_ms':fault_evidence_ms,'fresh_direct_status':fresh_direct_status,'fresh_direct_ms':fresh_direct_ms,'relay_data_dropped':gate.data_dropped,'control_pongs':gate.control_pongs,'same_shell':True,'input_once':True})
         (root/'results.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps(results));sys.exit(0)
     # Demand evidence from this original connection, not just a successful dial.
     if not start_relay:
@@ -361,7 +370,7 @@ except Exception as error:
     failure={'case':direction,'passed':False,'error':type(error).__name__,'phase':phase,
              'control_pongs':gate.control_pongs,'dropped_relay_data_frames':gate.data_dropped,
              'udp_drops':[struct.unpack('Q',mapping[8:16])[0] for _,mapping in gates],
-             'native_report_observed':locals().get('native_report_observed',False),'main_restored_ms':locals().get('main_restored_ms'),'fresh_direct_status':locals().get('fresh_direct_status',False),'fresh_direct_ms':locals().get('fresh_direct_ms'),'known_paths':locals().get('warm',locals().get('attached',{})).get('_network',{}).get('after',{}).get('paths',[])}
+             'native_report_ms':locals().get('native_report_ms'),'fault_evidence_ms':locals().get('fault_evidence_ms'),'relay_drop_before':locals().get('relay_drop_before'),'control_pongs_before':locals().get('control_pongs_before'),'native_report_observed':locals().get('native_report_observed',False),'main_restored_ms':locals().get('main_restored_ms'),'fresh_direct_status':locals().get('fresh_direct_status',False),'fresh_direct_ms':locals().get('fresh_direct_ms'),'known_paths':locals().get('warm',locals().get('attached',{})).get('_network',{}).get('after',{}).get('paths',[])}
     (root/'failure.json').write_text(json.dumps(failure,indent=2)+'\n')
     raise
 finally:
