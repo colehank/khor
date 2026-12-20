@@ -42,6 +42,10 @@ jobs:
           python3 tests/runtime/receipt_publication.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/fsync-gate.so" "$RUNNER_TEMP/runtime-lab/receipts"
           python3 tests/runtime/outcome.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/outcome"
           python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/check"
+      - name: Test bounded Runtime admission under real read pressure
+        run: |
+          cargo build --locked --release -p khor-node -p khor-session-host
+          python3 tests/runtime/isolation.py target/release/khor-node target/release/khor-session-host "$RUNNER_TEMP/runtime-lab/isolation"
       - name: Test remote terminal over authenticated QUIC
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
