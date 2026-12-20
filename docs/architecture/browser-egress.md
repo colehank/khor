@@ -105,7 +105,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/host_view.py --route "$ROUTE" \
   --helper "$HELPER_LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$SHORT_PRIVATE_LAB"
 ```
 
-`SHORT_PRIVATE_LAB` 必须是当前用户的 0700 私有目录；macOS Unix socket 路径有限，夹具要求根路径短于 65 字节。测试 ATS 和自签证书许可只在私有测试包，产品内容组件使用系统 TLS 信任。未测量原生 RSS／能耗／长稳，不据此声称性能预算通过。
+`SHORT_PRIVATE_LAB` 必须是当前用户的 0700 私有目录；macOS Unix socket 路径有限，夹具要求根路径短于 65 字节。浏览器包对明确的 HTTP 网页使用 WebContent ATS 许可；HTTPS 保留系统 TLS 信任，自签名证书只在私有 fixture delegate 内校验。未测量原生 RSS／能耗／长稳，不据此声称性能预算通过。
 
 ## 应用侧租约持有者（内部 API）
 
@@ -113,7 +113,7 @@ Desktop 的可选 `browser` feature 提供 `browser_client::BrowserClient`，普
 
 初次取得的 scope 保留到关闭；Host/原生进程失败只更新状态，用户明确操作才重接，仍核验原 scope；出口失效只接受 Retry，规则见下文。授权重授或 origin 改变不能借旧 Retry 得到新选择。管道记录上限 16 KiB、写入截止五秒、取消半条读取保留前缀。新导航 ticket、原生对象与 Workbench 意图共同拒绝迟到的页面事件；提交后的同 origin 重定向仅更新显示地址，不能改变授权或产生新业务请求。
 
-Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私有假 helper 验证分包取消、容量、进程失败后不自动重启及 Drop 回收，不冒充 WebKit 验证。真实原生及真实 Host 证据见上一节；此 Rust API 尚未完成 Mac 产品窗口挂载，不标记 P4.4 交付完成。CI 的既有 Desktop `--all-features` 测试和 Clippy 会覆盖这条可选路径，核心 1.95 门不变。
+内部 API 阶段 Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私有假 helper 验证分包取消、容量、进程失败后不自动重启及 Drop 回收，不冒充 WebKit 验证。真实原生及真实 Host 证据见上一节，后续 GPUI 入口另行验证；单凭内部 API 不标记 P4.4 交付完成。CI 的既有 Desktop `--all-features` 测试和 Clippy 覆盖可选路径，核心 1.95 门不变。
 
 出口失联或 `access_blocked` 会立即丢弃租约并退休当前原生票。已排队的 loaded、location、site_error、navigation_requested 均不能改状态或重挂；只有当前窗口的 close 仍可结束。失效期间 Navigate 不重接；用户明确 Retry 才核验原 scope、取得新代理并发新票，新授权必须新选择。原租约被确认不可用时也不继续尝试旧凭据。
 

@@ -54,7 +54,7 @@ for line in sys.stdin:
         selection: Selection::Local,
         data: root.path().join("unused"),
         cache: root.path().into(),
-        helper: helper.clone(),
+        helper: Renderer::Executable(helper.clone()),
     };
     let client = BrowserClient::start(config()).unwrap();
     let mut state = client.observe();
@@ -261,7 +261,7 @@ while True:
                 selection: Selection::Borrowed(selected),
                 data: root.path().into(),
                 cache: root.path().into(),
-                helper,
+                helper: Renderer::Executable(helper),
             })
             .unwrap();
             let mut state = client.observe();

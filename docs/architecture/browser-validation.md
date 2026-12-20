@@ -79,6 +79,37 @@ python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$
 
 任何未知或失败都保留原选择及计数，不自动重跑加载命令。结束时只停止自己创建的 provider，确认其 Host 子进程退出，再移除自己的临时 `data` 身份；保留二进制和脱敏证据到独立复验结束。
 
+## GPUI 按需入口的同机样本
+
+macOS ARM64 上，两个独立私有 Host、真实 Noq、打包的 WebKit helper 和真实 GPUI 窗口已通过同机整合。只用合成内容和 loopback 目标；测试目录在专用构建用户的持久盘，Linux 核心回归在独占 tmpfs，不能据此比较磁盘或内存性能。
+
+| 动作 | 目标 GET 增量 |
+|---|---:|
+| 无选择／无出口授权 | 0 |
+| 明确本机模式：正常、空文档、HTTP 503 | 3 |
+| 明确选择已授权出口 | 1 |
+| A 停机、同身份重启，用户明确 Retry | 1 |
+| C 撤权、重授，旧 scope 明确 Retry | 0 |
+| 关闭旧页，用户明确新选择 | 1 |
+| 控制窗口关闭后再次明确打开 | 1 |
+| 缺管理连接，明确本机模式 | 1 |
+
+合计八次预期 GET。A 停机和原 scope 准备不会自动重载；C 重授不能复活原选择。候选修正前，真实撤权阶段错误显示为站点失败；同一失败的 `unconfirmed` 管道负例先红，退休原生票后完整流程通过。QA 的只读队列围栏返回先前命令处理后的真实状态，避免用旧的 Unknown 充当重试已拒绝。
+
+原选中文本任务在刷新、浏览器打开和关闭期间保留，没有创建 Runtime Node。原生内容进程具有实际 800×632 外窗；控制窗口从自身渲染生成 PNG 并完整解码，明确没有显示器截图。该图片是 GPUI 控制界面，不冒充内容窗口像素；内容组件之前的像素样本见上文。控制窗口关闭以及主工作区正常关闭都不留下 helper；未配置管理连接的本机模式另外通过。
+
+复跑仅在独占 Mac 构建／测试目录执行，使用同一锁文件：
+
+```sh
+cargo build --locked -p khor-desktop --features browser,qa
+cargo build --locked -p khor-cli --features p2p --bin khor-route
+xcrun swiftc -module-cache-path "$LAB/swift-cache" tests/desktop/owned-window.swift -o "$LAB/owned-window"
+python3 tests/browser/desktop.py --desktop target/debug/khor-desktop \
+  --route target/debug/khor-route --window "$LAB/owned-window" --root "$LAB"
+```
+
+`LAB` 必须已是当前用户的 0700 短私有目录，构建的 `TMPDIR`／缓存也在自己的目录。脚本只启动和结束自己的进程，成功后移除自己的临时身份，保留日志与图片；失败保留私有资料供复核。它调用相同的 UI 动作与真实窗口生命周期，尚未验证物理鼠标触达。窗口检查工具只查询明确 PID 的窗口元数据，helper 还需同时匹配独占缓存路径及父进程，退出判定不把裸 PID 复用当作存活。
+
 ## 尚未覆盖
 
-未执行物理换网、同一 GPUI 窗口的网络恢复、任意网页／所有协议隔离、DNS 预取、原生 RSS／能耗／长稳或完整无障碍验收；没有输出逐连接的路径诊断，以上中继结论依据显式隔离传输配置与成功业务。当前借网仍限定单 ASCII DNS origin、GET、无页面 JavaScript。撤权不能收回已经送达的页面数据；原号核实与原选择重接不意味着允许再次加载。普通工作台的按需入口将在后续独立提交实现。
+未执行物理换网、GPUI 入口的物理跨机恢复、任意网页／所有协议隔离、DNS 预取、cookie 跨 profile 实测、四个真实 WebKit 并发、原生 RSS／能耗／长稳、物理鼠标及完整无障碍验收；没有输出逐连接的路径诊断，前期中继结论依据显式隔离传输配置与成功业务。当前借网仍限定单 ASCII DNS origin、GET、无页面 JavaScript。撤权不能收回已经送达的页面数据；原号核实与原选择重接不意味着允许再次加载。按需入口不代表 P4.4 全部范围已经完成。

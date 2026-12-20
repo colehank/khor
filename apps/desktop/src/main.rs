@@ -1,5 +1,7 @@
 #[cfg(target_os = "macos")]
 mod appearance;
+#[cfg(all(target_os = "macos", feature = "browser"))]
+mod browser_window;
 #[cfg(target_os = "macos")]
 mod grid_output;
 #[cfg(target_os = "macos")]
@@ -34,6 +36,8 @@ fn main() {
     let mut root = None;
     let mut open_text = Vec::new();
     let (mut session, mut session_generation) = (None, None);
+    #[cfg(feature = "browser")]
+    let (mut browser_manager, mut browser_cache) = (None, None);
     #[cfg(feature = "qa")]
     let mut commands = None;
     #[cfg(feature = "qa")]
@@ -49,6 +53,10 @@ fn main() {
             Some("--session") => session = value.to_str().map(str::to_owned),
             Some("--session-generation") => session_generation = value.to_str().map(str::to_owned),
             Some("--open-text") => open_text.push(std::path::PathBuf::from(value)),
+            #[cfg(feature = "browser")]
+            Some("--browser-manager") => browser_manager = Some(std::path::PathBuf::from(value)),
+            #[cfg(feature = "browser")]
+            Some("--browser-cache") => browser_cache = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]
             Some("--acceptance-commands") => commands = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]
@@ -122,10 +130,22 @@ fn main() {
             eprintln!("QA image must be a new writable file");
             std::process::exit(2);
         });
+    #[cfg(feature = "browser")]
+    let browser = browser_window::Settings {
+        manager: browser_manager,
+        cache: browser_cache.unwrap_or_else(|| {
+            node_root
+                .parent()
+                .unwrap_or(&node_root)
+                .join("browser-cache")
+        }),
+    };
     macos::run(macos::Options {
         node_root,
         open_text,
         session,
+        #[cfg(feature = "browser")]
+        browser,
         #[cfg(feature = "qa")]
         report,
         #[cfg(feature = "qa")]

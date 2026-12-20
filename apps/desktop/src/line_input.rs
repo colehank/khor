@@ -77,6 +77,37 @@ pub struct LineInput {
 }
 
 impl LineInput {
+    #[cfg(feature = "browser")]
+    pub fn field(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(cx);
+        input.placeholder = placeholder.into();
+        input
+    }
+    #[cfg(feature = "browser")]
+    pub fn replace_if_revision(
+        &mut self,
+        revision: u64,
+        text: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.terminal
+            || self.revision != revision
+            || self.marked_range.is_some()
+            || text.len() > 8192
+        {
+            return false;
+        }
+        self.content = text.into();
+        self.revision = self.revision.saturating_add(1);
+        self.selected_range = self.content.len()..self.content.len();
+        self.selection_reversed = false;
+        self.last_layout = None;
+        self.last_bounds = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+        true
+    }
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             terminal: false,
