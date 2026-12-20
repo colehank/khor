@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import select
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -15,6 +17,8 @@ if not __debug__:
 peer, node, host_binary = [str(Path(x).resolve()) for x in sys.argv[1:4]]
 root = Path(sys.argv[4]).resolve()
 root.mkdir(mode=0o700)
+work_root=Path(sys.argv[5]).resolve() if len(sys.argv)>5 else root
+if work_root!=root:work_root.mkdir(mode=0o700)
 os.umask(0o077)
 children, buffers, sessions, passed = [], {}, [], []
 
@@ -64,16 +68,16 @@ def stop(p):
 def view(data, target, address, session, attachment='owner-view', mode='write'):
     return launch(peer,'terminal',data,'127.0.0.1:0',target,address,session['id'],session['generation'],attachment,mode)
 
-runtime=root/'runtime';runtime.mkdir(mode=0o700)
+runtime=work_root/'runtime';runtime.mkdir(mode=0o700)
 try:
     serving_node=launch(node,'serve',runtime,host_binary)
     end=time.monotonic()+10
     while not (runtime/'node.json').exists():
         if time.monotonic()>end: raise TimeoutError('node startup')
         time.sleep(.02)
-    created=run(node,'request',runtime,json.dumps({'Create':{'request':'terminal1','cwd':str(root),'program':'/bin/sh','args':['-i']}}))[0]
+    created=run(node,'request',runtime,json.dumps({'Create':{'request':'terminal1','cwd':str(work_root),'program':'/bin/sh','args':['-i']}}))[0]
     assert created['ok']; session=created['value'];sessions.append(session)
-    a,b,c=[root/x for x in ['a','b','c']]
+    a,b,c=[work_root/x for x in ['a','b','c']]
     aid,bid,cid=[run(peer,'init',d)[0]['id'] for d in [a,b,c]]
     for d,i in [(a,bid),(b,aid),(c,bid),(b,cid)]:run(peer,'pair',d,i)
     service=launch(peer,'serve-terminal',b,'127.0.0.1:0',runtime)
@@ -101,11 +105,16 @@ try:
     assert not (b/'terminal-missing-session.lock').exists()
     writer=view(a,bid,address,session);attached=receive(writer);assert attached['ok']
     assert attached['value']['session']['shell_pid']==session['shell_pid']
+    assert not act(writer,{'op':'receipt','request':'19'})['ok']
+    assert act(writer,{'op':'read','cursor':0})['ok'], 'receipt failure destroyed the read view'
+    ready=act(writer,{'op':'write_ready'})
+    assert ready['ok'] and ready['value']['writable'] is True
+    passed.append('missing_receipt_keeps_read_view_and_fresh_write_preflight')
     other=view(a,bid,address,session);assert not receive(other)['ok'];assert other.wait(timeout=5)!=0
     other=view(a,bid,address,session,attachment='different');assert not receive(other)['ok'];assert other.wait(timeout=5)!=0
     run(peer,'grant-terminal',b,runtime,cid,session['id'],'write',success=False)
     passed.append('exclusive_gateway_and_subject_attachment_competition')
-    counter=root/'counter'
+    counter=work_root/'counter'
     command=f"printf X >> '{counter}'; printf 'P22_%s\\n' \"$((23+19))\"\n".encode()
     # Do not read the input result: observe the real side effect, disconnect,
     # then recover by querying that original request, never by retransmitting.
@@ -167,6 +176,9 @@ try:
     replacement=view(c,bid,address,session,attachment='new-owner');assert receive(replacement)['ok']
     assert not act(writer,{'op':'input','request':'2001','bytes':[10]})['ok']
     assert not act(writer,{'op':'detach'})['ok']
+    assert not act(writer,{'op':'write_ready'})['ok']
+    assert not act(writer,{'op':'input','request':'2002','bytes':[10]})['ok']
+    assert not act(writer,{'op':'read','cursor':0})['ok'], 'old grant recovered after revocation'
     assert act(replacement,{'op':'read','cursor':cursor})['ok']
     passed.append('revoke_regrant_and_late_old_controls_do_not_steal_writer')
     run(peer,'revoke',b,cid);run(peer,'pair',b,cid)
@@ -191,6 +203,62 @@ try:
         except Exception:
             if time.monotonic()>end:raise
             time.sleep(.02)
+    assert act(live,{'op':'read','cursor':0})['ok']
+    marker=work_root/'permission-recovery'
+    command_r=f"printf R >> '{marker}'\n".encode()
+    assert act(live,{'op':'input','request':'3002','bytes':list(command_r)})['ok'], 'temporary denial permanently removed the write ceiling'
+    end=time.monotonic()+5
+    while not marker.exists():
+        if time.monotonic()>end:raise TimeoutError('recovered input missing')
+        time.sleep(.01)
+    assert marker.read_bytes()==b'R'
+    passed.append('same_view_writes_after_node_returns_without_resuming')
+    # Exercise real retention without 1025 network requests or replaying an old
+    # input. This local administrator fixture uses only its own private cookie.
+    endpoint=json.loads((runtime/'node.json').read_text())
+    def local_call(op):
+        data=json.dumps({'version':endpoint['version'],'cookie':endpoint['cookie'],'op':op}).encode()
+        with socket.create_connection(('127.0.0.1',endpoint['port']),2) as stream:
+            stream.settimeout(3);stream.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+            stream.sendall(struct.pack('!I',len(data))+data)
+            def exact(n):
+                value=b''
+                while len(value)<n:
+                    chunk=stream.recv(n-len(value))
+                    if not chunk:raise EOFError('private fixture IPC ended')
+                    value+=chunk
+                return value
+            size=struct.unpack('!I',exact(4))[0];assert size<=262144
+            return json.loads(exact(size))
+    target={'session':session['id'],'generation':session['generation']}
+    for sequence in range(4000,5025):
+        until=time.monotonic()+5
+        while True:
+            ready=local_call({'Read':dict(target,cursor=2**64-1)})
+            assert ready['ok']
+            if ready['value'].get('input_ready') is True:break
+            if time.monotonic()>until:raise TimeoutError('local retention fixture stayed busy')
+            time.sleep(.001)
+        assert local_call({'Input':dict(target,request=str(sequence),bytes=[])})['ok']
+    assert not act(live,{'op':'receipt','request':'100'})['ok'], 'old receipt was not naturally evicted'
+    assert act(live,{'op':'read','cursor':0})['ok']
+    ready=act(live,{'op':'write_ready'});assert ready['ok'] and ready['value']['writable'] is True
+    assert act(live,{'op':'input','request':'6000','bytes':list(f"printf S >> '{marker}'\n".encode())})['ok']
+    end=time.monotonic()+5
+    while marker.read_bytes()!=b'RS':
+        if time.monotonic()>end:raise TimeoutError('expired receipt prevented a fresh input')
+        time.sleep(.01)
+    assert counter.read_bytes()==b'X'
+    passed.append('expired_receipt_does_not_replay_or_revoke_current_write_authority')
+    metadata=runtime/'sessions'/session['id']/'session.json';original=metadata.read_bytes()
+    changed=json.loads(original);changed['generation']='different-generation';metadata.write_text(json.dumps(changed))
+    try:
+        assert not act(live,{'op':'write_ready'})['ok']
+        assert not act(live,{'op':'input','request':'6001','bytes':list(command_r)})['ok']
+        assert not act(live,{'op':'read','cursor':0})['ok']
+        assert marker.read_bytes()==b'RS'
+    finally:metadata.write_bytes(original)
+    passed.append('current_view_cannot_follow_another_generation_implicitly')
     run(node,'request',runtime,json.dumps({'End':{'session':session['id'],'generation':session['generation']}}))
     ended=view(c,bid,address,session,attachment='node-live',mode='resume');assert receive(ended)['ok']
     denied=act(ended,{'op':'input','request':'3001','bytes':list(command)})
