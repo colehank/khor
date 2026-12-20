@@ -79,6 +79,13 @@ jobs:
           cargo build --locked -p khor-network --features p2p --example private-relay
           mkdir -m 700 "$RUNNER_TEMP/relay-lab"
           python3 tests/relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay "$RUNNER_TEMP/relay-lab/check"
+      - name: Test durable tasks across real private device processes
+        run: |
+          cargo build --locked --features tasks -p khor-cli --bin khor-task
+          mkdir -m 700 "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/verify.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/task-lab"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
+          python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
@@ -94,6 +101,19 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/$archive/cargo-deny" --locked --workspace --all-features check
 
+  storage-windows:
+    name: Durable storage on Windows (Rust 1.95)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the non-desktop minimum toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test portable storage and actual process reopening
+        run: cargo +1.95.0 test -p khor-task-store --locked
+
   core-msrv:
     name: Core Rust 1.95 minimum
     runs-on: ubuntu-24.04
@@ -105,7 +125,9 @@ jobs:
       - name: Install fixed core minimum
         run: rustup toolchain install 1.95.0 --profile minimal
       - name: Test core without the desktop toolchain requirement
-        run: cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+        run: |
+          cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+          cargo +1.95.0 test --locked -p khor-host --features tasks
 
   desktop:
     name: Native macOS desktop
@@ -133,13 +155,13 @@ jobs:
   gate:
     name: Rebuild quality gate
     if: always()
-    needs: [rust, core-msrv, desktop, terminal_lifetime]
+    needs: [rust, core-msrv, desktop, storage-windows, terminal_lifetime]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and minimum toolchain
         env:
           RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = 'success,success,success,success'
+        run: test "$RESULTS" = 'success,success,success,success,success'
 
   terminal_lifetime:
     name: Persistent terminal controller budgets

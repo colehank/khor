@@ -10,3 +10,19 @@ workspace = true
 
 [dependencies]
 khor-resource-graph.workspace = true
+
+[features]
+durable = ["dep:serde", "dep:serde_json", "dep:sha2"]
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+optional = true
+
+[dependencies.serde_json]
+version = "1"
+optional = true
+
+[dependencies.sha2]
+version = "0.10"
+optional = true
