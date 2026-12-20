@@ -1,5 +1,7 @@
 //! Versioned local transport. Credentials never appear in diagnostic formatting.
 #![cfg(unix)]
+pub mod native;
+pub use native::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File, OpenOptions},
@@ -85,6 +87,44 @@ pub enum Op {
     History {
         session: String,
     },
+    NativeCreate(NativeStart),
+    NativeCreateReceipt {
+        request: String,
+    },
+    NativeWriteOffer {
+        session: String,
+        generation: String,
+        native_id: String,
+    },
+    NativeRead {
+        session: String,
+        generation: String,
+        native_id: String,
+        cursor: u64,
+    },
+    NativePrompt {
+        session: String,
+        generation: String,
+        native_id: String,
+        request: String,
+        offer: String,
+        intent: String,
+        text: String,
+    },
+    NativeReceipt {
+        session: String,
+        generation: String,
+        native_id: String,
+        request: String,
+        intent: String,
+    },
+    NativeCancel {
+        session: String,
+        generation: String,
+        native_id: String,
+        request: String,
+        intent: String,
+    },
     Read {
         session: String,
         generation: String,
@@ -169,6 +209,31 @@ impl Op {
     pub fn target(&self) -> Option<(&str, Option<&str>)> {
         match self {
             Self::History { session } => Some((session, None)),
+            Self::NativeWriteOffer {
+                session,
+                generation,
+                ..
+            }
+            | Self::NativeRead {
+                session,
+                generation,
+                ..
+            }
+            | Self::NativePrompt {
+                session,
+                generation,
+                ..
+            }
+            | Self::NativeReceipt {
+                session,
+                generation,
+                ..
+            }
+            | Self::NativeCancel {
+                session,
+                generation,
+                ..
+            } => Some((session, Some(generation))),
             Self::Read {
                 session,
                 generation,
@@ -627,6 +692,49 @@ pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
             true,
         ),
         Op::Stop => ("stop", None, Some(Op::Ping), true),
+        Op::NativeCreate(start) => (
+            "native_create",
+            valid(&start.start.request),
+            valid(&start.start.request).map(|request| Op::NativeCreateReceipt { request }),
+            true,
+        ),
+        Op::NativePrompt {
+            session,
+            generation,
+            native_id,
+            request,
+            intent,
+            ..
+        }
+        | Op::NativeCancel {
+            session,
+            generation,
+            native_id,
+            request,
+            intent,
+        } => (
+            "native_input",
+            valid(request),
+            (valid_id(session)
+                && valid_id(generation)
+                && valid_id(request)
+                && valid_id(intent)
+                && valid_native_id(native_id))
+            .then(|| Op::NativeReceipt {
+                session: session.clone(),
+                generation: generation.clone(),
+                native_id: native_id.clone(),
+                request: request.clone(),
+                intent: intent.clone(),
+            }),
+            true,
+        ),
+        Op::NativeCreateReceipt { request } => {
+            ("native_create_receipt", valid(request), None, false)
+        }
+        Op::NativeWriteOffer { .. } => ("native_write_offer", None, None, false),
+        Op::NativeRead { .. } => ("native_read", None, None, false),
+        Op::NativeReceipt { request, .. } => ("native_receipt", valid(request), None, false),
         Op::CreateReceipt { request } => (
             "create_receipt",
             valid(request),
