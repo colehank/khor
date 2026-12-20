@@ -108,24 +108,31 @@ async fn body_expiry_does_not_revive_when_the_hosts_wall_clock_origin_moves_back
         )
         .unwrap();
     let reference = &done.artifacts[0].reference;
-    let now = host.task_now().unwrap();
+    // Keep this private Host at a known logical second. Real wall/floor time stays
+    // below the fixture highwater, so disk and scheduler delays cannot consume the
+    // one-second grant before the positive assertion. Production clocks are unchanged.
+    let now = 1u64 << 40;
+    assert!(host.task_now().unwrap() < now);
+    *host.catalog_highwater.lock().unwrap() = now * 1000;
+    assert_eq!(host.task_now().unwrap(), now);
     store.set_body_access(&owner, reference, false).unwrap();
     store
         .grant_body(&owner, &principal, reference, now, Some(now + 1))
         .unwrap();
     assert!(host.task_body(&store, &principal, reference).is_ok());
-    *host.catalog_highwater.lock().unwrap() = (now + 2) * 1000;
+    *host.catalog_highwater.lock().unwrap() = (now + 1) * 1000;
+    assert_eq!(host.task_now().unwrap(), now + 1);
     assert!(host.task_body(&store, &principal, reference).is_err());
     // This changes only a private Host fixture, never the operating system clock.
     host.catalog_clock = (std::time::UNIX_EPOCH, std::time::Instant::now());
-    assert!(host.task_now().unwrap() >= now + 2);
+    assert_eq!(host.task_now().unwrap(), now + 1);
     assert!(host.task_body(&store, &principal, reference).is_err());
     store
-        .grant_body(&owner, &principal, reference, now + 2, Some(now + 20))
+        .grant_body(&owner, &principal, reference, now + 1, Some(now + 2))
         .unwrap();
     assert!(host.task_body(&store, &principal, reference).is_ok());
     store
-        .grant_body(&owner, &principal, reference, now + 2, None)
+        .grant_body(&owner, &principal, reference, now + 1, None)
         .unwrap();
     assert!(host.task_body(&store, &principal, reference).is_err());
 }

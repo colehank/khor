@@ -352,6 +352,8 @@ mod platform {
             }
             return match &op {
                 Op::ReceiptOffered { intent, .. } if valid_id(intent) => {
+                    // Disk records cannot prove that a conflicting or incomplete binding
+                    // was never admitted. Keep the original outcome indeterminate.
                     Ok(Reply::yes(receipt.offered_receipt(request, intent)?))
                 }
                 Op::Receipt { .. } => Ok(Reply::yes(receipt.legacy_receipt()?)),

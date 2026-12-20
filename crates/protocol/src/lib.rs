@@ -185,6 +185,27 @@ pub struct OfferedReceipt {
     pub intent: String,
     pub receipt: InputReceipt,
 }
+/// This is emitted only when the current offered intent was not admitted.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct InputRefusal {
+    pub generation: String,
+    pub request: String,
+    pub intent: String,
+    pub state: String,
+}
+pub fn input_refused(generation: &str, request: &str, intent: &str) -> Reply {
+    Reply {
+        ok: false,
+        value: serde_json::to_value(InputRefusal {
+            generation: generation.into(),
+            request: request.into(),
+            intent: intent.into(),
+            state: "not_accepted".into(),
+        })
+        .expect("serializable refusal"),
+    }
+}
 /// Disk metadata for the existing bounded receipt, not a second transaction log.
 /// Old readers see `intent_bound`, never a delivered receipt they can claim.
 #[derive(Serialize, Deserialize, Clone)]
