@@ -640,6 +640,10 @@ mod tests {
                     Err(error) => panic!("bounded geometry test accept: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_write_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(3)))
                 .unwrap();
@@ -661,8 +665,9 @@ mod tests {
             )
             .unwrap();
         });
-        assert!(matches!(handle.terminal_info(), Err(ReadFailure::Revoked)));
+        let result = handle.terminal_info();
         worker.join().unwrap();
+        assert!(matches!(result, Err(ReadFailure::Revoked)));
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(handle.terminal_info(), Err(ReadFailure::Revoked)));
         assert_eq!(
