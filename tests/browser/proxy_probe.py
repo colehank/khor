@@ -23,6 +23,7 @@ sys.dont_write_bytecode = True
 class Target(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.gets += 1
+        self.server.proxy_auth_leaked |= self.headers.get("Proxy-Authorization") is not None
         body = b'isolated-proxy-marker'
         self.send_response(200)
         self.send_header('Content-Type', 'text/plain')
@@ -137,6 +138,7 @@ def verify(binary, root, scheme, target_host, proxy_kind, listen_host, snapshot=
         context.load_cert_chain(cert, key)
         target.socket = context.wrap_socket(target.socket, server_side=True)
     target.gets = 0
+    target.proxy_auth_leaked = False
     threading.Thread(target=target.serve_forever, daemon=True).start()
     proxy = Proxy(('127.0.0.1', 0), Handler)
     proxy.target = target.server_port
@@ -180,6 +182,7 @@ def verify(binary, root, scheme, target_host, proxy_kind, listen_host, snapshot=
             if snapshot and name == 'authorized':
                 assert value.get('rendered_ink_pixels', 0) > 100 and value.get('width', 0) > 0 and value.get('height', 0) > 0, value
                 assert (lab / 'authorized.png').is_file()
+            assert not target.proxy_auth_leaked, 'proxy credentials reached the controlled target'
             positive = name in ('local', 'authorized')
             assert value['loaded'] == positive, (name, value)
             assert gets == (1 if positive else 0), (name, gets)

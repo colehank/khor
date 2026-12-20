@@ -90,3 +90,19 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/proxy_probe.py --probe "$LAB/Pro
 ```
 
 探针使用自有服务和非持久 profile，不改系统代理、DNS/hosts 或信任库；真实 Host→原生私有管道的整合另行验证，以上代理 fixture 不是三机借网。
+
+## Host 到原生容器的首片
+
+新增内部按需容器经匿名管道接收已有 `BrowserLease` 的凭据和 scope，仍使用同一个内容 SDK。控制记录上限 16 KiB、待输出状态上限 64 KiB、状态写阻塞截止五秒；AppKit 每次只处理一条输入，空闲没有轮询。父管道或窗口关闭即退出；父调用方必须同时释放租约。旧 scope 不能改模式或 origin，导航 ticket 的迟到状态不能改变新页。容器不创建身份、Endpoint 或 Host。
+
+真实 macOS 同机双 Host 的整合已通过：无 grant 时零目标 TCP/GET；授权后非模拟 Noq 流到受控目标、640×480 快照有 577 个文字像素；原 scope 重接不发 GET；撤销重授后旧 scope 拒绝，明确新选择才产生第二笔 GET。实际容器也已加载页面，并在父管道关闭后正常退出。数据只来自隔离身份与合成标记；同机多进程不能证明物理多机、换网或任意页面隔离。工作台入口、地址编辑与出口确认仍未交付。
+
+```sh
+python3 tests/browser/build_probe.py --root "$VIEW_LAB" --entry view
+python3 tests/browser/build_probe.py --root "$HELPER_LAB" --entry host
+PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/host_view.py --route "$ROUTE" \
+  --probe "$VIEW_LAB/ProxyProbe.app/Contents/MacOS/probe" \
+  --helper "$HELPER_LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$SHORT_PRIVATE_LAB"
+```
+
+`SHORT_PRIVATE_LAB` 必须是当前用户的 0700 私有目录；macOS Unix socket 路径有限，夹具要求根路径短于 65 字节。测试 ATS 和自签证书许可只在私有测试包，产品内容组件使用系统 TLS 信任。未测量原生 RSS／能耗／长稳，不据此声称性能预算通过。

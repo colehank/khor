@@ -24,6 +24,7 @@ enum BrowserSelection {
     case borrowed(URL, BrowserProxyConfiguration)
 }
 enum BrowserViewEvent {
+    case location(String, URL)
     case loading(String)
     case loaded(String)
     case emptyDocument(String)
@@ -186,6 +187,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         guard mounted, webView === self.webView, let navigation = navigation,
               let expected = expected, navigation === expected else { return }
         install(webView)
+        if let url = webView.url { event(.location(ticket, url)) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard mounted, webView === self.webView, let navigation = navigation,

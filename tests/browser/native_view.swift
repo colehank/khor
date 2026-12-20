@@ -117,8 +117,11 @@ final class Driver {
         } catch { finish(["loaded": false, "origin_rejected": true]) }
     }
 }
-guard CommandLine.arguments.count == 2, #available(macOS 14.0, *),
-      let input = try? JSONDecoder().decode(Input.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) else { exit(2) }
+guard CommandLine.arguments.count == 2, #available(macOS 14.0, *) else { exit(2) }
+let inputBytes: Data
+if CommandLine.arguments[1] == "-" { inputBytes = FileHandle.standardInput.readDataToEndOfFile() }
+else { inputBytes = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])) }
+guard inputBytes.count <= 16384, let input = try? JSONDecoder().decode(Input.self, from: inputBytes) else { exit(2) }
 let app = NSApplication.shared; app.setActivationPolicy(.accessory)
 let driver = Driver(input); driver.start()
 DispatchQueue.main.asyncAfter(deadline: .now() + 12) { driver.finish(["loaded": false, "deadline": true]) }
