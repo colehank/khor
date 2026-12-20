@@ -9,9 +9,11 @@ publish.workspace = true
 workspace = true
 
 [features]
-p2p = ["dep:iroh", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rustix", "dep:getrandom", "dep:zeroize"]
+p2p = ["dep:noq", "dep:iroh", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rustix", "dep:getrandom", "dep:zeroize"]
 
 [dependencies]
+# Already locked through iroh; exposes the native per-stream affinity enum.
+noq = { version = "=1.7.0", default-features = false, optional = true }
 iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "fast-apple-datapath"], optional = true }
 tokio = { version = "1", features = ["time", "sync"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }

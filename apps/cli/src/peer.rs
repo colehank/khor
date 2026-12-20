@@ -248,7 +248,10 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let reply = client.act(action).await?;
+                    let reply = match client.act(action).await {
+                        Ok(reply)=>reply,
+                        Err(error)=>{if let Some(context)=client.failure_context(){eprintln!("{}",json!({"network_failure":context}));}return Err(error);}
+                    };
                     let response = response_started.elapsed();
                     print_json(diagnostic.response(
                         serde_json::to_value(reply)?,
@@ -287,11 +290,8 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(connection.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let reply = if args[0] == "catalog" {
-                        serde_json::to_value(connection.catalog().await?)?
-                    } else {
-                        serde_json::to_value(connection.status().await?)?
-                    };
+                    let reply=async{Result::Ok(if args[0]=="catalog" {serde_json::to_value(connection.catalog().await?)?}else{serde_json::to_value(connection.status().await?)?})}.await;
+                    let reply=match reply {Ok(reply)=>reply,Err(error)=>{if let Some(context)=connection.failure_context(){eprintln!("{}",json!({"network_failure":context}));}return Err(error);}};
                     let response = response_started.elapsed();
                     let transport = if diagnostic.enabled {
                         connection.diagnostics()

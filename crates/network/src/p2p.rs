@@ -1,7 +1,7 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
 mod policy;
 mod recovery;
-pub use recovery::Exchange;
+pub use recovery::{Exchange,RecoverySnapshot};
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
@@ -30,6 +30,7 @@ use std::{
 pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
 pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
+pub const STATUS_PROGRESS_ALPN: &[u8] = b"khor/status-progress/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn error<T>(message: &str) -> Result<T> {
@@ -213,11 +214,12 @@ impl DirectEndpoint {
     }
     pub fn enable_terminal(self) -> Self {
         self.endpoint
-            .set_alpns(vec![ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
+            .set_alpns(vec![STATUS_PROGRESS_ALPN.to_vec(),ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
         self
     }
     pub fn enable_sharing(self) -> Self {
         self.endpoint.set_alpns(vec![
+            STATUS_PROGRESS_ALPN.to_vec(),
             ALPN.to_vec(),
             TERMINAL_ALPN.to_vec(),
             SHARING_ALPN.to_vec(),
@@ -316,9 +318,7 @@ impl DirectEndpoint {
                 .clone();
             let hint = EndpointAddr::new(peer).with_relay_url(url);
             self.hints.set_endpoint_info(hint.clone());
-            let connection = self
-                .endpoint
-                .connect(hint, alpn)
+            let connection = connect_native(&self.endpoint,hint,alpn,&self.config)
                 .await
                 .map_err(|_| std::io::Error::other("configured relay peer handshake failed"))?;
             if self.closed.load(Ordering::Acquire) || connection.remote_id() != peer {
@@ -386,14 +386,14 @@ impl DirectEndpoint {
                 let direct_hint = EndpointAddr::new(peer).with_ip_addr(address);
                 let direct = async {
                     let (connection, owner) = match cached {
-                        Some(owner) => (owner.endpoint.connect(direct_hint, alpn).await?, owner),
+                        Some(owner) => (connect_native(&owner.endpoint,direct_hint,alpn,&self.config).await?, owner),
                         None => self.isolate_for(direct_hint, alpn).await?,
                     };
                     Result::Ok((connection, Some(owner)))
                 };
                 let primary = async {
                     self.hints.set_endpoint_info(hint.clone());
-                    let connection = self.endpoint.connect(hint, alpn).await?;
+                    let connection = connect_native(&self.endpoint,hint,alpn,&self.config).await?;
                     Result::Ok((connection, None))
                 };
                 tokio::pin!(direct);tokio::pin!(primary);
@@ -406,7 +406,7 @@ impl DirectEndpoint {
                 result
             } else {
                 match generation.isolated.clone() {
-                Some(owner) => (owner.endpoint.connect(hint, alpn).await?, Some(owner)),
+                Some(owner) => (connect_native(&owner.endpoint,hint,alpn,&self.config).await?, Some(owner)),
                 None if generation.changed => {
                     // Public iroh 1.7 cannot clear the stale initial route per dial.
                     // Do not spend the entire deadline awaiting that route first.
@@ -418,7 +418,7 @@ impl DirectEndpoint {
                 }
                 None => {
                     self.hints.set_endpoint_info(hint.clone());
-                    (self.endpoint.connect(hint, alpn).await?, None)
+                    (connect_native(&self.endpoint,hint,alpn,&self.config).await?, None)
                 }
                 }
             };
@@ -445,7 +445,7 @@ impl DirectEndpoint {
                 recovery: self.config.automatic().then(|| recovery::Recovery {
                     endpoint: self.endpoint.clone(), hints: self.hints.clone(), device: device.clone(),
                     probes: self.probes.clone(), closed: self.closed.clone(), alpn,
-                    attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
+                    stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
                 }),
                 config: self.config.clone(),
             })
@@ -496,7 +496,7 @@ impl DirectEndpoint {
             }
             tracked.push(Arc::downgrade(&owner));
         }
-        let connection = owner.endpoint.connect(hint, alpn).await?;
+        let connection = connect_native(&owner.endpoint,hint,alpn,&self.config).await?;
         Ok((connection, owner))
     }
 
@@ -587,6 +587,12 @@ async fn build_with(
     )
     .await
 }
+async fn connect_native(endpoint:&Endpoint,hint:EndpointAddr,alpn:&[u8],config:&NetworkConfig)->Result<Connection> {
+    if config.automatic() && alpn==ALPN {
+        let options=iroh::endpoint::ConnectOptions::new().with_additional_alpns(vec![ALPN.to_vec()]);
+        Ok(endpoint.connect_with_opts(hint,STATUS_PROGRESS_ALPN,options).await?.await?)
+    } else { Ok(endpoint.connect(hint,alpn).await?) }
+}
 async fn build_with_until(
     key: SecretKey,
     bind: Address,
@@ -605,7 +611,7 @@ async fn build_with_until(
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .keylog(false)
-        .alpns(if accept { vec![ALPN.to_vec()] } else { vec![] })
+        .alpns(if accept { vec![STATUS_PROGRESS_ALPN.to_vec(),ALPN.to_vec()] } else { vec![] })
         .clear_address_lookup()
         .address_lookup(hints)
         .clear_ip_transports()

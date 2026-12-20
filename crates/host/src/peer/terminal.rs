@@ -409,6 +409,7 @@ impl PeerHost {
                 write_view: false,
                 recovery_version: false,
                 write_epoch: None,
+                phase: "connected",
             })
         })
         .await
@@ -989,8 +990,12 @@ pub struct TerminalClient {
     write_view: bool,
     recovery_version: bool,
     write_epoch: Option<String>,
+    phase: &'static str,
 }
 impl TerminalClient {
+    pub fn failure_context(&self)->Option<Value> {
+        self.connection.recovery_snapshot().map(|snapshot|json!({"operation_stage":self.phase,"transport":snapshot}))
+    }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.connection.diagnostics()
     }
@@ -1049,6 +1054,7 @@ impl TerminalClient {
         }
         let scope = self.scope.clone().ok_or("not attached")?;
         if matches!(action, Action::Input { .. }) {
+            self.phase="preflight";
             let ready = self
                 .exchange_recovering(
                     Request {
@@ -1073,6 +1079,7 @@ impl TerminalClient {
         }
         let readiness = matches!(action, Action::WriteReady);
         let detach = matches!(action, Action::Detach);
+        self.phase="request";
         let reply = self
             .exchange_recovering(
                 Request {
@@ -1124,10 +1131,12 @@ impl TerminalClient {
         }
         self.host.authorize(self.connection.remote_id()).await?;
         let was_writable = self.writable;
+        self.phase="redial";
         let next = self.connection.redial_until(deadline.into()).await?;
         self.host.authorize(next.remote_id()).await?;
         self.connection = next;
         self.writable = false;
+        self.phase="restore";
         let restored = self
             .exchange(
                 Request {
@@ -1156,6 +1165,7 @@ impl TerminalClient {
         }
         self.write_epoch = restored.value["write_epoch"].as_str().map(str::to_owned);
         self.writable = was_writable && restored.value["writable"] == true;
+        self.phase="safe_reconciliation";
         self.exchange(
             Request {
                 version: VERSION,

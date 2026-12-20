@@ -390,6 +390,7 @@ impl PeerClient {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
+    pub fn failure_context(&self)->Option<khor_network::p2p::RecoverySnapshot>{self.current().recovery_snapshot()}
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.current().diagnostics()
     }
@@ -408,7 +409,7 @@ impl PeerClient {
             let original = self.current();
             let peer = original.remote_id();
             self.allowed(peer).await?;
-            let framed = original.automatic_recovery();
+            let framed = original.automatic_recovery() && original.alpn()==khor_network::p2p::STATUS_PROGRESS_ALPN;
             let bytes = serde_json::to_vec(&StatusRequest {
                 version: VERSION,
                 operation: if framed {
@@ -418,7 +419,7 @@ impl PeerClient {
                 },
             })?;
             let first = original
-                .exchange_until(&bytes, limit, deadline, true, framed, || self.allowed(peer))
+                .exchange_until(&bytes, limit, deadline, framed, framed, || self.allowed(peer))
                 .await?;
             let bytes = match first {
                 khor_network::p2p::Exchange::Reply(bytes) => bytes,
@@ -439,6 +440,8 @@ impl PeerClient {
                         }
                         current.clone()
                     };
+                    let framed=current.alpn()==khor_network::p2p::STATUS_PROGRESS_ALPN;
+                    let bytes=serde_json::to_vec(&StatusRequest{version:VERSION,operation:if framed {format!("{operation}/progress/1")}else{operation.into()}})?;
                     match current
                         .exchange_until(&bytes, limit, deadline, false, framed, || {
                             self.allowed(peer)

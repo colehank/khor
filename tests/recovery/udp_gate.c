@@ -1,6 +1,7 @@
 // Test processes only: drop UDP sends while preserving the real bound sockets.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -28,10 +29,24 @@ __attribute__((constructor)) static void initialize(void) {
 static size_t length(const struct msghdr *msg) {
     size_t n=0;for(size_t i=0;i<msg->msg_iovlen;i++)n+=msg->msg_iov[i].iov_len;return n;
 }
-static int dropped(int fd,const struct msghdr *msg) {
-    if(!gate || !atomic_load_explicit(&gate->blocked,memory_order_acquire))return 0;
+static int should_drop(int fd) {
+    if(!gate)return 0;
+    uint64_t mode=atomic_load_explicit(&gate->blocked,memory_order_acquire);
+    if(!mode)return 0;
     int type=0;socklen_t size=sizeof(type);
     if(getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&size) || type!=SOCK_DGRAM)return 0;
+    if(mode==1)return 1;
+    // Optional native single-process experiment: restrict loss to one owned
+    // bound UDP port. Values 0/1 and the 24-byte ABI remain unchanged.
+    if((mode&65535)!=2 || !(mode>>16) || (mode>>16)>65535)_exit(93);
+    struct sockaddr_storage address;socklen_t len=sizeof(address);
+    if(getsockname(fd,(struct sockaddr *)&address,&len))return 0;
+    uint16_t port=address.ss_family==AF_INET ? ntohs(((struct sockaddr_in *)&address)->sin_port)
+        : address.ss_family==AF_INET6 ? ntohs(((struct sockaddr_in6 *)&address)->sin6_port) : 0;
+    return port==(mode>>16);
+}
+static int dropped(int fd,const struct msghdr *msg) {
+    if(!should_drop(fd))return 0;
     atomic_fetch_add_explicit(&gate->packets,1,memory_order_relaxed);
     atomic_fetch_add_explicit(&gate->bytes,length(msg),memory_order_relaxed);return 1;
 }
@@ -40,11 +55,8 @@ ssize_t sendmsg(int fd,const struct msghdr *msg,int flags) {
     return real_sendmsg(fd,msg,flags);
 }
 int sendmmsg(int fd,struct mmsghdr *msgs,unsigned int count,int flags) {
-    if(count && gate && atomic_load_explicit(&gate->blocked,memory_order_acquire)) {
-        int type=0;socklen_t size=sizeof(type);
-        if(!getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&size) && type==SOCK_DGRAM) {
-            for(unsigned int i=0;i<count;i++){dropped(fd,&msgs[i].msg_hdr);msgs[i].msg_len=(unsigned int)length(&msgs[i].msg_hdr);}return (int)count;
-        }
+    if(count && should_drop(fd)) {
+        for(unsigned int i=0;i<count;i++){dropped(fd,&msgs[i].msg_hdr);msgs[i].msg_len=(unsigned int)length(&msgs[i].msg_hdr);}return (int)count;
     }
     return real_sendmmsg(fd,msgs,count,flags);
 }

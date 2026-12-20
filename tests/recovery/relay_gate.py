@@ -1,5 +1,6 @@
 """Transparent test-only WebSocket V3 data fault; the native Relay stays intact."""
 import os
+import queue
 import socket
 import struct
 import threading
@@ -45,6 +46,7 @@ class RelayGate:
         self.listener = socket.socket(); self.listener.bind(('127.0.0.1', 0)); self.listener.listen()
         self.url = 'http://127.0.0.1:%d/' % self.listener.getsockname()[1]
         self.backend = None; self.wedged = False; self.probing = False; self.closed = False
+        self.data_delay=0; self.drop_from=None; self.data_seen=0
         self.data_dropped = self.control_pongs = 0; self.connections = []; self.errors = []
         self.thread = threading.Thread(target=self.accept, daemon=True); self.thread.start()
 
@@ -74,6 +76,22 @@ class RelayGate:
                     time.sleep(.1)
             threading.Thread(target=ping, daemon=True).start()
             def forward(source, target, from_server):
+                pending=queue.Queue(maxsize=32)
+                def transmit(raw):
+                    if target is backend:
+                        with lock: target.sendall(raw)
+                    else: target.sendall(raw)
+                def delayed():
+                    try:
+                        while not self.closed:
+                            try: due,raw,payload=pending.get(timeout=.1)
+                            except queue.Empty: continue
+                            while not self.closed and time.monotonic()<due: time.sleep(max(0,min(.05,due-time.monotonic())))
+                            if self.wedged or (from_server and self.drop_from is not None and payload[1:33]==self.drop_from):
+                                self.data_dropped+=1;continue
+                            if not self.closed: transmit(raw)
+                    except OSError: pass
+                threading.Thread(target=delayed,daemon=True).start()
                 try:
                     while not self.closed:
                         raw, opcode, payload = frame(source)
@@ -81,12 +99,16 @@ class RelayGate:
                         if from_server and opcode == 2 and payload == b'\x0a'+nonce:
                             self.control_pongs += 1
                             continue
-                        if self.wedged and opcode == 2 and payload[:1] in [b'\x04',b'\x05',b'\x06',b'\x07']:
+                        data_frame=opcode==2 and payload[:1] in [b'\x04',b'\x05',b'\x06',b'\x07']
+                        if data_frame: self.data_seen+=1
+                        source_blocked=(from_server and self.drop_from is not None and payload[1:33]==self.drop_from)
+                        if data_frame and (self.wedged or source_blocked):
                             self.data_dropped += 1
                             continue
-                        if target is backend:
-                            with lock: target.sendall(raw)
-                        else: target.sendall(raw)
+                        if data_frame and self.data_delay>0:
+                            if len(raw)>65580: raise ValueError('delayed fixture datagram oversized')
+                            pending.put_nowait((time.monotonic()+self.data_delay,raw,payload))
+                        else: transmit(raw)
                 except (EOFError, OSError): pass
                 except Exception as error: self.errors.append(str(error))
                 finally:
