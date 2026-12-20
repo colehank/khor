@@ -42,6 +42,7 @@ jobs:
           python3 tests/runtime/receipt_publication.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/fsync-gate.so" "$RUNNER_TEMP/runtime-lab/receipts"
           python3 tests/runtime/outcome.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/outcome"
           python3 tests/runtime/offers.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/offers"
+          python3 tests/runtime/controller.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/controller"
           python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/check"
       - name: Test bounded Runtime admission under real read pressure
         run: |
