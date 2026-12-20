@@ -27,6 +27,20 @@ struct Step {
     calls: u32,
     completed: u32,
     elapsed_ms: f64,
+    active: u32,
+    since: Option<Instant>,
+}
+impl Step {
+    fn elapsed_at(&self, now: Instant) -> f64 {
+        self.elapsed_ms
+            + self.since.map_or(0., |since| {
+                now.saturating_duration_since(since).as_secs_f64() * 1000. * f64::from(self.active)
+            })
+    }
+    fn settle(&mut self, now: Instant) {
+        self.elapsed_ms = self.elapsed_at(now);
+        self.since = Some(now);
+    }
 }
 struct State {
     sequence: u64,
@@ -64,7 +78,6 @@ struct Span {
     report: SetupDiagnostics,
     sequence: u64,
     phase: SetupPhase,
-    started: Instant,
     completed: bool,
 }
 impl Drop for Span {
@@ -76,7 +89,11 @@ impl Drop for Span {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let step = &mut state.steps[self.phase as usize];
-        step.elapsed_ms += self.started.elapsed().as_secs_f64() * 1000.;
+        step.settle(Instant::now());
+        step.active = step.active.saturating_sub(1);
+        if step.active == 0 {
+            step.since = None;
+        }
         if self.completed {
             step.completed = step.completed.saturating_add(1);
         }
@@ -96,19 +113,21 @@ impl SetupDiagnostics {
         };
         let sequence = {
             let mut state = report.0.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.overlapping |= state.current.is_some();
+            state.overlapping |= state.steps.iter().any(|step| step.active > 0);
             state.sequence = state.sequence.wrapping_add(1);
             let sequence = state.sequence;
             state.current = Some((sequence, phase));
             state.last = Some(phase);
-            state.steps[phase as usize].calls = state.steps[phase as usize].calls.saturating_add(1);
+            let step = &mut state.steps[phase as usize];
+            step.settle(Instant::now());
+            step.active = step.active.saturating_add(1);
+            step.calls = step.calls.saturating_add(1);
             sequence
         };
         let mut span = Span {
             report: report.clone(),
             sequence,
             phase,
-            started: Instant::now(),
             completed: false,
         };
         let result = operation.await;
@@ -118,13 +137,14 @@ impl SetupDiagnostics {
     }
     pub fn snapshot(&self) -> serde_json::Value {
         let state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
         let steps: Vec<_> = PHASES
             .iter()
             .filter_map(|phase| {
                 let step = state.steps[*phase as usize];
                 (step.calls > 0).then(|| {
                     serde_json::json!({"phase":phase,"calls":step.calls,
-                "completed":step.completed,"elapsed_ms":step.elapsed_ms})
+                "completed":step.completed,"in_flight":step.active,"elapsed_ms":step.elapsed_at(now)})
                 })
             })
             .collect();
@@ -140,6 +160,99 @@ impl SetupDiagnostics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn live_snapshots_include_pending_time_without_accumulating_observations() {
+        let report = SetupDiagnostics::default();
+        let copy = report.clone();
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            SetupDiagnostics::measure(Some(&copy), SetupPhase::UpstreamReady, async move {
+                let _ = started.send(());
+                std::future::pending::<Result<()>>().await
+            })
+            .await
+        });
+        waiting.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let first = report.snapshot();
+        assert!(first["steps"][0]["elapsed_ms"].as_f64().unwrap() > 10.);
+        assert_eq!(first["steps"][0]["in_flight"], 1);
+        for _ in 0..32 {
+            let value = report.snapshot();
+            assert!(
+                value["steps"][0]["elapsed_ms"].as_f64().unwrap()
+                    <= value["total_ms"].as_f64().unwrap() + 1.
+            );
+        }
+        task.abort();
+        let _ = task.await;
+        let stopped = report.snapshot();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let final_value = report.snapshot();
+        assert_eq!(
+            stopped["steps"][0]["elapsed_ms"],
+            final_value["steps"][0]["elapsed_ms"]
+        );
+        assert_eq!(final_value["steps"][0]["completed"], 0);
+        assert_eq!(final_value["steps"][0]["in_flight"], 0);
+    }
+    #[test]
+    fn phase_clock_sums_concurrent_work_but_snapshot_never_commits_it() {
+        let now = Instant::now();
+        let mut step = Step {
+            active: 1,
+            since: Some(now),
+            ..Step::default()
+        };
+        for _ in 0..32 {
+            assert_eq!(step.elapsed_at(now + Duration::from_secs(1)), 1000.);
+        }
+        step.settle(now + Duration::from_secs(2));
+        step.active += 1;
+        assert_eq!(step.elapsed_at(now + Duration::from_secs(3)), 4000.);
+        step.settle(now + Duration::from_secs(4));
+        step.active -= 1;
+        assert_eq!(step.elapsed_at(now + Duration::from_secs(5)), 7000.);
+        step.settle(now + Duration::from_secs(5));
+        step.active -= 1;
+        step.since = None;
+        assert_eq!(step.elapsed_at(now + Duration::from_secs(20)), 7000.);
+    }
+    #[tokio::test]
+    async fn cancelling_one_of_two_same_phase_calls_preserves_the_other_live_clock() {
+        let report = SetupDiagnostics::default();
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let mut tasks = Vec::new();
+        for _ in 0..2 {
+            let copy = report.clone();
+            let started = barrier.clone();
+            tasks.push(tokio::spawn(async move {
+                SetupDiagnostics::measure(Some(&copy), SetupPhase::UpstreamReady, async move {
+                    started.wait().await;
+                    std::future::pending::<Result<()>>().await
+                })
+                .await
+            }));
+        }
+        barrier.wait().await;
+        assert_eq!(report.snapshot()["steps"][0]["in_flight"], 2);
+        let first = tasks.pop().unwrap();
+        first.abort();
+        let _ = first.await;
+        let one = report.snapshot();
+        assert_eq!(one["steps"][0]["in_flight"], 1);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(
+            report.snapshot()["steps"][0]["elapsed_ms"]
+                .as_f64()
+                .unwrap()
+                > one["steps"][0]["elapsed_ms"].as_f64().unwrap()
+        );
+        let second = tasks.pop().unwrap();
+        second.abort();
+        let _ = second.await;
+        assert_eq!(report.snapshot()["steps"][0]["in_flight"], 0);
+    }
     #[tokio::test]
     async fn overlapping_setup_reports_incomplete_ready_without_summing_wall_time() {
         let report = SetupDiagnostics::default();
