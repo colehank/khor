@@ -37,6 +37,30 @@ struct Progress {
     trace: Trace,
 }
 impl Progress {
+    async fn exchange_until<T>(
+        &self,
+        exchange: impl std::future::Future<Output = Result<T>>,
+        total_deadline: tokio::time::Instant,
+        idle_deadline: tokio::time::Instant,
+    ) -> Result<T> {
+        tokio::pin!(exchange);
+        let total = tokio::time::sleep_until(total_deadline);
+        let idle = tokio::time::sleep_until(idle_deadline);
+        tokio::pin!(total, idle);
+        loop {
+            tokio::select! {
+                biased;
+                result=&mut exchange=>return result,
+                _=&mut total=>return Err(durable::Error::NotReady.into()),
+                _=self.changed.notified()=>{let last=*self.last.lock().map_err(|_|"upload progress poisoned")?;idle.as_mut().reset(last+REQUEST);},
+                _=&mut idle=>{
+                    let last=*self.last.lock().map_err(|_|"upload progress poisoned")?;
+                    if tokio::time::Instant::now()<last+REQUEST {idle.as_mut().reset(last+REQUEST);}
+                    else {return Err(durable::Error::NotReady.into());}
+                },
+            }
+        }
+    }
     fn advance(&self, write: bool, count: usize) {
         if count == 0 {
             return;
@@ -178,23 +202,10 @@ impl RoutingClient {
                 &bytes,
             )?)
         };
-        tokio::pin!(exchange);
-        let total = tokio::time::sleep(TRANSFER);
-        let idle = tokio::time::sleep(REQUEST);
-        tokio::pin!(total, idle);
-        loop {
-            tokio::select! {
-                biased;
-                result=&mut exchange=>return result,
-                _=&mut total=>return Err(durable::Error::NotReady.into()),
-                _=progress.changed.notified()=>{let last=*progress.last.lock().map_err(|_|"upload progress poisoned")?;idle.as_mut().reset(last+REQUEST);},
-                _=&mut idle=>{
-                    let last=*progress.last.lock().map_err(|_|"upload progress poisoned")?;
-                    if tokio::time::Instant::now()<last+REQUEST {idle.as_mut().reset(last+REQUEST);}
-                    else {return Err(durable::Error::NotReady.into());}
-                },
-            }
-        }
+        let now = tokio::time::Instant::now();
+        progress
+            .exchange_until(exchange, now + TRANSFER, now + REQUEST)
+            .await
     }
 }
 #[cfg(feature = "task-fixture")]
@@ -349,21 +360,40 @@ mod tests {
                 operation: durable::digest(b"deadline race"),
             },
         };
-        let expired =
-            tokio::time::sleep_until(tokio::time::Instant::now() - Duration::from_secs(1));
-        tokio::pin!(expired);
-        // Both branches are ready. This is the production ordering, with a fresh
-        // transport event at the old timer boundary rather than a longer idle TTL.
+        let expired = tokio::time::Instant::now() - Duration::from_secs(1);
+        // The actual sender loop sees both the old timer and a fresh event.
         progress.advance(true, 1);
-        let notice =
-            tokio::select! {biased;_=progress.changed.notified()=>true,_=&mut expired=>false};
-        assert!(notice);
-        let recorded = *progress.last.lock().unwrap();
-        assert!(tokio::time::Instant::now() < recorded + REQUEST);
-        // A stale notification does not renew a genuinely expired timestamp.
+        let complete = async {
+            tokio::task::yield_now().await;
+            Ok(7)
+        };
+        assert_eq!(
+            progress
+                .exchange_until(complete, tokio::time::Instant::now() + TRANSFER, expired)
+                .await
+                .unwrap(),
+            7
+        );
+        // A stale notification cannot renew a genuinely expired timestamp.
         *progress.last.lock().unwrap() = tokio::time::Instant::now() - REQUEST;
         progress.changed.notify_one();
-        progress.changed.notified().await;
-        assert!(tokio::time::Instant::now() >= *progress.last.lock().unwrap() + REQUEST);
+        assert!(
+            progress
+                .exchange_until(
+                    std::future::pending::<Result<()>>(),
+                    tokio::time::Instant::now() + TRANSFER,
+                    expired
+                )
+                .await
+                .is_err()
+        );
+        // Fresh progress never overrides the absolute deadline.
+        progress.advance(false, 1);
+        assert!(
+            progress
+                .exchange_until(std::future::pending::<Result<()>>(), expired, expired)
+                .await
+                .is_err()
+        );
     }
 }

@@ -248,7 +248,9 @@ impl PeerHost {
             let upgrade = upgrade.clone();
             let upload = upload.clone();
             async move {
-                let reply = match host.route_http(peer, request, upgrade, upload).await {
+                // Separate the HTTP driver's layout from optional business
+                // futures; keep the non-desktop MSRV without a global limit.
+                let reply = match Box::pin(host.route_http(peer, request, upgrade, upload)).await {
                     Ok(reply) => reply,
                     Err(_) => response(StatusCode::FORBIDDEN, br#"{"state":"denied"}"#.to_vec()),
                 };

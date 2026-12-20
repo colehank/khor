@@ -1,8 +1,8 @@
 //! One bounded owner job per accepted dispatch/effect; only original receipts recover.
 use super::*;
-use durable::{
-    DelegationPhase, DelegationStatus, DelegationSubmission, Manifest, PublicationReceipt,
-};
+#[cfg(feature = "task-fixture")]
+use durable::PublicationReceipt;
+use durable::{DelegationPhase, DelegationStatus, DelegationSubmission, Manifest};
 use khor_task_store::{DispatchOrigin, EffectObservation, ReceiptAccess};
 mod dispatch;
 mod effect;
