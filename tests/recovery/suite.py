@@ -29,7 +29,7 @@ def failure_context(directory):
             result[key] = value[key]
     allowed = {
         'error': {'AssertionError', 'TimeoutError', 'RuntimeError', 'BrokenPipeError', 'OSError', 'ValueError', 'KeyError', 'IndexError'},
-        'phase': {'setup', 'session_created', 'paired', 'status', 'attached', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
+        'phase': {'setup', 'session_created', 'paired', 'status', 'attach_reply', 'attached', 'input_reply', 'effect_wait', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
     }
     for key, choices in allowed.items():
         if isinstance(value.get(key), str) and value[key] in choices:

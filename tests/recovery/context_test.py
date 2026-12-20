@@ -18,6 +18,10 @@ summary=failure_context(root)
 assert summary['phase']=='backup_wait_report' and summary['udp_drops']==[4,0,5]
 assert summary['paths']==[{'kind':'ip','selected':True,'rx_datagrams':6}]
 assert 'DO_NOT_PUBLISH' not in json.dumps(summary)
+for phase in ['attach_reply','attached','input_reply','effect_wait','input_delivered']:
+    value['phase']=phase
+    (root/'failure.json').write_text(json.dumps(value))
+    assert failure_context(root)['phase']==phase
 value['udp_drops']=[1,2,3,4]
 (root/'failure.json').write_text(json.dumps(value))
 assert 'udp_drops' not in failure_context(root)

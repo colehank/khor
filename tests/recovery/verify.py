@@ -15,6 +15,7 @@ import threading
 from urllib.parse import urlparse
 from relay_gate import RelayGate
 from runtime_gate import RuntimeGate
+from effect import wait_for_effect
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]
@@ -112,12 +113,15 @@ try:
     status=receive(status_process);assert status_process.wait(timeout=7)==0
     assert status['ok'] and status['reply']['node']==bid and status['reply']['subject']==aid,status
     client=launch(cli('terminal',a,ip_bind,bid,address,session['id'],session['generation'],'recovery-view','write',profile=cfg),env=udp_gate('caller-udp'))
-    phase='attached'
+    phase='attach_reply'
     attached=receive(client);assert attached['ok'] and selected(attached,'relay' if start_relay else 'ip'),attached
+    phase='attached'
     counter=runtime_root/'counter'
     command=f"printf X >> '{counter}'; printf 'RECOVERY_%s\\n' \"$((20+22))\"\n".encode()
+    phase='input_reply'
     before,_=act(client,{'op':'input','request':'1','bytes':list(command)});assert before['ok'] and before['value']['state']=='delivered'
-    wait(lambda:counter.exists());assert counter.read_bytes()==b'X';effect_observed=time.monotonic();phase='input_delivered'
+    phase='effect_wait'
+    wait_for_effect(counter);assert counter.read_bytes()==b'X';effect_observed=time.monotonic();phase='input_delivered'
     if boundary:
         # Match a cold physical sequence: read immediately after the one input,
         # start one-way loss at effect+55ms, then read every 920ms across restore.

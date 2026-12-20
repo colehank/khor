@@ -2,6 +2,7 @@
 """Real PTY controller fencing and resize. All processes/files belong to this fixture."""
 import concurrent.futures,fcntl,json,os,signal,socket,struct,subprocess,sys,time
 from pathlib import Path
+from owned_process import stop_owned_process
 if not __debug__:raise RuntimeError('run without Python -O')
 node_bin,host_bin,root=map(lambda value:Path(value).resolve(),sys.argv[1:4]);root.mkdir(mode=0o700);os.umask(0o077)
 (root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;session=None
@@ -47,19 +48,7 @@ def stop_owned_hosts():
         if owned['id']!=directory.name:raise RuntimeError('owned session cleanup identity changed')
         try:call(owned['endpoint'],{'End':{'session':owned['id'],'generation':owned['generation']}})
         except (OSError,EOFError,ValueError):pass
-        deadline=time.monotonic()+10;signalled=False
-        while True:
-            ps=subprocess.run(['ps','-ww','-p',str(owned['host_pid']),'-o','stat=','-o','command='],capture_output=True,text=True,timeout=3)
-            if ps.returncode==1 and not ps.stdout.strip():break
-            ps.check_returncode();fields=ps.stdout.strip().split(None,1)
-            if not fields or fields[0].startswith('Z'):break
-            if len(fields)!=2 or str(directory) not in fields[1]:raise RuntimeError('refusing to signal unrelated Host')
-            if time.monotonic()>deadline:
-                if signalled:raise TimeoutError('owned Host cleanup')
-                try:os.kill(owned['host_pid'],signal.SIGTERM)
-                except ProcessLookupError:break
-                signalled=True;deadline=time.monotonic()+5
-            time.sleep(.02)
+        stop_owned_process(owned['host_pid'],str(directory))
 try:
     log=(root/'node.log').open('wb');node=subprocess.Popen([node_bin,'serve',runtime,host_bin],env=minimal,stdout=log,stderr=log);log.close()
     wait(lambda:(runtime/'node.json').exists() and node_call('Ping')['ok'])
