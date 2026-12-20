@@ -143,7 +143,9 @@ jobs:
   storage-windows:
     name: Durable storage on Windows (Rust 1.95)
     runs-on: windows-2025
-    timeout-minutes: 10
+    # This outer runner budget includes variable host/storage time. Command
+    # thresholds, business deadlines and frozen-reader negative checks stay fixed.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
