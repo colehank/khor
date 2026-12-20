@@ -1,5 +1,20 @@
 use super::super::execution::Worker;
 use super::*;
+enum ReceiptRead {
+    Observed(Box<DelegationStatus>),
+    AccessRefused,
+}
+fn receipt_reply(reply: TaskReply) -> Result<ReceiptRead> {
+    // Only a canonical application response is an explicit refusal. A generic
+    // HTTP error, malformed reply or lost answer remains an exchange failure.
+    if reply.state == "denied"
+        && reply.error == Some(durable::Error::NotVisible)
+        && reply.value.is_none()
+    {
+        return Ok(ReceiptRead::AccessRefused);
+    }
+    confirmed(reply).map(|status| ReceiptRead::Observed(Box::new(status)))
+}
 fn matches(status: &DelegationStatus, origin: &DispatchOrigin) -> bool {
     status.manifest == origin.manifest.id
         && status.decision == origin.decision
@@ -69,15 +84,15 @@ impl Worker {
         &self,
         client: &RoutingClient,
         origin: &DispatchOrigin,
-    ) -> Result<DelegationStatus> {
-        confirmed(
+    ) -> Result<ReceiptRead> {
+        receipt_reply(
             client
-                .task(&action(DelegationAction::Receipt {
+                .task_reply(&action(DelegationAction::Receipt {
                     manifest: Box::new(origin.manifest.clone()),
                     decision: origin.decision.clone(),
                     authority_hint: self.host.delegation_hint()?,
                 }))
-                .await,
+                .await?,
         )
     }
     async fn run_dispatch(
@@ -178,7 +193,13 @@ impl Worker {
         loop {
             tokio::time::sleep(CHECK).await;
             let status = self.receipt_at(&client, &origin).await;
-            if let Ok(status) = status {
+            if matches!(status, Ok(ReceiptRead::AccessRefused)) {
+                trace.at("dispatch.original_receipt_access_refused");
+                // The send may already have happened. The existing owner job
+                // settles this claimed operation as needs_reconciliation.
+                return Err(durable::Error::NotVisible.into());
+            }
+            if let Ok(ReceiptRead::Observed(status)) = status {
                 if !matches(&status, &origin) {
                     return Err(durable::Error::Corrupt.into());
                 }
@@ -186,7 +207,7 @@ impl Worker {
                     status.phase,
                     DelegationPhase::Complete | DelegationPhase::Denied
                 ) {
-                    self.record_dispatch(peer, &origin, status).await?;
+                    self.record_dispatch(peer, &origin, *status).await?;
                     trace.at("dispatch.original_terminal_receipt");
                     return Ok(());
                 }
@@ -306,17 +327,56 @@ impl PeerHost {
             .delegation_client(origin.manifest.binding.target.node.parse()?, &target_hint)
             .await?;
         let outcome = worker.receipt_at(&client, &origin).await;
-        if let Ok(outcome) = outcome
+        if let Ok(ReceiptRead::Observed(outcome)) = outcome
             && matches!(
                 outcome.phase,
                 DelegationPhase::Complete | DelegationPhase::Denied
             )
         {
             return Ok(serde_json::to_value(
-                worker.record_dispatch(peer, &origin, outcome).await?,
+                worker.record_dispatch(peer, &origin, *outcome).await?,
             )?);
         }
         let checked = worker.dispatch_origin(peer, origin.manifest.id).await?;
         Ok(serde_json::to_value(checked.status)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_an_explicit_application_access_refusal_ends_the_receipt_wait() {
+        let denied = || TaskReply {
+            state: "denied".into(),
+            request: None,
+            value: None,
+            error: Some(durable::Error::NotVisible),
+        };
+        assert!(matches!(
+            receipt_reply(denied()),
+            Ok(ReceiptRead::AccessRefused)
+        ));
+        for (state, error) in [
+            ("unknown", None),
+            ("denied", None),
+            ("denied", Some(durable::Error::Storage)),
+            ("rejected", Some(durable::Error::Busy)),
+            ("rejected", Some(durable::Error::NotReady)),
+            ("rejected", Some(durable::Error::Unsupported)),
+        ] {
+            assert!(
+                receipt_reply(TaskReply {
+                    state: state.into(),
+                    request: None,
+                    value: None,
+                    error
+                })
+                .is_err()
+            );
+        }
+        let mut malformed = denied();
+        malformed.value = Some(json!({"unexpected":true}));
+        assert!(receipt_reply(malformed).is_err());
     }
 }

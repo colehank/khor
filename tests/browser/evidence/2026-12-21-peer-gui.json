@@ -1,0 +1,34 @@
+{
+  "product_commit": "7689f6d8a7148d42ae4b39df11617d6ab23cb803",
+  "consumer": "macOS ARM64, actual GPUI and packaged WebKit",
+  "provider": "Linux x86_64, isolated loopback HTTP target",
+  "network": {
+    "mode": "relay_only",
+    "relay_url": "https://usw1-1.relay.n0.iroh.link./",
+    "direct_ip_advertisements": 0,
+    "automatic_exit_switch": false,
+    "per_connection_path_diagnostics_collected": false
+  },
+  "steps": [
+    {"action": "explicit original choice", "seconds": 9.417, "content": "Ready", "provider_gets": 1},
+    {"action": "pause owned provider Host, explicit Retry", "seconds": 0.829, "problem": "ExitUnconfirmed", "provider_gets": 1},
+    {"action": "resume same provider process, observe only", "problem": "ExitUnconfirmed", "provider_gets": 1},
+    {"action": "explicit Retry after resume", "seconds": 13.072, "content": "Ready", "provider_gets": 2},
+    {"action": "revoke provider grant, explicit Retry", "seconds": 4.685, "problem": "ExitUnconfirmed", "provider_gets": 2},
+    {"action": "reauthorize same identities, original-scope Retry", "seconds": 1.679, "problem": "ExitUnconfirmed", "provider_gets": 2},
+    {"action": "close old view, explicit new selection", "new_scope": true, "content": "Ready", "provider_gets": 3}
+  ],
+  "provider_intermediate_counts": "observed on fixture control stdout; final count also retained in target-count.json",
+  "original_task_retained": true,
+  "original_hosts_retained_during_fault_sequence": true,
+  "runtime_node_created": false,
+  "proxy_authorization_reached_target": false,
+  "qa_actions_not_mouse_events": true,
+  "image": "owned GPUI controls only, not a display or native-content screenshot",
+  "cleanup": "only owned role processes; normal workspace-close regression is separate",
+  "owned_role_hosts_after_cleanup": 0,
+  "owned_content_helpers_after_cleanup": 0,
+  "temporary_physical_test_identities_removed": true,
+  "physical_wifi_switch_tested": false,
+  "automatic_page_replay": false
+}
