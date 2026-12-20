@@ -32,6 +32,15 @@ const RULES: &[(&str, &[&str])] = &[
         "khor-cli",
         &["khor-host", "khor-workbench", "khor-text-stats"],
     ),
+    (
+        "khor-desktop",
+        &[
+            "khor-protocol",
+            "khor-host",
+            "khor-workbench",
+            "khor-text-stats",
+        ],
+    ),
     ("khor-architecture", &[]),
 ];
 
