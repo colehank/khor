@@ -50,6 +50,7 @@ jobs:
           python3 tests/runtime/offers.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/offers"
           python3 tests/runtime/controller.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/controller"
           python3 tests/runtime/verify.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/runtime-lab/check"
+          python3 tests/runtime/cli_observation.py target/debug/khor-node target/debug/khor-session-host - "$RUNNER_TEMP/runtime-lab/cli-read"
       - name: Test bounded Runtime admission under real read pressure
         run: |
           cargo build --locked --release -p khor-node -p khor-session-host
