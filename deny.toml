@@ -29,6 +29,7 @@ allow-git = [
   "https://github.com/zed-industries/gpui",
   "https://github.com/zed-industries/font-kit",
   "https://github.com/zed-industries/scap",
+  "https://github.com/zed-industries/alacritty",
 ]
 
 # P2.1 iroh transitive dependency; exact version only. Decision 0003.

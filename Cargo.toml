@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "plugins/*", "tools/*"]
+exclude = ["third_party/vte"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,3 +26,7 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+
+# Exact vte 0.15.0 plus read-only parser-boundary APIs; see docs/architecture/evidence/p42/vte-source.md.
+[patch.crates-io]
+vte = { path = "third_party/vte" }

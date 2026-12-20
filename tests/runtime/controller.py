@@ -97,7 +97,7 @@ try:
     rejected=act('InputOffered',request=str(lease['next_sequence']),offer=original_offer['nonce'],intent='other-window-input',bytes=list(b'printf BAD >>effects.txt\n'))
     assert not rejected['ok'] and rejected['value']['state']=='not_accepted'
     request=lease['next_sequence'];reply=send(proof,request,'first-controlled-input','stty size >size.txt; printf x >>effects.txt\n');assert reply['ok']
-    delivered(request,'first-controlled-input');wait(lambda:(root/'size.txt').read_text().split()==['40','100'])
+    delivered(request,'first-controlled-input');wait(lambda:(root/'size.txt').read_text().split()==['40','100'] and (root/'effects.txt').read_bytes()==b'x')
     assert (root/'effects.txt').read_bytes()==b'x'
     assert not act('ReleaseController',proof=wrong)['ok'] and act('ControllerStatus',proof=proof)['ok']
     assert act('ReleaseController',proof=proof)['ok']
