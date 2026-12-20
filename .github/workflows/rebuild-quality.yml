@@ -252,7 +252,8 @@ jobs:
       - name: Test explicit QAD, TLS and optional UDP observation
         run: |
           python3 tests/network/udp_observer.py "$RUNNER_TEMP/recovery-udp-gate.so" "$RUNNER_TEMP/udp-observer-controls"
-          python3 tests/network/qad.py target/debug/khor-peer target/debug/examples/private-relay "$RUNNER_TEMP/recovery-udp-gate.so" "$RUNNER_TEMP/qad-lab"
+          python3 tests/network/qad_namespace_controls.py "$RUNNER_TEMP/qad-namespace-controls"
+          python3 tests/network/qad_namespace.py target/debug/khor-peer target/debug/examples/private-relay "$RUNNER_TEMP/recovery-udp-gate.so" "$RUNNER_TEMP/qad-lab" --allow-ci-sudo
       - name: Test both auto controllers across operation and lifetime boundaries
         run: |
           python3 tests/terminal/lifetime_suite.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay target/debug/khor-route "$RUNNER_TEMP/auto-controller-logs" "$RUNNER_TEMP/auto-controller-runtime" auto
