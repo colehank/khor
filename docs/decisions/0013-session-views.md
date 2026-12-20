@@ -58,3 +58,52 @@ schemas contain no offer. CI runs it beside the existing Runtime checks. Cross-
 version binaries and window continuity are independently reviewed before the
 complete P4.2 UI is accepted. Existing receipt capacity and resource budgets stay
 unchanged. No agent identity is inferred from a shell, process name or history.
+
+
+## Runtime controller and actual PTY geometry (next slice)
+
+The additive controller operations retain the same private Runtime cookie and
+exact session generation. A Host owns one in-memory, 30-second monotonic lease
+per existing PTY. Acquire compares the observed epoch and a fresh caller intent;
+recovering that same acquire does not renew it. Explicit renewal, release, expiry,
+and bounded resize are checked by the Host. A competing window cannot steal its
+geometry or input. Read-only TerminalInfo neither acquires nor renews a lease.
+The secret proof is not returned in metadata, generic recovery hints, history,
+remote read responses, Resource Graph or plugin responses.
+
+InputControlled uses the existing sequence, intent, payload digest, bounded
+receipt ledger and PTY writer; it adds no second transaction log. Existing receipt
+lookups remain recoverable after ownership changes. New legacy writes are refused
+while a controller is held. Every actual acquisition, release and expiry rotates
+the old offered-input nonce without advancing the high-water mark. Same-token
+acquisition recovery leaves the epoch and deadline unchanged. An old offer cannot
+become valid after a geometry-only controller handoff. Unknown writes are queried
+under their original identity and never resent automatically. Unknown acquisition
+is recovered using its original epoch/token, never a new caller intent.
+
+Old Hosts reject the new operation names; a client must retain a read-only view
+rather than falling back to legacy input or resize. Original operations and their
+response shapes remain unchanged. The lease ends with its Host; no on-disk proof
+or credentials are added, and no extra PTY, Host or agent is launched.
+
+**Transitional remote boundary:** the existing legacy gateway uses a global
+runtime lock and cannot yet present a Runtime controller proof. A live legacy
+lock conservatively prevents *new* local controller claims; it does not revoke an
+already owned local controller. An unlocked residual file does not reserve any
+session. This is not the final remote coordination model: bridge the existing
+per-session authenticated gateway writer registry to these Host operations before
+claiming simultaneous permanent gateway/local controller support. Reuse its Trust
+grant and attachment checks, and release/renew the Host proof on the same existing
+writer lifecycle. Do not introduce another authentication or ownership store.
+
+```sh
+python3 tests/runtime/controller.py target/debug/khor-node target/debug/khor-session-host NEW_PRIVATE_FIXTURE
+```
+
+The isolated real PTY regression verifies independent simultaneous callers, wrong
+cookie/proof refusal, actual `stty size`, exact Shell side effects, geometry-only
+old-offer invalidation without high-water allocation, original receipt recovery,
+real lease expiry, independent sessions and a real separate-process legacy lock
+startup/crash/residual lifecycle. That lock fixture is not an authenticated QUIC
+integration test. Native grid rendering and continuous key input remain the next
+slice and are not claimed by this protocol test.
