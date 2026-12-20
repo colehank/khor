@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 mod artifacts;
+mod coordination;
 mod files;
 mod runs;
 pub use artifacts::Output;
@@ -452,6 +453,9 @@ impl Store {
         }
         let limit = data_limit(&budget)?;
         put_with_limit(&mut records, &mut budget, &key, &head, limit)?;
+        if previous != allowed {
+            coordination::invalidate_task(&tx, &meta, &mut budget, task, &head.creator)?;
+        }
         save_budget(&mut meta, &budget)?;
         drop(meta);
         drop(records);
