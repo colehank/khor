@@ -31,6 +31,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Test optional browser lifecycle without a GUI
+        run: cargo test --locked -p khor-desktop --features browser --lib browser_client
       - name: Test authenticated private network feature
         run: |
           cargo test --locked --all-features -p khor-network -p khor-host
@@ -152,7 +154,9 @@ jobs:
   storage-windows:
     name: Durable storage on Windows (Rust 1.95)
     runs-on: windows-2025
-    timeout-minutes: 10
+    # This outer runner budget includes variable host/storage time. Command
+    # thresholds, business deadlines and frozen-reader negative checks stay fixed.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -246,9 +250,15 @@ jobs:
         run: cargo clippy --locked -p khor-desktop --all-targets --all-features -- -D warnings
       - name: Test retained sessions, native input, real tasks and QA protection
         run: cargo test --locked -p khor-desktop --all-features
+      - name: Compile the on-demand native browser and its WebKit fixture
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/browser-helper" "$RUNNER_TEMP/browser-view"
+          python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-helper" --entry host
+          python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-view" --entry view
       - name: Build ordinary desktop without QA writers
         run: |
           cargo build --locked -p khor-desktop
+          cargo test --locked -p khor-desktop
           qa_exit_code=0
           target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-report "$RUNNER_TEMP/forbidden-report" || qa_exit_code=$?
           test "$qa_exit_code" -eq 2
@@ -258,7 +268,7 @@ jobs:
           target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-commands "$RUNNER_TEMP/forbidden-command" || qa_exit_code=$?
           test "$qa_exit_code" -eq 2
           test ! -e "$RUNNER_TEMP/forbidden-command"
-          python3 -m py_compile tests/desktop/sessions.py tests/desktop/grids.py tests/desktop/grid_performance.py tests/desktop/raw.py
+          python3 -m py_compile tests/desktop/sessions.py tests/desktop/grids.py tests/desktop/grid_performance.py tests/desktop/raw.py tests/desktop/native.py
 
   gate:
     name: Rebuild quality gate
@@ -291,10 +301,17 @@ jobs:
           cargo build --locked -p khor-node -p khor-session-host
           cargo build --locked -p khor-network --features p2p --example private-relay
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -ldl -o "$RUNNER_TEMP/recovery-udp-gate.so"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/runtime/fsync_gate.c -ldl -o "$RUNNER_TEMP/recovery-receipt-fsync.so"
       - name: Test original PTY recovery, cold alternatives and five repeated faults
         run: |
           python3 tests/recovery/context_test.py "$RUNNER_TEMP/recovery-failure-context"
           python3 tests/recovery/effect_test.py
+          python3 tests/recovery/receipt_test.py
+          receipt_fixture=(--peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --relay target/debug/examples/private-relay --udp-gate "$RUNNER_TEMP/recovery-udp-gate.so" --fsync-gate "$RUNNER_TEMP/recovery-receipt-fsync.so")
+          python3 tests/recovery/receipt_startup.py "${receipt_fixture[@]}" --root "$RUNNER_TEMP/receipt-pause" --family ipv6
+          python3 tests/recovery/receipt_startup.py "${receipt_fixture[@]}" --root "$RUNNER_TEMP/receipt-publish-error" --mode error --expect unconfirmed --family ipv4
+          python3 tests/recovery/receipt_startup.py "${receipt_fixture[@]}" --root "$RUNNER_TEMP/receipt-deadline" --mode timeout --expect unconfirmed --family ipv4
+          python3 tests/recovery/receipt_startup.py "${receipt_fixture[@]}" --root "$RUNNER_TEMP/receipt-revoked" --mode revoke --expect rejected --family ipv6
           python3 tests/recovery/suite.py --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --relay target/debug/examples/private-relay --gate "$RUNNER_TEMP/recovery-udp-gate.so" --logs "$RUNNER_TEMP/recovery-logs" --runtimes "$RUNNER_TEMP/recovery-runtime"
       - name: Test explicit QAD, TLS and optional UDP observation
         run: |
@@ -308,6 +325,11 @@ jobs:
         run: |
           crate=$(python3 -c 'import os,pathlib; home=pathlib.Path(os.environ.get("CARGO_HOME",pathlib.Path.home()/".cargo")); paths=list(home.glob("registry/cache/*/noq-proto-1.7.0.crate")); print(next(iter(paths)))')
           python3 tests/recovery/upstream_cid.py --crate "$crate" --lab "$RUNNER_TEMP/upstream-cid" --fetch
+      - name: Test original task receipt refusal and real Relay outages
+        run: |
+          cargo build --locked --features task-fixture -p khor-cli --bin khor-task --bin khor-route
+          mkdir -m 700 "$RUNNER_TEMP/task-receipt-lab"
+          python3 tests/tasks/receipt_refusal.py --route target/debug/khor-route --task target/debug/khor-task --relay target/debug/examples/private-relay --root "$RUNNER_TEMP/task-receipt-lab"
 
   terminal_lifetime:
     name: Persistent terminal controller budgets

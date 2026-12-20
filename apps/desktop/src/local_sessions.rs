@@ -1,5 +1,6 @@
 //! A local owner's existing Runtime sessions. Reading never starts a process.
 pub mod control;
+pub mod native;
 use khor_protocol::{
     Endpoint, InputOffer, InputRefusal, OfferedReceipt, Op, Output, Reply, Session, WriteOffer,
     call, check_private_dir, load, valid_id,
@@ -24,6 +25,7 @@ pub struct SessionKey {
     pub source: LocalSourceKey,
     pub id: String,
     pub generation: String,
+    pub native_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadFailure {
@@ -50,6 +52,7 @@ pub struct SessionHandle {
     source: LocalSessions,
     authority: Session,
     retired: Arc<AtomicBool>,
+    native: Option<khor_protocol::NativeBinding>,
 }
 pub struct PendingInput {
     receipt: PendingReceipt,
@@ -182,11 +185,53 @@ impl LocalSessions {
         self.0.retired.load(Ordering::Acquire)
     }
     pub fn attach(&self, id: &str) -> Result<SessionHandle> {
+        let authority = self.record(id)?;
+        let native = self.profile(&authority, false)?;
         Ok(SessionHandle {
             source: self.clone(),
-            authority: self.record(id)?,
+            authority,
             retired: Arc::new(AtomicBool::new(false)),
+            native,
         })
+    }
+    fn profile(
+        &self,
+        session: &Session,
+        expected_native: bool,
+    ) -> Result<Option<khor_protocol::NativeBinding>> {
+        let dir = self.0.root.join("sessions").join(&session.id);
+        let path = dir.join("native.json");
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(value) => value,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if expected_native {
+                    return Err(ReadFailure::Revoked);
+                }
+                let result = match std::fs::symlink_metadata(dir.join("native-start.json")) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    _ => Err(ReadFailure::Unconfirmed),
+                };
+                self.confirm_root()?;
+                return result;
+            }
+            Err(_) => return Err(ReadFailure::Unconfirmed),
+        };
+        if !metadata.is_file() || metadata.uid() != self.0.uid || metadata.mode() & 0o077 != 0 {
+            return Err(ReadFailure::Revoked);
+        }
+        if metadata.len() > 8192 {
+            return Err(ReadFailure::Unconfirmed);
+        }
+        let binding: khor_protocol::NativeBinding =
+            load(&path).map_err(|_| ReadFailure::Unconfirmed)?;
+        if !binding.valid() {
+            return Err(ReadFailure::Unconfirmed);
+        }
+        if binding.generation != session.generation {
+            return Err(ReadFailure::Revoked);
+        }
+        self.confirm_root()?;
+        Ok(Some(binding))
     }
     pub fn discovery(&self) -> Result<DiscoveryCursor> {
         self.confirm_root()?;
@@ -260,6 +305,7 @@ impl SessionHandle {
             },
             id: self.authority.id.clone(),
             generation: self.authority.generation.clone(),
+            native_id: self.native.as_ref().map(|value| value.native_id.clone()),
         }
     }
     pub fn host_pid(&self) -> u32 {
@@ -280,7 +326,12 @@ impl SessionHandle {
             {
                 Err(ReadFailure::Revoked)
             } else {
-                Ok(())
+                let profile = self.source.profile(&current, self.native.is_some())?;
+                match (&profile, &self.native) {
+                    (None, None) => Ok(()),
+                    (Some(current), Some(bound)) if current.same_target(bound) => Ok(()),
+                    _ => Err(ReadFailure::Revoked),
+                }
             }
         });
         if result == Err(ReadFailure::Revoked) {

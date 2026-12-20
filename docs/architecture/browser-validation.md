@@ -1,0 +1,74 @@
+# 浏览器内部切片 · 2026-12-20
+
+[边界](browser-egress.md) · [决策](../decisions/0015-browser-egress.md)
+
+本轮验证既有 Host 的私有租约、真实 Noq 出口、原生 WebKit 内容和按需控制桥。尚未通过 GPUI 产品入口，不将其标为 P4.4 完成。所有身份、目录、服务和内容都是独占测试资源；受控 HTTP 目标只监听出口机器的 loopback。没有改系统代理、DNS/hosts、信任库或用户网络。
+
+## 已执行样本
+
+macOS ARM64 为访问端 A、Linux x86_64 为出口 C。两端明确配置 `relay_only`、同一个指定 V3 中继，bind/hint 均为 `relay`，不允许 IP 或其他设备回落。浏览器使用保留测试域名，Host 将其精确 authority 映射到原授权的 C loopback IP:port；不是由访问端 DNS 解析目标。
+
+| 操作 | 租约准备 | 原生加载及快照 | 结果 |
+|---|---:|---:|---|
+| 首个明确选择 | 2417 ms | 6125 ms | 实际内容加载，640×480／577 文字像素 |
+| A Host 重启，原 scope 只读重接 | 1635 ms | 未启动原生导航 | 保留原 scope，标记 GET 仍为 1 |
+| C 撤销重授后查询旧 scope | 1474 ms | 未启动原生导航 | 明确 403，标记 GET 仍为 1 |
+| 用户明确新选择 | 2080 ms | 5214 ms | 实际内容加载，577 文字像素；标记 GET 为 2 |
+
+一次样本，不是分位数或可用性保证。时长来自访问端单调时钟，原生时长包含私有测试进程启动、实际加载和快照。C 独立保存两次有效 `/marker` GET 的计数；此计数不是全部 TCP 尝试或无效 HTTP 路径的审计。配套同机整合夹具另外统计 TCP accepts，未授权准备为零，原 scope 重接不发业务请求。
+
+出口测试二进制 SHA-256：`f172ab6fb265b8eb2d8a0a706701f1d18354da06ef01dd4ac0a1b5ac57515cde`。Host 核心来自已验证的管理 API 组合（与 rebuild `a20f02e21` 的该路径相同），原生内容使用本轮 SDK。跨机样本直接调用私有管理租约和真实 SDK，没有经过新增 Rust 应用持有者或 GPUI 入口。源代码、平台二进制和原始日志在独占验收目录保留，公开记录不含机器地址、用户路径、临时身份或代理凭据。
+
+Linux Rust 1.100 上，Desktop 可选 `browser` 路径 28 项测试和 Clippy 通过；其中三项 browser_client 测试覆盖匿名管道分包、容量、退出回收及六种失效／明确重试组合。旧实现的延后事件确定触发额外 mount／navigate，先红后绿。该管道夹具不模拟成 WebKit 或远端授权实测。Mac Rust 1.95 已构建真实 Host；核心 1.95 门未变。普通 Desktop 默认不开 browser，不引入浏览器常驻线程。
+
+## 两端复验
+
+先从同一候选构建 `khor-route`，Mac 另用 `build_probe.py --entry view` 构建真实内容 fixture。每台机器各自创建 0700 私有目录和 0600 显式中继配置；Mac 的私有根路径短于 65 字节，避免 Unix socket 平台长度限制。只交换公有设备 ID 和 `manifest.json` 元数据，不复制私钥或代理密码。
+
+两端各在自身目录初始化一次，已有 `data` 时脚本拒绝创建新身份：
+
+```sh
+python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$NETWORK" init
+```
+
+C 在自己的私有目录启动目标及 Host；保存自己的进程号以便结束，A_ID 来自 A 上一步的输出。此进程必须持续运行，授权绑定当前服务所有权：
+
+```sh
+python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$NETWORK" \
+  provider --accessor "$A_ID"
+```
+
+把 C 的 `manifest.json` 作为元数据复制到 A 的私有目录。A 明确加载一次；凭据只从 Unix 管理租约到匿名 stdin，不进入 argv、URL、文件或打印输出：
+
+```sh
+python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$NETWORK" \
+  consumer --manifest "$MANIFEST" --probe "$PROBE"
+cp -p "$LAB/selection.json" "$LAB/original.json"
+```
+
+A 每次 consumer 结束会关闭自己创建的 Host；C 保持运行。原选择仅准备、不发 GET：
+
+```sh
+python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$NETWORK" \
+  consumer --manifest "$MANIFEST" --probe "$PROBE" --original "$LAB/original.json" --prepare-only
+```
+
+C 按 manifest 的 resource 及原 A_ID 撤销并重新授予同一操作，均仅操作该隔离身份：
+
+```sh
+"$ROUTE" --network "$NETWORK" grant-exit "$LAB/data" "$RESOURCE" "$A_ID" "$A_ID" 0
+"$ROUTE" --network "$NETWORK" grant-exit "$LAB/data" "$RESOURCE" "$A_ID" "$A_ID" 600000
+```
+
+A 用原号核实，必须明确拒绝且不启动原生导航；C 标记计数不增加。之后去掉 `--original` 和 `--denied` 才是用户明确新选择，允许第二次 GET：
+
+```sh
+python3 tests/browser/remote_view.py --route "$ROUTE" --root "$LAB" --network "$NETWORK" \
+  consumer --manifest "$MANIFEST" --probe "$PROBE" --original "$LAB/original.json" --denied
+```
+
+任何未知或失败都保留原选择及计数，不自动重跑加载命令。结束时只停止自己创建的 provider，确认其 Host 子进程退出，再移除自己的临时 `data` 身份；保留二进制和脱敏证据到独立复验结束。
+
+## 尚未覆盖
+
+未执行物理换网、同一 GPUI 窗口的网络恢复、任意网页／所有协议隔离、DNS 预取、原生 RSS／能耗／长稳或完整无障碍验收；没有输出逐连接的路径诊断，以上中继结论依据显式隔离传输配置与成功业务。当前借网仍限定单 ASCII DNS origin、GET、无页面 JavaScript。撤权不能收回已经送达的页面数据；原号核实与原选择重接不意味着允许再次加载。普通工作台的按需入口将在后续独立提交实现。

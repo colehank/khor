@@ -99,6 +99,11 @@ impl LineInput {
         input.placeholder = "终端输入 · 支持中文输入法".into();
         input
     }
+    pub fn native(cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(cx);
+        input.placeholder = "输入消息（单行）".into();
+        input
+    }
     fn terminal_key(&self, key: TerminalKey, cx: &mut Context<Self>) -> bool {
         if self.terminal && self.marked_range.is_none() {
             cx.emit(TerminalEvent::Key(key));
