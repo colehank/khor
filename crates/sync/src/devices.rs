@@ -1188,16 +1188,23 @@ mod tests {
     fn batch_import_commits_local_transaction_and_preserves_future_writes() {
         let local = DeviceDoc::new(1).unwrap();
         let remote = DeviceDoc::new(2).unwrap();
+        let another = DeviceDoc::new(4).unwrap();
         local.map().insert("local/name", "uncommitted").unwrap();
         remote.upsert("remote", "remote", &[]).unwrap();
-        local.merge_batch(&[remote.snapshot().unwrap()]).unwrap();
+        another.upsert("another", "another remote", &[]).unwrap();
+        local
+            .merge_batch(&[remote.snapshot().unwrap(), another.snapshot().unwrap()])
+            .unwrap();
         assert_eq!(local.get("local").unwrap().name, "uncommitted");
-        assert!(local.get("remote").is_some());
+        assert_eq!(local.get("remote").unwrap().name, "remote");
+        assert_eq!(local.get("another").unwrap().name, "another remote");
         local.upsert("after", "after", &[]).unwrap();
         let reopened = DeviceDoc::new(3).unwrap();
         reopened.merge(&local.snapshot().unwrap()).unwrap();
         assert!(reopened.get("local").is_some());
         assert!(reopened.get("after").is_some());
+        assert_eq!(reopened.get("remote").unwrap().name, "remote");
+        assert_eq!(reopened.get("another").unwrap().name, "another remote");
     }
 
     /// The watch list travels like a pin, and an upsert leaves it alone:
