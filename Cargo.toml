@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "plugins/*", "tools/*"]
-exclude = ["third_party/vte"]
+exclude = ["vendor/iroh", "third_party/vte"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,6 +27,7 @@ unsafe_code = "forbid"
 dbg_macro = "deny"
 todo = "deny"
 
-# Exact vte 0.15.0 plus read-only parser-boundary APIs; see docs/architecture/evidence/p42/vte-source.md.
+# Exact published baselines plus reviewed minimal extensions; see vendor policy records.
 [patch.crates-io]
+iroh = { path = "vendor/iroh" }
 vte = { path = "third_party/vte" }

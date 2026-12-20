@@ -216,13 +216,38 @@ jobs:
   gate:
     name: Rebuild quality gate
     if: always()
-    needs: [rust, core-msrv, desktop, storage-windows, terminal_lifetime]
+    needs: [rust, core-msrv, desktop, storage-windows, terminal_lifetime, business_recovery]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and minimum toolchain
         env:
           RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = 'success,success,success,success,success'
+        run: test "$RESULTS" = 'success,success,success,success,success,success'
+
+  business_recovery:
+    name: Real business recovery and bounded alternate paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the real terminal and private Relay
+        run: |
+          cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
+          cargo build --locked -p khor-node -p khor-session-host
+          cargo build --locked -p khor-network --features p2p --example private-relay
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -ldl -o "$RUNNER_TEMP/recovery-udp-gate.so"
+      - name: Test original PTY recovery, cold alternatives and five repeated faults
+        run: |
+          python3 tests/recovery/suite.py --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --relay target/debug/examples/private-relay --gate "$RUNNER_TEMP/recovery-udp-gate.so" --logs "$RUNNER_TEMP/recovery-logs" --runtimes "$RUNNER_TEMP/recovery-runtime"
+      - name: Test both auto controllers across operation and lifetime boundaries
+        run: |
+          python3 tests/terminal/lifetime_suite.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay target/debug/khor-route "$RUNNER_TEMP/auto-controller-logs" "$RUNNER_TEMP/auto-controller-runtime" auto
+      - name: Exercise the real published Noq remote CID exhaustion branch
+        run: |
+          crate=$(python3 -c 'import os,pathlib; home=pathlib.Path(os.environ.get("CARGO_HOME",pathlib.Path.home()/".cargo")); paths=list(home.glob("registry/cache/*/noq-proto-1.7.0.crate")); print(next(iter(paths)))')
+          python3 tests/recovery/upstream_cid.py --crate "$crate" --lab "$RUNNER_TEMP/upstream-cid" --fetch
 
   terminal_lifetime:
     name: Persistent terminal controller budgets
