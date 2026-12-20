@@ -497,6 +497,11 @@ async fn private_management_owns_existing_host_and_cancels_the_view_on_control_e
     .unwrap();
     let lease = BrowserLease::open(&directory, &selected).await.unwrap();
     selected.original_scope = Some(lease.scope().to_owned());
+    let authority = selected.authority.clone();
+    selected.authority = format!("other.test:{}", lab.exit.target.port());
+    assert!(BrowserLease::open(&directory, &selected).await.is_err());
+    lab.no_target_connection().await;
+    selected.authority = authority;
     lab.no_target_connection().await;
     let credential = lease.credentials();
     let address = credential.address;

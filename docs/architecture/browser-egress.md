@@ -68,10 +68,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/origin_probe.py --probe "$LAB/Pr
 
 可选 `khor-route serve-browser DATA BIND [RUNTIME]` 在原 Host 上启用 `browser.sock`，普通 `serve` 不增加管理监听。目录要求当前用户私有，socket 要求同 owner、非链接、0600；两侧检查 Unix peer UID。独占内核锁先于旧 socket 清理，第二管理者拒绝且不能移走现有入口。关闭仅按原 dev/inode 清理本次 socket。没有新身份 Endpoint 或同身份自拨。
 
-Host API `BrowserLease::open(DATA, BrowserOpen)` 经有界 HTTP upgrade 建立租约，首次返回仅私有代理凭据和选择 scope，随后只推送合并后的流状态；凭据不进入 argv、URL、公开 API、日志或持久记录。调用者关闭控制连接、进程离开或管理服务关闭，会关闭对应代理及流。最多四个管理连接，准备限五秒／8 KiB，控制记录限 2 KiB，慢控制客户端不产生无界队列。
+Host API `BrowserLease::open(DATA, BrowserOpen)` 经有界 HTTP upgrade 建立租约，首次返回仅私有代理凭据和选择 scope，随后只推送合并后的流状态；凭据不进入 argv、URL、公开 API、日志或持久记录。调用者关闭控制连接、进程离开或管理服务关闭，会关闭对应代理及流。最多四个管理连接，准备限五秒／8 KiB，控制记录限 2 KiB，慢控制客户端不产生无界队列；单条状态写入限五秒，写阻塞时仍并行处理控制 EOF／半关闭。
 
-显式新选择使用 `original_scope: None`；原视图重接必须带回原 scope。scope 同时绑定原出口 grant 与访问端配对代次，任何一侧撤销重授／重新配对均不复活原选择。核实支持和准备不会拨目标 TCP。新授权需要新用户选择，不由后台重连替换。
+显式新选择使用 `original_scope: None`；原视图重接必须带回原 scope。scope 同时绑定原出口 grant、访问端配对代次与规范化 authority，任何一侧撤销重授／重新配对均不复活原选择，旧 scope 改换 authority 同样拒绝。核实支持和准备不会拨目标 TCP。新授权需要新用户选择，不由后台重连替换。
 
 `ProxyState` 分开记录活跃流数量和最近流事件；它不是当前出口在线或仍获授权的承诺。通道双向 EOF 归为 `closed`（可能是对端期限、撤权或站点关闭，不能断言原因），本机三十秒绝对截止为 `timed_out`，本机无法确认原权限为 `access_blocked`。远端关闭、拨号失败或 C 拒绝而无法区分具体原因时为 `unconfirmed`，不伪称撤权或未执行；EOF 也不是业务成功。流关闭后不继续显示为当前已连接。状态不触发导航或业务重发。
 
-真实管理用例覆盖重复 owner、非私有 socket 拒绝、准备零目标访问、控制 EOF 关闭活动流及端口、原选择接回、两侧授权代次变化拒绝、管理重启。该层尚未接入产品窗口，物理多机/换网、原生内存与像素验收仍未覆盖。
+真实管理用例覆盖重复 owner、非私有 socket 拒绝、准备零目标访问、控制 EOF 关闭活动流及端口、原选择接回、两侧授权代次变化拒绝、管理重启。分包读取的半行缓冲归租约持有，取消一次状态等待不会丢已收前缀。两个确定性流测试复现旧行为：取消半行丢前缀、客户端仅半关闭写端但不消费状态导致收尾阻塞；修正后均通过。该层尚未接入产品窗口，物理多机/换网、原生内存与像素验收仍未覆盖。

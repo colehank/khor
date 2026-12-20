@@ -121,17 +121,44 @@ async fn write_record(io: &mut (impl AsyncWrite + Unpin), value: &impl Serialize
     io.write_all(&bytes).await?;
     Ok(())
 }
-async fn read_record(io: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+async fn read_record(io: &mut (impl AsyncRead + Unpin), bytes: &mut Vec<u8>) -> Result<Vec<u8>> {
     loop {
-        let byte = io.read_u8().await?;
+        let mut one = [0];
+        if io.read(&mut one).await? == 0 {
+            return error("browser control EOF");
+        }
+        let byte = one[0];
         if byte == b'\n' {
-            return Ok(bytes);
+            return Ok(std::mem::take(bytes));
         }
         if bytes.len() == 2048 {
             return error("browser control record too large");
         }
         bytes.push(byte);
+    }
+}
+async fn watch_states(
+    io: impl AsyncRead + AsyncWrite + Unpin,
+    mut states: tokio::sync::watch::Receiver<ProxyState>,
+) {
+    let (mut reader, mut writer) = tokio::io::split(io);
+    let mut byte = [0];
+    loop {
+        tokio::select! {
+            biased;
+            _ = reader.read(&mut byte) => break,
+            changed = states.changed() => {
+                if changed.is_err() { break; }
+                let state = *states.borrow_and_update();
+                tokio::select! {
+                    biased;
+                    _ = reader.read(&mut byte) => break,
+                    result = tokio::time::timeout(REQUEST, write_record(&mut writer, &state)) => {
+                        if !matches!(result, Ok(Ok(()))) { break; }
+                    },
+                }
+            },
+        }
     }
 }
 async fn serve_lease(host: PeerHost, stream: UnixStream) {
@@ -170,10 +197,18 @@ async fn serve_lease(host: PeerHost, stream: UnixStream) {
                 let binding = host
                     .prepare_browser_exit(selected.exit, selected.hint.parse()?)
                     .await?;
+                let scope = khor_protocol::digest(
+                    format!(
+                        "browser-origin-v1:{}:{}",
+                        binding.selection_scope(),
+                        selected.authority.to_ascii_lowercase()
+                    )
+                    .as_bytes(),
+                );
                 if selected
                     .original_scope
                     .as_ref()
-                    .is_some_and(|old| old != &binding.selection_scope())
+                    .is_some_and(|old| old != &scope)
                 {
                     return error("original browser selection no longer current");
                 }
@@ -181,31 +216,23 @@ async fn serve_lease(host: PeerHost, stream: UnixStream) {
                 let upgraded = hyper::upgrade::on(&mut request);
                 let lease: Lease = Box::pin(async move {
                     let mut io = TokioIo::new(upgraded.await?);
-                    write_record(
-                        &mut io,
-                        &Ready {
-                            credentials: ProxyCredentials {
-                                address: proxy.credentials().address,
-                                authority: proxy.credentials().authority.clone(),
-                                username: proxy.credentials().username.clone(),
-                                password: proxy.credentials().password.clone(),
+                    tokio::time::timeout(
+                        REQUEST,
+                        write_record(
+                            &mut io,
+                            &Ready {
+                                credentials: ProxyCredentials {
+                                    address: proxy.credentials().address,
+                                    authority: proxy.credentials().authority.clone(),
+                                    username: proxy.credentials().username.clone(),
+                                    password: proxy.credentials().password.clone(),
+                                },
+                                scope,
                             },
-                            scope: binding.selection_scope(),
-                        },
+                        ),
                     )
-                    .await?;
-                    let mut states = proxy.observe();
-                    let mut byte = [0];
-                    loop {
-                        tokio::select! {
-                            _ = io.read(&mut byte) => break,
-                            changed = states.changed() => {
-                                if changed.is_err() { break; }
-                                let state = *states.borrow_and_update();
-                                if write_record(&mut io, &state).await.is_err() { break; }
-                            },
-                        }
-                    }
+                    .await??;
+                    watch_states(io, proxy.observe()).await;
                     proxy.close().await;
                     Ok(())
                 });
@@ -245,6 +272,7 @@ async fn serve_lease(host: PeerHost, stream: UnixStream) {
 pub struct BrowserLease {
     io: TokioIo<hyper::upgrade::Upgraded>,
     ready: Ready,
+    pending: Vec<u8>,
     _driver: ScopedTask<std::result::Result<(), hyper::Error>>,
 }
 impl BrowserLease {
@@ -255,7 +283,9 @@ impl BrowserLease {
         &self.ready.scope
     }
     pub async fn changed(&mut self) -> Result<ProxyState> {
-        Ok(serde_json::from_slice(&read_record(&mut self.io).await?)?)
+        Ok(serde_json::from_slice(
+            &read_record(&mut self.io, &mut self.pending).await?,
+        )?)
     }
     pub async fn open(directory: &Path, selected: &BrowserOpen) -> Result<Self> {
         tokio::time::timeout(REQUEST, async {
@@ -284,7 +314,8 @@ impl BrowserLease {
                 return error("browser selection denied or unsupported");
             }
             let mut io = TokioIo::new(hyper::upgrade::on(&mut reply).await?);
-            let ready: Ready = serde_json::from_slice(&read_record(&mut io).await?)?;
+            let ready: Ready =
+                serde_json::from_slice(&read_record(&mut io, &mut Vec::new()).await?)?;
             if !valid_scope(&ready.scope)
                 || ready.credentials.authority != selected.authority
                 || ready.credentials.address.ip() != std::net::Ipv4Addr::LOCALHOST
@@ -302,9 +333,60 @@ impl BrowserLease {
             Ok(Self {
                 io,
                 ready,
+                pending: Vec::new(),
                 _driver: driver,
             })
         })
         .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn cancelled_record_keeps_its_partial_bytes_for_the_next_read() {
+        let (mut writer, mut reader) = tokio::io::duplex(64);
+        let prefix = b"{\"active\":";
+        writer.write_all(prefix).await.unwrap();
+        let mut pending = Vec::new();
+        {
+            let mut first = Box::pin(read_record(&mut reader, &mut pending));
+            std::future::poll_fn(|cx| {
+                assert!(std::future::Future::poll(first.as_mut(), cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+        }
+        assert_eq!(pending, prefix);
+        writer.write_all(b"0,\"last\":\"closed\"}\n").await.unwrap();
+        let bytes = read_record(&mut reader, &mut pending).await.unwrap();
+        let value: ProxyState = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value,
+            ProxyState {
+                active: 0,
+                last: ProxyEvent::Closed
+            }
+        );
+        assert!(pending.is_empty());
+    }
+    #[tokio::test]
+    async fn a_half_closed_controller_cancels_a_backpressured_state_write() {
+        let (mut client, server) = tokio::io::duplex(1);
+        let (state, receiver) = tokio::sync::watch::channel(ProxyState {
+            active: 0,
+            last: ProxyEvent::Listening,
+        });
+        let worker = tokio::spawn(watch_states(server, receiver));
+        state.send_modify(|s| s.last = ProxyEvent::Connected);
+        // Receiving one byte proves a real record write began; the rest cannot
+        // fit while this client retains its read end without consuming it.
+        assert_eq!(client.read_u8().await.unwrap(), b'{');
+        client.shutdown().await.unwrap();
+        tokio::time::timeout(REQUEST, worker)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }
