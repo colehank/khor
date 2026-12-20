@@ -143,5 +143,89 @@
       "declared_license": "Unlicense",
       "checksum": "6c173014acad22e83f16403ee360115b38846fe754e735c5d9d3803fe70c6abc"
     }
+  ],
+  "dormant_optional_parents": [
+    {
+      "name": "serde_with",
+      "version": "3.25.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204",
+      "alias": "chrono_0_4",
+      "active_features": [
+        "alloc",
+        "default",
+        "json",
+        "macros",
+        "std"
+      ],
+      "feature_definitions": {
+        "alloc": [
+          "serde_core/alloc",
+          "base64?/alloc",
+          "bs58?/alloc",
+          "chrono_0_4?/alloc",
+          "hex?/alloc",
+          "jiff_0_2?/alloc",
+          "jiff_1?/alloc",
+          "serde_json?/alloc",
+          "time_0_3?/alloc"
+        ],
+        "default": [
+          "std",
+          "macros"
+        ],
+        "json": [
+          "dep:serde_json",
+          "alloc"
+        ],
+        "macros": [
+          "dep:serde_with_macros"
+        ],
+        "std": [
+          "alloc",
+          "bs58?/std",
+          "serde_core/std",
+          "chrono_0_4?/clock",
+          "chrono_0_4?/std",
+          "indexmap_1?/std",
+          "indexmap_2?/std",
+          "jiff_0_2?/std",
+          "jiff_0_2?/tz-system",
+          "jiff_0_2?/tzdb-bundle-platform",
+          "jiff_0_2?/tzdb-concatenated",
+          "jiff_0_2?/tzdb-zoneinfo",
+          "jiff_1?/std",
+          "jiff_1?/tz-system",
+          "jiff_1?/tzdb-bundle-platform",
+          "jiff_1?/tzdb-concatenated",
+          "jiff_1?/tzdb-zoneinfo",
+          "time_0_3?/serde-well-known",
+          "time_0_3?/std",
+          "schemars_0_9?/std",
+          "schemars_1?/std"
+        ]
+      },
+      "declaration": {
+        "name": "chrono",
+        "req": "^0.4.20",
+        "kind": null,
+        "rename": "chrono_0_4",
+        "optional": true,
+        "uses_default_features": false,
+        "features": [
+          "serde"
+        ],
+        "target": null
+      },
+      "edge_kinds": [
+        {
+          "kind": null,
+          "target": null
+        }
+      ],
+      "allowed_workspace_roots": [
+        "khor-session-host"
+      ]
+    }
   ]
 }

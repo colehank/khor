@@ -1,4 +1,5 @@
 //! One retained view of an existing local terminal. Navigation owns its lifetime.
+mod native;
 mod raw;
 use crate::{
     appearance::*,
@@ -35,6 +36,10 @@ struct Pending {
 }
 pub struct SessionView {
     handle: SessionHandle,
+    native: Option<(
+        Entity<native::NativeView>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )>,
     transcript: Transcript,
     grid: Option<Grid>,
     grid_cursor: u64,
@@ -84,6 +89,11 @@ pub struct SessionView {
 }
 impl SessionView {
     pub fn new(handle: SessionHandle, cx: &mut Context<Self>) -> Self {
+        let native = handle.native().map(|handle| {
+            let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let entity = cx.new(|cx| native::NativeView::new(handle, active.clone(), cx));
+            (entity, active)
+        });
         let input = cx.new(LineInput::new);
         let updates = cx.observe(&input, |_, _, cx| cx.notify());
         let raw_input = cx.new(LineInput::terminal);
@@ -108,6 +118,7 @@ impl SessionView {
         let scroll = list_scroll.0.borrow().base_handle.clone();
         Self {
             handle,
+            native,
             transcript: Transcript::default(),
             grid: None,
             grid_cursor: 0,
@@ -157,6 +168,10 @@ impl SessionView {
         }
     }
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((native, _)) = &self.native {
+            native.update(cx, |native, cx| native.activate(window, cx));
+            return;
+        }
         self.active = true;
         if self.stream != StreamState::Revoked {
             if self.grid_open && self.raw.has_controller() {
@@ -198,6 +213,9 @@ impl SessionView {
         cx.notify();
     }
     pub fn has_unfinished_input(&self, cx: &App) -> bool {
+        if let Some((native, _)) = &self.native {
+            return native.read(cx).unfinished(cx);
+        }
         self.raw.unfinished()
             || !self.raw_input.read(cx).text().is_empty()
             || !self.input.read(cx).text().is_empty()
@@ -206,6 +224,10 @@ impl SessionView {
             || self.sending
     }
     pub fn deactivate(&mut self) {
+        if let Some((_, active)) = &self.native {
+            active.store(false, std::sync::atomic::Ordering::Release);
+            return;
+        }
         self.active = false;
         self.raw.pause();
         if let Some(grid) = &mut self.grid {
@@ -213,6 +235,10 @@ impl SessionView {
         }
     }
     pub fn revoke(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((native, _)) = &self.native {
+            native.update(cx, |native, cx| native.revoke(window, cx));
+            return;
+        }
         self.epoch = self.epoch.saturating_add(1);
         self.stream = StreamState::Revoked;
         self.transcript = Transcript::default();
@@ -489,6 +515,10 @@ impl SessionView {
         .detach();
     }
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((native, _)) = &self.native {
+            native.update(cx, |native, cx| native.refresh(window, cx));
+            return;
+        }
         if self.handle.is_retired() {
             self.revoke(window, cx);
             return;
@@ -882,6 +912,10 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((native, _)) = &self.native {
+            native.update(cx, |native, cx| native.command(command, window, cx));
+            return;
+        }
         use gpui::EntityInputHandler;
         if let Some(action) = command
             .get("controller_action")
@@ -978,6 +1012,9 @@ impl SessionView {
     }
     #[cfg(feature = "qa")]
     pub fn snapshot(&self, window: &Window, cx: &App) -> serde_json::Value {
+        if let Some((native, _)) = &self.native {
+            return native.read(cx).snapshot(window, cx);
+        }
         serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
             "host_pid":self.handle.host_pid(),"shell_pid":self.handle.shell_pid(),"cursor":self.transcript.cursor,
             "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
@@ -991,6 +1028,9 @@ impl SessionView {
 }
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((native, _)) = &self.native {
+            return div().size_full().child(native.clone()).into_any_element();
+        }
         self.raw_event_bytes = 0;
         for event in std::mem::take(&mut self.raw_events) {
             self.raw_event(&event, window, cx);
@@ -1208,7 +1248,7 @@ impl Render for SessionView {
                             ),
                     )
                 },
-            )
+            ).into_any_element()
     }
 }
 pub fn install(cx: &mut App) {

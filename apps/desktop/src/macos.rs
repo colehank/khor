@@ -1056,10 +1056,24 @@ impl Render for Desktop {
                                                 this.sessions
                                                     .get(&key)
                                                     .map(|handle| {
-                                                        format!(
-                                                            "Shell · PID {}",
-                                                            handle.shell_pid()
-                                                        )
+                                                        handle
+                                                            .native()
+                                                            .map(|native| {
+                                                                format!(
+                                                                    "ACP · {}",
+                                                                    native
+                                                                        .binding()
+                                                                        .agent_name
+                                                                        .as_deref()
+                                                                        .unwrap_or("原生会话")
+                                                                )
+                                                            })
+                                                            .unwrap_or_else(|| {
+                                                                format!(
+                                                                    "Shell · PID {}",
+                                                                    handle.shell_pid()
+                                                                )
+                                                            })
                                                     })
                                                     .unwrap_or_else(|| "Shell".into())
                                             };
@@ -1143,13 +1157,21 @@ impl Render for Desktop {
                             .justify_between()
                             .border_b(px(HAIRLINE))
                             .border_color(colors.hairline)
-                            .child(div().flex_1().min_w_0().truncate().child(
-                                if self.active_session.is_some() {
-                                    "Shell"
-                                } else {
-                                    "任务"
-                                },
-                            ))
+                            .child(
+                                div().flex_1().min_w_0().truncate().child(
+                                    if self
+                                        .active_session
+                                        .as_ref()
+                                        .is_some_and(|key| key.native_id.is_some())
+                                    {
+                                        "原生会话"
+                                    } else if self.active_session.is_some() {
+                                        "Shell"
+                                    } else {
+                                        "任务"
+                                    },
+                                ),
+                            )
                             .child(
                                 div()
                                     .id("refresh-node")

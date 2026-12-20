@@ -5,10 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = ["native-acp"]
+native-acp = ["dep:agent-client-protocol", "dep:async-process", "dep:async-channel", "dep:futures", "dep:tokio-util"]
+
 [dependencies]
 khor-protocol = { path = "../../crates/protocol" }
 portable-pty = "0.9"
 serde_json = "1"
+agent-client-protocol = { version = "=5.9.0", default-features = false, optional = true }
+async-process = { version = "2", optional = true }
+async-channel = { version = "2", optional = true }
+futures = { version = "0.3", features = ["executor"], optional = true }
+tokio-util = { version = "0.7", features = ["codec", "compat"], optional = true }
 
 [lints]
 workspace = true

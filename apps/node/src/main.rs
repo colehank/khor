@@ -1,6 +1,8 @@
 #[cfg(unix)]
 mod admission;
 #[cfg(unix)]
+mod native_create;
+#[cfg(unix)]
 mod platform {
     use crate::admission::{Admission, EXECUTION};
     use khor_protocol::*;
@@ -264,6 +266,12 @@ mod platform {
         if let Op::Create(start) = &op {
             return create(root, host, start, reaper);
         }
+        if let Op::NativeCreate(start) = &op {
+            return crate::native_create::create(root, host, start, reaper);
+        }
+        if let Op::NativeCreateReceipt { request } = &op {
+            return crate::native_create::receipt(root, request);
+        }
         if let Op::CreateReceipt { request } = &op {
             if !valid_id(request) {
                 return fail("invalid request id");
@@ -306,6 +314,10 @@ mod platform {
         let session: Session = load(&dir.join("session.json"))?;
         if generation != Some(session.generation.as_str()) {
             return fail("wrong generation; original process retained");
+        }
+        crate::native_create::validate_scope(&dir, &session, &op)?;
+        if let Some(reply) = crate::native_create::retained(&dir, &session, &op)? {
+            return Ok(reply);
         }
         if let Op::Receipt { request, .. } | Op::ReceiptOffered { request, .. } = &op {
             if !valid_id(request) {
@@ -441,17 +453,7 @@ mod platform {
                 let dir = root.join("sessions").join(&id);
                 private_dir(&dir)?;
                 save(&dir.join("start.json"), start)?;
-                use std::os::unix::process::CommandExt;
-                let child = Command::new(host)
-                    .arg(&dir)
-                    .process_group(0)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()?;
-                reaper
-                    .send(child)
-                    .map_err(|_| "node child reaper unavailable")?;
+                spawn_host(host, &dir, false, reaper)?;
                 id
             };
             let path = root.join("sessions").join(&id).join("session.json");
@@ -467,6 +469,29 @@ mod platform {
             }
         })();
         accepted.or_else(|_| Ok(unresolved(&Op::Create(start.clone()), Delivery::Unknown)))
+    }
+    pub(super) fn spawn_host(
+        host: &str,
+        dir: &Path,
+        native: bool,
+        reaper: &std::sync::mpsc::Sender<std::process::Child>,
+    ) -> Result<()> {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new(host);
+        command.arg(dir);
+        if native {
+            command.arg("--native-acp");
+        }
+        let child = command
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        reaper
+            .send(child)
+            .map_err(|_| "node child reaper unavailable")?;
+        Ok(())
     }
 }
 #[cfg(unix)]

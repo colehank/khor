@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod controller;
+#[cfg(all(unix, feature = "native-acp"))]
+mod native;
 #[cfg(unix)]
 mod platform {
     use crate::controller::Controller;
@@ -107,6 +109,12 @@ mod platform {
                 .nth(1)
                 .ok_or("session directory required")?,
         );
+        if std::env::args().nth(2).as_deref() == Some("--native-acp") {
+            #[cfg(feature = "native-acp")]
+            return crate::native::run(&dir);
+            #[cfg(not(feature = "native-acp"))]
+            return fail("native ACP profile is not enabled in this Host");
+        }
         private_dir(&dir)?;
         let _owner = lock(&dir.join("host.lock"))?;
         // An existing incarnation is never automatically restarted.

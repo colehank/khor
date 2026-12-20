@@ -94,10 +94,13 @@ impl Admission {
             }
             | Op::WriteOffer { .. }
             | Op::TerminalInfo { .. } => (&self.metadata, false),
-            Op::Read { .. } | Op::History { .. } => (&self.reads, true),
-            Op::Receipt { .. } | Op::ReceiptOffered { .. } | Op::CreateReceipt { .. } => {
-                (&self.metadata, false)
-            }
+            Op::Read { .. } | Op::NativeRead { .. } | Op::History { .. } => (&self.reads, true),
+            Op::NativeWriteOffer { .. }
+            | Op::NativeReceipt { .. }
+            | Op::NativeCreateReceipt { .. }
+            | Op::Receipt { .. }
+            | Op::ReceiptOffered { .. }
+            | Op::CreateReceipt { .. } => (&self.metadata, false),
             _ => (&self.foreground, false),
         };
         let scope = if read {
