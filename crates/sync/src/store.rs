@@ -1279,7 +1279,7 @@ fn snapshot_fingerprint(dir: &Path) -> Result<Fingerprint, String> {
 
 /// Read-only access to one pile. Share the import across readers of the same
 /// publication. A version query alone need not keep the decoded CRDT alive.
-pub struct SnapshotReader<D>(std::sync::Mutex<Option<ReadSnapshot<D>>>);
+pub struct SnapshotReader<D>(std::sync::Mutex<Option<ReadSnapshot<D>>>, bool);
 struct ReadSnapshot<D> {
     directory: PathBuf,
     blocks: Fingerprint,
@@ -1291,10 +1291,15 @@ struct ReadSnapshot<D> {
 }
 impl<D> Default for SnapshotReader<D> {
     fn default() -> Self {
-        Self(std::sync::Mutex::new(None))
+        Self(std::sync::Mutex::new(None), false)
     }
 }
 impl<D: Doc + 'static> SnapshotReader<D> {
+    /// Opt in for a resident that alternates inventory and materialized reads.
+    /// Ordinary inventory readers retain only the version, as before.
+    pub fn retaining_document() -> Self {
+        Self(std::sync::Mutex::new(None), true)
+    }
     pub fn read(&self, dir: &Path, peer: u64) -> Result<std::sync::Arc<D>, String> {
         self.read_inner(dir, peer, None::<fn() -> Result<bool, String>>, |s| {
             s.doc.clone()
@@ -1360,7 +1365,8 @@ impl<D: Doc + 'static> SnapshotReader<D> {
             // publication. A live lease requires an isolated fork; Loro's fork
             // encodes/decodes a snapshot, so never pay that cost otherwise.
             let old = slot.take().filter(|old| {
-                old.directory == dir
+                D::batches_imports()
+                    && old.directory == dir
                     && old.epoch == epoch
                     && old.object == object
                     && old.peer == peer
@@ -1409,7 +1415,7 @@ impl<D: Doc + 'static> SnapshotReader<D> {
                 version: doc.version(),
                 // Device inventory and authority checks share one materialized
                 // table even when inventory happened to ask for only the VV.
-                doc: D::batches_imports().then(|| doc.clone()),
+                doc: self.1.then(|| doc.clone()),
             };
             let value = match project(&snapshot) {
                 Some(value) => value,
@@ -1567,7 +1573,7 @@ mod snapshot_boundaries {
     #[test]
     fn device_inventory_retains_the_snapshot_for_authority_and_additive_refresh() {
         let (dir, mut writer) = fixture("snapshot-inventory-retention");
-        let reader = SnapshotReader::<DeviceDoc>::default();
+        let reader = SnapshotReader::<DeviceDoc>::retaining_document();
         reader.pile_version(&dir, 0x777).unwrap();
         let before = reads_of(&dir);
         assert!(reader.read(&dir, 0x777).unwrap().get("first").is_some());

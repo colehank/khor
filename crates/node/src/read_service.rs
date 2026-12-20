@@ -17,6 +17,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 struct Service {
     id: u64,
     node: Weak<Node>,
+    anchor: Option<[u8; 32]>,
 }
 fn services() -> &'static Mutex<HashMap<PathBuf, Service>> {
     static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Service>>> = OnceLock::new();
@@ -88,6 +89,7 @@ pub(crate) fn register(node: &Arc<Node>) -> Result<Registration, String> {
     let root = canonical_root(node.root())?;
     let epoch = epoch(&root)?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let anchor = Authority::capture(node)?.ok_or_else(changed)?.anchor;
     let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
     entries.retain(|_, service| service.node.strong_count() != 0);
     if entries.len() >= LIMIT && !entries.contains_key(&root) {
@@ -104,6 +106,7 @@ pub(crate) fn register(node: &Arc<Node>) -> Result<Registration, String> {
         Service {
             id,
             node: Arc::downgrade(node),
+            anchor,
         },
     );
     Ok(Registration { root, id, epoch })
@@ -440,6 +443,17 @@ impl Drop for Joining {
         self.0.users.fetch_sub(1, Ordering::Relaxed);
     }
 }
+#[cfg(test)]
+struct ColdTestHook {
+    entered: std::sync::Barrier,
+    release: std::sync::Barrier,
+}
+#[cfg(test)]
+fn cold_test_hooks() -> &'static Mutex<HashMap<PathBuf, Arc<ColdTestHook>>> {
+    static HOOKS: OnceLock<Mutex<HashMap<PathBuf, Arc<ColdTestHook>>>> = OnceLock::new();
+    HOOKS.get_or_init(Default::default)
+}
+
 fn cold(root: &Path, canonical: &Path) -> Result<Arc<Node>, String> {
     let (opening, owner) = {
         let mut entries = openings().lock().unwrap_or_else(|e| e.into_inner());
@@ -478,6 +492,14 @@ fn cold(root: &Path, canonical: &Path) -> Result<Arc<Node>, String> {
         0,
     );
     if owner {
+        #[cfg(test)]
+        {
+            let hook = cold_test_hooks().lock().unwrap().remove(canonical);
+            if let Some(hook) = hook {
+                hook.entered.wait();
+                hook.release.wait();
+            }
+        }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             match Node::open_existing_reader(root.to_path_buf())? {
                 Some(node) => Ok(Arc::new(node)),
@@ -516,8 +538,13 @@ pub fn open(root: &Path) -> Result<Reader, String> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&canonical)
-            .and_then(|entry| entry.node.upgrade().map(|node| (entry.id, node)));
-        if let Some((id, node)) = candidate {
+            .and_then(|entry| {
+                entry
+                    .node
+                    .upgrade()
+                    .map(|node| (entry.id, entry.anchor, node))
+            });
+        if let Some((id, registered_anchor, node)) = candidate {
             // Preserve ClientRead's existing lexical source-domain boundary.
             if node.root().as_path() == root {
                 let generation = match revalidate_publication(|| Generation::capture(&node)) {
@@ -527,7 +554,10 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                     result => result,
                 };
                 if let Some(generation) = generation? {
-                    if generation.authority.root == canonical && generation.admitted {
+                    if generation.authority.root == canonical
+                        && generation.authority.anchor == registered_anchor
+                        && generation.admitted
+                    {
                         read_trace::Span::event("read_service_hit", id);
                         let reader = Reader {
                             valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -766,11 +796,23 @@ mod tests {
     }
 
     #[test]
-    fn first_registration_preserves_cold_admission_until_shutdown() {
+    fn first_registration_preserves_inflight_cold_admission_until_shutdown() {
         let (directory, node) = fixture();
         let root = directory.path().to_path_buf();
-        let cold = open(&root).unwrap();
+        let hook = Arc::new(ColdTestHook {
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+        });
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .insert(canonical_root(&root).unwrap(), hook.clone());
+        let worker_root = root.clone();
+        let worker = std::thread::spawn(move || open(&worker_root));
+        hook.entered.wait();
         let registration = register(&node).unwrap();
+        hook.release.wait();
+        let cold = worker.join().unwrap().unwrap();
         assert_eq!(cold.finish(Ok(42)).unwrap(), 42);
         let warm = open(&root).unwrap();
         assert!(Arc::ptr_eq(&warm.node, &node));
@@ -794,6 +836,20 @@ mod tests {
         current.check().unwrap();
         drop(second);
         assert!(current.check().is_err());
+    }
+
+    #[test]
+    fn legacy_cold_reads_work_but_a_trusted_resident_cannot_lose_its_anchor() {
+        let (directory, node) = fixture();
+        let registration = register(&node).unwrap();
+        std::fs::remove_file(directory.path().join(".khor/root.pub")).unwrap();
+        assert!(open(directory.path()).is_err());
+        assert!(with_admitted_node(directory.path(), |_| Ok(())).is_err());
+        drop(registration);
+        let legacy = open(directory.path()).unwrap();
+        legacy.finish(Ok(())).unwrap();
+        assert!(legacy.generation.authority.anchor.is_none());
+        assert!(legacy.generation.admitted);
     }
 
     #[test]

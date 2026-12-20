@@ -1331,7 +1331,7 @@ impl Node {
             initialized_store_object,
             storage_io: storage_io::StorageIo::default(),
             receipts: Default::default(),
-            device_reader: Default::default(),
+            device_reader: Arc::new(khor_sync::store::SnapshotReader::retaining_document()),
             agent_inventory: Default::default(),
             key,
             device,
