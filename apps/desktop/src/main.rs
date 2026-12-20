@@ -1,9 +1,13 @@
 #[cfg(target_os = "macos")]
 mod appearance;
 #[cfg(target_os = "macos")]
+mod line_input;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(target_os = "macos", feature = "qa"))]
 mod qa;
+#[cfg(target_os = "macos")]
+mod session_view;
 #[cfg(target_os = "macos")]
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -27,6 +31,9 @@ fn main() {
     }
     let mut root = None;
     let mut open_text = Vec::new();
+    let (mut session, mut session_generation) = (None, None);
+    #[cfg(feature = "qa")]
+    let mut commands = None;
     #[cfg(feature = "qa")]
     let (mut report_path, mut image_path, mut appearance, mut window_size) =
         (None, None, None, None);
@@ -37,7 +44,11 @@ fn main() {
         };
         match flag.to_str() {
             Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
+            Some("--session") => session = value.to_str().map(str::to_owned),
+            Some("--session-generation") => session_generation = value.to_str().map(str::to_owned),
             Some("--open-text") => open_text.push(std::path::PathBuf::from(value)),
+            #[cfg(feature = "qa")]
+            Some("--acceptance-commands") => commands = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]
             Some("--acceptance-report") => report_path = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]
@@ -79,6 +90,16 @@ fn main() {
         eprintln!("usage: khor-desktop --node-data PRIVATE_NODE_DIRECTORY [--open-text FILE]");
         std::process::exit(2);
     };
+    if session.is_some() != session_generation.is_some()
+        || session
+            .iter()
+            .chain(session_generation.iter())
+            .any(|value| !khor_protocol::valid_id(value))
+    {
+        eprintln!("session requires a valid id and generation");
+        std::process::exit(2);
+    }
+    let session = session.zip(session_generation);
     #[cfg(feature = "qa")]
     let report = report_path
         .map(|path| {
@@ -102,8 +123,11 @@ fn main() {
     macos::run(macos::Options {
         node_root,
         open_text,
+        session,
         #[cfg(feature = "qa")]
         report,
+        #[cfg(feature = "qa")]
+        commands,
         #[cfg(feature = "qa")]
         image,
         #[cfg(feature = "qa")]
