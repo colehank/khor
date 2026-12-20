@@ -8,7 +8,7 @@ const FRAME: usize = 8192;
 const REPLY: usize = 128 * 1024;
 const INPUT: usize = 1024;
 
-fn contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+pub(super) fn contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
     matches!(
         error.downcast_ref::<std::fs::TryLockError>(),
         Some(std::fs::TryLockError::WouldBlock)
@@ -69,9 +69,19 @@ impl Grant {
 }
 
 pub(super) struct Gateway {
-    runtime: PathBuf,
+    pub(super) runtime: PathBuf,
     _owner: File,
     active: Mutex<Registry>,
+}
+impl Gateway {
+    pub(super) fn catalog_writer_attached(&self, session: &str) -> Result<bool> {
+        Ok(self
+            .active
+            .lock()
+            .map_err(|_| "writer registry poisoned")?
+            .writers
+            .contains_key(session))
+    }
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct View {
@@ -263,7 +273,7 @@ pub struct Reply {
     pub value: Value,
 }
 
-fn session(runtime: &Path, id: &str) -> Result<local::Session> {
+pub(super) fn session(runtime: &Path, id: &str) -> Result<local::Session> {
     if !local::valid_id(id) {
         return error("invalid session ID");
     }
