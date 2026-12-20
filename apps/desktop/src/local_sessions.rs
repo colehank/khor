@@ -732,6 +732,9 @@ mod tests {
                     }
                     Err(error) => panic!("{error}"),
                 };
+                // Darwin can inherit O_NONBLOCK from the listener; this peer
+                // uses the blocking framed transport with bounded I/O timeouts.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                     .unwrap();
