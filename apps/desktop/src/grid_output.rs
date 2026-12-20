@@ -132,17 +132,13 @@ fn color(value: Color, fallback: Rgba, colors: Palette) -> Rgba {
         Color::Named(NamedColor::Foreground) => colors.ink,
         Color::Named(NamedColor::Background) => colors.canvas,
         Color::Named(NamedColor::Cursor) => colors.ink,
-        Color::Named(value) => indexed(value as usize).unwrap_or(fallback),
-        Color::Indexed(value) => indexed(usize::from(value)).unwrap_or(fallback),
+        Color::Named(value) => indexed(value as usize, colors).unwrap_or(fallback),
+        Color::Indexed(value) => indexed(usize::from(value), colors).unwrap_or(fallback),
     }
 }
-fn indexed(value: usize) -> Option<Rgba> {
-    const ANSI: [u32; 16] = [
-        0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5, 0x7f7f7f,
-        0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
-    ];
+fn indexed(value: usize, colors: Palette) -> Option<Rgba> {
     let packed = match value {
-        0..=15 => ANSI[value],
+        0..=15 => colors.terminal_ansi[value],
         16..=231 => {
             let value = value - 16;
             let component = |value: usize| {
@@ -161,4 +157,43 @@ fn indexed(value: usize) -> Option<Rgba> {
         _ => return None,
     };
     Some(rgb(packed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn luminance(value: Rgba) -> f64 {
+        let component = |value: f32| {
+            let value = f64::from(value);
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * component(value.r) + 0.7152 * component(value.g) + 0.0722 * component(value.b)
+    }
+    #[test]
+    fn existing_native_palettes_keep_default_cyan_readable_without_rewriting_program_rgb() {
+        for appearance in [gpui::WindowAppearance::Light, gpui::WindowAppearance::Dark] {
+            let colors = Palette::system(appearance);
+            let ground = luminance(colors.canvas);
+            let ink = luminance(indexed(14, colors).unwrap());
+            assert!((ground.max(ink) + 0.05) / (ground.min(ink) + 0.05) >= 4.5);
+            assert_eq!(indexed(16, colors), Some(rgb(0)));
+            assert_eq!(indexed(231, colors), Some(rgb(0xffffff)));
+            assert_eq!(
+                color(
+                    Color::Spec(alacritty_terminal::vte::ansi::Rgb {
+                        r: 0,
+                        g: 255,
+                        b: 255
+                    }),
+                    colors.ink,
+                    colors
+                ),
+                rgb(0x00ffff)
+            );
+        }
+    }
 }
