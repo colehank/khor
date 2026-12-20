@@ -523,6 +523,17 @@ impl PeerHost {
         }
         Ok(routes)
     }
+    // Same-user metadata only. A configured reference grants no browser access;
+    // the existing endpoint must independently confirm C's A/A connect grant.
+    pub(super) fn browser_references(&self) -> Result<Vec<(String, ExitInfo, String)>> {
+        let policy = self.routing_load()?;
+        self.live_routing(&policy, true)?;
+        Ok(policy
+            .routes
+            .into_iter()
+            .map(|route| (route.info.resource, route.info.exit, route.address))
+            .collect())
+    }
 }
 
 pub(super) fn routing_lock(path: PathBuf) -> Result<std::fs::File> {

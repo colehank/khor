@@ -25,6 +25,66 @@ struct Lab {
     stop: oneshot::Sender<()>,
     server: JoinHandle<()>,
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_user_choices_are_read_only_and_pin_the_observed_authority() {
+    use khor_host::peer::routing::{BrowserAdmin, BrowserChoices, BrowserLease};
+    let lab = Lab::new().await;
+    let directory = lab._root.path().join("a");
+    let admin = BrowserAdmin::bind(lab.a.clone(), &directory).unwrap();
+    let server = tokio::spawn(async move {
+        let _ = admin.serve().await;
+    });
+    let authority = format!("borrowed.test:{}", lab.exit.target.port());
+    let empty = BrowserChoices::load(&directory, &authority).await.unwrap();
+    assert_eq!(empty.configured, 0);
+    assert!(empty.choices.is_empty());
+    lab.a
+        .publish_execution_route(
+            "configured-exit",
+            lab.exit.clone(),
+            &lab.ce.addresses()[0].to_string(),
+        )
+        .unwrap();
+    let denied = BrowserChoices::load(&directory, &authority).await.unwrap();
+    assert_eq!(denied.configured, 1);
+    assert!(denied.choices.is_empty());
+    lab.no_target_connection().await;
+    lab.grant(60_000);
+    let choices = BrowserChoices::load(&directory, &authority).await.unwrap();
+    assert_eq!(choices.accessor, lab.a.id().to_string());
+    assert_eq!(choices.choices.len(), 1);
+    let selected = &choices.choices[0].selected;
+    assert!(selected.original_scope.is_some());
+    let lease = BrowserLease::open(&directory, selected).await.unwrap();
+    assert_eq!(Some(lease.scope()), selected.original_scope.as_deref());
+    drop(lease);
+    lab.no_target_connection().await;
+    lab.grant(0);
+    lab.grant(60_000);
+    assert!(BrowserLease::open(&directory, selected).await.is_err());
+    let refreshed = BrowserChoices::load(&directory, &authority).await.unwrap();
+    assert_ne!(
+        refreshed.choices[0].selected.original_scope,
+        selected.original_scope
+    );
+    let wrong = format!("other.test:{}", lab.exit.target.port());
+    let mut changed = refreshed.choices[0].selected.clone();
+    changed.authority = wrong;
+    assert!(BrowserLease::open(&directory, &changed).await.is_err());
+    lab.a.set_pair(lab.c.id(), false).unwrap();
+    assert!(
+        BrowserChoices::load(&directory, &authority)
+            .await
+            .unwrap()
+            .choices
+            .is_empty()
+    );
+    lab.no_target_connection().await;
+    server.abort();
+    let _ = server.await;
+    lab.close().await;
+}
 impl Lab {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();

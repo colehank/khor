@@ -12,7 +12,7 @@ use tokio::{
 };
 
 const UPGRADE: &str = "khor-browser-view-v1";
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserOpen {
     pub exit: ExitInfo,
@@ -92,6 +92,7 @@ impl BrowserAdmin {
     /// Drop/cancel ends every lease. The ordinary Host may keep serving other clients.
     pub async fn serve(&self) -> Result<()> {
         let slots = Arc::new(Semaphore::new(4));
+        let discovery = Arc::new(Semaphore::new(1));
         let mut jobs = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
@@ -103,9 +104,10 @@ impl BrowserAdmin {
                     }
                     let Ok(permit) = slots.clone().try_acquire_owned() else { continue; };
                     let host = self.host.clone();
+                    let discovery = discovery.clone();
                     jobs.spawn(async move {
                         let _permit = permit;
-                        serve_lease(host, stream).await;
+                        serve_lease(host, stream, discovery).await;
                     });
                 },
             }
@@ -161,15 +163,43 @@ async fn watch_states(
         }
     }
 }
-async fn serve_lease(host: PeerHost, stream: UnixStream) {
+async fn serve_lease(host: PeerHost, stream: UnixStream, discovery: Arc<Semaphore>) {
     type Lease = Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>;
     let (send, receive) = oneshot::channel::<Lease>();
     let send = Arc::new(std::sync::Mutex::new(Some(send)));
     let service = service_fn(move |mut request: Request<Incoming>| {
         let host = host.clone();
         let send = send.clone();
+        let discovery = discovery.clone();
         async move {
             let reply = async {
+                if request.method() == hyper::Method::POST
+                    && request.uri().path() == "/browser/choices"
+                    && request.uri().query().is_none()
+                {
+                    let Ok(_permit) = discovery.try_acquire_owned() else {
+                        return Ok(response(StatusCode::SERVICE_UNAVAILABLE, vec![]));
+                    };
+                    #[derive(Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Query {
+                        authority: String,
+                    }
+                    let bytes = Limited::new(request.body_mut(), 1024)
+                        .collect()
+                        .await?
+                        .to_bytes();
+                    let query: Query = serde_json::from_slice(&bytes)?;
+                    let future: Pin<
+                        Box<dyn std::future::Future<Output = Result<BrowserChoices>> + Send + '_>,
+                    > = Box::pin(host.browser_choices(query.authority));
+                    let choices = future.await?;
+                    let bytes = serde_json::to_vec(&choices)?;
+                    if bytes.len() > 65536 {
+                        return error("browser choices too large");
+                    }
+                    return Ok(response(StatusCode::OK, bytes));
+                }
                 if request.method() != hyper::Method::POST
                     || request.uri().path() != "/browser/lease"
                     || request.uri().query().is_some()
@@ -199,14 +229,7 @@ async fn serve_lease(host: PeerHost, stream: UnixStream) {
                     Box<dyn std::future::Future<Output = Result<BrowserBinding>> + Send + '_>,
                 > = Box::pin(host.prepare_browser_exit(selected.exit, selected.hint.parse()?));
                 let binding = preparing.await?;
-                let scope = khor_protocol::digest(
-                    format!(
-                        "browser-origin-v1:{}:{}",
-                        binding.selection_scope(),
-                        selected.authority.to_ascii_lowercase()
-                    )
-                    .as_bytes(),
-                );
+                let scope = binding.origin_scope(&selected.authority)?;
                 if selected
                     .original_scope
                     .as_ref()
@@ -268,6 +291,65 @@ async fn serve_lease(host: PeerHost, stream: UnixStream) {
     };
     if complete && let Ok(lease) = receive.await {
         let _ = lease.await;
+    }
+}
+impl BrowserChoices {
+    /// Read-only discovery via the already selected same-user Host. No identity
+    /// or Endpoint is created, and returned scopes must still pass lease open.
+    pub async fn load(directory: &Path, authority: &str) -> Result<Self> {
+        tokio::time::timeout(REQUEST, async {
+            khor_protocol::check_private_dir(directory)?;
+            let path = directory.join("browser.sock");
+            let metadata = socket(&path)?;
+            let stream = UnixStream::connect(&path).await?;
+            if stream.peer_cred()?.uid() != metadata.uid() {
+                return error("browser manager owner changed");
+            }
+            let (mut sender, driver) =
+                hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+            let _driver = ScopedTask(tokio::spawn(driver));
+            let reply = sender
+                .send_request(
+                    Request::post("/browser/choices")
+                        .header("host", "local")
+                        .body(Full::new(Bytes::from(serde_json::to_vec(
+                            &serde_json::json!({"authority":authority}),
+                        )?)))?,
+                )
+                .await?;
+            if reply.status() != StatusCode::OK {
+                return error("browser choices unconfirmed");
+            }
+            let bytes = Limited::new(reply.into_body(), 65536)
+                .collect()
+                .await?
+                .to_bytes();
+            let choices: Self = serde_json::from_slice(&bytes)?;
+            if choices.version != 1
+                || choices.accessor.parse::<DeviceId>().is_err()
+                || choices.authority != authority
+                || choices.configured > 16
+                || choices.unconfirmed > 16
+                || choices.choices.len() > 16
+                || choices.choices.iter().any(|entry| {
+                    !khor_protocol::valid_id(&entry.label)
+                        || !policy::valid_exit(&entry.selected.exit)
+                        || entry.selected.exit.node == choices.accessor
+                        || entry.selected.hint.len() > 512
+                        || entry.selected.hint.parse::<Address>().is_err()
+                        || entry.selected.authority != authority
+                        || entry
+                            .selected
+                            .original_scope
+                            .as_ref()
+                            .is_none_or(|scope| !valid_scope(scope))
+                })
+            {
+                return error("invalid browser choices reply");
+            }
+            Ok(choices)
+        })
+        .await?
     }
 }
 /// Native containers hold this private lease; closing it revokes the view's proxy credentials.
