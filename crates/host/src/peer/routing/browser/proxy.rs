@@ -6,20 +6,52 @@ use tokio::{
     sync::{oneshot, watch},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ProxyCredentials {
     pub address: SocketAddr,
     pub authority: String,
     pub username: String,
     pub password: String,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ProxyState {
+pub enum ProxyEvent {
     Listening,
     Connected,
-    Blocked,
-    Unavailable,
+    Closed,
+    TimedOut,
+    AccessBlocked,
+    Unconfirmed,
+}
+/// Observed flows, not a promise of current provider reachability or authorization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyState {
+    pub active: u8,
+    pub last: ProxyEvent,
+}
+struct ActiveFlow {
+    state: watch::Sender<ProxyState>,
+    outcome: ProxyEvent,
+}
+impl ActiveFlow {
+    fn new(state: watch::Sender<ProxyState>) -> Self {
+        state.send_modify(|s| {
+            s.active += 1;
+            s.last = ProxyEvent::Connected;
+        });
+        Self {
+            state,
+            outcome: ProxyEvent::Unconfirmed,
+        }
+    }
+}
+impl Drop for ActiveFlow {
+    fn drop(&mut self) {
+        self.state.send_modify(|s| {
+            s.active -= 1;
+            s.last = self.outcome;
+        });
+    }
 }
 /// Owned by one view; credentials are not URLs, argv, logs or persistent records.
 pub struct BrowserProxy {
@@ -89,7 +121,10 @@ impl BrowserBinding {
         };
         let secret = base64::engine::general_purpose::STANDARD
             .encode(format!("{}:{}", credentials.username, credentials.password));
-        let (state, receiver) = watch::channel(ProxyState::Listening);
+        let (state, receiver) = watch::channel(ProxyState {
+            active: 0,
+            last: ProxyEvent::Listening,
+        });
         let alive = Arc::new(AtomicBool::new(true));
         let live = alive.clone();
         let binding = self.clone();
@@ -190,7 +225,7 @@ async fn serve(
                 let mut remote = match binding.connect().await {
                     Ok(remote) => remote,
                     Err(_) => {
-                        let _ = state.send(ProxyState::Unavailable);
+                        state.send_modify(|s| s.last = ProxyEvent::Unconfirmed);
                         return Ok(response(StatusCode::BAD_GATEWAY, vec![]));
                     }
                 };
@@ -200,22 +235,32 @@ async fn serve(
                 let upgraded = hyper::upgrade::on(&mut request);
                 let copying: Forward = Box::pin(async move {
                     let mut client = TokioIo::new(upgraded.await?);
-                    let _ = state.send(ProxyState::Connected);
-                    let result = tokio::io::copy_bidirectional_with_sizes(
-                        &mut client,
-                        &mut remote,
-                        16 * 1024,
-                        16 * 1024,
+                    let mut active = ActiveFlow::new(state);
+                    let result = tokio::time::timeout(
+                        Duration::from_secs(30),
+                        tokio::io::copy_bidirectional_with_sizes(
+                            &mut client,
+                            &mut remote,
+                            16 * 1024,
+                            16 * 1024,
+                        ),
                     )
                     .await;
-                    if result.is_err() {
-                        let _ = state.send(if remote.access_blocked() {
-                            ProxyState::Blocked
-                        } else {
-                            ProxyState::Unavailable
-                        });
+                    active.outcome = if remote.access_blocked() {
+                        ProxyEvent::AccessBlocked
+                    } else {
+                        match result {
+                            Ok(Ok(_)) => ProxyEvent::Closed,
+                            Ok(Err(_)) => ProxyEvent::Unconfirmed,
+                            Err(_) => ProxyEvent::TimedOut,
+                        }
+                    };
+                    match result {
+                        Ok(result) => {
+                            result?;
+                        }
+                        Err(_) => return error("browser stream absolute deadline"),
                     }
-                    result?;
                     Ok(())
                 });
                 forward
@@ -243,6 +288,6 @@ async fn serve(
         matches!(tokio::time::timeout(REQUEST, http).await, Ok(Ok(())))
     };
     if complete && let Ok(copying) = receiver.await {
-        let _ = tokio::time::timeout(Duration::from_secs(30), copying).await;
+        let _ = copying.await;
     }
 }

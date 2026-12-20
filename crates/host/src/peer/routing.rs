@@ -14,7 +14,10 @@ mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
 mod browser;
-pub use browser::{BrowserBinding, BrowserProxy, BrowserStream, ProxyCredentials, ProxyState};
+pub use browser::{
+    BrowserAdmin, BrowserBinding, BrowserLease, BrowserOpen, BrowserProxy, BrowserStream,
+    ProxyCredentials, ProxyEvent, ProxyState,
+};
 mod journal;
 mod selected_terminal;
 #[cfg(feature = "tasks")]
