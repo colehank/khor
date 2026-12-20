@@ -325,7 +325,7 @@ async fn generation(
                 Wake::Closed | Wake::Command(None) => break,
                 Wake::Transport(Ok(status)) => {
                     state.send_modify(|s| s.transport = Some(status));
-                    if status.last == ProxyEvent::AccessBlocked {
+                    if matches!(status.last, ProxyEvent::AccessBlocked | ProxyEvent::Unconfirmed | ProxyEvent::TimedOut) {
                         native_current = false;
                         active = None;
                         page.observe_network(&navigation, Network::Unavailable);

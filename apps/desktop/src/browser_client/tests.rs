@@ -178,7 +178,13 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
     async fn emit(io: &mut tokio::net::unix::OwnedWriteHalf, value: Value) {
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
     }
-    for failure in ["eof", "access_blocked", "native_unconfirmed"] {
+    for failure in [
+        "eof",
+        "access_blocked",
+        "unconfirmed",
+        "timed_out",
+        "native_unconfirmed",
+    ] {
         for retry in [false, true] {
             let root = tempfile::tempdir().unwrap();
             std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -197,8 +203,8 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                 observed.lock().unwrap().push(value);
                 ready(&mut io).await;
                 lost.await.unwrap();
-                if failure == "access_blocked" {
-                    io.write_all(b"{\"active\":0,\"last\":\"access_blocked\"}\n")
+                if matches!(failure, "access_blocked" | "unconfirmed" | "timed_out") {
+                    io.write_all(format!("{}\n", json!({"active":0,"last":failure})).as_bytes())
                         .await
                         .unwrap();
                 }

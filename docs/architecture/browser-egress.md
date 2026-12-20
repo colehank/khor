@@ -122,3 +122,5 @@ Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私
 同样退休原生组件自身发出的 `exit_unconfirmed`（例如内容规则未就绪）对应票和租约。该来源也先红复现旧事件触发 navigate，扩展后的三种失效来源 × close／明确 Retry 六组合通过。
 
 必需 Linux quality job 显式运行 `cargo test --locked -p khor-desktop --features browser --lib browser_client`，覆盖 Linux 专用管道竞态，不依赖默认 feature 或 Mac job 间接执行。该命令在开发隔离目录三项通过（测试本体约 0.5 秒）。既有 Mac job 继续全 feature 检查，并用 `build_probe.py` 编译真实内容 SDK、私有控制桥与视图 fixture；编译不冒充像素/网络验收。没有延长任何 CI 截止或删除旧检查。
+
+代理报告 `unconfirmed` 或 `timed_out` 时同样退休原生票并释放旧租约，保留原选择供用户明确重试；不得把代理未确认归成站点 HTTP 失败。这些状态不证明授权已撤销，也不证明请求未执行。五种失效来源与关闭／明确重试的十种组合验证旧 helper 状态和导航意图不能复活当前票，网络事件不会重新发出页面请求。
