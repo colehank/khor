@@ -408,7 +408,7 @@ async fn curl_origin(named: bool) {
     );
     let curl = tokio::task::spawn_blocking(move || {
         let mut child = Command::new("curl")
-            .args(["--config", "-"])
+            .args(["--disable", "--config", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

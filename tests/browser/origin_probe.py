@@ -80,6 +80,9 @@ def verify(binary, root):
             if name == 'restricted':
                 assert native['loaded'] and '/page' in target.paths and '/image' in target.paths and '/style' in target.paths
                 assert proxy.authorized > before
+            if name == 'redirect':
+                assert target.paths == ['/redirect'] and proxy.authorized > before, value
+                assert not native['loaded'] and native.get('navigation_error') == 102, value
             if name == 'literal': assert not target.paths and native.get('origin_rejected'), value
     finally:
         proxy.shutdown(); proxy.server_close()
