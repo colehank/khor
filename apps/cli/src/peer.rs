@@ -1,4 +1,6 @@
 //! Explicit identity/status CLI and a narrow trusted gateway to an existing local PTY.
+#[cfg(all(unix, feature = "peer-relay"))]
+mod peer_forward;
 #[cfg(unix)]
 mod terminal_input;
 #[cfg(unix)]
@@ -74,6 +76,10 @@ async fn main() -> Result<()> {
     } else {
         None
     };
+    #[cfg(feature = "peer-relay")]
+    if peer_forward::handles(&args[0]) {
+        return peer_forward::run(host, &args).await;
+    }
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),
         "pair" | "revoke" if args.len() == 3 => {

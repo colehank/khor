@@ -1,0 +1,52 @@
+diff --git a/src/endpoint.rs b/src/endpoint.rs
+index 337711cb0..9d9081959 100644
+--- a/src/endpoint.rs
++++ b/src/endpoint.rs
+@@ -1847,0 +1848,13 @@ impl Endpoint {
++    /// Close a dedicated custom-transport endpoint with a bounded best-effort
++    /// QUIC drain. This may leave peers observing a timeout instead of a close
++    /// code. It does not establish delivery of an outstanding application reply.
++    ///
++    /// After the drain interval, the existing socket actor and runtime shutdown
++    /// are still awaited. Drive this future to completion. Concurrent calls join
++    /// the first shutdown; a later limit does not shorten an earlier shutdown.
++    /// Do not use this to retire one connection on a shared business endpoint.
++    #[cfg(feature = "unstable-custom-transports")]
++    pub async fn close_with_drain_timeout(&self, within: std::time::Duration) {
++        self.inner.close_with_drain_timeout(within).await;
++    }
++
+diff --git a/src/socket.rs b/src/socket.rs
+index 34907a68c..37c212ef6 100644
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -286,0 +287,2 @@ struct ShutdownState {
++    #[cfg(feature = "unstable-custom-transports")]
++    close_finished: CancellationToken,
+@@ -305,0 +308,2 @@ impl Default for ShutdownState {
++            #[cfg(feature = "unstable-custom-transports")]
++            close_finished: CancellationToken::new(),
+@@ -1139,0 +1144,12 @@ impl EndpointInner {
++        self.close_inner(None).await;
++    }
++
++    #[cfg(feature = "unstable-custom-transports")]
++    pub(crate) async fn close_with_drain_timeout(&self, within: Duration) {
++        self.close_inner(Some(within)).await;
++        if !self.sock.is_closed() {
++            self.sock.shutdown.close_finished.cancelled().await;
++        }
++    }
++
++    async fn close_inner(&self, drain: Option<Duration>) {
+@@ -1170 +1186,6 @@ impl EndpointInner {
+-        self.noq_endpoint().wait_all_draining().await;
++        match drain {
++            Some(within) => {
++                let _ = time::timeout(within, self.noq_endpoint().wait_all_draining()).await;
++            }
++            None => self.noq_endpoint().wait_all_draining().await,
++        }
+@@ -1200,0 +1222,2 @@ impl EndpointInner {
++        #[cfg(feature = "unstable-custom-transports")]
++        self.sock.shutdown.close_finished.cancel();

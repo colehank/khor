@@ -1,10 +1,10 @@
 # Peer Relay
 
-先复用 iroh 的自定义传输承载，随后接入显式转发许可和终端。载体不是执行设备或借网出口，中间设备不获得最终会话写权。
+本人可信设备可以显式选择第三台设备转发到原终端，断开后按原请求核实回执并接回同一 Shell。中间设备只搬运加密数据，不获得最终会话写权。当前提供手动授权的 CLI，不自动参与选路。
 
 ## 有界载体适配
 
-`khor-network/peer-relay` 是默认关闭的可选 feature，使用固定 iroh 1.7 的 `unstable-custom-transports` 公开接口。当前没有 CLI 启用入口，不会改变默认私有、自动直连或严格中继配置。没有新增上游实现补丁或解析版本，额外直接依赖均为锁内的 `iroh-base`、`n0-watcher`、`noq-udp`。共享 vendor 门同时审计启用的原生接口。
+`khor-network/peer-relay` 是默认关闭的可选 feature，使用固定 iroh 1.7 的 `unstable-custom-transports` 公开接口。通过同名 CLI feature 显式构建后才有转发入口。默认私有、自动直连和严格中继配置保持原含义。没有新增上游实现补丁或解析版本，额外直接依赖均为锁内的 `iroh-base`、`n0-watcher`、`noq-udp`。共享 vendor 门同时审计启用的原生接口。
 
 实现依据是固定历史 `609cf5c1c` 的 `crates/net/src/carry.rs::{Links,attach_if,detach_attached}`。保留长度前缀、UDP 队列满时丢弃、载体代次匹配与取消，移除旧选路策略和无界历史表。不会复制旧 ACK 或 Noq 选路补丁。
 
@@ -24,6 +24,57 @@
 
 自动测试位于 [carrier.rs](../../crates/network/src/p2p/carrier.rs)。运行 `cargo test --locked -p khor-network --all-features carrier::tests`。真实传输用例在 IPv4、IPv6 分别建立 A→M 与 M→B 两条原生 QUIC 流，M 转发不透明字节。内层 Endpoint 禁止 IP 和 Relay，只通过载体交换一笔请求，验证 A/B 原身份以及冒充 M 失败。其他用例验证阻塞写入取消、容量回收、固定到期、另一目标保持可用、旧帧与旧 cleanup 被围挡。延迟后台清理、旧 IP 元数据和连续替换的容量绕过均先复现失败，随后由独立负例保护。到期的发送与已排队写入也单独验证。CI 的全特性 Rust 测试会运行这些入口。
 
-这只是第一片组件验收，不等于终端或转发授权已交付。两台独立机器、真实 PTY 一次生效、过期/撤销、手动关闭后零转发、故障恢复、Peer Relay 选路策略与移动端能耗仍需后续证据。HTTPS IPv6 字面量的独立上游限制见[自建 Relay](self-hosted-relay.md)，不能放宽证书校验来绕过。
+Host 组合回归接入真实 PTY、原请求去重、两侧授权撤销、过期、同身份重授和容量回收。跨机器独立验收、故障后自动选择其他载体、Peer Relay 选路策略与移动端能耗仍需后续证据。HTTPS IPv6 字面量的独立上游限制见[自建 Relay](self-hosted-relay.md)，不能放宽证书校验来绕过。
 
 持续 Ready 的入站帧与满接收队列、关闭确认早于名额返还都先复现失败。回归包含双线程和 current_thread 的反向进展及撤销，以及在测试中暂停确认后的任务尾部，验证满容量时 close 返回后可以立即补位。该暂停只编译进测试，不进入产品路径。
+
+
+## 手动双跳终端
+
+A 是访问设备，M 是转发设备，B 是原 Shell 所在设备。三者分别显式配对其余两者。配对本身不授权转发。B 还须用原 `grant-terminal` 授权 A 访问这个会话，读写范围完全沿用原授权。写原 Shell 仍可访问该账号的文件、程序与凭据，仅用于本人可信设备，不是访客沙盒。
+
+```sh
+cargo build --locked -p khor-cli --bin khor-peer --features peer-relay
+# B，另一个本机终端网关不得同时占用这个 Runtime
+khor-peer serve-terminal-relay B_DATA B_IP:PORT RUNTIME
+# M，只接受转发 ALPN，不开放 status、catalog 或 Runtime 控制面
+khor-peer serve-peer-relay M_DATA M_IP:PORT
+# B，本机管理员先授权原会话，取返回的 generation
+khor-peer grant-terminal B_DATA RUNTIME A_ID SESSION write
+```
+
+B 的 `target.json` 为 `{"source":"A_ID","middle":"M_ID","session":"SESSION","generation":"GENERATION"}`。M 的 `middle.json` 为 `{"source":"A_ID","target":"B_ID","target_hint":"B_IP:PORT","target_grant":"B_GRANT","session":"SESSION","generation":"GENERATION"}`。配置为最多 4096 字节的普通 JSON 文件，不接受 FIFO、符号链接和额外字段。标识按实际返回值替换。
+
+```sh
+# 两个命令都由所在设备的本机可信管理员执行。TTL 为毫秒，范围 1..300000
+khor-peer forward-allow B_DATA target target.json 120000
+# 将返回的 grant 填入 middle.json 的 target_grant
+khor-peer forward-allow M_DATA middle middle.json 120000
+# A，使用 M 返回的 grant。JSON stdin/stdout 沿用 terminal，可用 read/write/resume
+khor-peer terminal-via A_DATA A_IP:0 M_ID M_IP:PORT M_GRANT B_ID SESSION GENERATION VIEW write
+```
+
+`terminal-via` 的输入仍是 `{"op":"read","cursor":0}`、`{"op":"input","request":"1","bytes":[...]}` 或 `{"op":"receipt","request":"1"}` 等原协议。EOF 关闭本载体，不终止 Shell。失答后保存请求标识和必要状态，重新建立许可仍有效的载体并用 `resume` 接回，先查原回执。不得自动重发未知输入，也不应为恢复而落盘终端明文或口令。授权到期必须本机重新签发，流量和终端续期均不延长转发期限。
+
+本地响应增加 `_network`，其中 `carrier` 为 `peer_relay`，`inner.mode` 为 `peer_relay`，`inner.paths[].kind` 必须全为 `peer_relay`，`inner.local_addresses` 为空。首笔记录建联到 attach 业务回包耗时，后续记录每笔业务回包耗时。M 通过自己的固定 B 地址拨号并认证 B，B 认证实际 M，内层 QUIC 再认证 A/B。载体没有 IP 或标准 Relay 旁路。外层连接遵守各自的 `--network PRIVATE_CONFIG`，未配置基础设施不会被访问。严格中继仍须使用 `relay` 提示，HTTPS 校验保持不变。
+
+`forward-revoke DATA GRANT` 是单项手动关闭。撤销或撤配在现有配对记录中生效，不另建许可存储。每笔执行在 B 的原会话锁内检查实际身份、原终端授权号、会话与宿主代次和本载体许可，返回前再核权。已接纳的输入可能已经产生副作用，撤销不能撤回已发生的效果。已失效的结果不再返回，恢复只能查原回执。M 每帧发送前检查当前许可，后台只读监测独立处理空闲、撤权和到期，不用写盘轮询。
+
+转发网关重启会结束旧 epoch。发现系统唤醒或时钟校正超过 2 秒时保守暂停旧授权，可信管理员可在同一进程执行 `forward-reset DATA` 清空旧转发许可，再重新签发。它不修改配对与原终端授权。旧连接、旧快照、旧 grant 或撤配后重配不能借新 epoch 恢复权限。旧内层连接不会复用新授权的 Endpoint。
+
+每数据目录的固定内核锁限定所有会话、所有进程和关闭中的载体合计最多 8 条。M 复用原服务端点拨第二腿，不新增基础设施或套接字策略。A/B 仅在实际建联时分配独立内层端点，闲置授权仅存元数据。关闭请求最多等 5 秒，资源释放任务继续持有名额直到实际收尾完成，取消等待不能绕过限额。异常未能确认收尾时保留名额并拒绝扩容，需停止这个独占服务后检查。每方向最多 65536 帧及 16 MiB，单帧不超过 16 KiB。许可固定最长 300 秒，任何流量都不能续期。首轮两腿与内层认证共用 5 秒预算，每笔业务仍使用原终端截止和限额。
+
+组合回归为 `python3 tests/peer-relay/verify.py PEER NODE SESSION_HOST NEW_PRIVATE_DIRECTORY`。它验证真实两跳、原 Shell PID、失答查回执与一次副作用、兄弟会话隔离、M/B 撤权、旧连接活着时同身份重授、绝对到期、同进程重置、撤配重配和三轮满 8 拒第 9、关闭后补位。Linux 同时检查两端服务进程的任务数与 RSS 增量有界。普通终端、路由和限时分享仍由各自原回归保护。
+
+当前不声称载体中断后自动选择新 M，也不共享会话之间的转发许可。断开后由调用者显式重接同一授权范围。活跃中继回探、SSH、多 QAD 来源、移动端休眠与无 IP 传输的空闲唤醒成本另分片验证。
+
+
+## 专属内层的收尾
+
+短暂单向断流会抬高 QUIC 的 RTT/PTO。上游 `Endpoint::close` 按当前 PTO 等待关闭通知，恢复后即使已经收到 `delivered` 仍可能排空十多秒。提前关载体也会阻断关闭通知，单纯取消 `close` Future 则可能跳过真正的运行时退出。首轮两个顺序对照都保留失败记录。
+
+固定单包新增 [iroh-carrier-close.patch](evidence/p24/iroh-carrier-close.patch)。`close_with_drain_timeout` 仅在原生自定义传输 feature 下提供，默认 `Endpoint::close` 的排空行为不变。专属内层最多给关闭通知 1 秒，随后仍等待原 Socket actor 和 Noq Runtime 退出，再停止适配读写并回收名额。并发调用等待同一关闭完成。它不应用于主服务 Endpoint，也不结束其他会话或其他目标。内层关闭前保持外层通路，未决业务不会因关闭被冒充为成功，输入失答仍只能查询原号。
+
+没有新增上游包、版本或许可证例外。共享 [vendor 审计](vendor-policy.md)按顺序反向应用两个小补丁，校对完整 87 文件及标准发布包，继续对 registry 基线执行 RustSec/yanked 门。上游若提供有界排空并确认运行时停止的等价公开 API，在同条件短断流、强退、未决回执和并发关闭回归通过后移除此增量。每次升级必须重新核对关闭状态机、取消与任务回收，不机械套用补丁。
+
+Linux 故障回归使用现有 `tests/recovery/udp_gate.c`，只拦截独占 B 测试进程的 UDP 发送，不改主机网络。`tests/peer-relay/fault.py PEER NODE SESSION_HOST NEW_PRIVATE_DIRECTORY UDP_GATE_SO SECONDS eof|signal` 验证 0.2/1/2 秒单向间歇，原回执、EOF 或强退后 resume、原号去重与三端名额回收。它与三独立网络命名空间强制 A–B 不可达的独立主审对照分别记录，不能互相替代。

@@ -284,6 +284,8 @@ impl StaticConfig {
 /// most of the logic lives.
 #[derive(Debug)]
 struct ShutdownState {
+    #[cfg(feature = "unstable-custom-transports")]
+    close_finished: CancellationToken,
     /// Token that is cancelled at the moment [`crate::Endpoint::close`] is called.
     ///
     /// Currently cancelled from [`EndpointInner::close`].
@@ -303,6 +305,8 @@ struct ShutdownState {
 impl Default for ShutdownState {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "unstable-custom-transports")]
+            close_finished: CancellationToken::new(),
             at_close_start: CancellationToken::new(),
             at_endpoint_closed: CancellationToken::new(),
             closed: AtomicBool::new(false),
@@ -1137,6 +1141,18 @@ impl EndpointInner {
     /// [`Poll::Pending`]: std::task::Poll::Pending
     #[instrument(skip_all, parent = self.sock.span.clone())]
     pub(crate) async fn close(&self) {
+        self.close_inner(None).await;
+    }
+
+    #[cfg(feature = "unstable-custom-transports")]
+    pub(crate) async fn close_with_drain_timeout(&self, within: Duration) {
+        self.close_inner(Some(within)).await;
+        if !self.sock.is_closed() {
+            self.sock.shutdown.close_finished.cancelled().await;
+        }
+    }
+
+    async fn close_inner(&self, drain: Option<Duration>) {
         if self.sock.is_closed() || self.sock.is_closing() {
             return;
         }
@@ -1167,7 +1183,12 @@ impl EndpointInner {
         // If this call is skipped, then connections that protocols close just shortly before the
         // call to `Endpoint::close` will in most cases cause connection time-outs on remote ends.
         trace!("wait_all_draining start");
-        self.noq_endpoint().wait_all_draining().await;
+        match drain {
+            Some(within) => {
+                let _ = time::timeout(within, self.noq_endpoint().wait_all_draining()).await;
+            }
+            None => self.noq_endpoint().wait_all_draining().await,
+        }
         trace!("wait_all_draining done");
 
         // Start cancellation of all actors.
@@ -1198,6 +1219,8 @@ impl EndpointInner {
         self.runtime.shutdown().await;
 
         self.sock.shutdown.closed.store(true, Ordering::SeqCst);
+        #[cfg(feature = "unstable-custom-transports")]
+        self.sock.shutdown.close_finished.cancel();
 
         trace!("socket closed");
     }

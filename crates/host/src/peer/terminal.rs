@@ -17,7 +17,7 @@ pub(super) fn contended(error: &(dyn std::error::Error + Send + Sync + 'static))
         .downcast_ref::<std::io::Error>()
         .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
 }
-fn admin_session_lock(store: &PrivateStore, session: &str) -> Result<File> {
+pub(super) fn admin_session_lock(store: &PrivateStore, session: &str) -> Result<File> {
     let deadline = Instant::now() + REQUEST;
     loop {
         if Instant::now() >= deadline {
@@ -480,6 +480,29 @@ impl PeerHost {
         .await
         .map_err(|_| std::io::Error::other("network deadline at peer_connect"))?
     }
+    #[cfg(feature = "peer-relay")]
+    pub(super) async fn terminal_connect_carrier(
+        &self,
+        endpoint: &khor_network::p2p::carrier::CarrierEndpoint,
+        peer: DeviceId,
+    ) -> Result<TerminalClient> {
+        if endpoint.id() != self.id {
+            return error("carrier endpoint identity mismatch");
+        }
+        self.authorize(peer).await?;
+        Ok(TerminalClient {
+            host: self.clone().with_network(NetworkConfig::default()),
+            connection: endpoint.connect_terminal(peer).await?,
+            scope: None,
+            grant: None,
+            writable: false,
+            write_view: false,
+            recovery_version: false,
+            write_epoch: None,
+            phase: "connected",
+            lease: Mutex::new(None),
+        })
+    }
     pub(super) async fn serve_terminal_connection(
         &self,
         connection: &khor_network::p2p::Connection,
@@ -521,6 +544,10 @@ impl PeerHost {
             let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let _cancel = Cancellation(live.clone());
             let operation_deadline = budget.deadline.min(started + REQUEST);
+            #[cfg(feature = "peer-relay")]
+            let operation_deadline = self
+                .forward_deadline()
+                .map_or(operation_deadline, |until| operation_deadline.min(until));
             tokio::time::timeout_at(operation_deadline.into(), async {
                 let bytes = recv.read_to_end(FRAME).await?;
                 let request: Request = serde_json::from_slice(&bytes)?;
@@ -528,6 +555,8 @@ impl PeerHost {
                     return error("unsupported terminal version");
                 }
                 request.scope.validate()?;
+                #[cfg(feature = "peer-relay")]
+                self.check_forward_scope(peer, &request.scope)?;
                 let detach = matches!(request.action, Action::Detach);
                 let attach = matches!(request.action, Action::Attach { .. });
                 let renewing = request.renew;
@@ -581,6 +610,8 @@ impl PeerHost {
                     return error("progress requires an established view");
                 }
                 let check = framed.then(|| ResponseCheck::of(&request));
+                #[cfg(feature = "peer-relay")]
+                let forward_scope = self.forward_context.as_ref().map(|_| request.scope.clone());
                 let value = match tokio::time::timeout_at(
                     deadline.into(),
                     progress_while(&mut send, framed, async {
@@ -645,6 +676,11 @@ impl PeerHost {
                     }
                     other => other,
                 };
+                #[cfg(feature = "peer-relay")]
+                if let Some(scope) = forward_scope {
+                    self.forward_response_allowed(peer, scope, deadline, live.clone())
+                        .await?;
+                }
                 let reply = match value {
                     Ok(mut value) => {
                         if attach || renewing.is_some() {
@@ -739,10 +775,20 @@ impl PeerHost {
         let grant = request.grant.clone();
         let live = live.clone();
         let write = request.write;
+        #[cfg(feature = "peer-relay")]
+        let forwarding = self.forward_enforcement()?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let record: PairRecord = store.read_record()?.ok_or("not paired")?;
             record.validate(node)?;
+            #[cfg(feature = "peer-relay")]
+            if let Some(check) = &forwarding {
+                check.check(&record, peer, &scope)?;
+            }
+            #[cfg(feature = "peer-relay")]
+            if let (Some(check), Some(id)) = (&forwarding, &grant) {
+                check.check_terminal(id)?;
+            }
             if Instant::now() >= deadline
                 || !live.load(std::sync::atomic::Ordering::Acquire)
                 || store.identity()?.id() != node
@@ -791,10 +837,20 @@ impl PeerHost {
         let store = self.store.clone();
         let node = self.id;
         let gateway = self.terminal.clone().ok_or("terminal disabled")?;
+        #[cfg(feature = "peer-relay")]
+        let forwarding = self.forward_enforcement()?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let record: PairRecord = store.read_record()?.ok_or("not paired")?;
             record.validate(node)?;
+            #[cfg(feature = "peer-relay")]
+            if let Some(check) = &forwarding {
+                check.check(&record, peer, &scope)?;
+            }
+            #[cfg(feature = "peer-relay")]
+            if let (Some(check), Some(id)) = (&forwarding, &grant) {
+                check.check_terminal(id)?;
+            }
             if Instant::now() >= deadline
                 || !live.load(std::sync::atomic::Ordering::Acquire)
                 || store.identity()?.id() != node
@@ -863,6 +919,8 @@ impl PeerHost {
             let scope = scope.clone();
             let live = live.clone();
             let node = self.id;
+            #[cfg(feature = "peer-relay")]
+            let forwarding = self.forward_enforcement()?;
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
@@ -870,6 +928,10 @@ impl PeerHost {
                 }
                 let record: PairRecord = store.read_record()?.ok_or("not paired")?;
                 record.validate(node)?;
+                #[cfg(feature = "peer-relay")]
+                if let Some(check) = &forwarding {
+                    check.check(&record, peer, &scope)?;
+                }
                 // Never create files for arbitrary remote session names.
                 if !record
                     .terminals
@@ -906,10 +968,20 @@ impl PeerHost {
         let store = self.store.clone();
         let node = self.id;
         let gateway = self.terminal.clone().ok_or("terminal service disabled")?;
+        #[cfg(feature = "peer-relay")]
+        let forwarding = self.forward_enforcement()?;
         tokio::task::spawn_blocking(move || {
             let (_session, _permit) = (session_lock, permit);
             let latest: PairRecord = store.read_record()?.ok_or("not paired")?;
             latest.validate(node)?;
+            #[cfg(feature = "peer-relay")]
+            if let Some(check) = &forwarding {
+                check.check(&latest, peer, &scope)?;
+            }
+            #[cfg(feature = "peer-relay")]
+            if let (Some(check), Some(id)) = (&forwarding, &grant) {
+                check.check_terminal(id)?;
+            }
             if Instant::now() >= deadline
                 || !live.load(std::sync::atomic::Ordering::Acquire)
                 || store.identity()?.id() != node
@@ -954,6 +1026,8 @@ impl PeerHost {
         let recheck = matches!(request.action, Action::WriteReady)
             .then(|| (request.scope.clone(), request.grant.clone(), live.clone()));
         let permit = self.io.clone().acquire_owned().await?;
+        #[cfg(feature = "peer-relay")]
+        let forwarding = self.forward_enforcement()?;
         let value = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _session = session_lock;
@@ -966,6 +1040,8 @@ impl PeerHost {
             let snapshot_started = Instant::now();
             let mut record: PairRecord = store.read_record()?.ok_or("not paired")?;
             record.validate(node)?;
+            #[cfg(feature = "peer-relay")]
+            if let Some(check) = &forwarding { check.check(&record, peer, &request.scope)?; }
             if !record.peers.contains(&peer.to_string()) {
                 return error("not paired");
             }
@@ -975,6 +1051,8 @@ impl PeerHost {
                 .position(|g| g.allows(peer, &request.scope, false))
                 .ok_or("terminal denied")?;
             let grant = record.terminals[index].clone();
+            #[cfg(feature = "peer-relay")]
+            if let Some(check) = &forwarding { check.check_terminal(&grant.id)?; }
             let current = session(&gateway.runtime, &request.scope.session)?;
             if current.generation != request.scope.generation {
                 return error("stale generation");
@@ -1031,6 +1109,8 @@ impl PeerHost {
                     record.terminals[index].attachment = Some(request.scope.attachment.clone());
                     store.update_record::<PairRecord>(|latest| {
                         latest.validate(node)?;
+                        #[cfg(feature = "peer-relay")]
+                        if let Some(check) = &forwarding { check.check(latest, peer, &request.scope)?; }
                         let latest_grant = latest
                             .terminals
                             .iter_mut()

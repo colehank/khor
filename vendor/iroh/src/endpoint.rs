@@ -1845,6 +1845,19 @@ impl Endpoint {
         self.inner.close().await;
     }
 
+    /// Close a dedicated custom-transport endpoint with a bounded best-effort
+    /// QUIC drain. This may leave peers observing a timeout instead of a close
+    /// code. It does not establish delivery of an outstanding application reply.
+    ///
+    /// After the drain interval, the existing socket actor and runtime shutdown
+    /// are still awaited. Drive this future to completion. Concurrent calls join
+    /// the first shutdown; a later limit does not shorten an earlier shutdown.
+    /// Do not use this to retire one connection on a shared business endpoint.
+    #[cfg(feature = "unstable-custom-transports")]
+    pub async fn close_with_drain_timeout(&self, within: std::time::Duration) {
+        self.inner.close_with_drain_timeout(within).await;
+    }
+
     /// Check if this endpoint is still alive, or already closed.
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()

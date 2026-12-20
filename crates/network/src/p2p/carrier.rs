@@ -49,6 +49,7 @@ fn peer(address: &CustomAddr) -> Option<EndpointId> {
 pub struct CarrierEndpoint {
     endpoint: iroh::Endpoint,
     links: Links,
+    closing: tokio::sync::Mutex<()>,
 }
 impl CarrierEndpoint {
     pub async fn bind(identity: &super::Identity) -> super::Result<Self> {
@@ -71,7 +72,11 @@ impl CarrierEndpoint {
             super::close_failed(endpoint);
             return super::error("carrier-only endpoint enabled an unexpected transport");
         }
-        Ok(Self { endpoint, links })
+        Ok(Self {
+            endpoint,
+            links,
+            closing: tokio::sync::Mutex::new(()),
+        })
     }
     pub fn id(&self) -> EndpointId {
         self.endpoint.id()
@@ -83,12 +88,16 @@ impl CarrierEndpoint {
         self.endpoint.accept().await
     }
     pub async fn close(&self) -> super::Result<()> {
-        let (stopped, closed) = tokio::join!(
-            self.links.shutdown(),
-            tokio::time::timeout(super::WITHIN, self.endpoint.close())
-        );
-        stopped?;
-        closed?;
+        self.finish_close().await
+    }
+    /// An owned retirement task must drive this to completion and retain the
+    /// node slot. Bounded QUIC drain never certifies an outstanding reply.
+    pub async fn finish_close(&self) -> super::Result<()> {
+        let _closing = self.closing.lock().await;
+        self.endpoint
+            .close_with_drain_timeout(Duration::from_secs(1))
+            .await;
+        self.links.shutdown().await?;
         Ok(())
     }
     pub async fn connect_terminal(
@@ -1094,13 +1103,17 @@ mod tests {
             async { inner_b.incoming().await.unwrap().await }
         );
         assert!(rejected.is_err());
+        let (first, concurrent, other) =
+            tokio::join!(inner_a.close(), inner_a.finish_close(), inner_b.close());
+        first?;
+        concurrent?;
+        other?;
+        assert!(inner_a.endpoint.is_closed() && inner_b.endpoint.is_closed());
         a_attached.close().await?;
         b_attached.close().await?;
         assert_eq!(a_links.active() + b_links.active(), 0);
         forward.abort();
         let _ = forward.await;
-        inner_a.close().await?;
-        inner_b.close().await?;
         a.close().await;
         m.close().await;
         b.close().await;

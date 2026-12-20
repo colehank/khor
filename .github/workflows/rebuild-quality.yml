@@ -31,7 +31,7 @@ jobs:
       - name: Test authenticated private network feature
         run: |
           cargo test --locked --all-features -p khor-network -p khor-host
-          cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
+          cargo build --locked --features peer-relay -p khor-cli --bin khor-peer --bin khor-route
           mkdir -m 700 "$RUNNER_TEMP/network-lab"
           python3 tests/network/verify.py target/debug/khor-peer "$RUNNER_TEMP/network-lab/check"
       - name: Test real local Runtime processes
@@ -52,6 +52,13 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/terminal-lab"
           python3 tests/terminal/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/check"
+          python3 tests/peer-relay/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/peer-relay"
+          cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -ldl -o "$RUNNER_TEMP/terminal-lab/peer-relay-udp.so"
+          for seconds in 0.2 1 2; do
+            for ending in eof signal; do
+              python3 tests/peer-relay/fault.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/peer-fault-$seconds-$ending" "$RUNNER_TEMP/terminal-lab/peer-relay-udp.so" "$seconds" "$ending"
+            done
+          done
           python3 tests/catalog/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/catalog"
           python3 tests/catalog/sources.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/catalog-sources"
           python3 tests/catalog/generation.py target/debug/khor-peer "$RUNNER_TEMP/terminal-lab/catalog-generation"

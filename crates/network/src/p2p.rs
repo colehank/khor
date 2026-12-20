@@ -36,6 +36,8 @@ pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
 pub const STATUS_PROGRESS_ALPN: &[u8] = b"khor/status-progress/1";
 pub const ROUTING_ALPN: &[u8] = b"khor/routing/1";
+#[cfg(feature = "peer-relay")]
+pub const PEER_RELAY_ALPN: &[u8] = b"khor/peer-relay/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn error<T>(message: &str) -> Result<T> {
@@ -214,7 +216,79 @@ pub struct DirectEndpoint {
     isolation_slots: Arc<Semaphore>,
     isolated: std::sync::Mutex<Vec<Weak<Outbound>>>,
 }
+/// A narrow handle to the same configured endpoint, for Host's authorized
+/// second leg. It adds no socket, discovery service or independent policy.
+#[cfg(feature = "peer-relay")]
+#[derive(Clone)]
+pub struct PeerRelayDialer {
+    endpoint: Endpoint,
+    config: NetworkConfig,
+}
+#[cfg(feature = "peer-relay")]
+impl PeerRelayDialer {
+    pub async fn connect(&self, peer: DeviceId, address: Address) -> Result<Connection> {
+        let hint = match address {
+            Address::Relay => EndpointAddr::new(peer).with_relay_url(
+                self.config
+                    .relay_url()
+                    .ok_or("relay not configured")?
+                    .clone(),
+            ),
+            Address::Ip(ip) => {
+                self.config.check_address(address)?;
+                let hint = EndpointAddr::new(peer).with_ip_addr(ip);
+                if let Some(url) = self.config.relay_url() {
+                    hint.with_relay_url(url.clone())
+                } else {
+                    hint
+                }
+            }
+        };
+        let connection =
+            tokio::time::timeout(WITHIN, self.endpoint.connect(hint, PEER_RELAY_ALPN)).await??;
+        if connection.remote_id() != peer || self.endpoint.is_closed() {
+            connection.close(1u32.into(), b"forwarding identity changed");
+            return error("forwarding identity changed");
+        }
+        self.config.check_connection(&connection)?;
+        Ok(connection)
+    }
+}
 impl DirectEndpoint {
+    #[cfg(feature = "peer-relay")]
+    pub fn peer_relay_dialer(&self) -> PeerRelayDialer {
+        PeerRelayDialer {
+            endpoint: self.endpoint.clone(),
+            config: self.config.clone(),
+        }
+    }
+    #[cfg(feature = "peer-relay")]
+    pub fn enable_peer_relay(self, terminal: bool) -> Self {
+        let mut protocols = vec![PEER_RELAY_ALPN.to_vec()];
+        if terminal {
+            protocols.extend([
+                STATUS_PROGRESS_ALPN.to_vec(),
+                ALPN.to_vec(),
+                TERMINAL_ALPN.to_vec(),
+            ]);
+        }
+        self.endpoint.set_alpns(protocols);
+        self
+    }
+    #[cfg(feature = "peer-relay")]
+    pub async fn connect_peer_relay_address(
+        &self,
+        peer: DeviceId,
+        address: Address,
+    ) -> Result<OpenedConnection> {
+        // A relay hint in auto mode uses only its explicitly configured Relay.
+        // Binding still requires an explicit IP, and relay_only stays strict.
+        if matches!(address, Address::Relay) && self.config.relay_url().is_some() {
+            self.dial_relay(peer, PEER_RELAY_ALPN).await
+        } else {
+            self.connect_for(peer, address, PEER_RELAY_ALPN).await
+        }
+    }
     pub async fn bind(identity: &Identity, bind: SocketAddr) -> Result<Self> {
         Self::bind_with(identity, Address::Ip(bind), NetworkConfig::default()).await
     }
