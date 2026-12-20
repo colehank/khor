@@ -1252,10 +1252,10 @@ struct StateCache {
 impl StateCache {
     fn read(&mut self, path: &Path) -> Option<(State, i64)> {
         self.last_read_succeeded = false;
-        self.read_inner(path, false)
+        self.read_inner(path)
     }
 
-    fn read_inner(&mut self, path: &Path, full: bool) -> Option<(State, i64)> {
+    fn read_inner(&mut self, path: &Path) -> Option<(State, i64)> {
         use std::io::{BufRead, Read, Seek, SeekFrom};
         let mut file = std::fs::File::open(path).ok()?;
         let metadata = file.metadata().ok()?;
@@ -1284,11 +1284,7 @@ impl StateCache {
         let previous = previous.filter(|c| metadata.len() > c.metadata.len());
         let end = metadata.len();
         let incremental = previous.as_ref().filter(|c| end - c.upto <= WINDOW);
-        let from = if full {
-            0
-        } else {
-            incremental.map_or(end.saturating_sub(WINDOW), |c| c.upto)
-        };
+        let from = incremental.map_or(end.saturating_sub(WINDOW), |c| c.upto);
         let mut word = incremental.and_then(|c| c.word);
         let mut prefix = incremental.and_then(|c| c.prefix);
         file.seek(SeekFrom::Start(from)).ok()?;
@@ -1429,6 +1425,140 @@ fn last_word(path: &Path) -> Option<(State, i64)> {
         .read(path)
 }
 
+// Walk complete JSONL boundaries backwards using a fixed buffer. The newest
+// useful event usually precedes a large tool-result record; locating its start
+// requires reading bytes but never parsing all older history or buffering a line.
+fn newest_state_cursor(path: &Path) -> Option<StateCursor> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    let end = metadata.len();
+    let mut offset = end;
+    let mut line_end = end;
+    let mut upto = None;
+    let mut provisional = None;
+    let mut word = None;
+    let mut buffer = [0u8; 64 * 1024];
+    'scan: while offset > 0 {
+        let start = offset.saturating_sub(buffer.len() as u64);
+        let len = (offset - start) as usize;
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(&mut buffer[..len]).ok()?;
+        for index in (0..len).rev() {
+            if buffer[index] != b'\n' {
+                continue;
+            }
+            let after = start + index as u64 + 1;
+            upto.get_or_insert(after);
+            if after < line_end {
+                if let Some(event) = state_in_range(&mut file, after, line_end)? {
+                    if line_end == end && upto == Some(after) {
+                        provisional = Some(event);
+                    } else {
+                        word = Some(event);
+                        break 'scan;
+                    }
+                }
+                line_end = after;
+            }
+        }
+        offset = start;
+    }
+    if word.is_none() && line_end > 0 {
+        if let Some(event) = state_in_range(&mut file, 0, line_end)? {
+            if upto.is_none() {
+                provisional = Some(event);
+            } else {
+                word = Some(event);
+            }
+        }
+    }
+    let after = file.metadata().ok()?;
+    if after.len() < end
+        || (after.len() == end && after.modified().ok() != metadata.modified().ok())
+    {
+        return None;
+    }
+    Some(StateCursor {
+        metadata,
+        upto: upto.unwrap_or(0),
+        prefix: None,
+        word,
+        answer: provisional.or(word),
+        used: std::time::Instant::now(),
+        #[cfg(test)]
+        scanned: end - offset,
+    })
+}
+
+// Read just the discriminator first. Returning early from this visitor avoids
+// parsing megabytes of irrelevant response_item payload after its type field.
+fn state_in_range(
+    file: &mut std::fs::File,
+    start: u64,
+    end: u64,
+) -> Option<Option<(State, Option<i64>)>> {
+    use std::io::{Read, Seek, SeekFrom};
+    struct EventKind;
+    impl<'de> serde::de::Visitor<'de> for EventKind {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("record object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "type" {
+                    return Ok(map.next_value::<String>()? == "event_msg");
+                }
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+            Ok(false)
+        }
+    }
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut reader = std::io::BufReader::new((&mut *file).take(end - start));
+    let mut decoder = serde_json::Deserializer::from_reader(&mut reader);
+    if serde::de::Deserializer::deserialize_map(&mut decoder, EventKind).ok() != Some(true) {
+        return Some(None);
+    }
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let reader = std::io::BufReader::new((&mut *file).take(end - start));
+    let Some(record) = serde_json::from_reader::<_, StateRecord>(reader)
+        .ok()
+        .filter(|record| record.kind == "event_msg")
+    else {
+        return Some(None);
+    };
+    let Some(mut state) = word_of(&record.payload.kind) else {
+        return Some(None);
+    };
+    if matches!(
+        record.payload.kind.as_str(),
+        "turn_aborted" | "task_complete" | "turn_complete"
+    ) && record.payload.error.is_some()
+    {
+        state = State::Errored;
+    }
+    let at = record
+        .timestamp
+        .and_then(|time| time.parse::<jiff::Timestamp>().ok())
+        .map(|time| time.as_millisecond());
+    Some(Some((state, at)))
+}
+
+fn merge_state_prefix(cache: &mut StateCache, path: &Path, fresh: StateCursor) {
+    if cache.cursors.get(path).is_some_and(|current| {
+        current.prefix.is_some()
+            && same_rollout(&current.metadata, &fresh.metadata)
+            && (current.metadata.len() != fresh.metadata.len()
+                || current.metadata.modified().ok() == fresh.metadata.modified().ok())
+    }) {
+        // Retain the scanned snapshot even if this rollout grew meanwhile.
+        // The next foreground read validates and resumes its append cursor.
+        cache.cursors.insert(path.to_owned(), fresh);
+    }
+}
+
 fn fill_state_prefix(path: &Path, slot: &std::sync::Arc<StateSlot>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static RUNNING: AtomicUsize = AtomicUsize::new(0);
@@ -1449,18 +1579,9 @@ fn fill_state_prefix(path: &Path, slot: &std::sync::Arc<StateSlot>) {
     let result = std::thread::Builder::new()
         .name("codex-state-prefix".into())
         .spawn(move || {
-            let mut full = StateCache::default();
-            full.read_inner(&path, true);
-            if let Some(fresh) = full.cursors.remove(&path) {
+            if let Some(fresh) = newest_state_cursor(&path) {
                 let mut cache = worker_slot.cache.lock().unwrap_or_else(|p| p.into_inner());
-                if cache.cursors.get(&path).is_some_and(|current| {
-                    current.prefix.is_some()
-                        && same_rollout(&current.metadata, &fresh.metadata)
-                        && current.metadata.len() == fresh.metadata.len()
-                        && current.metadata.modified().ok() == fresh.metadata.modified().ok()
-                }) {
-                    cache.cursors.insert(path, fresh);
-                }
+                merge_state_prefix(&mut cache, &path, fresh);
             }
             worker_slot.scanning.store(false, Ordering::Release);
             RUNNING.fetch_sub(1, Ordering::AcqRel);
@@ -2673,9 +2794,75 @@ mod current {
         let mut cache = StateCache::default();
         assert_eq!(cache.read(&path), None);
         assert!(cache.cursors[&path].prefix.is_some());
-        let mut recovered = StateCache::default();
-        assert_eq!(recovered.read_inner(&path, true).unwrap().0, State::Done);
-        assert!(recovered.cursors[&path].prefix.is_none());
+        let recovered = newest_state_cursor(&path).unwrap();
+        assert_eq!(recovered.answer.unwrap().0, State::Done);
+        assert!(recovered.prefix.is_none());
+    }
+
+    #[test]
+    fn backward_state_scan_preserves_partial_and_invalid_record_semantics() {
+        let home = Home::new("state-reverse-lines");
+        let path = home.rollout(
+            THREAD,
+            "",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n",
+        );
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{{\"type\":\"response_item\",\"payload\":\"").unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024 + 17]).unwrap();
+        writeln!(file, "\"}}\ninvalid-record").unwrap();
+        write!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_started\"}}"
+        )
+        .unwrap();
+        let incomplete = newest_state_cursor(&path).unwrap();
+        assert_eq!(incomplete.answer.unwrap().0, State::Done);
+        write!(file, "}}").unwrap();
+        let provisional = newest_state_cursor(&path).unwrap();
+        assert_eq!(provisional.answer.unwrap().0, State::Busy);
+        assert_eq!(provisional.word.unwrap().0, State::Done);
+        writeln!(file, "invalid-after-object").unwrap();
+        let invalid = newest_state_cursor(&path).unwrap();
+        assert_eq!(invalid.answer.unwrap().0, State::Done);
+    }
+
+    #[test]
+    fn a_growing_rollout_reuses_a_completed_prefix_instead_of_rescanning_history() {
+        let home = Home::new("state-prefix-growth");
+        let path = home.rollout(
+            THREAD,
+            "",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        );
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        writeln!(file).unwrap();
+        let mut cache = StateCache::default();
+        assert!(cache.read(&path).is_none());
+        let snapshot = newest_state_cursor(&path).unwrap();
+        let snapshot_end = snapshot.upto;
+        writeln!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\"}}}}"
+        )
+        .unwrap();
+        assert!(cache.read(&path).is_none());
+        merge_state_prefix(&mut cache, &path, snapshot);
+        assert_eq!(cache.read(&path).unwrap().0, State::Busy);
+        assert_eq!(
+            cache.cursors[&path].scanned,
+            file.metadata().unwrap().len() - snapshot_end
+        );
+        let old = newest_state_cursor(&path).unwrap();
+        writeln!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\"}}}}"
+        )
+        .unwrap();
+        assert_eq!(cache.read(&path).unwrap().0, State::Done);
+        merge_state_prefix(&mut cache, &path, old);
+        assert_eq!(cache.read(&path).unwrap().0, State::Done);
     }
 
     #[test]
