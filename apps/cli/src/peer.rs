@@ -1,5 +1,7 @@
 //! Explicit identity/status CLI and a narrow trusted gateway to an existing local PTY.
 #[cfg(unix)]
+mod terminal_input;
+#[cfg(unix)]
 use khor_host::peer::{DeviceId, PeerHost, Result};
 
 #[cfg(unix)]
@@ -17,17 +19,28 @@ async fn main() -> Result<()> {
     use std::{path::Path, time::Duration};
     let process_started = std::time::Instant::now();
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let network = if args.first().is_some_and(|a| a == "--network") {
-        if args.len() < 4 {
-            return Err("--network requires a private configuration file and command".into());
+    let mut network = None;
+    let mut observe = false;
+    loop {
+        match args.first().map(String::as_str) {
+            Some("--observe-network") => {
+                observe = true;
+                args.remove(0);
+            }
+            Some("--network") => {
+                if network.is_some() || args.len() < 4 {
+                    return Err(
+                        "--network requires one private configuration file and command".into(),
+                    );
+                }
+                network = Some(khor_host::peer::NetworkConfig::load(Path::new(&args[1]))?);
+                args.drain(..2);
+            }
+            _ => break,
         }
-        let config = khor_host::peer::NetworkConfig::load(Path::new(&args[1]))?;
-        args.drain(..2);
-        Some(config)
-    } else {
-        None
-    };
+    }
     let mut diagnostic = NetworkDiagnostic::new(process_started, network.as_ref());
+    diagnostic.enabled |= observe;
     let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-resource DATA file|agent|quota ID SOURCE; grant-resource DATA KIND ID SUBJECT TTL_MS (0 revokes); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
@@ -230,10 +243,20 @@ async fn main() -> Result<()> {
                 if !reply.ok {
                     return Err("terminal attachment denied or busy".into());
                 }
-                let mut input = tokio::io::stdin();
-                for _ in 0..127 {
-                    let Some(line) = terminal_line(&mut input).await? else {
-                        break;
+                let mut input = terminal_input::Input::new(8192, false);
+                loop {
+                    let line = match input
+                        .next(client.supports_renewal(), client.keep_alive_at())
+                        .await?
+                    {
+                        terminal_input::Event::Command(line) => line,
+                        terminal_input::Event::Renew => {
+                            if !client.keep_alive().await? {
+                                eprintln!("terminal view renewal denied; current view retained");
+                            }
+                            continue;
+                        }
+                        terminal_input::Event::Eof => break,
                     };
                     let action: Action = serde_json::from_slice(&line)?;
                     let before =
@@ -363,21 +386,7 @@ fn main() {
 
 #[cfg(unix)]
 async fn terminal_line(input: &mut tokio::io::Stdin) -> Result<Option<Vec<u8>>> {
-    use tokio::io::AsyncReadExt;
-    let mut line = Vec::new();
-    loop {
-        let mut byte = [0];
-        if input.read(&mut byte).await? == 0 {
-            return Ok((!line.is_empty()).then_some(line));
-        }
-        if byte[0] == b'\n' {
-            return Ok(Some(line));
-        }
-        if line.len() >= 8192 {
-            return Err("terminal command too large".into());
-        }
-        line.push(byte[0]);
-    }
+    terminal_input::line(input, &mut Vec::new(), 8192).await
 }
 
 #[cfg(unix)]

@@ -149,6 +149,8 @@ try:
         result=act(boundary,{'op':'input','request':str(sequence),'bytes':list(b':\n')})
         latencies.append((time.monotonic()-started)*1000)
         assert result['ok'],sequence
+    assert boundary.poll() is None
+    boundary.stdin.close()
     assert boundary.wait(timeout=10)==0
     passed.append('127_user_writes_fit_the_bounded_wire_budget')
     # Explicit resume fences the still-open writer; no PTY restart.

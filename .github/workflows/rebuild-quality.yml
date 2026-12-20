@@ -132,10 +132,27 @@ jobs:
   gate:
     name: Rebuild quality gate
     if: always()
-    needs: [rust, core-msrv, desktop]
+    needs: [rust, core-msrv, desktop, terminal_lifetime]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and minimum toolchain
         env:
           RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = 'success,success,success'
+        run: test "$RESULTS" = 'success,success,success,success'
+
+  terminal_lifetime:
+    name: Persistent terminal controller budgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build real controller and private Relay fixtures
+        run: |
+          cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
+          cargo build --locked -p khor-node -p khor-session-host
+          cargo build --locked -p khor-network --features p2p --example private-relay
+      - name: Test direct and strict Relay controller leases
+        run: |
+          python3 tests/terminal/lifetime_suite.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay target/debug/khor-route "$RUNNER_TEMP/controller-logs" "$RUNNER_TEMP/controller-runtime"
