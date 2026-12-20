@@ -138,9 +138,14 @@ def verify(route_bin, task_bin, interposer, parent):
         confirmed({'op':'body_access','reference':reference,'allowed':False},True)
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
         confirmed({'op':'progress_access','task':task,'allowed':True},True)
-        confirmed({'op':'body_grant','reference':reference,'device':aid,'ttl_seconds':1},True)
+        # The server stores floor(now_seconds) + TTL. Start just after a wall-second
+        # boundary so this real positive read has almost the full two-second TTL.
+        # Every RPC remains one send; expiry below uses real elapsed time.
+        time.sleep(1 - time.time() % 1 + .02)
+        short_ttl = 2
+        confirmed({'op':'body_grant','reference':reference,'device':aid,'ttl_seconds':short_ttl},True)
         assert confirmed({'op':'body','reference':reference})
-        time.sleep(1.2)
+        time.sleep(short_ttl + .1)
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
         # A completed Run remains bound to its original input even after a Task revision.
         changed = confirmed({'op':'revise','task':task,'revision':1,'request':'edit','definition':definition('/new-input')})['progress']
