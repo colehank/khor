@@ -111,7 +111,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/host_view.py --route "$ROUTE" \
 
 Desktop 的可选 `browser` feature 提供 `browser_client::BrowserClient`，普通构建不开启。调用方明确给定 local 或 `BrowserOpen`、URL、已有 Host 的私有目录、私有临时缓存及可信原生 helper；它不创建身份、Endpoint 或 Node。每个打开视图按需启动一个线程，最多四个视图；命令队列四条、状态只保留最新快照。Drop 取消租约和 helper，子进程回收后才释放视图容量。
 
-初次取得的 scope 保留到关闭；Host/原生进程失败只更新状态，显式 Retry／Navigate 才重接，仍核验原 scope。授权重授或 origin 改变不能借旧 Retry 得到新选择。管道记录上限 16 KiB、写入截止五秒、取消半条读取保留前缀。新导航 ticket、原生对象与 Workbench 意图共同拒绝迟到的页面事件；提交后的同 origin 重定向仅更新显示地址，不能改变授权或产生新业务请求。
+初次取得的 scope 保留到关闭；Host/原生进程失败只更新状态，用户明确操作才重接，仍核验原 scope；出口失效只接受 Retry，规则见下文。授权重授或 origin 改变不能借旧 Retry 得到新选择。管道记录上限 16 KiB、写入截止五秒、取消半条读取保留前缀。新导航 ticket、原生对象与 Workbench 意图共同拒绝迟到的页面事件；提交后的同 origin 重定向仅更新显示地址，不能改变授权或产生新业务请求。
 
 Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私有假 helper 验证分包取消、容量、进程失败后不自动重启及 Drop 回收，不冒充 WebKit 验证。真实原生及真实 Host 证据见上一节；此 Rust API 尚未完成 Mac 产品窗口挂载，不标记 P4.4 交付完成。CI 的既有 Desktop `--all-features` 测试和 Clippy 会覆盖这条可选路径，核心 1.95 门不变。
 
@@ -120,3 +120,5 @@ Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私
 独立审阅发现旧实现接受了延后事件；真实 BrowserClient 与私有 Unix 管理/渲染夹具先红复现旧事件触发新 mount（约 90 ms），修正后失联／AccessBlocked × 正常 close／明确 Retry 四组合通过。测试还核对原 scope、不保留旧租约及无额外管理请求；这项 Linux 回归不冒充远端授权或 WebKit 测试。
 
 同样退休原生组件自身发出的 `exit_unconfirmed`（例如内容规则未就绪）对应票和租约。该来源也先红复现旧事件触发 navigate，扩展后的三种失效来源 × close／明确 Retry 六组合通过。
+
+必需 Linux quality job 显式运行 `cargo test --locked -p khor-desktop --features browser --lib browser_client`，覆盖 Linux 专用管道竞态，不依赖默认 feature 或 Mac job 间接执行。该命令在开发隔离目录三项通过（测试本体约 0.5 秒）。既有 Mac job 继续全 feature 检查，并用 `build_probe.py` 编译真实内容 SDK、私有控制桥与视图 fixture；编译不冒充像素/网络验收。没有延长任何 CI 截止或删除旧检查。
