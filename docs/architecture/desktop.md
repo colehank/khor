@@ -24,7 +24,9 @@ cannot select another page. Closing the window does not stop the Node.
 The window uses GPUI's native titlebar, system font and appearance, native file
 picker and menu bar. The small appearance mapping references Khor's existing
 609cf5c1c design tokens; it is not a new component system. Long filenames truncate,
-and operation controls keep their width in narrow windows. This initial entry
+and operation controls keep their width in narrow windows. The task list scrolls
+independently of the detail pane; repeated `--open-text` options execute actual
+files using the same action. This initial entry
 has no editor, terminal renderer, agent login or Linux/Windows native window.
 Unsupported targets return a nonzero status.
 
@@ -54,7 +56,7 @@ files and adjacent `.new` paths are never replaced.
 
 Apple Silicon validation covered real light/dark windows, a 78-character Chinese
 filename, 640/400-wide windows, a real Node and Artifact, temporary corrupt Node
-metadata, Node stop/restart, and retention of the active page. The QA report keeps
+metadata, Node stop/restart, retention of the active page, and scrolling through thirty real file tasks. The QA report keeps
 the original `lines=2 chars=7 bytes=11`; the UI displays `2 行 · 7 字符 · 11 B`.
 Dependency policy, full gates and core minimum-toolchain validation are recorded
 with the final candidate; this entry is not a release or distribution package.

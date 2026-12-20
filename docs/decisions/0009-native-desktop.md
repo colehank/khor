@@ -30,3 +30,26 @@ failure. Negative cases include old refresh completion, missing Node without
 initialization, unsupported target exit, overwriting QA files and glyph-free
 images. A second or changed GPUI source must continue failing architecture checks.
 Full editor/session/workspace UI and durable tasks remain later work.
+
+The full platform dependency graph adds nine exact license exceptions, without
+changing the global license allowlist: arrayref 0.3.9 (BSD-2-Clause), exr 1.74.3,
+lebe 0.5.3, tiny-skia/tiny-skia-path 0.12.0 (BSD-3-Clause), libloading 0.8.9 (ISC),
+and cbindgen 0.28.0, dwrote 0.11.5, option-ext 0.2.0 (MPL-2.0). These are unmodified
+upstream sources. Their copyright/license notices remain in the fetched sources;
+any later distribution must retain the applicable notices and MPL source files.
+This task does not package or distribute an application. MPL exceptions do not
+permit introducing the GPL Zed editor. Version/source changes require review again.
+
+All nine rejected SPDX expressions have one license, rather than a selectable
+MIT/Apache alternative. The application disables upstream default features and
+its QA-only image dependency enables PNG alone. GPUI itself unconditionally
+enables its image codec list (including EXR), resvg and tiny-skia; Cargo features
+are additive, so downstream cannot disable these without forking the agreed GPUI
+revision. cbindgen is gpui_apple's build dependency; dwrote is zed-font-kit's
+Windows path; option-ext comes through dirs-sys/dirs/font-kit. Exact direct edges,
+platform conditions, declared SPDX expressions and archive checksums are recorded
+in `docs/architecture/evidence/p41/dependency-review.json` and enforced alongside
+the original P2 policy, including mutated source/license/parent negative controls.
+The `tauri-winrt-notification` adapter through notify-rust is permitted only for
+Desktop, at its reviewed archive/Windows edge; Tauri and Wry application stacks
+remain forbidden, as do all GUI dependencies in Core and Headless roles.

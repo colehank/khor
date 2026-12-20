@@ -1,0 +1,306 @@
+{
+  "reviewed": "2026-12-20",
+  "gpui_revision": "72729192efec27c9f1072f5fba3c272dc38ee2fa",
+  "licenses": [
+    {
+      "name": "arrayref",
+      "version": "0.3.9",
+      "declared_license": "BSD-2-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "tiny-skia",
+          "version": "0.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "tiny-skia-path",
+          "version": "0.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb",
+      "allow": [
+        "BSD-2-Clause"
+      ]
+    },
+    {
+      "name": "cbindgen",
+      "version": "0.28.0",
+      "declared_license": "MPL-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "gpui_apple",
+          "version": "0.1.0",
+          "source": "git+https://github.com/zed-industries/gpui?rev=72729192efec27c9f1072f5fba3c272dc38ee2fa#72729192efec27c9f1072f5fba3c272dc38ee2fa",
+          "kinds": [
+            {
+              "kind": "build",
+              "target": "cfg(any(target_os = \"macos\", target_os = \"ios\"))"
+            }
+          ]
+        }
+      ],
+      "checksum": "eadd868a2ce9ca38de7eeafdcec9c7065ef89b42b32f0839278d55f35c54d1ff",
+      "allow": [
+        "MPL-2.0"
+      ]
+    },
+    {
+      "name": "dwrote",
+      "version": "0.11.5",
+      "declared_license": "MPL-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "zed-font-kit",
+          "version": "0.14.1-zed",
+          "source": "git+https://github.com/zed-industries/font-kit?rev=94b0f28166665e8fd2f53ff6d268a14955c82269#94b0f28166665e8fd2f53ff6d268a14955c82269",
+          "kinds": [
+            {
+              "kind": null,
+              "target": "cfg(target_family = \"windows\")"
+            }
+          ]
+        }
+      ],
+      "checksum": "9e1b35532432acc8b19ceed096e35dfa088d3ea037fe4f3c085f1f97f33b4d02",
+      "allow": [
+        "MPL-2.0"
+      ]
+    },
+    {
+      "name": "exr",
+      "version": "1.74.3",
+      "declared_license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "image",
+          "version": "0.25.10",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "cb29d0be702adf92c645d9b2f93472906ba83d400e59f98adb3770ce5c18c2f6",
+      "allow": [
+        "BSD-3-Clause"
+      ]
+    },
+    {
+      "name": "lebe",
+      "version": "0.5.3",
+      "declared_license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "exr",
+          "version": "1.74.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8",
+      "allow": [
+        "BSD-3-Clause"
+      ]
+    },
+    {
+      "name": "libloading",
+      "version": "0.8.9",
+      "declared_license": "ISC",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "ash",
+          "version": "0.38.0+1.3.281",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "dlib",
+          "version": "0.5.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "khronos-egl",
+          "version": "6.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "wgpu-hal",
+          "version": "31.0.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": "cfg(not(target_family = \"wasm\"))"
+            },
+            {
+              "kind": null,
+              "target": "cfg(target_os = \"emscripten\")"
+            }
+          ]
+        }
+      ],
+      "checksum": "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55",
+      "allow": [
+        "ISC"
+      ]
+    },
+    {
+      "name": "option-ext",
+      "version": "0.2.0",
+      "declared_license": "MPL-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "dirs-sys",
+          "version": "0.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d",
+      "allow": [
+        "MPL-2.0"
+      ]
+    },
+    {
+      "name": "tiny-skia",
+      "version": "0.12.0",
+      "declared_license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "resvg",
+          "version": "0.49.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "47ffee5eaaf5527f630fb0e356b90ebdec84d5d18d937c5e440350f88c5a91ea",
+      "allow": [
+        "BSD-3-Clause"
+      ]
+    },
+    {
+      "name": "tiny-skia-path",
+      "version": "0.12.0",
+      "declared_license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "gpui",
+          "version": "0.2.2",
+          "source": "git+https://github.com/zed-industries/gpui?rev=72729192efec27c9f1072f5fba3c272dc38ee2fa#72729192efec27c9f1072f5fba3c272dc38ee2fa",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "tiny-skia",
+          "version": "0.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "usvg",
+          "version": "0.49.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "edca365c3faccca67d06593c5980fa6c57687de727a03131735bb85f01fdeeb9",
+      "allow": [
+        "BSD-3-Clause"
+      ]
+    }
+  ],
+  "notification_adapter": {
+    "name": "tauri-winrt-notification",
+    "version": "0.8.1",
+    "declared_license": "MIT OR Apache-2.0",
+    "source": "registry+https://github.com/rust-lang/crates.io-index",
+    "parents": [
+      {
+        "name": "notify-rust",
+        "version": "4.19.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "kinds": [
+          {
+            "kind": null,
+            "target": "cfg(target_os = \"windows\")"
+          }
+        ]
+      }
+    ],
+    "checksum": "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36",
+    "allow": [
+      "MIT OR Apache-2.0"
+    ]
+  }
+}

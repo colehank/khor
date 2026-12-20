@@ -12,7 +12,7 @@ actions!(khor_desktop, [NewTask, RefreshNode, Quit]);
 
 pub struct Options {
     pub node_root: PathBuf,
-    pub open_text: Option<PathBuf>,
+    pub open_text: Vec<PathBuf>,
     #[cfg(feature = "qa")]
     pub report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
@@ -27,6 +27,9 @@ struct Desktop {
     node_root: PathBuf,
     focus: FocusHandle,
     last_observed: Option<Instant>,
+    list_scroll: gpui::ScrollHandle,
+    #[cfg(feature = "qa")]
+    scrolled: bool,
     #[cfg(feature = "qa")]
     report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
@@ -48,6 +51,9 @@ impl Desktop {
             node_root: options.node_root,
             focus,
             last_observed: None,
+            list_scroll: gpui::ScrollHandle::new(),
+            #[cfg(feature = "qa")]
+            scrolled: false,
             #[cfg(feature = "qa")]
             report: options.report,
             #[cfg(feature = "qa")]
@@ -57,7 +63,7 @@ impl Desktop {
             _appearance: appearance,
         };
         this.refresh(cx);
-        if let Some(path) = options.open_text {
+        for path in options.open_text {
             this.run_task(path, cx);
         }
         let executor = cx.background_executor().clone();
@@ -145,17 +151,16 @@ impl Render for Desktop {
                 TaskState::Finished(artifact) => Some(artifact.content.clone()),
                 _ => None,
             });
-            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels});
+            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item()});
             report.publish(snapshot);
         }
         #[cfg(feature = "qa")]
         if self.state.connection != Connection::Loading
             && !self.state.refreshing
-            && self
-                .state
-                .tasks
-                .iter()
-                .any(|task| matches!(task.state, TaskState::Finished(_)))
+            && self.state.tasks.iter().any(|task| {
+                Some(task.id) == self.state.active_task
+                    && matches!(task.state, TaskState::Finished(_))
+            })
             && let Some(mut image_file) = self.image.take()
         {
             let dark = matches!(
@@ -174,6 +179,23 @@ impl Render for Desktop {
                 }
             });
         }
+        #[cfg(feature = "qa")]
+        if self.state.tasks.len() > 20 && !self.scrolled && self.list_scroll.max_offset().y > px(0.)
+        {
+            self.scrolled = true;
+            // Exercise this window's ordinary pointer-scroll path only. No global input.
+            window.on_next_frame(|window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: gpui::point(px(GAP_ROW), px(PANE_HEAD * 2.)),
+                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10000.))),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            });
+            cx.notify();
+        }
         let status = if self.state.refreshing {
             "正在刷新节点"
         } else {
@@ -184,7 +206,12 @@ impl Render for Desktop {
                 Connection::Unknown => "节点状态未知",
             }
         };
-        let mut list = div().id("task-list").flex_1().overflow_y_scroll().min_h_0();
+        let mut list = div()
+            .id("task-list")
+            .flex_1()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
+            .min_h_0();
         for task in &self.state.tasks {
             let id = task.id;
             let subtitle = match task.state {
@@ -239,7 +266,7 @@ impl Render for Desktop {
                     div()
                         .text_size(px(CAPTION))
                         .text_color(colors.muted)
-                        .child("在本机运行，关闭窗口后不保留"),
+                        .child("本机运行，关窗即清除"),
                 )
         } else {
             div()

@@ -34,9 +34,13 @@ fn desktop_uses_one_reviewed_gpui_source() {
                     source.repr
                 );
             }
-            if package.name.starts_with("gpui") {
-                assert_eq!(source.repr, allowed[0]);
-            }
+        }
+        if package.name.starts_with("gpui") {
+            assert_eq!(
+                package.source.as_ref().map(|source| source.repr.as_str()),
+                Some(allowed[0]),
+                "GPUI cannot be patched to a different or local source"
+            );
         }
     }
 }

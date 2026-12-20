@@ -8,7 +8,7 @@ mod qa;
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let mut root = None;
-    let mut open_text = None;
+    let mut open_text = Vec::new();
     #[cfg(feature = "qa")]
     let (mut report_path, mut image_path, mut appearance, mut window_size) =
         (None, None, None, None);
@@ -19,7 +19,7 @@ fn main() {
         };
         match flag.to_str() {
             Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
-            Some("--open-text") => open_text = Some(std::path::PathBuf::from(value)),
+            Some("--open-text") => open_text.push(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]
             Some("--acceptance-report") => report_path = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]

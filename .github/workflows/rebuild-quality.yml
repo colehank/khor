@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   rust:
-    name: Rebuild quality gate
+    name: Linux quality checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -82,3 +82,50 @@ jobs:
           tar -xzf deny.tar.gz "$archive/cargo-deny"
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/$archive/cargo-deny" --locked --workspace --all-features check
+
+  core-msrv:
+    name: Core Rust 1.95 minimum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install fixed core minimum
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test core without the desktop toolchain requirement
+        run: cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+
+  desktop:
+    name: Native macOS desktop
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load pinned toolchain
+        run: rustup show active-toolchain
+      - name: Lint actual macOS GPUI code
+        run: cargo clippy --locked -p khor-desktop --all-targets --all-features -- -D warnings
+      - name: Test state, real tasks, and QA output protection
+        run: cargo test --locked -p khor-desktop --all-features
+      - name: Build ordinary desktop without QA writers
+        run: |
+          cargo build --locked -p khor-desktop
+          status=0
+          target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-report "$RUNNER_TEMP/forbidden-report" || status=$?
+          test "$status" -eq 2
+          test ! -e "$RUNNER_TEMP/forbidden-report"
+          test ! -e "$RUNNER_TEMP/absent-node"
+
+  gate:
+    name: Rebuild quality gate
+    if: always()
+    needs: [rust, core-msrv, desktop]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every platform and minimum toolchain
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: test "$RESULTS" = 'success,success,success'
