@@ -88,6 +88,13 @@ jobs:
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
           python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
           python3 tests/tasks/approval.py --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
+      - name: Test owned delegated jobs and isolated publication effects
+        run: |
+          cargo test --locked --features tasks -p khor-host fixture_configuration_requires_a_native_owner_and_an_explicit_build_feature
+          cargo build --locked --features task-fixture -p khor-cli --bin khor-task --bin khor-route
+          python3 tests/tasks/delegation.py --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/delegation_boundaries.py --route target/debug/khor-route --task target/debug/khor-task --gate "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/delegation_relay.py --relay target/debug/examples/private-relay --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
       # The legacy fixture uses a separate checkout/target and the unmodified library.
       - name: Read frozen P5.1 source for compatibility
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,6 +190,7 @@ jobs:
       - name: Test core without the desktop toolchain requirement
         run: |
           cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+          cargo +1.95.0 build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
           cargo +1.95.0 test --locked -p khor-host --features tasks
 
   desktop:
