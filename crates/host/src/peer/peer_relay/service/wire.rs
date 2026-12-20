@@ -409,6 +409,29 @@ impl PeerHost {
         scope: Scope,
         report: Option<SetupDiagnostics>,
     ) -> Result<RelayedTerminal> {
+        self.terminal_via_with_options(
+            endpoint,
+            middle,
+            hint,
+            middle_grant,
+            scope,
+            ConnectOptions {
+                diagnostics: report,
+                prefetch_initial: false,
+            },
+        )
+        .await
+    }
+    pub async fn terminal_via_with_options(
+        &self,
+        endpoint: &DirectEndpoint,
+        middle: DeviceId,
+        hint: Address,
+        middle_grant: &str,
+        scope: Scope,
+        options: ConnectOptions,
+    ) -> Result<RelayedTerminal> {
+        let report = options.diagnostics;
         if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
             return error("endpoint identity or policy mismatch");
         }
@@ -461,6 +484,75 @@ impl PeerHost {
             let connection = (*outer).clone();
             let mut closing = Closing(Some(connection.clone()));
             let result = async {
+                if options.prefetch_initial {
+                    let (mut send, mut recv) = connection.open_bi().await?;
+                    write_header(
+                        &mut send,
+                        &Hello {
+                            version: 1,
+                            grant: middle_grant.into(),
+                            scope: scope.clone(),
+                        },
+                    )
+                    .await?;
+                    let mut host = self.clone();
+                    host.carrier_admission = Some(Arc::new(admission));
+                    let admitted_host = host.clone();
+                    let report_copy = report.clone();
+                    let middle_grant = middle_grant.to_owned();
+                    let pending = async move {
+                        let ready = SetupDiagnostics::measure(
+                            report_copy.as_ref(),
+                            SetupPhase::UpstreamReady,
+                            async {
+                                let ready: Ready = read_header(&mut recv).await?;
+                                ready.check(&middle_grant, &scope)?;
+                                Ok(ready)
+                            },
+                        )
+                        .await?;
+                        let until =
+                            tokio::time::Instant::now() + Duration::from_millis(ready.remaining_ms);
+                        SetupDiagnostics::measure(
+                            report_copy.as_ref(),
+                            SetupPhase::LocalAdmission,
+                            async {
+                                admitted_host.authorize(middle).await?;
+                                admitted_host.authorize(target).await?;
+                                Ok(())
+                            },
+                        )
+                        .await?;
+                        Ok((recv, until))
+                    };
+                    let (reader, writer, mut admitted) = setup_io::prepare(pending, send);
+                    // Pending IO is TLS-only and capped at two frames / 4 KiB.
+                    // ReadyRead/InitialWrite impose the original grant deadline
+                    // before every subsequent read/write/flush, including sleeps.
+                    owned.attachment = Some(carrier.links().attach(
+                        target,
+                        None,
+                        reader,
+                        writer,
+                        Duration::from_millis(MAX_TTL),
+                    )?);
+                    let connecting = SetupDiagnostics::measure(
+                        report.as_ref(),
+                        SetupPhase::InnerConnect,
+                        host.terminal_connect_carrier(&carrier, target),
+                    );
+                    tokio::pin!(connecting);
+                    let client = tokio::select! {
+                        biased;
+                        ready=&mut admitted => {ready??;connecting.await?},
+                        client=&mut connecting => {let client=client?;admitted.await??;client},
+                    };
+                    return Ok(RelayedTerminal {
+                        client,
+                        owned: Some(owned),
+                        outer: connection.clone(),
+                    });
+                }
                 let (recv, send, remaining) =
                     SetupDiagnostics::measure(report.as_ref(), SetupPhase::UpstreamReady, async {
                         let (mut send, mut recv) = connection.open_bi().await?;

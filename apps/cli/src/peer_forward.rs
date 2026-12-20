@@ -51,6 +51,7 @@ pub async fn run(
     args: &[String],
     observe: bool,
     process_started: std::time::Instant,
+    prefetch_initial: bool,
 ) -> Result<()> {
     let usage = "forward-allow DATA target|middle CONFIG_FILE TTL_MS; forward-revoke DATA GRANT; forward-reset DATA; serve-peer-relay DATA BIND; serve-terminal-relay DATA BIND RUNTIME; terminal-via DATA BIND MIDDLE_ID HINT MIDDLE_GRANT TARGET_ID SESSION GENERATION ATTACHMENT read|write|resume";
     match args[0].as_str() {
@@ -112,7 +113,7 @@ pub async fn run(
             };
             let started = std::time::Instant::now();
             let mut flow = match host
-                .terminal_via_observed(
+                .terminal_via_with_options(
                     &endpoint,
                     args[3].parse()?,
                     args[4].parse()?,
@@ -123,7 +124,10 @@ pub async fn run(
                         session: args[7].clone(),
                         generation: args[8].clone(),
                     },
-                    report.clone(),
+                    peer_relay::ConnectOptions {
+                        diagnostics: report.clone(),
+                        prefetch_initial,
+                    },
                 )
                 .await
             {

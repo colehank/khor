@@ -17,7 +17,11 @@ if not __debug__:
 peer, node, host_binary = [str(Path(x).resolve()) for x in sys.argv[1:4]]
 root = Path(sys.argv[4]).resolve()
 root.mkdir(mode=0o700)
-work_root=Path(sys.argv[5]).resolve() if len(sys.argv)>5 else root
+extra=sys.argv[5:]
+prefetch='--prefetch-peer-initial' in extra
+if prefetch:extra.remove('--prefetch-peer-initial')
+if len(extra)>1:raise ValueError('unexpected Peer Relay fixture arguments')
+work_root=Path(extra[0]).resolve() if extra else root
 if work_root!=root:work_root.mkdir(mode=0o700)
 os.umask(0o077)
 children, buffers, sessions, passed, logs = [], {}, [], [], {}
@@ -79,6 +83,7 @@ def grant(session,ttl=60000):
 
 def via(session,mg,mode='write',attachment='forward-view',observe=False):
     options=['--observe-network'] if observe else []
+    if prefetch:options.append('--prefetch-peer-initial')
     return launch(peer,*options,'terminal-via',a,'127.0.0.1:0',mid,maddr,mg,bid,session['id'],session['generation'],attachment,mode)
 
 def denied_start(p):
@@ -139,6 +144,8 @@ try:
     writer=via(s,mg,observe=True);reply=receive(writer);assert reply['ok']
     setup=reply['_network']['setup']
     assert setup['attach_response_received'] and setup['phase']=='terminal_attach'
+    assert type(setup['timings_overlap']) is bool
+    if not prefetch:assert not setup['timings_overlap']
     assert {x['phase'] for x in setup['steps']}=={'endpoint_bind','local_admission','carrier_prepare','outer_connect','upstream_ready','inner_connect','terminal_attach'}
     assert all(x['calls']==x['completed'] and x['elapsed_ms']>=0 for x in setup['steps'])
     assert next(x for x in setup['steps'] if x['phase']=='local_admission')['calls']==2

@@ -33,6 +33,7 @@ struct State {
     current: Option<(u64, SetupPhase)>,
     last: Option<SetupPhase>,
     steps: [Step; 7],
+    overlapping: bool,
 }
 struct Inner {
     started: Instant,
@@ -54,6 +55,7 @@ impl SetupDiagnostics {
                 current: None,
                 last: None,
                 steps: [Step::default(); 7],
+                overlapping: false,
             }),
         }))
     }
@@ -94,6 +96,7 @@ impl SetupDiagnostics {
         };
         let sequence = {
             let mut state = report.0.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.overlapping |= state.current.is_some();
             state.sequence = state.sequence.wrapping_add(1);
             let sequence = state.sequence;
             state.current = Some((sequence, phase));
@@ -125,14 +128,48 @@ impl SetupDiagnostics {
                 })
             })
             .collect();
-        serde_json::json!({"phase":state.current.map(|(_,p)|p).or(state.last),
-            "total_ms":self.0.started.elapsed().as_secs_f64()*1000.,"steps":steps,
+        let incomplete = PHASES.iter().copied().find(|phase| {
+            let step = state.steps[*phase as usize];
+            step.calls > step.completed
+        });
+        serde_json::json!({"phase":incomplete.or(state.current.map(|(_,p)|p)).or(state.last),
+            "total_ms":self.0.started.elapsed().as_secs_f64()*1000.,"steps":steps,"timings_overlap":state.overlapping,
             "attach_response_received":state.steps[SetupPhase::TerminalAttach as usize].completed>0})
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn overlapping_setup_reports_incomplete_ready_without_summing_wall_time() {
+        let report = SetupDiagnostics::default();
+        let _ = tokio::time::timeout(Duration::from_millis(10), async {
+            let _ = tokio::join!(
+                SetupDiagnostics::measure(
+                    Some(&report),
+                    SetupPhase::UpstreamReady,
+                    std::future::pending::<Result<()>>()
+                ),
+                SetupDiagnostics::measure(
+                    Some(&report),
+                    SetupPhase::InnerConnect,
+                    std::future::pending::<Result<()>>()
+                ),
+            );
+        })
+        .await;
+        let value = report.snapshot();
+        assert_eq!(value["timings_overlap"], true);
+        assert_eq!(value["phase"], "upstream_ready");
+        assert_eq!(value["steps"].as_array().unwrap().len(), 2);
+        assert!(
+            value["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|step| step["completed"] == 0)
+        );
+    }
     #[tokio::test]
     async fn cancellation_keeps_the_actual_incomplete_phase_without_private_error_text() {
         let report = SetupDiagnostics::default();
