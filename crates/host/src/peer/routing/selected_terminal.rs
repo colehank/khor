@@ -26,6 +26,12 @@ impl SelectedTerminal {
         }
         self.client.act(action).await
     }
+    pub async fn act_foreground(&mut self, action: terminal::Action) -> Result<terminal::Reply> {
+        if matches!(action, terminal::Action::Attach { .. }) {
+            return error("reattach must retain the original selection");
+        }
+        self.client.act_foreground(action).await
+    }
     pub async fn resume(&mut self, write: bool) -> Result<terminal::Reply> {
         if write && self.selection.execution.scope.capability != "input" {
             return error("selected terminal is read-only");

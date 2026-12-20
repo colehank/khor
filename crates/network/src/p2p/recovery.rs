@@ -14,6 +14,8 @@ pub(super) struct Recovery {
     pub closed: Arc<AtomicBool>,
     pub alpn: &'static [u8],
     pub attempts: Arc<AtomicU64>,
+    pub active_requests: Arc<AtomicU64>,
+    pub active_started: Arc<AtomicU64>,
     pub stage: Arc<AtomicU8>,
     pub recent: Arc<std::sync::Mutex<Option<Recent>>>,
 }

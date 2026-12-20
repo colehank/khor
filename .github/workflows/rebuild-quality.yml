@@ -34,6 +34,7 @@ jobs:
           cargo build --locked --features peer-relay -p khor-cli --bin khor-peer --bin khor-route
           mkdir -m 700 "$RUNNER_TEMP/network-lab"
           python3 tests/network/verify.py target/debug/khor-peer "$RUNNER_TEMP/network-lab/check"
+          python3 tests/network/reprobe_controls.py target/debug/khor-peer target/debug/khor-route "$RUNNER_TEMP/network-lab/active-reprobe-controls"
       - name: Test real local Runtime processes
         run: |
           cargo build --workspace --locked

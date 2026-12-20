@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "product_base": "cc0c0777035f9b12cb160848ba6fe432049961cd",
+  "iroh": "1.7.0",
+  "scope": "isolated Linux user/network/mount namespaces and real PTY; physical WAN/mobile/default strategy separate",
+  "default": "off; explicit --active-direct-reprobe for auto terminal CLI only",
+  "consumer_interval_ms": 10000,
+  "native_min_interval_ms": 5000,
+  "application_probe_slots_per_endpoint": 4,
+  "native_admission_max_ms": 500,
+  "business_budget_ms": 5000,
+  "negative_existing_api": {
+    "method": "prepare_alternative_path",
+    "directions": 2,
+    "reach_out_unchanged": 6,
+    "after_reachability_restore_ms": [
+      45771.82,
+      45809.91
+    ],
+    "interpretation": "known-path validation does not start another NAT traversal round"
+  },
+  "native_positive": {
+    "directions": 2,
+    "after_reachability_restore_ms": [
+      989.05,
+      991.43
+    ],
+    "single_shell_and_effect": true,
+    "reconnections": 0
+  },
+  "optin_positive": {
+    "directions": 2,
+    "after_reachability_restore_ms": [
+      994.81,
+      996.76
+    ],
+    "post_restore_observation_ms": [
+      21587.68,
+      21722.19
+    ],
+    "read_max_ms": [
+      19.96,
+      19.45
+    ],
+    "extra_requests_each": 1,
+    "native_rounds_started_each": 1,
+    "reach_out_each": 8,
+    "stop_extra_after_selected_ip": true,
+    "single_shell_and_effect": true
+  },
+  "non_foreground": {
+    "idle_with_keepalive_seconds": 37.05,
+    "denied_read_seconds": 24.94,
+    "extra_rounds_each": 0,
+    "single_shell_and_effect": true
+  },
+  "independent_review_working_version": {
+    "binary_sha256": "a0197bf903645d979b4d503474d578587819972faf932f19737ea84da39fc86e",
+    "cases": 9,
+    "passed": 9,
+    "restore_wait_seconds": [
+      0.78,
+      5.97
+    ],
+    "scope": "separate reviewer, varied reachability-release timing; prototype before explicit CLI flag"
+  },
+  "automated": {
+    "rust_original_host_peer_network": {
+      "host": 31,
+      "peer_integration": 14,
+      "network": 26,
+      "result": "passed"
+    },
+    "strict_relay_real_tls": "no IP socket or added ReachOut",
+    "wrong_peer_expired_closed_healthy_ip": "rejected",
+    "foreground_optin_negative_cases": 8,
+    "shared_device_rate": "one admission under concurrent requests",
+    "original_authorization_reply_barriers": "retained",
+    "architecture": "passed",
+    "all_features_all_targets_clippy": "passed",
+    "vendor_audit": "complete standard archive, reverse patches, real registry mirrors and test-only vulnerability controls passed"
+  },
+  "future": [
+    "mobile energy and permanently impossible Direct cost",
+    "default product policy",
+    "multiple explicit QAD sources",
+    "automatic Peer Relay ranking and failover",
+    "Peer WAN stage diagnostics independent #96 line"
+  ]
+}

@@ -32,8 +32,13 @@ async fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let mut network = None;
     let mut observe = false;
+    let mut active_reprobe = false;
     loop {
         match args.first().map(String::as_str) {
+            Some("--active-direct-reprobe") => {
+                active_reprobe = true;
+                args.remove(0);
+            }
             Some("--observe-network") => {
                 observe = true;
                 args.remove(0);
@@ -55,6 +60,12 @@ async fn main() -> Result<()> {
     let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-resource DATA file|agent|quota ID SOURCE; grant-resource DATA KIND ID SUBJECT TTL_MS (0 revokes); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
+    }
+    if active_reprobe && (args[0] != "terminal" || !network.as_ref().is_some_and(|n| n.automatic()))
+    {
+        return Err(
+            "--active-direct-reprobe requires an explicit auto_direct_relay terminal".into(),
+        );
     }
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
@@ -281,7 +292,12 @@ async fn main() -> Result<()> {
                     let before =
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
                     let response_started = std::time::Instant::now();
-                    let reply = match client.act(action).await {
+                    let outcome = if active_reprobe {
+                        client.act_foreground(action).await
+                    } else {
+                        client.act(action).await
+                    };
+                    let reply = match outcome {
                         Ok(reply) => reply,
                         Err(error) => {
                             if let Some(context) = client.failure_context() {
