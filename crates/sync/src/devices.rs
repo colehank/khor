@@ -1152,6 +1152,10 @@ impl Doc for DeviceDoc {
             .map_err(|e| e.to_string())
     }
 
+    fn batches_imports() -> bool {
+        true
+    }
+
     fn fork_reader(&self, peer: u64) -> Result<Option<Self>, String> {
         let inner = self.inner.fork();
         inner.set_peer_id(peer).map_err(|e| e.to_string())?;

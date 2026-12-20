@@ -91,6 +91,10 @@ pub trait Doc: Sized {
         }
         Ok(combined)
     }
+    /// Only tables with a batch implementation buffer multiple block payloads.
+    fn batches_imports() -> bool {
+        false
+    }
     /// Clone an immutable reader for additive refresh. Unsupported documents
     /// retain the cold loader; a published Arc is never mutated.
     fn fork_reader(&self, _peer: u64) -> Result<Option<Self>, String> {
@@ -1028,6 +1032,8 @@ fn read_blocks<D: Doc>(
     let mut imported = 0;
     let mut paths = Vec::new();
     let mut payloads = Vec::new();
+    let mut buffered = 0usize;
+    const BATCH_BYTES: usize = 8 * 1024 * 1024;
     for path in blocks(dir)? {
         if file_name(&path).is_some_and(|name| kept.contains(&name)) {
             continue;
@@ -1035,41 +1041,71 @@ fn read_blocks<D: Doc>(
         imported += 1;
         match fs::read(&path) {
             Ok(bytes) => {
-                paths.push(path);
-                payloads.push(bytes);
+                if D::batches_imports() {
+                    if buffered.saturating_add(bytes.len()) > BATCH_BYTES {
+                        import_buffer(doc, &mut result, &mut paths, &mut payloads);
+                        buffered = 0;
+                    }
+                    buffered += bytes.len();
+                    paths.push(path);
+                    payloads.push(bytes);
+                    if buffered >= BATCH_BYTES {
+                        import_buffer(doc, &mut result, &mut paths, &mut payloads);
+                        buffered = 0;
+                    }
+                } else {
+                    import_block(doc, &mut result, path, &bytes);
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => result.vanished = true,
             Err(_) => result.broken.push(path),
         }
     }
-    match doc.merge_batch(&payloads) {
-        Ok(report) => {
-            remember_pending(&mut result.pending, &report);
-            result
-                .names
-                .extend(paths.iter().filter_map(|p| file_name(p)));
-        }
-        Err(_) => {
-            // Imports are idempotent, including partial batch success. Replay
-            // every block so errors and unresolved dependencies remain visible.
-            for (path, bytes) in paths.into_iter().zip(payloads) {
-                match doc.merge_report(&bytes) {
-                    Ok(report) => {
-                        remember_pending(&mut result.pending, &report);
-                        if let Some(name) = file_name(&path) {
-                            result.names.insert(name);
-                        }
-                    }
-                    Err(_) => result.broken.push(path),
-                }
-            }
-        }
-    }
+    import_buffer(doc, &mut result, &mut paths, &mut payloads);
     let mut reads = READS.lock().unwrap_or_else(|p| p.into_inner());
     let count = reads.entry(dir.to_path_buf()).or_default();
     count.0 += 1;
     count.1 += imported;
     Ok(result)
+}
+
+fn import_block<D: Doc>(doc: &D, result: &mut ImportedBlocks, path: PathBuf, bytes: &[u8]) {
+    match doc.merge_report(bytes) {
+        Ok(report) => {
+            remember_pending(&mut result.pending, &report);
+            if let Some(name) = file_name(&path) {
+                result.names.insert(name);
+            }
+        }
+        Err(_) => result.broken.push(path),
+    }
+}
+
+fn import_buffer<D: Doc>(
+    doc: &D,
+    result: &mut ImportedBlocks,
+    paths: &mut Vec<PathBuf>,
+    payloads: &mut Vec<Vec<u8>>,
+) {
+    if payloads.is_empty() {
+        return;
+    }
+    match doc.merge_batch(payloads) {
+        Ok(report) => {
+            remember_pending(&mut result.pending, &report);
+            result
+                .names
+                .extend(paths.drain(..).filter_map(|p| file_name(&p)));
+            payloads.clear();
+        }
+        Err(_) => {
+            // Partial successes are idempotent. Replay every block to identify
+            // corruption and preserve unresolved dependency reports.
+            for (path, bytes) in paths.drain(..).zip(payloads.drain(..)) {
+                import_block(doc, result, path, &bytes);
+            }
+        }
+    }
 }
 
 const SNAPSHOT_CHANGED: &str = "configuration changed or is incomplete during read-only snapshot";
@@ -1411,13 +1447,15 @@ mod snapshot_boundaries {
         let (dir, mut writer) = fixture("snapshot-additive");
         // Many historical writers and a multi-megabyte table reproduce the
         // expensive real device pile without copying any user's configuration.
+        let mut seeds = Vec::new();
         for peer in 1..=1500 {
             let remote = DeviceDoc::open(peer).unwrap();
             remote
                 .upsert(&format!("device-{peer}"), &"x".repeat(2048), &[])
                 .unwrap();
-            writer.doc.merge(&remote.snapshot().unwrap()).unwrap();
+            seeds.push(remote.snapshot().unwrap());
         }
+        writer.doc.merge_batch(&seeds).unwrap();
         writer.store.flush(&writer.doc).unwrap();
         for i in 0..62 {
             writer
