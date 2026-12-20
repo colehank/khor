@@ -355,16 +355,20 @@ impl PeerHost {
     }
 }
 impl RoutingClient {
+    // Keep exchange failures distinct from an authenticated application's reply.
+    // The public client retains its established HTTP-denial presentation below.
+    async fn task_reply(&self, action: &TaskAction) -> Result<TaskReply> {
+        let bytes = self.request("/tasks", serde_json::to_vec(action)?).await?;
+        let reply: TaskReply = serde_json::from_slice(&bytes)?;
+        if reply.request != action.request() {
+            return error("task reply request mismatch");
+        }
+        Ok(reply)
+    }
     /// One send; uncertainty preserves the original caller request number. No business retry.
     pub async fn task(&self, action: &TaskAction) -> TaskReply {
         let tag = action.request();
-        let result = async {
-            let bytes = self.request("/tasks", serde_json::to_vec(action)?).await?;
-            Ok::<TaskReply, Box<dyn std::error::Error + Send + Sync>>(serde_json::from_slice(
-                &bytes,
-            )?)
-        }
-        .await;
+        let result = self.task_reply(action).await;
         match result {
             Ok(reply) if reply.request == tag => reply,
             Err(error) if error.downcast_ref::<Denied>().is_some() => TaskReply {

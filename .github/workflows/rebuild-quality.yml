@@ -299,6 +299,11 @@ jobs:
         run: |
           crate=$(python3 -c 'import os,pathlib; home=pathlib.Path(os.environ.get("CARGO_HOME",pathlib.Path.home()/".cargo")); paths=list(home.glob("registry/cache/*/noq-proto-1.7.0.crate")); print(next(iter(paths)))')
           python3 tests/recovery/upstream_cid.py --crate "$crate" --lab "$RUNNER_TEMP/upstream-cid" --fetch
+      - name: Test original task receipt refusal and real Relay outages
+        run: |
+          cargo build --locked --features task-fixture -p khor-cli --bin khor-task --bin khor-route
+          mkdir -m 700 "$RUNNER_TEMP/task-receipt-lab"
+          python3 tests/tasks/receipt_refusal.py --route target/debug/khor-route --task target/debug/khor-task --relay target/debug/examples/private-relay --root "$RUNNER_TEMP/task-receipt-lab"
 
   terminal_lifetime:
     name: Persistent terminal controller budgets
