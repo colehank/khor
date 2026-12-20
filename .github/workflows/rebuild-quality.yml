@@ -200,6 +200,32 @@ jobs:
           cargo +1.95.0 build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
           cargo +1.95.0 test --locked -p khor-host --features tasks
 
+  native_runtime:
+    name: Native ACP Runtime (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load pinned toolchain
+        run: rustup show active-toolchain
+      - name: Build and test scoped native execution profiles
+        run: |
+          cargo clippy --locked -p khor-node -p khor-session-host --all-targets --all-features -- -D warnings
+          cargo test --locked -p khor-protocol -p khor-node -p khor-session-host
+          cargo build --locked -p khor-node -p khor-session-host
+          mkdir -m 700 "$RUNNER_TEMP/native-runtime-lab"
+          python3 tests/runtime/native.py target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/native-runtime-lab/check"
+      - name: Preserve the ordinary PTY host without native dependencies
+        run: |
+          cargo build --locked --no-default-features -p khor-session-host --target-dir "$RUNNER_TEMP/native-plain-target"
+          python3 tests/runtime/controller.py target/debug/khor-node "$RUNNER_TEMP/native-plain-target/debug/khor-session-host" "$RUNNER_TEMP/native-runtime-lab/plain"
+
   desktop:
     name: Native macOS desktop
     runs-on: macos-15
@@ -231,7 +257,7 @@ jobs:
   gate:
     name: Rebuild quality gate
     if: always()
-    needs: [rust, core-msrv, desktop, storage-windows, terminal_lifetime, business_recovery]
+    needs: [rust, core-msrv, desktop, native_runtime, storage-windows, terminal_lifetime, business_recovery]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and minimum toolchain
@@ -255,6 +281,7 @@ jobs:
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -ldl -o "$RUNNER_TEMP/recovery-udp-gate.so"
       - name: Test original PTY recovery, cold alternatives and five repeated faults
         run: |
+          python3 tests/recovery/context_test.py "$RUNNER_TEMP/recovery-failure-context"
           python3 tests/recovery/suite.py --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --relay target/debug/examples/private-relay --gate "$RUNNER_TEMP/recovery-udp-gate.so" --logs "$RUNNER_TEMP/recovery-logs" --runtimes "$RUNNER_TEMP/recovery-runtime"
       - name: Test explicit QAD, TLS and optional UDP observation
         run: |

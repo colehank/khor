@@ -19,3 +19,7 @@ python3 tests/recovery/suite.py --peer PEER --node NODE --host HOST --relay PRIV
 ```
 
 `--group single` 跳过五连断，`--group repeated` 只跑五连断。CI 把全部矩阵和 auto 模式两入口 500 批输入、310 秒续期纳入独立质量门。源码有用例不表示独立实机已通过，已知失败和固定来源记录见[业务恢复](../../docs/architecture/business-recovery.md)。
+
+矩阵失败时，suite 会在该条 JSON 中附上固定阶段、异常类型、控制 Pong、丢包、路径类型及收包数、是否已反馈和恢复的最小上下文。完整分项日志仍保留在指定目录，原断言和失败退出码不变。摘要不输出原始 stderr、请求字节、设备标识、地址或凭据。`context_test.py NEW_PRIVATE_DIRECTORY` 用含敏感标记和异常类型的数据验证摘要过滤。
+
+`backup-dead` 的原生 `path_report accepted` 与代理线程观察到真实 Relay 数据帧是两个独立事件。测试在原来的故障起点加 3 秒观察截止内分别等待反馈、至少一条新增数据帧丢弃和至少两条新增控制 Pong，全部到齐后才恢复 IP。不会重置 5 秒业务预算。未观测到真正帧仍然失败，后面的同连接 Read、独立新直连 status、原回执及一次副作用检查保留。结果分别记录反馈和真实证据出现时间。

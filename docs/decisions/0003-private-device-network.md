@@ -41,6 +41,22 @@ CI仍检查全feature、全目标解析图，不为了Unix首批实现而隐藏W
 
 [公告RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)说明chrono所有版本均不再维护、没有修补版。2026-12-20核对crates.io，兼容的iroh1.7.0、netwatch0.20.3和wmi0.18.4均为最新稳定版。netwatch固定源码 `900a2e64d244f21bbf0dfd610506d511fae5a45a` 的[清单](https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/netwatch/Cargo.toml)直接在Windows依赖chrono，且wmi默认启用chrono，禁用wmi的feature不能移除前一条非可选依赖。此时为移除它引入vendor或重写接口监听不符合本阶段范围。
 
-只对该一个公告设临时例外，保留其诊断为note，其余漏洞、unmaintained、来源、yanked和许可证检查继续执行。脚本在cargo-deny前验证chrono必须是crates.io的0.4.46，每条进入边必须来自netwatch0.20.3或wmi0.18.4，并且全部为 `cfg(target_os = "windows")`；两类父包均须存在。同名其他版本、新父包、非Windows边或SPDX/归档变化均失败。脚本也检查P2.1仍是Unix产品入口，Windows产品接入前必须复核该例外。2027-01-31是复核提醒，届时输出提醒，不因日历单独阻断不相关变更。
+只对该一个公告设临时例外，保留其诊断为note，其余漏洞、unmaintained、来源、yanked和许可证检查继续执行。脚本在cargo-deny前验证chrono必须是crates.io的0.4.46，每条实际启用的进入边必须来自netwatch0.20.3或wmi0.18.4，并且全部为 `cfg(target_os = "windows")`；两类父包均须存在。同名其他版本、新父包、非Windows边或SPDX/归档变化均失败。脚本也检查P2.1仍是Unix产品入口，Windows产品接入前必须复核该例外。2027-01-31是复核提醒，届时输出提醒，不因日历单独阻断不相关变更。
 
 升级上游、移除chrono、改变平台支持或依赖路径时重审并尽可能删除例外。不得全局关闭unmaintained，不能用这份维护状态例外忽略chrono未来的其他安全公告。自动检查另有四个负控制，分别验证版本、父包版本、新父包和非Windows可达变化会被拒绝。
+
+
+### 2026-12-20 ACP 增量复核
+
+SDK schema 引入 serde_with 3.25.0 后，Cargo 全平台 metadata 通过 std／alloc 的
+`chrono_0_4?/…` 弱特性转发保留一条 optional chrono 边。该包实际启用的特性为
+alloc/default/json/macros/std，chrono 适配器未启用。真实 Cargo 逆向树中，Linux 与
+Apple Silicon 均无 chrono；Windows 仍只有原 netwatch／wmi 父边。
+
+复核清单只登记这一个精确源、版本和归档校验和，绑定 optional／别名／依赖声明、
+完整启用特性及其定义，并限定 serde_with 仅从 Session Host 可达。启用 chrono 适配器、
+强特性转发、改成必选、额外版本／来源或进入其他工作区角色都会失败。检查还执行
+三目标真实 cargo tree，验证 metadata 休眠边与实际编译可达性一致。原 Windows 父边、
+chrono 版本、安全公告、全局许可和 unmaintained 政策维持原值。
+
+源码复核和原始逆向树见 [ACP 增量证据](../architecture/evidence/p42/native-dependency-policy.md)。
