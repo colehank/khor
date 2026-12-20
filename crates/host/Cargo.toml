@@ -16,6 +16,7 @@ khor-resource-graph.workspace = true
 khor-workbench.workspace = true
 
 [features]
+task-fixture = ["tasks"]
 tasks = ["p2p", "dep:khor-task-store"]
 p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]
 
