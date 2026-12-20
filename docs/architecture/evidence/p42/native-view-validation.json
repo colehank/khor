@@ -1,0 +1,22 @@
+{
+  "platform": "Apple Silicon macOS",
+  "toolchain": "Rust 1.100.1",
+  "build": "dev with explicit QA feature",
+  "fixture": "native-windows-public-1",
+  "method": "Official ACP SDK with explicit Python wire fixtures; three real GPUI windows; actual prompt effects and cancellation; PNG decode after owned process cleanup",
+  "passed": true,
+  "windows": 3,
+  "native_identities": 2,
+  "new_unicode_draft_survives_final_cancel_receipt": true,
+  "independent_identity_has_no_prompt_effect": true,
+  "temporary_metadata_failure_preserves_content_focus_and_draft": true,
+  "recovery_requires_explicit_send": true,
+  "native_id_replacement_clears_both_old_views": true,
+  "restoring_old_binding_cannot_revive_view": true,
+  "decoded_images_after_cleanup": 4,
+  "desktop_library_tests": 36,
+  "desktop_native_and_qa_tests": 10,
+  "all_target_all_feature_desktop_clippy": "passed with -D warnings",
+  "workspace_format_check": "passed",
+  "limits": "Local owner, single-line text/tool-summary projection; no real provider account, remote native authorization, tool approval, Markdown or GUI-like-TUI claim. Compact ordinal labels are navigation positions; full immutable SessionKey controls delivery. Large numbers of idle native hosts remain to be measured."
+}
