@@ -173,6 +173,12 @@ fn node() -> Result<Node, String> {
     Ok(n)
 }
 
+fn read_node() -> Result<khor_node::read_service::Reader, String> {
+    let reader = khor_node::read_service::open(&command_root())?;
+    announce_root_birth(&reader);
+    Ok(reader)
+}
+
 fn announce_root_birth(n: &Node) {
     // The one moment a person must be told (docs/CONNECT.md 身份): this
     // open made the network's root. On stderr, so a verb whose stdout is
@@ -1540,7 +1546,8 @@ fn ls(rest: &[String]) -> Result<(), String> {
         [machine, path] => (machine, path.as_str()),
         _ => return Err(usage_text().into()),
     };
-    let (directory, entries, truncated) = rt()?.block_on(node()?.ls_of(machine, path))?;
+    let n = read_node()?;
+    let (directory, entries, truncated) = n.finish(rt()?.block_on(n.ls_of(machine, path)))?;
     record_data(
         serde_json::json!({"directory": directory, "entries": entries.iter().map(|e| serde_json::json!({"name": e.name, "dir": e.dir, "size": e.size})).collect::<Vec<_>>(), "truncated": truncated}),
     );
@@ -1646,7 +1653,8 @@ fn places(rest: &[String]) -> Result<(), String> {
         [machine] => machine.as_str(),
         _ => return Err(usage_text().into()),
     };
-    for (path, shown, sessions, _) in rt()?.block_on(node()?.places_on(machine))? {
+    let n = read_node()?;
+    for (path, shown, sessions, _) in n.finish(rt()?.block_on(n.places_on(machine)))? {
         // The machine's own spelling first, the real path after: `~` is
         // what a person recognises and the absolute one is what they
         // paste somewhere else.
@@ -1834,7 +1842,8 @@ fn search(rest: &[String]) -> Result<(), String> {
         [dir, query] => (String::new(), here(dir)?, query.clone()),
         _ => return Err(usage_text().into()),
     };
-    let found = rt()?.block_on(node()?.search(&machine, &dir, &query))?;
+    let n = read_node()?;
+    let found = n.finish(rt()?.block_on(n.search(&machine, &dir, &query)))?;
     for path in &found.names {
         println!("{path}");
     }
@@ -1929,7 +1938,8 @@ fn read(rest: &[String]) -> Result<(), String> {
     // choice *between* the two constants would have been the same
     // mistake one size up (`khor_node::preview::cap`).
     let look = khor_node::preview::cap(path);
-    let (total, _, bytes, cut) = rt()?.block_on(node()?.read_all(machine, path, look))?;
+    let n = read_node()?;
+    let (total, _, bytes, cut) = n.finish(rt()?.block_on(n.read_all(machine, path, look)))?;
     let md = khor_node::preview::markdown(path, &bytes)?;
     if md.trim().is_empty() {
         // A real answer, not a failure: a blank template parses
@@ -4492,7 +4502,7 @@ fn sessions(rest: &[String]) -> Result<(), String> {
             _ => return Err(usage_text().into()),
         }
     }
-    let n = node()?;
+    let n = read_node()?;
     // The heading is printed when the group changes, which is also why
     // the node returns rows already grouped: this loop owns no
     // comparison, it only notices the boundary.
@@ -4502,7 +4512,7 @@ fn sessions(rest: &[String]) -> Result<(), String> {
     // judgment is the node's (`SessionView::stale`), the folding is
     // each face's, and `--all` is this face unfolding it.
     let mut folded: u64 = 0;
-    let arranged = n.sessions_arranged(mode)?;
+    let arranged = n.finish(n.sessions_arranged(mode))?;
     record_data(serde_json::json!(arranged.iter().filter(|a| all || !a.view.stale).map(|a| serde_json::json!({"group": a.group, "session": a.view.session, "source": a.view.source, "pinned": a.view.pinned, "stale": a.view.stale, "quiet": a.view.quiet, "imported": a.view.imported})).collect::<Vec<_>>()));
     for a in arranged {
         if !all && a.view.stale {

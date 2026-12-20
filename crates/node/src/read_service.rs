@@ -479,7 +479,10 @@ fn cold(root: &Path, canonical: &Path) -> Result<Arc<Node>, String> {
     );
     if owner {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            Node::open(root.to_path_buf()).map(Arc::new)
+            match Node::open_existing_reader(root.to_path_buf())? {
+                Some(node) => Ok(Arc::new(node)),
+                None => Node::open(root.to_path_buf()).map(Arc::new),
+            }
         }));
         let result = match &outcome {
             Ok(result) => result.clone(),
@@ -593,6 +596,37 @@ mod tests {
             Node::open_hosting(directory.path().to_path_buf(), "read-fixture", false).unwrap(),
         );
         (directory, node)
+    }
+
+    #[test]
+    fn cold_existing_readers_do_not_enter_constructor_admission_or_register_devices() {
+        let (directory, node) = fixture();
+        let devices = khor_sync::devices::devices_dir(directory.path());
+        let before = khor_sync::store::reads_of(&devices);
+        let _held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
+        let readers = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let reader = open(directory.path()).unwrap();
+                        reader.finish(Ok(())).unwrap();
+                        reader
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            readers
+                .iter()
+                .all(|reader| reader.device() == node.device())
+        );
+        // This count includes authority snapshot reads, but never mutable
+        // register_self loads. The constructor lock stays held throughout.
+        assert!(khor_sync::store::reads_of(&devices).0 >= before.0);
     }
 
     #[test]

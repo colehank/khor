@@ -1205,6 +1205,30 @@ impl Node {
         hosts: bool,
         permit: doc_transfer_state::RootPermit,
     ) -> Result<Node, String> {
+        Self::construct(root, name, hosts, Some(permit))
+    }
+
+    /// Existing-store reader construction has no bootstrap, pairing recovery,
+    /// device registration, receive-directory migration or root write permit.
+    /// The read service must validate authority before exposing this Node.
+    pub(crate) fn open_existing_reader(root: PathBuf) -> Result<Option<Node>, String> {
+        for file in ["owner", "identity.key", "channel"] {
+            match std::fs::metadata(root.join(".khor").join(file)) {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Self::construct(root, &Self::opening_name(), khor_core::hosts_here(), None).map(Some)
+    }
+
+    fn construct(
+        root: PathBuf,
+        name: &str,
+        hosts: bool,
+        permit: Option<doc_transfer_state::RootPermit>,
+    ) -> Result<Node, String> {
+        let initializing = permit.is_some();
         // **Before anything reads a path** (第十四轮 第 4 条): if this
         // process is standing in a directory that has been deleted, it
         // steps onto `/` first — `gix` goes through the current
@@ -1213,18 +1237,35 @@ impl Node {
         // not a reason to move a process that is standing somewhere
         // real (`cwd`'s head).
         cwd::pin_if_adrift();
-        read_trace::measure("open_store", || claim_store(&root))?;
+        if initializing {
+            read_trace::measure("open_store", || claim_store(&root))?;
+        }
         let initialized_store_object = read_service::store_object(&root)?;
         let key = read_trace::measure("open_identity", || {
-            khor_net::identity::load_or_create(&root.join(".khor").join("identity.key"))
-                .map_err(|e| e.to_string())
+            let path = root.join(".khor/identity.key");
+            if initializing {
+                khor_net::identity::load_or_create(&path).map_err(|e| e.to_string())
+            } else {
+                khor_net::identity::load(&path)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "local reader identity disappeared".to_owned())
+            }
         })?;
         let public = key.public();
         let device = DeviceId(*public.as_bytes());
         let device_str = public.to_string();
         let name = channel_of_machine(name)
             .ok_or_else(|| msg::name_not_pathable(format_args!("{name:?}")))?;
-        let name = settled_channel(&root, name)?;
+        let name = if initializing {
+            settled_channel(&root, name)?
+        } else {
+            let kept =
+                std::fs::read_to_string(root.join(".khor/channel")).map_err(|e| e.to_string())?;
+            let kept = kept.trim();
+            channel_of_machine(kept)
+                .filter(|name| name == kept)
+                .ok_or_else(|| "invalid local reader channel".to_owned())?
+        };
         let chat = ChatKind::new(
             root.clone(),
             Sender {
@@ -1245,9 +1286,11 @@ impl Node {
         // skipped, so every reader of `live` keeps working and simply
         // finds nothing here.
         let discovery = if hosts {
-            if let Err(error) = read_trace::measure("open_legacy_hooks", || {
-                recognition::retire_status_hooks(&root, &adaptor::vendor_home(&root))
-            }) {
+            if initializing
+                && let Err(error) = read_trace::measure("open_legacy_hooks", || {
+                    recognition::retire_status_hooks(&root, &adaptor::vendor_home(&root))
+                })
+            {
                 eprintln!("retiring legacy Khor status hooks: {error}");
             }
             adaptor::Discovery::for_root(&root)
@@ -1335,7 +1378,7 @@ impl Node {
             carry,
             hosts,
         };
-        {
+        if let Some(permit) = permit {
             let mut recovered = permit.attach().map_err(String::from)?;
             read_trace::measure("open_pairing_recovery", || {
                 node.recover_pairing_before_bootstrap(&mut recovered)
