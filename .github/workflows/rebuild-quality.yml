@@ -28,6 +28,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Test optional browser lifecycle without a GUI
+        run: cargo test --locked -p khor-desktop --features browser --lib browser_client
       - name: Test authenticated private network feature
         run: |
           cargo test --locked --all-features -p khor-network -p khor-host
@@ -234,6 +236,11 @@ jobs:
         run: cargo clippy --locked -p khor-desktop --all-targets --all-features -- -D warnings
       - name: Test retained sessions, native input, real tasks and QA protection
         run: cargo test --locked -p khor-desktop --all-features
+      - name: Compile the on-demand native browser and its WebKit fixture
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/browser-helper" "$RUNNER_TEMP/browser-view"
+          python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-helper" --entry host
+          python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-view" --entry view
       - name: Build ordinary desktop without QA writers
         run: |
           cargo build --locked -p khor-desktop

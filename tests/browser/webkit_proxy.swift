@@ -46,11 +46,10 @@ final class Probe: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard input.restrictedOrigin == true else { decisionHandler(.allow); return }
-        let url = action.request.url
-        let allowed = url?.scheme == (input.scheme ?? "http") && url?.host == input.targetHost
-            && url?.port == Int(input.targetPort) && url?.user == nil && url?.password == nil
+        let allowed = origin?.permits(action.request) == true
         decisionHandler(allowed ? .allow : .cancel)
     }
+    var origin: BrowserOrigin?
     var view: WKWebView?
     var done = false
     func finish(_ result: [String: Any]) {
@@ -105,18 +104,10 @@ view.navigationDelegate = probe
 let pageURL = URL(string: "\(input.scheme ?? "http")://\(input.targetHost):\(input.targetPort)\(input.path ?? "/marker")")!
 func load() { view.load(URLRequest(url: pageURL)) }
 if input.restrictedOrigin == true {
-    // A fixed logical DNS origin avoids WebKit's implicit local-address proxy bypass.
-    guard input.targetHost.contains("."), !input.targetHost.contains(":"),
-          input.targetHost != "localhost", !input.targetHost.hasSuffix(".localhost"),
-          !input.targetHost.allSatisfy({ $0.isNumber || $0 == "." }),
+    guard let origin = try? BrowserOrigin(url: pageURL, authority: "\(input.targetHost):\(input.targetPort)"),
           let directory = input.ruleStore else { probe.finish(["loaded": false, "origin_rejected": true]); exit(0) }
-    let escaped = NSRegularExpression.escapedPattern(for: "\(input.scheme ?? "http")://\(input.targetHost):\(input.targetPort)/")
-    let rules: [[String: Any]] = [
-        ["trigger": ["url-filter": ".*"], "action": ["type": "block"]],
-        ["trigger": ["url-filter": "^" + escaped, "url-filter-is-case-sensitive": true],
-         "action": ["type": "ignore-previous-rules"]]
-    ]
-    let encoded = String(data: try JSONSerialization.data(withJSONObject: rules), encoding: .utf8)!
+    probe.origin = origin
+    let encoded = try origin.contentRules()
     let ruleStore = WKContentRuleListStore(url: URL(fileURLWithPath: directory))!
     ruleStore.compileContentRuleList(forIdentifier: UUID().uuidString, encodedContentRuleList: encoded) { rules, error in
         guard let rules = rules, error == nil else { probe.finish(["loaded": false, "rules_failed": true]); return }

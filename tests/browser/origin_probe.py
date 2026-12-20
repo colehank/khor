@@ -44,7 +44,7 @@ class Target(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
 
 
-def verify(binary, root):
+def verify(binary, root, native=False):
     assert sys.platform == 'darwin'
     lab = Path(tempfile.mkdtemp(prefix='origin-', dir=root)); os.chmod(lab, 0o700)
     target = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Target)
@@ -61,12 +61,14 @@ def verify(binary, root):
     proxy.slots = threading.BoundedSemaphore(8)
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     try:
-        for name, path, restricted in [('control', '/page', False), ('restricted', '/page', True), ('redirect', '/redirect', True), ('literal', '/page', True)]:
+        cases = [('control', '/page', False), ('restricted', '/page', True), ('redirect', '/redirect', True), ('literal', '/page', True)]
+        if native: cases = cases[1:]
+        for name, path, restricted in cases:
             target.paths.clear(); trap.paths.clear(); before = proxy.authorized
             rules = lab / (name + '-rules'); rules.mkdir(mode=0o700)
             config = dict(targetHost='127.0.0.1' if name == 'literal' else 'borrowed.test', targetPort=target.server_port,
                           proxyPort=proxy.server_address[1], username=username, password=password,
-                          restrictedOrigin=restricted, ruleStore=str(rules), path=path)
+                          restrictedOrigin=restricted, ruleStore=str(rules), path=path, mode='borrowed')
             file = lab / (name + '.json'); file.write_text(json.dumps(config)); os.chmod(file, 0o600)
             result = subprocess.run([str(binary), str(file)], capture_output=True, text=True, timeout=20)
             assert result.returncode == 0, (name, result.returncode, result.stderr[-1000:])
@@ -90,5 +92,8 @@ def verify(binary, root):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(); parser.add_argument('--probe', type=Path, required=True); parser.add_argument('--root', type=Path, required=True)
-    args = parser.parse_args(); verify(args.probe.resolve(), args.root.resolve())
+    parser = argparse.ArgumentParser(); parser.add_argument('--probe', type=Path, required=True); parser.add_argument('--root', type=Path, required=True); parser.add_argument('--reference-probe', type=Path)
+    args = parser.parse_args()
+    if args.reference_probe:
+        verify(args.reference_probe.resolve(), args.root.resolve())
+    verify(args.probe.resolve(), args.root.resolve(), args.reference_probe is not None)

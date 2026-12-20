@@ -28,9 +28,9 @@ Desktop 持有 mount/unmount 与当前页选择；浏览器适配器只持有自
 
 1. Workbench 的固定选择/生命周期与 Host 原 CONNECT 的受权连接：真实独立进程验证固定目标、无 grant、撤权、换配对、半关闭、断连、同目标重新接入，零业务重放。
 2. 本机私有管理和有认证的有界代理：复用既有 Endpoint，验证无凭据、错误凭据、越界目标、关闭视图后拒绝、慢连接与其他会话隔离。
-3. 按需系统 WebView：先核对固定 Wry 的代理认证/故障关闭能力，再以原生窗口验证本机/两个授权出口、存储隔离、代理关闭/撤权、站点错误/空白、断链无需重启、快捷键与原生布局。若需上游补丁，保持单包最小补丁并使用现有 vendor 重建审计。
+3. 按需系统 WebView：Apple 使用薄 AppKit/WKWebView 适配，以原生窗口验证本机/两个授权出口、存储隔离、代理关闭/撤权、站点错误/空白、断链无需重启、快捷键与原生布局。若需上游补丁，保持单包最小补丁并使用现有 vendor 重建审计。
 
-Wry 0.57.4 的 ProxyEndpoint 只有 host/port，macOS 代理要求 14+ 与 mac-proxy；原 API 不足以表达每视图代理凭据。Apple 提供 [applyCredential](https://developer.apple.com/documentation/network/proxyconfiguration/applycredential(username:password:)) 和 [allowFailover](https://developer.apple.com/documentation/network/proxyconfiguration/allowfailover)，后者默认不允许绕过代理。先以原生 WKWebView 探针核实真实认证与无代理退路，再决定 Wry 的最小原生适配；不能仅凭 API 存在就宣布通过。未完成实测前不加载借网页，也不以无鉴权代理替代。界面控件和状态遵循原设计系统，通用菜单、窗口和滚动优先交给平台。
+Wry 0.57.4 的 ProxyEndpoint 只有 host/port，macOS 代理要求 14+ 与 mac-proxy；原 API 不足以表达每视图代理凭据。Apple 提供 [applyCredential](https://developer.apple.com/documentation/network/proxyconfiguration/applycredential(username:password:)) 和 [allowFailover](https://developer.apple.com/documentation/network/proxyconfiguration/allowfailover)，后者默认不允许绕过代理。已选择直接使用薄 Apple 适配，不维护 Wry 私有分支。先以原生 WKWebView 探针核实真实认证与无代理退路；不能仅凭 API 存在就宣布通过。未完成实测前不加载借网页，也不以无鉴权代理替代。界面控件和状态遵循原设计系统，通用菜单、窗口和滚动优先交给平台。
 
 上述是交付约束，尚未声明 WebView、真实跨机换网或资源预算已经通过。验收记录区分模型、真实 TCP/QUIC、多进程、原生 WebView 和物理跨机证据。
 
