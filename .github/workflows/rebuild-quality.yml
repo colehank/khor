@@ -100,6 +100,18 @@ jobs:
           cp tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
           cargo build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
           KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+      - name: Read frozen Core before target binding
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 46bc8f4998aff8d00392ac157bb84f23c5086bae
+          path: .approval-reference
+          persist-credentials: false
+      - name: Check target binding upgrade and rollback refusal
+        run: |
+          mkdir -p .approval-reference/crates/task-store/examples
+          cp tests/tasks/old_coordination.rs .approval-reference/crates/task-store/examples/old_coordination.rs
+          cargo build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
+          KHOR_OLD_COORDINATION_DRIVER="$RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination" cargo test --locked -p khor-task-store --test target_compatibility -- --ignored
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
@@ -140,6 +152,19 @@ jobs:
           cargo +1.95.0 build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
           $env:KHOR_OLD_TASK_STORE_DRIVER = "$env:RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver.exe"
           cargo +1.95.0 test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+      - name: Read frozen Core before target binding
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 46bc8f4998aff8d00392ac157bb84f23c5086bae
+          path: .approval-reference
+          persist-credentials: false
+      - name: Check native target binding compatibility
+        run: |
+          New-Item -ItemType Directory -Force .approval-reference/crates/task-store/examples | Out-Null
+          Copy-Item tests/tasks/old_coordination.rs .approval-reference/crates/task-store/examples/old_coordination.rs
+          cargo +1.95.0 build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
+          $env:KHOR_OLD_COORDINATION_DRIVER = "$env:RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination.exe"
+          cargo +1.95.0 test --locked -p khor-task-store --test target_compatibility -- --ignored
 
   core-msrv:
     name: Core Rust 1.95 minimum

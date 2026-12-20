@@ -55,6 +55,7 @@ fn redirected_indexes(mode: u8) {
         actor: &actor,
         approver: Some(&owner),
         body_authority: Some(&proof),
+        target_authority: Some(&proof),
         now: 100,
     };
     let first = PrepareManifest {
@@ -111,6 +112,29 @@ fn redirected_indexes(mode: u8) {
         a.id
     );
 
+    if mode == 9 {
+        let tx = store.db.begin_read().unwrap();
+        let records = tx.open_table(ROWS).unwrap();
+        let coord = tx.open_table(COORD).unwrap();
+        let mut legacy = manifest_record(&coord, &a.id).unwrap();
+        legacy.manifest.binding.target_authority = None;
+        legacy.manifest.id =
+            fingerprint(&("delegation-manifest-v1", &legacy.manifest.binding)).unwrap();
+        legacy.manifest.validate().unwrap();
+        assert!(matches!(
+            Manifest::new(legacy.manifest.binding.clone()),
+            Err(Error::Invalid)
+        ));
+        let context = ApprovalContext {
+            target_authority: None,
+            ..context
+        };
+        assert!(matches!(
+            store.current_manifest(&records, &coord, &legacy, &context),
+            Err(Error::NotVisible)
+        ));
+        return;
+    }
     let manifest_key = format!("prepare:{}", fingerprint(&(&actor, "first")).unwrap());
     let decision_key = format!(
         "decision-request:{}",
@@ -247,4 +271,9 @@ fn redirected_manifest_pair_still_must_point_back_to_record() {
 #[test]
 fn redirected_decision_pair_still_must_point_back_to_record() {
     redirected_indexes(8)
+}
+
+#[test]
+fn legacy_target_absence_never_matches_an_absent_current_context() {
+    redirected_indexes(9)
 }

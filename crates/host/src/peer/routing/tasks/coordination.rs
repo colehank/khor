@@ -51,6 +51,7 @@ struct Binding {
     actor: Principal,
     approver: Option<Principal>,
     proof: Option<String>,
+    target_proof: Option<String>,
     now: u64,
 }
 impl Binding {
@@ -59,6 +60,7 @@ impl Binding {
             actor: &self.actor,
             approver: self.approver.as_ref(),
             body_authority: self.proof.as_deref(),
+            target_authority: self.target_proof.as_deref(),
             now: self.now,
         }
     }
@@ -67,6 +69,11 @@ impl PeerHost {
     fn current_task_subject(&self, device: &str) -> Result<Principal> {
         let device = device.parse()?;
         self.task_principal((device != self.id).then_some(device))
+    }
+    fn target_authority(&self, target: &durable::DelegatedTarget) -> Option<String> {
+        let peer = target.node.parse().ok()?;
+        let principal = self.task_principal(Some(peer)).ok()?;
+        durable::fingerprint(&("delegation-target-authority-v1", principal)).ok()
     }
     fn approval_binding(
         &self,
@@ -93,6 +100,7 @@ impl PeerHost {
             actor,
             approver,
             proof,
+            target_proof: self.target_authority(&manifest.binding.target),
             now: self.task_now()?,
         })
     }
@@ -125,10 +133,12 @@ impl PeerHost {
                 }
                 self.task_principal(Some(target))?;
                 let proof = self.task_body_authority(store, principal, &request.artifact)?;
+                let target_proof = self.target_authority(&request.target);
                 let context = ApprovalContext {
                     actor: principal,
                     approver: None,
                     body_authority: proof.as_deref(),
+                    target_authority: target_proof.as_deref(),
                     now: self.task_now()?,
                 };
                 let accepted = store.prepare_manifest(principal, &context, &request)?;
@@ -143,6 +153,7 @@ impl PeerHost {
                     actor: principal,
                     approver: None,
                     body_authority: None,
+                    target_authority: None,
                     now: self.task_now()?,
                 };
                 if let Some(mut status) = store.lookup_manifest(principal, &request, &context)? {
@@ -199,6 +210,7 @@ impl PeerHost {
                     actor: principal,
                     approver: Some(principal),
                     body_authority: None,
+                    target_authority: None,
                     now: self.task_now()?,
                 };
                 match store.lookup_approval(principal, &request, &context)? {

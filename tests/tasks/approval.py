@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'routing'))
 from egress import run
 
 
-def verify(route_bin, task_bin, parent):
+def verify(route_bin, task_bin, parent, client_bin=None):
+    client_bin = client_bin or task_bin
     root = Path(tempfile.mkdtemp(prefix='approvals-', dir=parent))
     os.chmod(root, 0o700)
     counts = []
@@ -59,7 +60,7 @@ def verify(route_bin, task_bin, parent):
         serial += 1
         path = root/f'action-{serial}.json'
         path.write_text(json.dumps(action)); os.chmod(path,0o600)
-        return run(task_bin,'admin',b,path) if admin else run(task_bin,'call',a,'127.0.0.1:0',bid,baddr,path)
+        return run(client_bin,'admin',b,path) if admin else run(client_bin,'call',a,'127.0.0.1:0',bid,baddr,path)
     def confirmed(action,admin=False):
         reply = rpc(action,admin)
         assert reply['state']=='confirmed',reply
@@ -114,6 +115,30 @@ def verify(route_bin, task_bin, parent):
         assert ok({'op':'approval_lookup','request':'original-decision'})['id']==decision
         changed = json.loads(json.dumps(approve)); changed['request']['until']-=1
         assert coord(changed)['state']=='rejected'
+        # Target C's authenticated pairing lifetime is independent from A/approver.
+        # Prove the old approval was applicable immediately before withdrawing C.
+        assert ok({'op':'approval','decision':decision},True)['applicable']
+        run(route_bin,'revoke',b,cid)
+        assert not ok({'op':'manifest','manifest':manifest['id']},True)['applicable']
+        assert not ok({'op':'approval','decision':decision},True)['applicable']
+        assert not ok({'op':'manifest_lookup','request':'original-manifest'})['applicable']
+        assert coord(approve)['state']=='denied'
+        run(route_bin,'pair',b,cid)
+        assert not ok({'op':'manifest','manifest':manifest['id']},True)['applicable']
+        assert not ok({'op':'approval','decision':decision},True)['applicable']
+        assert not ok({'op':'approval_lookup','request':'original-decision'})['applicable']
+        assert coord(original)['state']=='denied'
+        assert coord(approve)['state']=='denied'
+        # A fresh intent pins the new C admission and needs separate approval rights.
+        previous=manifest
+        original=prepare(task1,artifact,'after-target-repair')
+        manifest=ok(original)['manifest']
+        assert manifest['id']!=previous['id']
+        approve={'op':'approve','request':{'manifest':manifest['id'],'request':'after-target-decision','until':int(time.time())+25}}
+        assert coord(approve)['state']=='denied'
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)
+        accepted=ok(approve);decision=accepted['decision']['id']
+        assert accepted['decision']['applicable']
         # Native management discards the first response; only the original index is queried.
         lost = {'op':'coordination','action':{'op':'approve','request':{'manifest':manifest['id'],
                 'request':'lost-decision','until':int(time.time())+20}}}
@@ -158,7 +183,8 @@ def verify(route_bin, task_bin, parent):
         print(json.dumps({'authenticated_devices':3,'business_gets':1,'publish_requests':0,
                           'lost_approval_reply_original_query':True,'view_regrant_did_not_revive':True,
                           'approval_regrant_did_not_revive':True,'expired_decision_denied':True,
-                          'repaired_admission_denied':True,'reopened_old_decision_applicable':False}))
+                          'repaired_admission_denied':True,'target_revoke_and_repair_denied':True,
+                          'reopened_old_decision_applicable':False}))
     finally:
         for process in processes:
             if process.poll() is None:
@@ -173,6 +199,7 @@ if __name__=='__main__':
     parser.add_argument('--route',type=Path,required=True)
     parser.add_argument('--task',type=Path,required=True)
     parser.add_argument('--root',type=Path,required=True)
+    parser.add_argument('--client-task',type=Path)
     args = parser.parse_args()
     args.root.mkdir(parents=True,exist_ok=True)
-    verify(args.route.resolve(),args.task.resolve(),args.root.resolve())
+    verify(args.route.resolve(),args.task.resolve(),args.root.resolve(),args.client_task.resolve() if args.client_task else None)
