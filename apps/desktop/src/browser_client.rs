@@ -369,6 +369,8 @@ async fn generation(
                         }
                         Some("navigation_error") => observe(&page, state, Some(Problem::SiteUnavailable)),
                         Some("exit_unconfirmed") => {
+                            native_current = false;
+                            active = None;
                             page.observe_network(&navigation, Network::Unavailable);
                             observe(&page, state, Some(Problem::ExitUnconfirmed));
                         }

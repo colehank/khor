@@ -118,3 +118,5 @@ Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私
 出口失联或 `access_blocked` 会立即丢弃租约并退休当前原生票。已排队的 loaded、location、site_error、navigation_requested 均不能改状态或重挂；只有当前窗口的 close 仍可结束。失效期间 Navigate 不重接；用户明确 Retry 才核验原 scope、取得新代理并发新票，新授权必须新选择。原租约被确认不可用时也不继续尝试旧凭据。
 
 独立审阅发现旧实现接受了延后事件；真实 BrowserClient 与私有 Unix 管理/渲染夹具先红复现旧事件触发新 mount（约 90 ms），修正后失联／AccessBlocked × 正常 close／明确 Retry 四组合通过。测试还核对原 scope、不保留旧租约及无额外管理请求；这项 Linux 回归不冒充远端授权或 WebKit 测试。
+
+同样退休原生组件自身发出的 `exit_unconfirmed`（例如内容规则未就绪）对应票和租约。该来源也先红复现旧事件触发 navigate，扩展后的三种失效来源 × close／明确 Retry 六组合通过。

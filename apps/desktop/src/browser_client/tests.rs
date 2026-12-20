@@ -168,7 +168,7 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
     async fn emit(io: &mut tokio::net::unix::OwnedWriteHalf, value: Value) {
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
     }
-    for blocked in [false, true] {
+    for failure in ["eof", "access_blocked", "native_unconfirmed"] {
         for retry in [false, true] {
             let root = tempfile::tempdir().unwrap();
             std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -187,10 +187,12 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                 observed.lock().unwrap().push(value);
                 ready(&mut io).await;
                 lost.await.unwrap();
-                if blocked {
+                if failure == "access_blocked" {
                     io.write_all(b"{\"active\":0,\"last\":\"access_blocked\"}\n")
                         .await
                         .unwrap();
+                }
+                if failure != "eof" {
                     assert_eq!(
                         io.read(&mut [0]).await.unwrap(),
                         0,
@@ -257,6 +259,13 @@ while True:
             let old = mount["ticket"].as_str().unwrap().to_owned();
             emit(&mut writer, json!({"event":"loaded","ticket":old})).await;
             wait(&mut state, |s| s.content == Content::Ready).await;
+            if failure == "native_unconfirmed" {
+                emit(
+                    &mut writer,
+                    json!({"event":"exit_unconfirmed","ticket":old}),
+                )
+                .await;
+            }
             lose.send(()).unwrap();
             wait(&mut state, |s| s.problem == Some(Problem::ExitUnconfirmed)).await;
             let stale = vec![
@@ -265,8 +274,10 @@ while True:
                 json!({"event":"site_error","ticket":old,"code":503}),
                 json!({"event":"navigation_requested","ticket":old,"url":"http://fixture.test:8080/unwanted"}),
             ];
-            let stopped = output.next().await.unwrap();
-            assert_eq!(stopped["action"], "transport_lost");
+            if failure != "native_unconfirmed" {
+                let stopped = output.next().await.unwrap();
+                assert_eq!(stopped["action"], "transport_lost");
+            }
             for event in &stale {
                 emit(&mut writer, event.clone()).await;
             }
