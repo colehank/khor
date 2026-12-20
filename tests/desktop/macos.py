@@ -15,7 +15,7 @@ fixtures.append(fixture)
 bundle=root/'KhorRebuildP41Lab.app'; executable=bundle/'Contents/MacOS/khor-desktop'
 executable.parent.mkdir(parents=True);executable.symlink_to(binaries/'khor-desktop')
 (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'khor-desktop','CFBundleIdentifier':'org.khor.rebuild.p41.lab','CFBundleName':'Khor Rebuild Lab','CFBundlePackageType':'APPL','NSHighResolutionCapable':True,'NSPrincipalClass':'NSApplication'}))
-node=None;reports=[];outcomes=[]
+node=None;reports=[];outcomes=[];stopped=set();signalled=set()
 def start_node():
     log=(root/'node.log').open('ab')
     process=subprocess.Popen([binaries/'khor-node','serve',runtime,binaries/'khor-session-host'],stdout=log,stderr=log,env={**os.environ,'HOME':str(home)})
@@ -29,13 +29,33 @@ def wait_report(path,predicate,within=25):
         except (OSError,ValueError,KeyError):pass
         time.sleep(.1)
     raise TimeoutError(f'test window did not reach expected state ({path.name})')
+def gui_command(pid):
+    # -ww is essential: the ownership argument can be beyond the normal display width.
+    process=subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=','-o','command='],capture_output=True,text=True,timeout=5)
+    if process.returncode==1 and not process.stdout.strip():return None
+    process.check_returncode()
+    fields=process.stdout.strip().split(None,1)
+    if not fields:return None
+    if fields[0].startswith('Z'):return None
+    if len(fields)!=2:raise RuntimeError('cannot confirm test GUI process identity')
+    return fields[1]
 def stop_gui(path):
-    try:
-        pid=json.loads(path.read_text())['pid']
-        command=subprocess.check_output(['ps','-p',str(pid),'-o','command='],text=True)
-        if str(path) not in command: raise RuntimeError('refusing to signal an unrelated process')
-        os.kill(pid,signal.SIGTERM)
-    except (ProcessLookupError,subprocess.CalledProcessError):pass
+    if path in stopped:return
+    pid=json.loads(path.read_text())['pid']
+    if not isinstance(pid,int) or pid<=1:raise RuntimeError('invalid test GUI process identity')
+    deadline=time.monotonic()+10
+    while True:
+        command=gui_command(pid)
+        if command is None:
+            stopped.add(path);return
+        if str(path) not in command:raise RuntimeError('refusing to signal an unrelated process')
+        if path not in signalled:
+            try:os.kill(pid,signal.SIGTERM)
+            except ProcessLookupError:
+                stopped.add(path);return
+            signalled.add(path)
+        if time.monotonic()>deadline:raise TimeoutError('test GUI did not exit after SIGTERM')
+        time.sleep(.1)
 def launch(appearance):
     report=root/f'{appearance}.json';reports.append(report)
     image=root/f'{appearance}.png'
@@ -78,10 +98,25 @@ try:
     assert reconnected['active_task']==active and reconnected['result']==original['result']
     stop_gui(light)
     dark,_=launch('dark');stop_gui(dark)
-    result={'passed':True,'cases':['native_light_and_dark_owned_windows','real_node_and_workbench_task','refresh_failure_keeps_active_page','node_restart_keeps_active_page','long_chinese_filename_and_narrow_window','thirty_real_tasks_scroll_without_losing_active_task'],'windows':outcomes}
-    (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
+    result={'cases':['native_light_and_dark_owned_windows','real_node_and_workbench_task','refresh_failure_keeps_active_page','node_restart_keeps_active_page','long_chinese_filename_and_narrow_window','thirty_real_tasks_scroll_without_losing_active_task'],'windows':outcomes}
 finally:
-    for path in reports:
-        try:stop_gui(path)
-        except (OSError,ValueError):pass
-    if node is not None and node.poll() is None:node.terminate();node.wait(timeout=10)
+    cleanup_errors=[]
+    try:
+        for path in reports:
+            try:stop_gui(path)
+            except Exception as error:cleanup_errors.append(f'{path.name}: {type(error).__name__}: {error}')
+    finally:
+        # Even an unexpected GUI exception must never skip owned Node cleanup.
+        try:
+            if node is not None:
+                if node.poll() is None:
+                    try:node.terminate()
+                    except ProcessLookupError:pass
+                try:node.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    node.kill();node.wait(timeout=5)
+        except Exception as error:cleanup_errors.append(f'owned Node: {type(error).__name__}: {error}')
+    if cleanup_errors:raise RuntimeError('test cleanup failed: '+'; '.join(cleanup_errors))
+# Publish success only after every owned process has been reaped or confirmed exited.
+result['passed']=True
+(root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
