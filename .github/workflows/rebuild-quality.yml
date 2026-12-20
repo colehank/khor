@@ -65,6 +65,7 @@ jobs:
           python3 tests/routing/files.py --route target/debug/khor-route --peer target/debug/khor-peer --root "$RUNNER_TEMP/routing-lab"
           python3 tests/routing/egress.py --route target/debug/khor-route --root "$RUNNER_TEMP/routing-lab"
           python3 tests/routing/limits.py --route target/debug/khor-route --root "$RUNNER_TEMP/routing-lab"
+          python3 tests/routing/terminal.py --route target/debug/khor-route --peer target/debug/khor-peer --node target/debug/khor-node --host target/debug/khor-session-host --root "$RUNNER_TEMP/routing-lab"
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/routing/release_gate.c -ldl -o "$RUNNER_TEMP/routing-lab/release-gate.so"
           python3 tests/routing/release.py --route target/debug/khor-route --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/routing-lab"
       - name: Test native private Relay and TLS

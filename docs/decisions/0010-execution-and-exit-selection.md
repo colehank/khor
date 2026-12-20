@@ -19,3 +19,5 @@ B 必须显式授权 A 使用指定路由。C 必须另行明确授权认证 B �
 跨机仅中继的实测发现 32 KiB 全255正文转成 JSON 十进制数组后超过128 KiB，原5秒请求截止内无法传回，虽然 B 已保存 complete。仅 wire 改为已锁定 base64 0.22 的标准带填充编码，把最大正文降到约44 KiB；不放宽截止、原始大小或重发规则。请求 `x-khor-binary-encoding: base64` 显式协商，响应 `binary_encoding: base64` 自描述。没有请求头的旧CLI仍收原数组，新CLI也接受旧wire；未知编码拒绝。CLI stdout、Rust DTO和journal持久格式继续使用原数组，升级与回滚无需迁移或清空接受记录。
 
 正文授权进一步绑定原 grant id、admission、gateway epoch 与有效期，只持久保存其散列；重新授权不能继承旧正文。journal v2 显式保留旧 highwater，缺原授权证明的 v1 结果拒绝正文。policy 中先保存 journal_version=2，使旧 routing 启动在改 epoch 前拒绝；v2 journal 遗失时同样拒绝，不能重建空记录。回退仍可通过原终端入口接原 PID，借网恢复需支持 v2 的构建。该约束不修改 Node/PTy 协议与数据。
+
+中继三端串联还会把 B→C 冷拨与向 A 传完整结果叠在同一5秒内。保留每次请求原截止，只有 fetch=unknown 时在同一认证连接按原号自动做一次只读 Receipt；只接受完全匹配的 complete，不再发 CONNECT/GET或另拨设备。实际 gate 阻住首次完成回复超过5秒、目标只接一次 GET，原号核实取回32KiB完整正文，证明不是重发。

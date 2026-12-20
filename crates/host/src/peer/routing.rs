@@ -356,6 +356,17 @@ impl RoutingClient {
         )
         .ok_or("invalid routing selection")?;
         self.restore_selection(selection)?;
+        let outcome = self.outcome_exchange(&request, receipt).await?;
+        if !receipt
+            && outcome.state == "unknown"
+            && let Ok(confirmed) = self.outcome_exchange(&request, true).await
+            && confirmed.state == "complete"
+        {
+            return Ok(confirmed);
+        }
+        Ok(outcome)
+    }
+    async fn outcome_exchange(&self, request: &Fetch, receipt: bool) -> Result<Outcome> {
         let reply = self
             .request(
                 if receipt { "/receipt" } else { "/fetch" },

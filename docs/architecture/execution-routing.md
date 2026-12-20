@@ -26,7 +26,7 @@ P3.2 的无界面入口是 `khor-route`（`cargo build -p khor-cli --features p2
 
 原 request 是访问者范围内严格递增的 u64，0 无效。保留最多 16 份原结果和最多 128 个访问者的 highwater；超出结果窗口的同号返回 retired，不重新执行。并发乱序的较小 request 可能已被 highwater 拒绝，调用者应先分配有序号并处理结果。highwater 不因清理旧正文或服务重启消失；本阶段不提供破坏防重放记录的清理命令。
 
-完整结果为 complete；传输、超时、解析或已接单后的失败为 unknown，保留原请求号和选择，不含正文。denied 是本次调用明确被拒绝，不能用它断言此前同号从未执行。not_observed 是查询此刻尚未看到记录，不能证明正在并发投递的原请求不会执行。retired 仅表示结果已不在保留窗口。核实只读，不启动 CONNECT 或 GET。原结果只在 B 原 grant id、admission、gateway epoch 与有效期仍一致时释放，读取 journal 与保存完成后均重新复核。撤权、重新授权或换服务 epoch 后不给旧正文，也不能把旧号变成新 GET。持久记录只保存原授权的散列标识，不能当凭据使用。
+完整结果为 complete；传输、超时、解析或已接单后的失败为 unknown，保留原请求号和选择，不含正文。 fetch 得到 unknown 时只在同一认证连接上自动查一次原号只读 Receipt；只有原选择下的 complete 才取代 unknown，不重新拨号、CONNECT或GET。明确 denied 不触发核实，核实被撤权/离线/仍未知时保留原unknown。原操作与核实各最多5秒，串联事务在连接建立后最多10秒；没有延长其它请求或C转发的截止。denied 是本次调用明确被拒绝，不能用它断言此前同号从未执行。not_observed 是查询此刻尚未看到记录，不能证明正在并发投递的原请求不会执行。retired 仅表示结果已不在保留窗口。核实只读，不启动 CONNECT 或 GET。原结果只在 B 原 grant id、admission、gateway epoch 与有效期仍一致时释放，读取 journal 与保存完成后均重新复核。撤权、重新授权或换服务 epoch 后不给旧正文，也不能把旧号变成新 GET。持久记录只保存原授权的散列标识，不能当凭据使用。
 
 服务重启清掉服务 epoch 对应的 grants，必须重新授权，原 publication generation 和 journal 保留。新授权既不能读取旧授权正文，也不能把旧 request 变成新的执行。新工作需新请求号。C 的授权约束存量 CONNECT 流；已合法取得并保存在 B 的结果由 B 当前的结果访问权控制，C 不能撤回已经交付的字节。
 
