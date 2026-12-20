@@ -280,6 +280,7 @@ async fn private_proxy_authenticates_before_probing_and_only_connects_the_fixed_
     let binding = lab.prepare().await;
     let proxy = binding.proxy().await.unwrap();
     let credentials = proxy.credentials();
+    let mut states = proxy.observe();
     let (client, reply) = proxy_connect(credentials, lab.exit.target, None).await;
     assert!(reply.starts_with(b"HTTP/1.1 407"));
     drop(client);
@@ -308,6 +309,15 @@ async fn private_proxy_authenticates_before_probing_and_only_connects_the_fixed_
     let mut output = Vec::new();
     client.read_to_end(&mut output).await.unwrap();
     assert_eq!(output, b"answer");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        states.wait_for(|state| {
+            state.active == 0 && state.last == khor_host::peer::routing::ProxyEvent::Closed
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     drop(client);
     drop(target);
     proxy.close().await;
@@ -453,5 +463,99 @@ async fn curl_origin(named: bool) {
     proxy.close().await;
     lab.no_target_connection().await;
     drop(binding);
+    lab.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_management_owns_existing_host_and_cancels_the_view_on_control_eof() {
+    use khor_host::peer::routing::{BrowserAdmin, BrowserLease, BrowserOpen};
+    let lab = Lab::new().await;
+    lab.grant(60_000);
+    let directory = lab._root.path().join("a");
+    let admin = BrowserAdmin::bind(lab.a.clone(), &directory).unwrap();
+    assert!(BrowserAdmin::bind(lab.a.clone(), &directory).is_err());
+    let server = tokio::spawn(async move {
+        let _ = admin.serve().await;
+    });
+    let mut selected = BrowserOpen {
+        exit: lab.exit.clone(),
+        hint: lab.ce.addresses()[0].to_string(),
+        authority: format!("borrowed.test:{}", lab.exit.target.port()),
+        original_scope: None,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        directory.join("browser.sock"),
+        std::fs::Permissions::from_mode(0o666),
+    )
+    .unwrap();
+    assert!(BrowserLease::open(&directory, &selected).await.is_err());
+    std::fs::set_permissions(
+        directory.join("browser.sock"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let lease = BrowserLease::open(&directory, &selected).await.unwrap();
+    selected.original_scope = Some(lease.scope().to_owned());
+    let authority = selected.authority.clone();
+    selected.authority = format!("other.test:{}", lab.exit.target.port());
+    assert!(BrowserLease::open(&directory, &selected).await.is_err());
+    lab.no_target_connection().await;
+    selected.authority = authority;
+    lab.no_target_connection().await;
+    let credential = lease.credentials();
+    let address = credential.address;
+    let (mut client, reply) =
+        proxy_connect(credential, &selected.authority, Some(&credential.password)).await;
+    assert!(reply.starts_with(b"HTTP/1.1 200"));
+    let mut target = lab.target_connection().await;
+    client.write_all(b"once").await.unwrap();
+    let mut bytes = [0; 4];
+    target.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"once");
+    drop(lease);
+    let mut byte = [0];
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), client.read(&mut byte))
+            .await
+            .unwrap(),
+        Ok(0) | Err(_)
+    ));
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), target.read(&mut byte))
+            .await
+            .unwrap(),
+        Ok(0) | Err(_)
+    ));
+    // No port remains listening once the active proxy has observed control EOF.
+    assert!(TcpStream::connect(address).await.is_err());
+    drop(client);
+    drop(target);
+    lab.no_target_connection().await;
+    let resumed = BrowserLease::open(&directory, &selected).await.unwrap();
+    drop(resumed);
+    lab.a.set_pair(lab.c.id(), false).unwrap();
+    lab.a.set_pair(lab.c.id(), true).unwrap();
+    assert!(BrowserLease::open(&directory, &selected).await.is_err());
+    let old_local = selected.original_scope.take().unwrap();
+    let rebound = BrowserLease::open(&directory, &selected).await.unwrap();
+    assert_ne!(rebound.scope(), old_local);
+    selected.original_scope = Some(rebound.scope().to_owned());
+    drop(rebound);
+    lab.grant(0);
+    lab.grant(60_000);
+    assert!(BrowserLease::open(&directory, &selected).await.is_err());
+    lab.no_target_connection().await;
+    let old_scope = selected.original_scope.clone().unwrap();
+    selected.original_scope = None;
+    let fresh = BrowserLease::open(&directory, &selected).await.unwrap();
+    assert_ne!(fresh.scope(), old_scope);
+    drop(fresh);
+    server.abort();
+    let _ = server.await;
+    assert!(!directory.join("browser.sock").exists());
+    // A crashed/stopped listener can be started again under the same ownership lock.
+    let replacement = BrowserAdmin::bind(lab.a.clone(), &directory).unwrap();
+    drop(replacement);
     lab.close().await;
 }

@@ -2,8 +2,10 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod admin;
+pub use admin::{BrowserAdmin, BrowserLease, BrowserOpen};
 mod proxy;
-pub use proxy::{BrowserProxy, ProxyCredentials, ProxyState};
+pub use proxy::{BrowserProxy, ProxyCredentials, ProxyEvent, ProxyState};
 
 const VERSION: &str = "x-khor-browser";
 const SCOPE: &str = "x-khor-browser-scope";
@@ -139,6 +141,11 @@ impl PeerHost {
     }
 }
 impl BrowserBinding {
+    fn selection_scope(&self) -> String {
+        khor_protocol::digest(
+            format!("browser-selection-v1:{}:{}", self.scope, self.admission).as_bytes(),
+        )
+    }
     pub fn exit(&self) -> &ExitInfo {
         &self.exit
     }
@@ -150,7 +157,7 @@ impl BrowserBinding {
                 "connect".into(),
                 self.exit.generation.clone(),
             ),
-            scope: self.scope.clone(),
+            scope: self.selection_scope(),
         }
     }
     async fn current(&self) -> Result<DeviceId> {
