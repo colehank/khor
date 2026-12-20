@@ -1,0 +1,261 @@
+//! Deterministic races over real QUIC streams, without transport fault guesses.
+use super::*;
+use iroh_relay::server::{RelayConfig, RelayUrls, Server, ServerConfig};
+use std::sync::atomic::AtomicU64;
+use tokio::sync::Notify;
+
+#[test]
+fn failure_classes_follow_native_types_without_peer_reason_text() {
+    use iroh::endpoint::{ConnectionError, ReadError, ReadToEndError};
+    let error = ReadToEndError::Read(ReadError::ConnectionLost(ConnectionError::LocallyClosed));
+    assert_eq!(
+        super::recovery::classify_error_for_test(&error),
+        "quic_local_closed"
+    );
+    let error = std::io::Error::other("untrusted private peer reason");
+    assert_eq!(
+        super::recovery::classify_error_for_test(&error),
+        "local_policy_or_protocol_error"
+    );
+}
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    relay: Server,
+    caller: DirectEndpoint,
+    serving: Arc<DirectEndpoint>,
+    task: tokio::task::JoinHandle<()>,
+    held: Arc<Notify>,
+    delivered: Arc<Notify>,
+    dispatches: Arc<AtomicU64>,
+}
+
+impl Fixture {
+    async fn start() -> Result<(Self, OpenedConnection)> {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir()?;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let mut relay = RelayConfig::from_http_listener(listener)?;
+        relay.relay_urls = Some(RelayUrls::new([url.parse()?])?);
+        let mut config = ServerConfig::default();
+        config.relay = Some(relay);
+        let relay = Server::spawn(config).await?;
+        let profile = directory.path().join("network.json");
+        std::fs::write(
+            &profile,
+            serde_json::to_vec(&serde_json::json!({
+                "mode":"auto_direct_relay", "relay_url":url
+            }))?,
+        )?;
+        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o600))?;
+        let config = NetworkConfig::load(&profile)?;
+        let a = PrivateStore::initialize(&directory.path().join("a"))?.identity()?;
+        let b = PrivateStore::initialize(&directory.path().join("b"))?.identity()?;
+        let caller =
+            DirectEndpoint::bind_with(&a, Address::Ip("127.0.0.1:0".parse()?), config.clone())
+                .await?;
+        let serving = Arc::new(
+            DirectEndpoint::bind_with(&b, Address::Ip("127.0.0.1:0".parse()?), config).await?,
+        );
+        let held = Arc::new(Notify::new());
+        let delivered = Arc::new(Notify::new());
+        let dispatches = Arc::new(AtomicU64::new(0));
+        let task = {
+            let serving = serving.clone();
+            let held = held.clone();
+            let delivered = delivered.clone();
+            let dispatches = dispatches.clone();
+            tokio::spawn(async move {
+                let mut connections = tokio::task::JoinSet::new();
+                while let Some(incoming) = serving.incoming().await {
+                    while connections.try_join_next().is_some() {}
+                    assert!(connections.len() < 8, "bounded test connections");
+                    let held = held.clone();
+                    let delivered = delivered.clone();
+                    let dispatches = dispatches.clone();
+                    connections.spawn(async move {
+                        let Ok(connection) = DirectEndpoint::handshake(incoming).await else {
+                            return;
+                        };
+                        let mut streams = tokio::task::JoinSet::new();
+                        while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                            while streams.try_join_next().is_some() {}
+                            assert!(streams.len() < 8, "bounded test streams");
+                            let held = held.clone();
+                            let delivered = delivered.clone();
+                            let dispatches = dispatches.clone();
+                            streams.spawn(async move {
+                                let result: Result<()> = async {
+                                    let bytes = recv.read_to_end(128).await?;
+                                    if bytes == b"held" {
+                                        dispatches.fetch_add(1, Ordering::Release);
+                                        held.notified().await;
+                                    }
+                                    send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
+                                    send.write_all(&bytes).await?;
+                                    send.finish()?;
+                                    if bytes == b"held" {
+                                        assert!(
+                                            tokio::time::timeout(
+                                                Duration::from_secs(1),
+                                                send.stopped()
+                                            )
+                                            .await??
+                                            .is_none()
+                                        );
+                                        delivered.notify_one();
+                                    }
+                                    Ok(())
+                                }
+                                .await;
+                                let _ = result; // Cancellation deliberately resets held streams.
+                            });
+                        }
+                        streams.abort_all();
+                        while streams.join_next().await.is_some() {}
+                    });
+                }
+                connections.abort_all();
+                while connections.join_next().await.is_some() {}
+            })
+        };
+        let connection = caller.connect(serving.id(), serving.addresses()[0]).await?;
+        let fixture = Self {
+            _directory: directory,
+            relay,
+            caller,
+            serving,
+            task,
+            held,
+            delivered,
+            dispatches,
+        };
+        Ok((fixture, connection))
+    }
+
+    async fn close(self, connection: &OpenedConnection) -> Result<()> {
+        connection.close(0u32.into(), b"test complete");
+        self.caller.close().await;
+        self.serving.close().await;
+        self.task.await?;
+        self.relay.shutdown().await?;
+        Ok(())
+    }
+}
+
+async fn ready_reply_is_checked_again(inner: bool, monitor: bool) -> Result<()> {
+    let (fixture, connection) = Fixture::start().await?;
+    let live = AtomicBool::new(true);
+    let checks = AtomicU64::new(0);
+    let release_permission = Notify::new();
+    let exchange = connection.exchange_until(
+        b"held",
+        128,
+        tokio::time::Instant::now() + WITHIN,
+        monitor,
+        true,
+        || async {
+            let invocation = checks.fetch_add(1, Ordering::AcqRel) + 1;
+            if inner && invocation == 2 {
+                release_permission.notified().await;
+            }
+            if live.load(Ordering::Acquire) {
+                Ok(())
+            } else {
+                error("test permission revoked")
+            }
+        },
+    );
+    tokio::pin!(exchange);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            std::future::poll_fn(|cx| {
+                assert!(std::future::Future::poll(exchange.as_mut(), cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            if if inner {
+                checks.load(Ordering::Acquire) >= 2
+            } else {
+                fixture.dispatches.load(Ordering::Acquire) == 1
+            } {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    // Stop polling the operation. Actual send ACK proves the response is ready.
+    fixture.held.notify_one();
+    tokio::time::timeout(Duration::from_secs(1), fixture.delivered.notified()).await?;
+    if !inner {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    live.store(false, Ordering::Release);
+    release_permission.notify_one();
+    assert!(
+        exchange.await.is_err(),
+        "ready response bypassed current permission"
+    );
+    assert_eq!(fixture.dispatches.load(Ordering::Acquire), 1);
+    assert_eq!(checks.load(Ordering::Acquire), if inner { 3 } else { 1 });
+    fixture.close(&connection).await
+}
+
+#[tokio::test]
+async fn ready_reply_cannot_bypass_revocation() -> Result<()> {
+    ready_reply_is_checked_again(false, true).await
+}
+
+#[tokio::test]
+async fn unmonitored_reply_cannot_bypass_revocation() -> Result<()> {
+    ready_reply_is_checked_again(false, false).await
+}
+
+#[tokio::test]
+async fn reply_ready_while_permission_waits_cannot_bypass_revocation() -> Result<()> {
+    ready_reply_is_checked_again(true, true).await
+}
+
+#[tokio::test]
+async fn same_connection_healthy_stream_prevents_path_failure_guess() -> Result<()> {
+    let (fixture, connection) = Fixture::start().await?;
+    let original = connection.stable_id();
+    let path = connection
+        .paths()
+        .iter()
+        .find(|p| p.is_ip())
+        .ok_or("IP path missing")?
+        .id();
+    let held = connection.exchange_until(
+        b"held",
+        128,
+        tokio::time::Instant::now() + WITHIN,
+        true,
+        true,
+        || async { Ok(()) },
+    );
+    tokio::pin!(held);
+    let mut deliveries = 0;
+    loop {
+        tokio::select! {
+            result = &mut held => { assert!(result.is_err(), "held request fabricated a reply"); break; }
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                let result = connection.exchange_until(b"healthy", 128,
+                    tokio::time::Instant::now() + WITHIN, true, true, || async { Ok(()) }).await?;
+                assert!(matches!(result, Exchange::Reply(ref bytes) if bytes == b"healthy"));
+                deliveries += 1;
+            }
+        }
+    }
+    assert!(deliveries >= 4);
+    assert_eq!(fixture.dispatches.load(Ordering::Acquire), 1);
+    assert_eq!(connection.stable_id(), original);
+    assert!(
+        connection.paths().iter().any(|p| p.id() == path),
+        "healthy concurrent carrier was removed"
+    );
+    fixture.close(&connection).await
+}

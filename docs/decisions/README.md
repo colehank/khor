@@ -36,6 +36,7 @@
 
 - [0006 · 显式自建Relay与实际路径证据](0006-explicit-relay.md)
 
+- [0008 · 有界业务流进度与同端点恢复](0008-business-recovery.md)
 - [0009 · One GPUI source for the native desktop](0009-native-desktop.md)
 - [0010 · 固定执行设备与显式借网出口](0010-execution-and-exit-selection.md)（P3.2）
 

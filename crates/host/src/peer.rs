@@ -254,7 +254,8 @@ impl PeerHost {
             let connection = endpoint.connect_address(peer, address).await?;
             Ok(PeerClient {
                 host: self.clone(),
-                connection,
+                connection: std::sync::Mutex::new(Arc::new(connection)),
+                closed: std::sync::atomic::AtomicBool::new(false),
             })
         })
         .await
@@ -336,31 +337,52 @@ impl PeerHost {
             return self.serve_terminal_connection(connection, peer.id()).await;
         }
         tokio::time::timeout(REQUEST, self.authorize(peer.id())).await??;
-        for _ in 0..128 {
+        for sequence in 0..128 {
             self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             tokio::time::timeout(REQUEST, async {
                 let bytes = recv.read_to_end(MAX_FRAME).await?;
                 let request: StatusRequest = serde_json::from_slice(&bytes)?;
-                if request.version == VERSION && request.operation == "catalog" {
-                    let reply = self.catalog_for(peer.id()).await?;
-                    send.write_all(&serde_json::to_vec(&reply)?).await?;
+                if request.version == VERSION
+                    && matches!(request.operation.as_str(), "catalog" | "catalog/progress/1")
+                {
+                    let framed = request.operation == "catalog/progress/1";
+                    let reply =
+                        progress_while(&mut send, framed, self.catalog_for(peer.id())).await??;
+                    let bytes = serde_json::to_vec(&reply)?;
+                    if bytes.len() > 512 * 1024 {
+                        return error("catalog reply oversized");
+                    }
+                    if framed {
+                        send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
+                    }
+                    send.write_all(&bytes).await?;
                     send.finish()?;
+                    if sequence == 127 && send.stopped().await?.is_some() {
+                        return error("catalog reply stopped");
+                    }
                     return Result::Ok(());
                 }
-                if request.version != VERSION || request.operation != "status" {
+                if request.version != VERSION
+                    || !matches!(request.operation.as_str(), "status" | "status/progress/1")
+                {
                     return error("unsupported request");
                 }
                 // Re-read current policy on every operation, including this same connection.
                 // This decision is the operation's authorization point. Status has no side effects.
-                self.authorize(peer.id()).await?;
+                let framed = request.operation == "status/progress/1";
+                progress_while(&mut send, framed, self.authorize(peer.id())).await??;
                 let reply = StatusReply {
                     version: VERSION,
                     node: self.id.to_string(),
                     subject: peer.id().to_string(),
                     operation: "status".into(),
                 };
-                send.write_all(&serde_json::to_vec(&reply)?).await?;
+                let bytes = serde_json::to_vec(&reply)?;
+                if framed {
+                    send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
+                }
+                send.write_all(&bytes).await?;
                 send.finish()?;
                 if send.stopped().await?.is_some() {
                     return error("reply stopped by peer");
@@ -390,41 +412,139 @@ pub struct StatusReply {
 
 pub struct PeerClient {
     host: PeerHost,
-    connection: khor_network::p2p::OpenedConnection,
+    connection: std::sync::Mutex<Arc<khor_network::p2p::OpenedConnection>>,
+    closed: std::sync::atomic::AtomicBool,
 }
 impl PeerClient {
+    fn current(&self) -> Arc<khor_network::p2p::OpenedConnection> {
+        self.connection
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub fn failure_context(&self) -> Option<khor_network::p2p::RecoverySnapshot> {
+        self.current().recovery_snapshot()
+    }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
-        self.connection.diagnostics()
+        self.current().diagnostics()
     }
     pub fn transport(&self) -> khor_network::p2p::TransportInfo {
-        self.connection.transport()
+        self.current().transport()
     }
-    pub async fn status(&self) -> Result<StatusReply> {
-        tokio::time::timeout(REQUEST, async {
-            self.connection.check_policy()?;
-            let peer = VerifiedPeer::of(&self.connection).id();
-            self.host.authorize(peer).await?;
-            let (mut send, mut recv) = self.connection.open_bi().await?;
-            send.write_all(&serde_json::to_vec(&StatusRequest {
+    async fn allowed(&self, peer: DeviceId) -> Result<()> {
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return error("status client closed");
+        }
+        self.host.authorize(peer).await
+    }
+    async fn read_operation(&self, operation: &str, limit: usize) -> Result<Vec<u8>> {
+        let deadline = tokio::time::Instant::now() + REQUEST;
+        tokio::time::timeout_at(deadline, async {
+            let original = self.current();
+            let peer = original.remote_id();
+            self.allowed(peer).await?;
+            let framed = original.automatic_recovery()
+                && original.alpn() == khor_network::p2p::STATUS_PROGRESS_ALPN;
+            let bytes = serde_json::to_vec(&StatusRequest {
                 version: VERSION,
-                operation: "status".into(),
-            })?)
-            .await?;
-            send.finish()?;
-            let bytes = recv.read_to_end(MAX_FRAME).await?;
-            let reply: StatusReply = serde_json::from_slice(&bytes)?;
-            if reply.version != VERSION
-                || reply.node != peer.to_string()
-                || reply.subject != self.host.id.to_string()
-                || reply.operation != "status"
-            {
-                return error("reply identity or version mismatch");
-            }
-            Ok(reply)
+                operation: if framed {
+                    format!("{operation}/progress/1")
+                } else {
+                    operation.into()
+                },
+            })?;
+            let first = original
+                .exchange_until(&bytes, limit, deadline, framed, framed, || {
+                    self.allowed(peer)
+                })
+                .await?;
+            let bytes = match first {
+                khor_network::p2p::Exchange::Reply(bytes) => bytes,
+                khor_network::p2p::Exchange::Unresponsive => {
+                    self.allowed(peer).await?;
+                    let next = Arc::new(original.redial_until(deadline).await?);
+                    self.allowed(peer).await?;
+                    let current = {
+                        let mut current = self.connection.lock().unwrap_or_else(|e| e.into_inner());
+                        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+                            next.close(0u32.into(), b"client closed");
+                            return error("status client closed");
+                        }
+                        if Arc::ptr_eq(&current, &original) {
+                            *current = next;
+                        } else {
+                            next.close(0u32.into(), b"another recovery already committed");
+                        }
+                        current.clone()
+                    };
+                    let framed = current.alpn() == khor_network::p2p::STATUS_PROGRESS_ALPN;
+                    let bytes = serde_json::to_vec(&StatusRequest {
+                        version: VERSION,
+                        operation: if framed {
+                            format!("{operation}/progress/1")
+                        } else {
+                            operation.into()
+                        },
+                    })?;
+                    match current
+                        .exchange_until(&bytes, limit, deadline, false, framed, || {
+                            self.allowed(peer)
+                        })
+                        .await?
+                    {
+                        khor_network::p2p::Exchange::Reply(bytes) => bytes,
+                        khor_network::p2p::Exchange::Unresponsive => {
+                            return error("status recovery exhausted");
+                        }
+                    }
+                }
+            };
+            self.allowed(peer).await?;
+            Ok(bytes)
         })
         .await?
     }
+    pub async fn status(&self) -> Result<StatusReply> {
+        let peer = self.current().remote_id();
+        let bytes = self.read_operation("status", MAX_FRAME).await?;
+        let reply: StatusReply = serde_json::from_slice(&bytes)?;
+        if reply.version != VERSION
+            || reply.node != peer.to_string()
+            || reply.subject != self.host.id.to_string()
+            || reply.operation != "status"
+        {
+            return error("reply identity or version mismatch");
+        }
+        Ok(reply)
+    }
     pub fn close(&self) {
-        self.connection.close(0u32.into(), b"finished");
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.current().close(0u32.into(), b"finished");
+    }
+}
+
+/// Progress belongs to the same business stream. It never extends a deadline.
+/// At most 25 four-byte empty frames (100 bytes), and only for slow operations.
+async fn progress_while<T>(
+    send: &mut khor_network::p2p::SendStream,
+    enabled: bool,
+    operation: impl Future<Output = T>,
+) -> Result<T> {
+    if !enabled {
+        return Ok(operation.await);
+    }
+    tokio::pin!(operation);
+    let mut ticks = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(200),
+        Duration::from_millis(200),
+    );
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut count = 0;
+    loop {
+        tokio::select! {biased;
+            value=&mut operation=>return Ok(value),
+            _=ticks.tick(),if count<25=>{send.write_all(&[0;4]).await?;count+=1;}
+        }
     }
 }

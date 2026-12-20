@@ -13,7 +13,7 @@ if not __debug__:raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary=[str(Path(p).resolve()) if p!='-' else '-' for p in sys.argv[1:5]]
 root,work=[Path(p).resolve() for p in sys.argv[5:7]]
 case,transport=sys.argv[7:9]
-assert case in ['quota','idle','lifetime','compatibility'] and transport in ['direct','relay']
+assert case in ['quota','idle','lifetime','compatibility'] and transport in ['direct','relay','auto']
 observe='observe' in sys.argv[9:]
 route=next((str(Path(arg[6:]).resolve()) for arg in sys.argv[9:] if arg.startswith('route=')),None)
 legacy_client=next((str(Path(arg[14:]).resolve()) for arg in sys.argv[9:] if arg.startswith('legacy_client=')),None)
@@ -63,11 +63,11 @@ def counters(reply,edge):
     return {key:sum(path[key] for path in paths) for key in ['tx_datagrams','rx_datagrams','tx_bytes','rx_bytes']} if paths else None
 
 try:
-    if transport=='relay':
+    if transport in ['relay','auto']:
         config=work/'config';config.mkdir(mode=0o700)
         (config/'relay.token').write_text(os.urandom(24).hex()+'\n')
         relay=launch([relay_binary,'http',config/'relay.token']);url=receive(relay)['relay_url']
-        profile=config/'network.json';profile.write_text(json.dumps({'mode':'relay_only','relay_url':url,'token_file':'relay.token'}))
+        profile=config/'network.json';profile.write_text(json.dumps({'mode':'relay_only' if transport=='relay' else 'auto_direct_relay','relay_url':url,'token_file':'relay.token'}))
     runtime=work/'runtime';runtime.mkdir(mode=0o700)
     serving_node=launch([node,'serve',runtime,host]);wait(lambda:(runtime/'node.json').exists())
     created=run([node,'request',runtime,json.dumps({'Create':{'request':'lifetime','cwd':str(work),'program':'/bin/sh','args':['-i']}})])[0]

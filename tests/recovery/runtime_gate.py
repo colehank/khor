@@ -1,0 +1,67 @@
+"""One-session typed test IPC barrier. Never loaded by a product process."""
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import struct
+import threading
+from relay_gate import exact
+
+
+class RuntimeGate:
+    def __init__(self, root, runtime, session):
+        self.root=Path(root);self.root.mkdir(mode=0o700)
+        self.session=session;self.original=json.loads((runtime/'node.json').read_text())
+        self.listener=socket.socket();self.listener.bind(('127.0.0.1',0));self.listener.listen(4)
+        self.endpoint=dict(self.original,port=self.listener.getsockname()[1],cookie=secrets.token_hex(32))
+        (self.root/'node.json').write_text(json.dumps(self.endpoint))
+        target=self.root/'sessions'/session['id'];target.mkdir(mode=0o700,parents=True)
+        (target/'session.json').write_bytes((runtime/'sessions'/session['id']/'session.json').read_bytes())
+        self.pause=None;self.entered=threading.Event();self.release=threading.Event();self.closed=False
+        self.slots=threading.BoundedSemaphore(4);self.calls=[];self.errors=[]
+        self.thread=threading.Thread(target=self.accept,daemon=True);self.thread.start()
+
+    def accept(self):
+        self.listener.settimeout(.1)
+        while not self.closed:
+            try: client,_=self.listener.accept()
+            except socket.timeout: continue
+            except OSError: return
+            if not self.slots.acquire(blocking=False): client.close();continue
+            threading.Thread(target=self.call,args=(client,),daemon=True).start()
+
+    @staticmethod
+    def read(stream):
+        size=struct.unpack('!I',exact(stream,4))[0]
+        if size>262144: raise ValueError('fixture IPC frame oversized')
+        return json.loads(exact(stream,size))
+
+    @staticmethod
+    def write(stream,value):
+        data=json.dumps(value,separators=(',',':')).encode()
+        if len(data)>262144: raise ValueError('fixture IPC frame oversized')
+        stream.sendall(struct.pack('!I',len(data))+data)
+
+    def call(self,client):
+        try:
+            client.settimeout(3);value=self.read(client)
+            if value.get('version')!=self.endpoint['version'] or value.get('cookie')!=self.endpoint['cookie']:
+                raise ValueError('fixture IPC authorization failed')
+            op=value['op'];kind=next(iter(op));scope=op[kind]
+            if kind not in ['Read','Input','Receipt'] or scope['session']!=self.session['id'] or scope['generation']!=self.session['generation']:
+                raise ValueError('fixture IPC scope rejected')
+            self.calls.append((kind,scope.get('request')))
+            with socket.create_connection(('127.0.0.1',self.original['port']),2) as backend:
+                backend.settimeout(2);backend.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+                value['cookie']=self.original['cookie'];self.write(backend,value);reply=self.read(backend)
+            if self.pause==(kind,scope.get('request')):
+                self.entered.set()
+                if not self.release.wait(1.8): raise TimeoutError('fixture IPC barrier not released')
+            self.write(client,reply)
+        except (OSError,EOFError): pass
+        except Exception as error: self.errors.append(type(error).__name__)
+        finally: client.close();self.slots.release()
+
+    def close(self):
+        self.closed=True;self.release.set();self.listener.close();self.thread.join(timeout=2)

@@ -1,5 +1,9 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
 mod policy;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
+pub use recovery::{Exchange, RecoverySnapshot};
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
@@ -28,6 +32,7 @@ use std::{
 pub const SHARING_ALPN: &[u8] = b"khor/sharing/1";
 pub const TERMINAL_ALPN: &[u8] = b"khor/terminal/1";
 pub const ALPN: &[u8] = b"khor/status/1";
+pub const STATUS_PROGRESS_ALPN: &[u8] = b"khor/status-progress/1";
 pub const ROUTING_ALPN: &[u8] = b"khor/routing/1";
 pub const WITHIN: Duration = Duration::from_secs(5);
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -54,6 +59,10 @@ pub struct TransportInfo {
     pub local_addresses: Vec<SocketAddr>,
     pub mode: &'static str,
     pub paths: Vec<PathInfo>,
+    #[serde(skip_serializing_if = "zero_recoveries")]
+    pub recoveries: u32,
+    #[serde(skip_serializing_if = "zero_probes")]
+    pub probe_attempts: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -70,6 +79,12 @@ pub struct PathInfo {
     pub stream_frames_rx: u64,
     pub rtt_ms: f64,
 }
+fn zero_probes(value: &u64) -> bool {
+    *value == 0
+}
+fn zero_recoveries(value: &u32) -> bool {
+    *value == 0
+}
 fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
     connection.paths().iter().map(|path| {
         let stats=path.stats();
@@ -78,11 +93,13 @@ fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
 }
 
 pub struct OpenedConnection {
+    delivery_progress: std::sync::atomic::AtomicU64,
     connection: Connection,
     // Keep this generation alive while a caller still uses its connection.
     _owner: Option<Arc<Outbound>>,
     transport: TransportInfo,
     config: NetworkConfig,
+    recovery: Option<recovery::Recovery>,
 }
 impl Deref for OpenedConnection {
     type Target = Connection;
@@ -91,6 +108,9 @@ impl Deref for OpenedConnection {
     }
 }
 impl OpenedConnection {
+    pub fn automatic_recovery(&self) -> bool {
+        self.recovery.is_some()
+    }
     pub fn check_policy(&self) -> Result<()> {
         self.config.check_connection(&self.connection)
     }
@@ -100,6 +120,10 @@ impl OpenedConnection {
     pub fn diagnostics(&self) -> TransportInfo {
         let mut result = self.transport.clone();
         result.paths = paths(&self.connection, &self.config);
+        result.probe_attempts = self
+            .recovery
+            .as_ref()
+            .map_or(0, |recovery| recovery.attempts.load(Ordering::Relaxed));
         result
     }
 }
@@ -134,7 +158,8 @@ pub struct DirectEndpoint {
     endpoint: Endpoint,
     hints: MemoryLookup,
     devices: std::sync::Mutex<BTreeMap<DeviceId, DeviceGate>>,
-    closed: AtomicBool,
+    closed: Arc<AtomicBool>,
+    probes: Arc<Semaphore>,
     isolation_slots: Arc<Semaphore>,
     isolated: std::sync::Mutex<Vec<Weak<Outbound>>>,
 }
@@ -163,7 +188,8 @@ impl DirectEndpoint {
             endpoint,
             hints,
             devices: Default::default(),
-            closed: AtomicBool::new(false),
+            closed: Arc::new(AtomicBool::new(false)),
+            probes: Arc::new(Semaphore::new(2)),
             isolation_slots: Arc::new(Semaphore::new(4)),
             isolated: Default::default(),
         })
@@ -191,12 +217,16 @@ impl DirectEndpoint {
         Ok(endpoint.enable_sharing())
     }
     pub fn enable_terminal(self) -> Self {
-        self.endpoint
-            .set_alpns(vec![ALPN.to_vec(), TERMINAL_ALPN.to_vec()]);
+        self.endpoint.set_alpns(vec![
+            STATUS_PROGRESS_ALPN.to_vec(),
+            ALPN.to_vec(),
+            TERMINAL_ALPN.to_vec(),
+        ]);
         self
     }
     pub fn enable_sharing(self) -> Self {
         self.endpoint.set_alpns(vec![
+            STATUS_PROGRESS_ALPN.to_vec(),
             ALPN.to_vec(),
             TERMINAL_ALPN.to_vec(),
             SHARING_ALPN.to_vec(),
@@ -205,6 +235,7 @@ impl DirectEndpoint {
     }
     pub fn enable_routing(self) -> Self {
         self.endpoint.set_alpns(vec![
+            STATUS_PROGRESS_ALPN.to_vec(),
             ALPN.to_vec(),
             TERMINAL_ALPN.to_vec(),
             SHARING_ALPN.to_vec(),
@@ -311,9 +342,7 @@ impl DirectEndpoint {
                 .clone();
             let hint = EndpointAddr::new(peer).with_relay_url(url);
             self.hints.set_endpoint_info(hint.clone());
-            let connection = self
-                .endpoint
-                .connect(hint, alpn)
+            let connection = connect_native(&self.endpoint, hint, alpn, &self.config)
                 .await
                 .map_err(|_| std::io::Error::other("configured relay peer handshake failed"))?;
             if self.closed.load(Ordering::Acquire) || connection.remote_id() != peer {
@@ -322,6 +351,7 @@ impl DirectEndpoint {
             }
             self.config.check_connection(&connection)?;
             Ok(OpenedConnection {
+                delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
                 _owner: None,
                 transport: TransportInfo {
@@ -329,7 +359,10 @@ impl DirectEndpoint {
                     local_addresses: self.addresses(),
                     mode: self.mode(),
                     paths: vec![],
+                    recoveries: 0,
+                    probe_attempts: 0,
                 },
+                recovery: None,
                 config: self.config.clone(),
             })
         })
@@ -361,9 +394,44 @@ impl DirectEndpoint {
                 generation.address = Some(address);
                 generation.isolated.take(); // A live Client keeps its own lease.
             }
-            let hint = EndpointAddr::new(peer).with_ip_addr(address);
-            let (connection, owner) = match generation.isolated.clone() {
-                Some(owner) => (owner.endpoint.connect(hint, alpn).await?, Some(owner)),
+            let mut hint = EndpointAddr::new(peer).with_ip_addr(address);
+            if self.config.automatic() {
+                hint = hint.with_relay_url(
+                    self.config
+                        .relay_url()
+                        .ok_or("relay not configured")?
+                        .clone(),
+                );
+            }
+            let (connection, owner) = if self.config.automatic() && (generation.changed || generation.isolated.is_some()) {
+                // An isolated direct hint must never discard the configured Relay.
+                // Race it against the primary Endpoint; never register a second
+                // Endpoint with this same identity at that Relay.
+                let cached = generation.isolated.clone();
+                let direct_hint = EndpointAddr::new(peer).with_ip_addr(address);
+                let direct = async {
+                    let (connection, owner) = match cached {
+                        Some(owner) => (connect_native(&owner.endpoint,direct_hint,alpn,&self.config).await?, owner),
+                        None => self.isolate_for(direct_hint, alpn).await?,
+                    };
+                    Result::Ok((connection, Some(owner)))
+                };
+                let primary = async {
+                    self.hints.set_endpoint_info(hint.clone());
+                    let connection = connect_native(&self.endpoint,hint,alpn,&self.config).await?;
+                    Result::Ok((connection, None))
+                };
+                tokio::pin!(direct);tokio::pin!(primary);
+                let result = tokio::select! {
+                    direct_result = &mut direct => match direct_result { Ok(value)=>Ok(value), Err(_)=>primary.await },
+                    primary_result = &mut primary => match primary_result { Ok(value)=>Ok(value), Err(_)=>direct.await },
+                }?;
+                generation.isolated = result.1.clone();
+                if result.1.is_none() { generation.changed = false; }
+                result
+            } else {
+                match generation.isolated.clone() {
+                Some(owner) => (connect_native(&owner.endpoint,hint,alpn,&self.config).await?, Some(owner)),
                 None if generation.changed => {
                     // Public iroh 1.7 cannot clear the stale initial route per dial.
                     // Do not spend the entire deadline awaiting that route first.
@@ -375,7 +443,8 @@ impl DirectEndpoint {
                 }
                 None => {
                     self.hints.set_endpoint_info(hint.clone());
-                    (self.endpoint.connect(hint, alpn).await?, None)
+                    (connect_native(&self.endpoint,hint,alpn,&self.config).await?, None)
+                }
                 }
             };
             if self.closed.load(Ordering::Acquire) {
@@ -386,6 +455,7 @@ impl DirectEndpoint {
                 return error("unexpected authenticated peer");
             }
             let transport = TransportInfo {
+                recoveries: 0, probe_attempts: 0,
                 mode: self.mode(),
                 paths: vec![],
                 isolated: owner.is_some(),
@@ -394,9 +464,15 @@ impl DirectEndpoint {
                     .map_or_else(|| self.addresses(), |owner| owner.endpoint.bound_sockets()),
             };
             Ok(OpenedConnection {
+                delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
                 _owner: owner,
                 transport,
+                recovery: self.config.automatic().then(|| recovery::Recovery {
+                    endpoint: self.endpoint.clone(), hints: self.hints.clone(), device: device.clone(),
+                    probes: self.probes.clone(), closed: self.closed.clone(), alpn,
+                    stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
+                }),
                 config: self.config.clone(),
             })
         })
@@ -446,7 +522,7 @@ impl DirectEndpoint {
             }
             tracked.push(Arc::downgrade(&owner));
         }
-        let connection = owner.endpoint.connect(hint, alpn).await?;
+        let connection = connect_native(&owner.endpoint, hint, alpn, &self.config).await?;
         Ok((connection, owner))
     }
 
@@ -537,6 +613,23 @@ async fn build_with(
     )
     .await
 }
+async fn connect_native(
+    endpoint: &Endpoint,
+    hint: EndpointAddr,
+    alpn: &[u8],
+    config: &NetworkConfig,
+) -> Result<Connection> {
+    if config.automatic() && alpn == ALPN {
+        let options =
+            iroh::endpoint::ConnectOptions::new().with_additional_alpns(vec![ALPN.to_vec()]);
+        Ok(endpoint
+            .connect_with_opts(hint, STATUS_PROGRESS_ALPN, options)
+            .await?
+            .await?)
+    } else {
+        Ok(endpoint.connect(hint, alpn).await?)
+    }
+}
 async fn build_with_until(
     key: SecretKey,
     bind: Address,
@@ -549,44 +642,56 @@ async fn build_with_until(
     let transport = QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
-        .stream_receive_window(4096u32.into())
+        .stream_receive_window(if config.automatic() { 8192u32 } else { 4096u32 }.into())
         .receive_window(32768u32.into())
         .build();
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .keylog(false)
-        .alpns(if accept { vec![ALPN.to_vec()] } else { vec![] })
+        .alpns(if accept {
+            vec![STATUS_PROGRESS_ALPN.to_vec(), ALPN.to_vec()]
+        } else {
+            vec![]
+        })
         .clear_address_lookup()
         .address_lookup(hints)
         .clear_ip_transports()
         .relay_mode(RelayMode::Disabled)
         .transport_config(transport);
-    match bind {
-        Address::Ip(bind) => {
-            if !unicast(bind) {
-                return error("bind an explicit unicast IP; wildcard bindings are not supported");
-            }
-            builder = builder.bind_addr(bind)?;
+    if let Some(map) = config.relay_map() {
+        builder = builder
+            .relay_mode(RelayMode::Custom(map))
+            .min_relay_protocol_version(iroh::RelayProtocolVersion::V3);
+        if let Some(ca) = config.ca() {
+            builder = builder.ca_tls_config(ca);
         }
-        Address::Relay => {
-            builder = builder
-                .relay_mode(RelayMode::Custom(
-                    config.relay_map().ok_or("relay not configured")?,
-                ))
-                .min_relay_protocol_version(iroh::RelayProtocolVersion::V3);
-            if let Some(ca) = config.ca() {
-                builder = builder.ca_tls_config(ca);
-            }
+    }
+    if let Address::Ip(bind) = bind {
+        if !unicast(bind) {
+            return error("bind an explicit unicast IP; wildcard bindings are not supported");
         }
+        builder = builder.bind_addr(bind)?;
     }
     let endpoint = tokio::time::timeout_at(deadline, builder.bind())
         .await
         .map_err(|_| std::io::Error::other("network ready deadline at transport_bind"))?
         .map_err(|_| std::io::Error::other("network ready failed at transport_bind"))?;
     if config.relay_url().is_some() {
-        if !endpoint.bound_sockets().is_empty() {
+        let sockets = endpoint.bound_sockets();
+        let bound_correctly = match bind {
+            Address::Relay => sockets.is_empty(),
+            Address::Ip(bind) => {
+                !sockets.is_empty() && sockets.iter().all(|socket| socket.ip() == bind.ip())
+            }
+        };
+        if !bound_correctly {
             close_failed(endpoint);
-            return error("relay_only unexpectedly created IP transport");
+            return error("network ready bound an unexpected IP transport");
+        }
+        // Auto has a usable explicit IP socket already. Optional Relay failure
+        // cannot turn private direct connectivity into a registration dependency.
+        if config.automatic() {
+            return Ok(endpoint);
         }
         use iroh::Watcher;
         let mut watch = endpoint.home_relay_status();
@@ -662,6 +767,76 @@ fn unicast(address: SocketAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_direct_does_not_wait_for_an_unavailable_optional_relay() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir()?;
+        let config_dir = directory.path().join("config");
+        std::fs::create_dir(&config_dir)?;
+        std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))?;
+        let unused = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", unused.local_addr()?);
+        let path = config_dir.join("network.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"mode":"auto_direct_relay","relay_url":url}))?,
+        )?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let config = NetworkConfig::load(&path)?;
+        assert_eq!(config.mode(), "auto_direct_relay");
+        assert!(config.check_address(Address::Relay).is_err());
+        let caller_id = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
+        let server_id = PrivateStore::initialize(&directory.path().join("server"))?.identity()?;
+        let started = tokio::time::Instant::now();
+        let server = Arc::new(
+            DirectEndpoint::bind_with(
+                &server_id,
+                Address::Ip("127.0.0.1:0".parse()?),
+                config.clone(),
+            )
+            .await?,
+        );
+        let caller =
+            DirectEndpoint::bind_with(&caller_id, Address::Ip("127.0.0.1:0".parse()?), config)
+                .await?;
+        let accepting = server.clone();
+        let task = tokio::spawn(async move {
+            let connection =
+                DirectEndpoint::handshake(accepting.incoming().await.ok_or("closed")?).await?;
+            let (mut send, mut recv) = connection.accept_bi().await?;
+            send.write_all(&recv.read_to_end(64).await?).await?;
+            send.finish()?;
+            connection.closed().await;
+            Result::Ok(())
+        });
+        let connection = tokio::time::timeout(
+            Duration::from_secs(1),
+            caller.connect(server.id(), server.addresses()[0]),
+        )
+        .await??;
+        let (mut send, mut recv) = connection.open_bi().await?;
+        send.write_all(b"real direct business").await?;
+        send.finish()?;
+        assert_eq!(recv.read_to_end(64).await?, b"real direct business");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "optional relay consumed direct deadline"
+        );
+        connection.check_policy()?;
+        assert!(
+            connection
+                .diagnostics()
+                .paths
+                .iter()
+                .any(|p| p.selected && p.kind == "ip")
+        );
+        connection.close(0u32.into(), b"finished");
+        task.await??;
+        caller.close().await;
+        server.close().await;
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn changed_hint_uses_a_clean_carrier_while_the_primary_dial_is_still_pending()
@@ -780,15 +955,19 @@ mod tests {
                 })),
             );
             clients.push(Some(OpenedConnection {
+                delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
                 _owner: Some(owner),
                 transport: TransportInfo {
+                    recoveries: 0,
+                    probe_attempts: 0,
                     isolated: true,
                     local_addresses: Vec::new(),
                     mode: "direct_private",
                     paths: vec![],
                 },
                 config: NetworkConfig::default(),
+                recovery: None,
             }));
         }
         assert_eq!(main.isolated_channels(), 4);
