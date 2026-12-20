@@ -1,5 +1,6 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{Address, DeviceId, NetworkConfig, Result};
+pub mod catalog;
 pub mod sharing;
 pub mod terminal;
 use khor_network::p2p::{DirectEndpoint, Identity, PrivateStore, VerifiedPeer, error};
@@ -23,6 +24,8 @@ struct PairRecord {
     version: u32,
     node: String,
     peers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    admissions: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     terminals: Vec<terminal::Grant>,
 }
@@ -32,13 +35,16 @@ impl Default for PairRecord {
             version: VERSION,
             node: String::new(),
             peers: BTreeSet::new(),
+            admissions: Default::default(),
             terminals: Vec::new(),
         }
     }
 }
 impl PairRecord {
     fn validate(&self, node: DeviceId) -> Result<()> {
-        if self.version != VERSION || self.node != node.to_string() || self.peers.len() > MAX_PEERS
+        if !matches!(self.version, 1 | 2)
+            || self.node != node.to_string()
+            || self.peers.len() > MAX_PEERS
         {
             return error("invalid pairing record");
         }
@@ -47,6 +53,11 @@ impl PairRecord {
             if parsed.to_string() != *id || parsed == node {
                 return error("invalid paired identity");
             }
+        }
+        if self.admissions.iter().any(|(subject, generation)| {
+            !self.peers.contains(subject) || !khor_protocol::valid_id(generation)
+        }) {
+            return error("invalid admission generation");
         }
         if self.terminals.len() > 24 {
             return error("too many terminal grants");
@@ -67,6 +78,11 @@ pub struct PeerHost {
     id: DeviceId,
     network: NetworkConfig,
     io: Arc<Semaphore>,
+    catalog_io: Arc<Semaphore>,
+    catalog_root: Option<std::path::PathBuf>,
+    catalog_clock: (std::time::SystemTime, std::time::Instant),
+    catalog_gateway: Arc<std::sync::Mutex<Option<String>>>,
+    catalog_highwater: Arc<std::sync::Mutex<u64>>,
     terminal: Option<Arc<terminal::Gateway>>,
     sharing: Option<Arc<sharing::Gateway>>,
 }
@@ -84,6 +100,11 @@ impl PeerHost {
             id,
             network: NetworkConfig::default(),
             io: Arc::new(Semaphore::new(4)),
+            catalog_io: Arc::new(Semaphore::new(1)),
+            catalog_root: None,
+            catalog_gateway: Arc::new(std::sync::Mutex::new(None)),
+            catalog_highwater: Arc::new(std::sync::Mutex::new(0)),
+            catalog_clock: (std::time::SystemTime::now(), std::time::Instant::now()),
             terminal: None,
             sharing: None,
         })
@@ -119,8 +140,14 @@ impl PeerHost {
                 record.node = self.id.to_string();
             }
             record.validate(self.id)?;
+            record.version = 2;
             if allow {
                 record.peers.insert(peer.to_string());
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    record.admissions.entry(peer.to_string())
+                {
+                    entry.insert(khor_protocol::token()?);
+                }
             } else {
                 if record
                     .terminals
@@ -131,6 +158,7 @@ impl PeerHost {
                 }
                 record.terminals.retain(|g| g.subject != peer.to_string());
                 record.peers.remove(&peer.to_string());
+                record.admissions.remove(&peer.to_string());
             }
             record.validate(self.id)
         })
@@ -223,6 +251,16 @@ impl PeerHost {
         if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
             return error("endpoint identity or network policy mismatch");
         }
+        let catalog_prepared = self
+            .catalog_gateway
+            .lock()
+            .map_err(|_| "catalog gateway poisoned")?
+            .is_some();
+        let _catalog_owner = if catalog_prepared {
+            None
+        } else {
+            self.prepare_catalog_service()?
+        };
         let slots = Arc::new(Semaphore::new(CONNECTIONS));
         // Guest views cannot retain all established service slots.
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
@@ -267,12 +305,32 @@ impl PeerHost {
             return self.serve_terminal_connection(connection, peer.id()).await;
         }
         tokio::time::timeout(REQUEST, self.authorize(peer.id())).await??;
-        for _ in 0..128 {
+        for sequence in 0..128 {
             self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
             tokio::time::timeout(REQUEST, async {
                 let bytes = recv.read_to_end(MAX_FRAME).await?;
                 let request: StatusRequest = serde_json::from_slice(&bytes)?;
+                if request.version == VERSION
+                    && matches!(request.operation.as_str(), "catalog" | "catalog/progress/1")
+                {
+                    let framed = request.operation == "catalog/progress/1";
+                    let reply =
+                        progress_while(&mut send, framed, self.catalog_for(peer.id())).await??;
+                    let bytes = serde_json::to_vec(&reply)?;
+                    if bytes.len() > 512 * 1024 {
+                        return error("catalog reply oversized");
+                    }
+                    if framed {
+                        send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
+                    }
+                    send.write_all(&bytes).await?;
+                    send.finish()?;
+                    if sequence == 127 && send.stopped().await?.is_some() {
+                        return error("catalog reply stopped");
+                    }
+                    return Result::Ok(());
+                }
                 if request.version != VERSION
                     || !matches!(request.operation.as_str(), "status" | "status/progress/1")
                 {
@@ -344,7 +402,7 @@ impl PeerClient {
         }
         self.host.authorize(peer).await
     }
-    pub async fn status(&self) -> Result<StatusReply> {
+    async fn read_operation(&self, operation: &str, limit: usize) -> Result<Vec<u8>> {
         let deadline = tokio::time::Instant::now() + REQUEST;
         tokio::time::timeout_at(deadline, async {
             let original = self.current();
@@ -354,16 +412,13 @@ impl PeerClient {
             let bytes = serde_json::to_vec(&StatusRequest {
                 version: VERSION,
                 operation: if framed {
-                    "status/progress/1"
+                    format!("{operation}/progress/1")
                 } else {
-                    "status"
-                }
-                .into(),
+                    operation.into()
+                },
             })?;
             let first = original
-                .exchange_until(&bytes, MAX_FRAME, deadline, true, framed, || {
-                    self.allowed(peer)
-                })
+                .exchange_until(&bytes, limit, deadline, true, framed, || self.allowed(peer))
                 .await?;
             let bytes = match first {
                 khor_network::p2p::Exchange::Reply(bytes) => bytes,
@@ -385,7 +440,7 @@ impl PeerClient {
                         current.clone()
                     };
                     match current
-                        .exchange_until(&bytes, MAX_FRAME, deadline, false, framed, || {
+                        .exchange_until(&bytes, limit, deadline, false, framed, || {
                             self.allowed(peer)
                         })
                         .await?
@@ -397,17 +452,23 @@ impl PeerClient {
                     }
                 }
             };
-            let reply: StatusReply = serde_json::from_slice(&bytes)?;
-            if reply.version != VERSION
-                || reply.node != peer.to_string()
-                || reply.subject != self.host.id.to_string()
-                || reply.operation != "status"
-            {
-                return error("reply identity or version mismatch");
-            }
-            Ok(reply)
+            self.allowed(peer).await?;
+            Ok(bytes)
         })
         .await?
+    }
+    pub async fn status(&self) -> Result<StatusReply> {
+        let peer = self.current().remote_id();
+        let bytes = self.read_operation("status", MAX_FRAME).await?;
+        let reply: StatusReply = serde_json::from_slice(&bytes)?;
+        if reply.version != VERSION
+            || reply.node != peer.to_string()
+            || reply.subject != self.host.id.to_string()
+            || reply.operation != "status"
+        {
+            return error("reply identity or version mismatch");
+        }
+        Ok(reply)
     }
     pub fn close(&self) {
         self.closed

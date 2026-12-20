@@ -47,6 +47,10 @@ pub enum Op {
     Ping,
     Stop,
     Create(Start),
+    /// Read-only lookup; never creates or starts a Host.
+    CreateReceipt {
+        request: String,
+    },
     History {
         session: String,
     },
@@ -156,6 +160,10 @@ pub fn private_dir(path: &Path) -> Result<()> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
+    check_private_dir(path)
+}
+/// Validate a private directory without creating or changing it.
+pub fn check_private_dir(path: &Path) -> Result<()> {
     let m = fs::symlink_metadata(path)?;
     if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
         return fail("data directory must be owned by current user and mode 0700");
@@ -244,23 +252,136 @@ pub fn receive<T: DeserializeOwned>(stream: &mut TcpStream) -> Result<T> {
     stream.read_exact(&mut data)?;
     Ok(serde_json::from_slice(&data)?)
 }
+/// Whether a transport failure happened before any request bytes could be sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    NotSent,
+    Unknown,
+}
+#[derive(Debug)]
+pub struct CallError {
+    pub delivery: Delivery,
+}
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.delivery {
+            Delivery::NotSent => "local Runtime request not sent",
+            Delivery::Unknown => "local Runtime reply unavailable; outcome unknown",
+        })
+    }
+}
+impl std::error::Error for CallError {}
+fn call_error(delivery: Delivery) -> Box<dyn std::error::Error + Send + Sync> {
+    Box::new(CallError { delivery })
+}
+
+/// Preserve Result/Err semantics for existing callers. Never retries a frame or a write.
 pub fn call(endpoint: &Endpoint, op: Op) -> Result<Reply> {
     if endpoint.version != VERSION {
-        return fail("incompatible endpoint; original process retained");
+        return Err(call_error(Delivery::NotSent));
+    }
+    let request = Request {
+        version: VERSION,
+        cookie: endpoint.cookie.clone(),
+        op,
+    };
+    // Encode and bound the frame before connecting or sending its header.
+    let data = serde_json::to_vec(&request).map_err(|_| call_error(Delivery::NotSent))?;
+    if data.len() > MAX_FRAME {
+        return Err(call_error(Delivery::NotSent));
     }
     let mut stream = TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], endpoint.port)),
         Duration::from_secs(2),
-    )?;
-    send(
-        &mut stream,
-        &Request {
-            version: VERSION,
-            cookie: endpoint.cookie.clone(),
-            op,
-        },
-    )?;
-    receive(&mut stream)
+    )
+    .map_err(|_| call_error(Delivery::NotSent))?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|_| call_error(Delivery::NotSent))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|_| call_error(Delivery::NotSent))?;
+    stream
+        .write_all(&(data.len() as u32).to_be_bytes())
+        .map_err(|_| call_error(Delivery::Unknown))?;
+    stream
+        .write_all(&data)
+        .map_err(|_| call_error(Delivery::Unknown))?;
+    receive(&mut stream).map_err(|_| call_error(Delivery::Unknown))
+}
+
+/// Safe recovery context only: never serialize a cookie, working directory or input bytes.
+pub fn unresolved(op: &Op, delivery: Delivery) -> Reply {
+    let valid = |id: &String| valid_id(id).then_some(id.clone());
+    let (operation, request, reconcile, write) = match op {
+        Op::Create(start) => (
+            "create",
+            valid(&start.request),
+            valid(&start.request).map(|request| Op::CreateReceipt { request }),
+            true,
+        ),
+        Op::Input {
+            session,
+            generation,
+            request,
+            ..
+        } => (
+            "input",
+            valid(request),
+            (valid_id(session) && valid_id(generation) && valid_id(request)).then(|| Op::Receipt {
+                session: session.clone(),
+                generation: generation.clone(),
+                request: request.clone(),
+            }),
+            true,
+        ),
+        Op::End {
+            session,
+            generation,
+        } => (
+            "end",
+            None,
+            (valid_id(session) && valid_id(generation)).then(|| Op::Read {
+                session: session.clone(),
+                generation: generation.clone(),
+                cursor: u64::MAX,
+            }),
+            true,
+        ),
+        Op::Stop => ("stop", None, Some(Op::Ping), true),
+        Op::CreateReceipt { request } => (
+            "create_receipt",
+            valid(request),
+            valid(request).map(|request| Op::CreateReceipt { request }),
+            false,
+        ),
+        Op::Receipt { request, .. } => ("receipt", valid(request), None, false),
+        Op::Read { .. } => ("read", None, None, false),
+        Op::History { .. } => ("history", None, None, false),
+        Op::Ping => ("ping", None, None, false),
+    };
+    let state = match (delivery, write) {
+        (Delivery::NotSent, _) => "not_sent",
+        (_, true) => "unknown",
+        _ => "unavailable",
+    };
+    Reply {
+        ok: false,
+        value: serde_json::json!({"state":state,"operation":operation,"request":request,"reconcile":reconcile,
+        "message":"No write is retried automatically. Preserve the original identity and query reconcile; unknown does not mean rejected."}),
+    }
+}
+/// Convert a classified transport failure at an application boundary, not inside call().
+pub fn transport_failure(
+    op: &Op,
+    error: &(dyn std::error::Error + Send + Sync + 'static),
+) -> Reply {
+    unresolved(
+        op,
+        error
+            .downcast_ref::<CallError>()
+            .map_or(Delivery::Unknown, |e| e.delivery),
+    )
 }
 pub fn authorize(request: &Request, endpoint: &Endpoint) -> Result<()> {
     if request.cookie != endpoint.cookie {
@@ -301,6 +422,110 @@ mod tests {
                 .unwrap()
                 .input_ready,
             Some(false)
+        );
+    }
+    fn test_endpoint(port: u16) -> Endpoint {
+        Endpoint {
+            version: VERSION,
+            port,
+            cookie: "private-cookie".into(),
+            generation: "generation".into(),
+            pid: 0,
+        }
+    }
+    fn input() -> Op {
+        Op::Input {
+            session: "session".into(),
+            generation: "generation".into(),
+            request: "1".into(),
+            bytes: b"private-input".to_vec(),
+        }
+    }
+    #[test]
+    fn preflight_failures_send_no_frame() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = test_endpoint(listener.local_addr().unwrap().port());
+        let large = Op::Input {
+            session: "session".into(),
+            generation: "generation".into(),
+            request: "1".into(),
+            bytes: vec![b'X'; MAX_FRAME],
+        };
+        let error = call(&endpoint, large).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<CallError>().unwrap().delivery,
+            Delivery::NotSent
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            transport_failure(&input(), error.as_ref()).value["state"],
+            "not_sent"
+        );
+    }
+    #[test]
+    fn lost_reply_is_unknown_without_replaying_or_echoing_payload() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let endpoint = test_endpoint(listener.local_addr().unwrap().port());
+        let server = listener.try_clone().unwrap();
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _: Request = receive(&mut stream).unwrap();
+        });
+        let op = input();
+        let error = call(&endpoint, op.clone()).unwrap_err();
+        thread.join().unwrap();
+        assert_eq!(
+            error.downcast_ref::<CallError>().unwrap().delivery,
+            Delivery::Unknown
+        );
+        let reply = transport_failure(&op, error.as_ref());
+        assert_eq!(reply.value["state"], "unknown");
+        assert_eq!(reply.value["request"], "1");
+        assert_eq!(
+            reply.value["reconcile"],
+            serde_json::json!({"Receipt":{"session":"session","generation":"generation","request":"1"}})
+        );
+        let encoded = serde_json::to_string(&reply).unwrap();
+        assert!(
+            !encoded.contains("private-cookie")
+                && !encoded.contains("private-input")
+                && !encoded.contains("bytes")
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+    #[test]
+    fn explicit_refusal_remains_an_authoritative_reply() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let endpoint = test_endpoint(listener.local_addr().unwrap().port());
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _: Request = receive(&mut stream).unwrap();
+            send(&mut stream, &Reply::no("access denied")).unwrap();
+        });
+        let reply = call(&endpoint, input()).unwrap();
+        thread.join().unwrap();
+        assert!(!reply.ok);
+        assert_eq!(reply.value, "access denied");
+        let op = Op::Create(Start {
+            request: "create-id".into(),
+            cwd: "private-directory".into(),
+            program: "private-program".into(),
+            args: vec!["private-argument".into()],
+        });
+        let reply = unresolved(&op, Delivery::Unknown);
+        let encoded = serde_json::to_string(&reply).unwrap();
+        assert!(!encoded.contains("private-"));
+        assert_eq!(
+            reply.value["reconcile"],
+            serde_json::json!({"CreateReceipt":{"request":"create-id"}})
         );
     }
 }
