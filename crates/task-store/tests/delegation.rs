@@ -78,6 +78,20 @@ fn separate_grants_bind_original_actor_and_one_claim_at_each_authority() {
             .unwrap()
             .applied
     );
+    assert_eq!(
+        f.c.delegated_effect_owner_origin(&f.cowner, &manifest)
+            .unwrap()
+            .manifest,
+        manifest
+    );
+    assert!(matches!(
+        f.c.delegated_effect_owner_origin(&f.authority, &manifest),
+        Err(Error::NotVisible)
+    ));
+    assert!(matches!(
+        f.c.delegated_effect_owner_origin(&f.a, &manifest),
+        Err(Error::NotVisible)
+    ));
     let claims = std::thread::scope(|threads| {
         let handles: Vec<_> = (0..20)
             .map(|_| {
@@ -606,4 +620,18 @@ fn only_correlated_claimed_executor_denial_can_close_an_unknown_dispatch() {
             .unwrap()
             .applied
     );
+    assert_eq!(
+        f.c.delegated_effect_owner_origin(&f.cowner, &manifest)
+            .unwrap()
+            .manifest,
+        manifest
+    );
+    assert!(matches!(
+        f.c.delegated_effect_owner_origin(&f.authority, &manifest),
+        Err(Error::NotVisible)
+    ));
+    assert!(matches!(
+        f.c.delegated_effect_owner_origin(&f.a, &manifest),
+        Err(Error::NotVisible)
+    ));
 }

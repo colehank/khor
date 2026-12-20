@@ -6,8 +6,10 @@ use khor_task_store::{Output, Store};
 use serde_json::{Value, json};
 mod admin;
 mod coordination;
+mod delegation;
 mod execution;
 pub use coordination::CoordinationAction;
+pub use delegation::{DelegationAction, EffectOffer};
 #[cfg(test)]
 mod tests;
 pub use admin::TaskAdmin;
@@ -16,6 +18,7 @@ pub(in crate::peer) struct Service {
     store: Arc<Store>,
     blocking: Arc<Semaphore>,
     execution: Arc<Semaphore>,
+    receipts: Arc<Semaphore>,
     jobs: std::sync::Mutex<JoinSet<()>>,
     admin: admin::Listener,
 }
@@ -24,6 +27,9 @@ pub(in crate::peer) struct Service {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskAction {
     Info,
+    Delegation {
+        action: DelegationAction,
+    },
     Coordination {
         action: CoordinationAction,
     },
@@ -86,6 +92,7 @@ pub enum TaskAction {
 impl TaskAction {
     fn request(&self) -> Option<String> {
         let request = match self {
+            Self::Delegation { action } => return action.request(),
             Self::Coordination { action } => return action.request(),
             Self::Submit { request, .. }
             | Self::Lookup { request }
@@ -165,6 +172,7 @@ impl PeerHost {
             store,
             blocking: Arc::new(Semaphore::new(2)),
             execution: Arc::new(Semaphore::new(4)),
+            receipts: Arc::new(Semaphore::new(2)),
             jobs: std::sync::Mutex::new(JoinSet::new()),
             admin,
         }));
@@ -245,6 +253,7 @@ impl PeerHost {
     }
     async fn task_action(&self, peer: Option<DeviceId>, action: TaskAction) -> Result<Value> {
         match action {
+            TaskAction::Delegation { action } => return self.delegation_action(peer, action).await,
             TaskAction::Start {
                 task,
                 revision,
@@ -263,7 +272,7 @@ impl PeerHost {
         self.task_blocking(move |store, host| {
             let principal = host.task_principal(peer)?;
             let result = match action {
-                TaskAction::Info => json!({"identity":store.identity()}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"fixture_publish":cfg!(feature="task-fixture")}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }

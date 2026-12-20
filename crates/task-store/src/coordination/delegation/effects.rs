@@ -166,6 +166,25 @@ impl Store {
             authorization: fingerprint(&("delegated-receipt-access-v1", EXECUTOR, &grant))?,
         })
     }
+    /// Native executor audit only; it does not grant a peer access to the result.
+    pub fn delegated_effect_owner_origin(
+        &self,
+        administrator: &Principal,
+        manifest: &Manifest,
+    ) -> Result<EffectOrigin, Error> {
+        owner(self, administrator)?;
+        manifest.validate()?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        self.coordination_header(&meta)?;
+        let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
+        let operation = raw_operation(&coord, &effect_key(manifest)?)?;
+        validate_operation(self, &operation, true)?;
+        if operation.manifest != *manifest {
+            return Err(Error::Conflict);
+        }
+        effect_origin(self, &operation)
+    }
     pub fn delegated_effect_origin(
         &self,
         administrator: &Principal,
