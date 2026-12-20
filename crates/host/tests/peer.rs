@@ -192,9 +192,21 @@ async fn bounded_invalid_requests_do_not_block_another_authenticated_connection(
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let _ = send.write_all(&data).await;
         let _ = send.finish();
+        // Inspect the first nonempty chunk: read_to_end can report an error
+        // after receiving bytes, while an empty EOF is also a valid refusal.
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match recv.read_chunk(1).await {
+                    Ok(Some(bytes)) if bytes.is_empty() => continue,
+                    first => break first,
+                }
+            }
+        })
+        .await
+        .expect("invalid request did not close or refuse before the deadline");
         assert!(
-            recv.read_to_end(1024).await.is_err(),
-            "invalid request received business data"
+            matches!(first, Ok(None) | Err(_)),
+            "invalid request received a positive-length business chunk"
         );
     }
     let client = alice
