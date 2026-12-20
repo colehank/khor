@@ -75,6 +75,10 @@ virtualized rows. Direct attachment is independent of the history directory size
 The UI identifies each Shell by its real PID and a short session identifier.
 No click starts, recovers or replaces a Host or infers an agent identity.
 
+Live reads follow up a full block in the same background batch, with at most
+four blocks or 100ms before yielding. Empty reads retain the 250ms polling
+interval; unchanged output skips parsing, wrapping and UI updates.
+
 Each retained view owns its output, native single-line draft, composition,
 focus and scroll. A target is independently verified before a cached view is
 shown. Ordinary partial metadata or failed Node Ping retains the page; confirmed

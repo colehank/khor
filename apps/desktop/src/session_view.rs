@@ -189,13 +189,16 @@ impl SessionView {
             let epoch = self.epoch;
             let offer_epoch = self.offer_epoch;
             let work = cx.background_executor().spawn(async move {
-                let output = handle.read(cursor);
+                let output = handle.read_available(cursor);
                 let offer = if output
                     .as_ref()
                     .is_err_and(|failure| *failure == ReadFailure::Revoked)
                 {
                     Err(ReadFailure::Revoked)
-                } else if output.as_ref().is_ok_and(|output| output.exited) {
+                } else if output
+                    .as_ref()
+                    .is_ok_and(|outputs| outputs.last().is_some_and(|output| output.exited))
+                {
                     Err(ReadFailure::Unconfirmed)
                 } else {
                     handle.write_offer()
@@ -224,27 +227,30 @@ impl SessionView {
                             .map(|offer| (offer.sequence, offer.nonce.clone()));
                         let mut changed = false;
                         match output {
-                            Ok(output) => {
-                                let appended = output.next > this.transcript.cursor;
-                                changed |= appended;
-                                this.host_exited |= output.exited;
-                                this.stream = if output.exited {
-                                    StreamState::Ended
-                                } else {
-                                    StreamState::Live
-                                };
-                                if appended {
-                                    let maximum = this
-                                        .list_scroll
-                                        .0
-                                        .borrow()
-                                        .last_item_size
-                                        .map(|size| {
-                                            (size.contents.height - size.item.height).max(px(0.))
-                                        })
-                                        .unwrap_or(px(0.));
-                                    let following = this.scroll.offset().y + maximum >= -px(1.);
+                            Ok(outputs) => {
+                                let maximum = this
+                                    .list_scroll
+                                    .0
+                                    .borrow()
+                                    .last_item_size
+                                    .map(|size| {
+                                        (size.contents.height - size.item.height).max(px(0.))
+                                    })
+                                    .unwrap_or(px(0.));
+                                let following = this.scroll.offset().y + maximum >= -px(1.);
+                                let mut appended = false;
+                                for output in outputs {
+                                    appended |= output.next > this.transcript.cursor;
+                                    this.host_exited |= output.exited;
+                                    this.stream = if output.exited {
+                                        StreamState::Ended
+                                    } else {
+                                        StreamState::Live
+                                    };
                                     this.transcript.apply(output);
+                                }
+                                changed |= appended;
+                                if appended {
                                     this.plain = khor_desktop::text_output::project(
                                         this.transcript.text().as_bytes(),
                                     );
@@ -597,6 +603,7 @@ impl Render for SessionView {
         let colors = Palette::system(window.appearance());
         let status = match self.stream {
             StreamState::Loading => "正在确认会话",
+            StreamState::Live if self.transcript.gap => "已连接原宿主 · 较早输出已略去",
             StreamState::Live => "已连接原宿主",
             StreamState::Stalled => "暂时无法确认，保留上次内容",
             StreamState::Draining => "宿主已结束，正在读取余下输出",

@@ -42,7 +42,7 @@ bundle=root/'KhorP42Lab.app';executable=bundle/'Contents/MacOS/khor-desktop';exe
 def launch(name,size):
     window={'report':root/f'{name}.json','commands':root/f'{name}-commands.json','image':root/f'{name}.png'};windows.append(window)
     subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(runtime),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--acceptance-image',str(window['image']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
-    wait(lambda:state(window)['ready_sequence']);assert state(window)['row_cells']>10;return window
+    wait(lambda:state(window)['ready_sequence'] and state(window)['row_cells']>10 and read(window)['image_ready']);return window
 
 def stop_window(window):
     pid=read(window)['pid'];deadline=time.monotonic()+10;signalled=False
@@ -77,6 +77,16 @@ try:
     wait(lambda:(state(wide)['ready_sequence'] or 0)>=3);command(wide,text='printf x >> effects.txt',send=True)
     wait(lambda:effects(3));wait(lambda:not state(wide)['input_bytes'])
     node_record.write_bytes(restores.pop(node_record))
+    # Live output drains full chunks promptly while idle polling remains bounded.
+    wait(lambda:(state(wide)['ready_sequence'] or 0)>=4)
+    command(wide,text="dd if=/dev/zero bs=1024 count=170 2>/dev/null | tr '\\000' X; printf LIVE-TAIL; printf d >large-done",send=True)
+    wait(lambda:(root/'large-done').exists())
+    owned=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
+    target=call(owned['endpoint'],{'Read':{**scope,'cursor':2**64-1}})['value']['next'];started=time.monotonic()
+    for window in windows:wait(lambda:state(window)['cursor']>=target)
+    catchup_seconds=time.monotonic()-started;assert catchup_seconds<2.2
+    number=command(wide,text='live scroll draft',focus=True,scroll_y=-256);completed(wide,number)
+    wait(lambda:abs(state(wide)['scroll_y']+256)<1);time.sleep(.8);assert abs(state(wide)['scroll_y']+256)<1
     # Partial scoped metadata preserves output, draft and focus; it is not revocation.
     command(wide,text='草稿保留',focus=True);wait(lambda:state(wide)['input_bytes']==len('草稿保留'.encode()))
     before=state(wide);record=runtime/'sessions'/session['id']/'session.json';restores[record]=record.read_bytes();record.write_text('{')
@@ -138,5 +148,5 @@ finally:
             except subprocess.TimeoutExpired:node.kill();node.wait(timeout=5)
     if errors:raise errors[0]
 for window in windows:subprocess.run([bins/'khor-desktop','--verify-image',window['image']],check=True,timeout=15)
-result={'passed':True,'native_windows':2,'same_offer_single_winner':True,'actual_effects':3,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True}
+result={'passed':True,'native_windows':2,'same_offer_single_winner':True,'actual_effects':3,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True}
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

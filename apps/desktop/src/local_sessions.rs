@@ -435,6 +435,26 @@ impl SessionHandle {
         }
         self.outcome(pending, reply)
     }
+    /// A full live block permits bounded catch-up, never a busy idle loop.
+    pub fn read_available(&self, cursor: u64) -> Result<Vec<Output>> {
+        let started = std::time::Instant::now();
+        let mut cursor = cursor;
+        let mut outputs = Vec::new();
+        for index in 0..4 {
+            if index > 0 && started.elapsed() >= std::time::Duration::from_millis(100) {
+                break;
+            }
+            let output = self.read(cursor)?;
+            cursor = output.next;
+            let again = !output.exited && output.bytes.len() == khor_protocol::CHUNK;
+            outputs.push(output);
+            if !again {
+                break;
+            }
+        }
+        self.confirm()?;
+        Ok(outputs)
+    }
     pub fn read(&self, cursor: u64) -> Result<Output> {
         self.confirm()?;
         let reply = call(
@@ -595,6 +615,64 @@ mod tests {
             handle.read(transcript.cursor),
             Err(ReadFailure::Revoked)
         ));
+    }
+    #[test]
+    fn full_live_blocks_catch_up_in_one_bounded_batch() {
+        let (directory, source, mut session) = fixture();
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        session.endpoint.port = listener.local_addr().unwrap().port();
+        khor_protocol::save(
+            &directory.path().join("sessions/session-one/session.json"),
+            &session,
+        )
+        .unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = done.clone();
+        let worker = std::thread::spawn(move || {
+            let mut index = 0;
+            while index < 4 && !stop.load(std::sync::atomic::Ordering::Acquire) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(value) => value,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                    .unwrap();
+                let request: khor_protocol::Request = khor_protocol::receive(&mut stream).unwrap();
+                assert!(
+                    matches!(request.op,Op::Read{cursor,..} if cursor==index*khor_protocol::CHUNK as u64)
+                );
+                let output = Output {
+                    start: index * khor_protocol::CHUNK as u64,
+                    next: (index + 1) * khor_protocol::CHUNK as u64,
+                    gap: false,
+                    bytes: vec![b'x'; khor_protocol::CHUNK],
+                    exited: false,
+                    input_ready: None,
+                };
+                khor_protocol::send(&mut stream, &Reply::yes(output)).unwrap();
+                index += 1;
+            }
+            index
+        });
+        let handle = source.attach(&session.id).unwrap();
+        let result = handle.read_available(0);
+        done.store(true, std::sync::atomic::Ordering::Release);
+        let count = worker.join().unwrap();
+        let batch = result.unwrap();
+        assert!(!batch.is_empty() && batch.len() <= 4);
+        assert_eq!(batch.len(), count as usize);
+        let expected = batch.len() as u64 * khor_protocol::CHUNK as u64;
+        let mut transcript = Transcript::default();
+        for output in batch {
+            transcript.apply(output);
+        }
+        assert_eq!(transcript.cursor, expected);
     }
     #[test]
     fn missing_runtime_discovery_does_not_initialize_it() {
