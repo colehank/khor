@@ -66,6 +66,8 @@ struct Inner {
     state: Mutex<State>,
     addresses: n0_watcher::Watchable<Vec<CustomAddr>>,
     slots: Arc<Semaphore>,
+    #[cfg(test)]
+    after_ack: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 /// Register once on the inner iroh Endpoint. No sockets, discovery or public
 /// facilities are created by this factory.
@@ -119,6 +121,8 @@ impl Links {
             state: Mutex::default(),
             addresses: n0_watcher::Watchable::new(vec![custom_address(me)]),
             slots: Arc::new(Semaphore::new(MAX_LINKS)),
+            #[cfg(test)]
+            after_ack: Mutex::default(),
         }))
     }
     pub fn transport(&self) -> Arc<dyn CustomTransport> {
@@ -196,7 +200,6 @@ impl Links {
         let (done, ended) = oneshot::channel();
         let links = self.clone();
         tokio::spawn(async move {
-            let _permit = permit;
             tokio::select! {
                 biased;
                 _ = stopped => {},
@@ -214,7 +217,17 @@ impl Links {
                     state.links.remove(&target);
                 }
             }
+            // Both IO futures have dropped before the slot is returned. An
+            // acknowledged close must already allow immediate replacement.
+            drop(permit);
             let _ = done.send(());
+            #[cfg(test)]
+            {
+                let pause = links.0.after_ack.lock().unwrap().take();
+                if let Some(pause) = pause {
+                    pause.notified().await;
+                }
+            }
         });
         Ok(Attachment {
             links: Arc::downgrade(&self.0),
@@ -229,6 +242,7 @@ impl Links {
         serial: u64,
         mut reader: R,
     ) {
+        let mut batch = 0;
         loop {
             let Ok(length) = reader.read_u16().await else {
                 return;
@@ -240,22 +254,31 @@ impl Links {
             if reader.read_exact(&mut bytes).await.is_err() {
                 return;
             }
-            let mut state = self.lock();
-            if !state.links.get(&target).is_some_and(|link| {
-                link.serial == serial && tokio::time::Instant::now() < link.deadline
-            }) {
-                return;
-            }
-            if let Some(inbox) = &state.inbox
-                && inbox
-                    .try_send(Frame {
-                        peer: target,
-                        serial,
-                        bytes,
-                    })
-                    .is_err()
             {
-                state.dropped = state.dropped.saturating_add(1);
+                let mut state = self.lock();
+                if !state.links.get(&target).is_some_and(|link| {
+                    link.serial == serial && tokio::time::Instant::now() < link.deadline
+                }) {
+                    return;
+                }
+                if let Some(inbox) = &state.inbox
+                    && inbox
+                        .try_send(Frame {
+                            peer: target,
+                            serial,
+                            bytes,
+                        })
+                        .is_err()
+                {
+                    state.dropped = state.dropped.saturating_add(1);
+                }
+            }
+            batch += 1;
+            if batch == QUEUE {
+                // AsyncRead may remain Ready forever, even with a full inbox.
+                // Let reverse traffic, cancellation and timers run.
+                batch = 0;
+                tokio::task::yield_now().await;
             }
         }
     }
@@ -454,6 +477,123 @@ mod tests {
         .unwrap();
         assert_eq!(count, 1);
         bytes[..metas[0].len].to_vec()
+    }
+
+    struct FloodReader {
+        start: Option<Arc<std::sync::Barrier>>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        until: std::time::Instant,
+        position: usize,
+    }
+    impl AsyncRead for FloodReader {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buffer: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if let Some(start) = self.start.take() {
+                start.wait();
+            }
+            if self.stop.load(std::sync::atomic::Ordering::Acquire)
+                || std::time::Instant::now() >= self.until
+            {
+                return Poll::Ready(Ok(()));
+            }
+            while buffer.remaining() > 0 {
+                buffer.put_slice(&[[0, 1, b'x'][self.position % 3]]);
+                self.position += 1;
+            }
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    async fn flood_fairness(start: Option<Arc<std::sync::Barrier>>) {
+        let links = Links::new(id(1));
+        let _bound = links.transport().bind().unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flood = FloodReader {
+            start: start.clone(),
+            stop: stop.clone(),
+            until: std::time::Instant::now() + Duration::from_secs(2),
+            position: 0,
+        };
+        let (writer, mut reverse) = duplex(64);
+        let attached = links
+            .attach(id(2), None, flood, writer, Duration::from_millis(600))
+            .unwrap();
+        {
+            let state = links.lock();
+            for _ in 0..QUEUE {
+                state
+                    .inbox
+                    .as_ref()
+                    .unwrap()
+                    .try_send(Frame {
+                        peer: id(2),
+                        serial: attached.serial(),
+                        bytes: b"full".to_vec(),
+                    })
+                    .unwrap();
+            }
+        }
+        links.send_packets(id(2), b"reverse", None);
+        if let Some(start) = start {
+            start.wait();
+        }
+        let mut bytes = [0; 9];
+        let progressed =
+            tokio::time::timeout(Duration::from_millis(200), reverse.read_exact(&mut bytes)).await;
+        let closed = tokio::time::timeout(Duration::from_millis(200), attached.close()).await;
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        assert!(
+            progressed.is_ok_and(|result| result.is_ok()),
+            "full readable inbox starved reverse forwarding"
+        );
+        assert_eq!(&bytes, b"\0\x07reverse");
+        assert!(
+            closed.is_ok_and(|result| result.is_ok()),
+            "readable flood delayed revocation"
+        );
+        assert!(
+            links.dropped() > 0,
+            "the receive queue was not actually full"
+        );
+        assert_eq!(links.active(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn continuously_readable_full_inbox_does_not_starve_reverse_or_revocation() {
+        flood_fairness(Some(Arc::new(std::sync::Barrier::new(2)))).await;
+    }
+
+    #[tokio::test]
+    async fn current_thread_readable_flood_keeps_reverse_and_revocation_live() {
+        flood_fairness(None).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn close_acknowledges_capacity_release_before_the_task_tail_finishes() {
+        let links = Links::new(id(1));
+        let _bound = links.transport().bind().unwrap();
+        let mut handles = Vec::new();
+        let mut streams = Vec::new();
+        for seed in 2..2 + MAX_LINKS as u8 {
+            let (handle, stream) = attachment(&links, id(seed), None, TTL);
+            handles.push(handle.unwrap());
+            streams.push(stream);
+        }
+        let tail = Arc::new(tokio::sync::Notify::new());
+        *links.0.after_ack.lock().unwrap() = Some(tail.clone());
+        handles.pop().unwrap().close().await.unwrap();
+        // Hold the old task *after* its acknowledgement so scheduling cannot
+        // accidentally hide whether the permit was returned before that ack.
+        let (replacement, _stream) = attachment(&links, id(30), None, TTL);
+        tail.notify_one();
+        let replacement = replacement.expect("close acknowledged before returning its capacity");
+        replacement.close().await.unwrap();
+        for handle in handles {
+            handle.close().await.unwrap();
+        }
     }
 
     #[tokio::test]
