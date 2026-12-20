@@ -75,3 +75,18 @@ Host API `BrowserLease::open(DATA, BrowserOpen)` 经有界 HTTP upgrade 建立�
 `ProxyState` 分开记录活跃流数量和最近流事件；它不是当前出口在线或仍获授权的承诺。通道双向 EOF 归为 `closed`（可能是对端期限、撤权或站点关闭，不能断言原因），本机三十秒绝对截止为 `timed_out`，本机无法确认原权限为 `access_blocked`。远端关闭、拨号失败或 C 拒绝而无法区分具体原因时为 `unconfirmed`，不伪称撤权或未执行；EOF 也不是业务成功。流关闭后不继续显示为当前已连接。状态不触发导航或业务重发。
 
 真实管理用例覆盖重复 owner、非私有 socket 拒绝、准备零目标访问、控制 EOF 关闭活动流及端口、原选择接回、两侧授权代次变化拒绝、管理重启。分包读取的半行缓冲归租约持有，取消一次状态等待不会丢已收前缀。两个确定性流测试复现旧行为：取消半行丢前缀、客户端仅半关闭写端但不消费状态导致收尾阻塞；修正后均通过。该层尚未接入产品窗口，物理多机/换网、原生内存与像素验收仍未覆盖。
+
+## 原生内容组件（内部切片）
+
+`apps/desktop/native/browser` 是按需 AppKit/WKWebView 内容组件，不被普通 Desktop 构建或启动加载，没有产品浏览器入口。它要求明确的 local／borrowed 选择；borrowed 仅支持固定 ASCII DNS origin、GET、无页面 JavaScript，拒绝字面/旧式数字地址、本机域、跨 origin 导航、表单、下载、弹窗与文件选择。真实网络仍由原代理授权决定；内容规则和界面 ticket 均不授权。新 origin／出口必须新建组件与非持久 profile，不能修改旧组件转用新权利。
+
+新导航采用新 WebView 对象而复用同授权的数据存储，公共 response 回调也能按对象拒绝旧事件。至多保留一份上次内容到新文档提交；网络丢失停止加载并保留内容，不自行导航。close 取消回调并移除内容，管理租约由调用方同时关闭。DOM 空内容、HTTP 站点错误、导航失败、出口状态未知分别报告，DOM 空不等于像素空白。Shell 的地址编辑、出口确认和进程控制桥仍未交付，不能据此把 P4.4 标完成。
+
+真实 Mac 组件已验证同 origin 文档/图片/样式、跨 origin 302 与本机字面地址拒绝，以及 HTTPS 本机/借网/错凭据/缺凭据/代理停止五项；授权只有一笔目标 GET，三项拒绝均零 GET。TLS 自签名证书固定只在私有 fixture delegate 内处理，产品组件保留系统信任校验。显式像素用例曾因测试视口零尺寸判红，修正实际布局后 640×480 快照含 577 个文字像素；不替代完整窗口、主题、输入、无障碍、预算或物理换网验收。静态 DNS 预取、其他协议的全隔离仍未证实，当前不开放任意借网页。
+
+```sh
+python3 tests/browser/build_probe.py --root "$LAB" --entry view
+PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/proxy_probe.py --probe "$LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$LAB" --target-host borrowed.test --scheme https --snapshot
+```
+
+探针使用自有服务和非持久 profile，不改系统代理、DNS/hosts 或信任库；真实 Host→原生私有管道的整合另行验证，以上代理 fixture 不是三机借网。

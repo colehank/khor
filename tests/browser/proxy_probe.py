@@ -116,7 +116,7 @@ class Proxy(socketserver.ThreadingTCPServer):
     request_queue_size = 8
 
 
-def verify(binary, root, scheme, target_host, proxy_kind, listen_host):
+def verify(binary, root, scheme, target_host, proxy_kind, listen_host, snapshot=False):
     assert sys.platform == 'darwin', 'requires actual macOS WebKit'
     lab = Path(tempfile.mkdtemp(prefix='probe-', dir=root))
     os.chmod(lab, 0o700)
@@ -155,6 +155,9 @@ def verify(binary, root, scheme, target_host, proxy_kind, listen_host):
         for name in ('local', 'authorized', 'wrong_credential', 'missing_credential', 'proxy_stopped'):
             before_gets, before_auth = target.gets, proxy.authorized
             config = {'proxyKind': proxy_kind, 'targetHost': target_host, 'targetPort': target.server_port, 'scheme': scheme, 'proxy_kind': proxy_kind, 'certificateDERBase64': certificate}
+            rules = lab / (name + '-rules'); rules.mkdir(mode=0o700)
+            config.update(mode='local' if name == 'local' else 'borrowed', ruleStore=str(rules))
+            if name == 'authorized' and snapshot: config['snapshotPath'] = str(lab / 'authorized.png')
             if name == 'local':
                 config['targetHost'] = listen_host
             if name != 'local':
@@ -174,12 +177,15 @@ def verify(binary, root, scheme, target_host, proxy_kind, listen_host):
             with record.open('a') as output: output.write(json.dumps(observation) + '\n')
             os.chmod(record, 0o600)
             print(json.dumps(observation), flush=True)
+            if snapshot and name == 'authorized':
+                assert value.get('rendered_ink_pixels', 0) > 100 and value.get('width', 0) > 0 and value.get('height', 0) > 0, value
+                assert (lab / 'authorized.png').is_file()
             positive = name in ('local', 'authorized')
             assert value['loaded'] == positive, (name, value)
             assert gets == (1 if positive else 0), (name, gets)
             assert authorized >= 1 if name == 'authorized' else authorized == 0, (name, authorized)
             results.append({'case': name, 'loaded': value['loaded'], 'target_gets': gets, 'authorized_connects': authorized})
-        print(json.dumps({'actual_native_webkit': True, 'scheme': scheme, 'proxy_kind': proxy_kind, 'rendering_not_tested': True, 'cases': results}))
+        print(json.dumps({'actual_native_webkit': True, 'scheme': scheme, 'proxy_kind': proxy_kind, 'rendering_not_tested': not snapshot, 'cases': results}))
     finally:
         if results and results[-1]['case'] == 'proxy_stopped':
             pass
@@ -196,5 +202,6 @@ if __name__ == '__main__':
     parser.add_argument('--target-host', default='127.0.0.1', help='must be an address assigned to this test machine')
     parser.add_argument('--proxy-kind', choices=('http', 'socks5'), default='http')
     parser.add_argument('--listen-host', default='127.0.0.1')
+    parser.add_argument('--snapshot', action='store_true')
     args = parser.parse_args()
-    verify(args.probe.resolve(), args.root.resolve(), args.scheme, args.target_host, args.proxy_kind, args.listen_host)
+    verify(args.probe.resolve(), args.root.resolve(), args.scheme, args.target_host, args.proxy_kind, args.listen_host, args.snapshot)
