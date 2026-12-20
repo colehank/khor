@@ -3647,8 +3647,10 @@ dependencies = [
  "khor-workbench",
  "serde_json",
  "tempfile",
+ "tokio",
  "unicode-segmentation",
  "unicode-width",
+ "url",
  "vte",
 ]
 

@@ -106,3 +106,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/host_view.py --route "$ROUTE" \
 ```
 
 `SHORT_PRIVATE_LAB` 必须是当前用户的 0700 私有目录；macOS Unix socket 路径有限，夹具要求根路径短于 65 字节。测试 ATS 和自签证书许可只在私有测试包，产品内容组件使用系统 TLS 信任。未测量原生 RSS／能耗／长稳，不据此声称性能预算通过。
+
+## 应用侧租约持有者（内部 API）
+
+Desktop 的可选 `browser` feature 提供 `browser_client::BrowserClient`，普通构建不开启。调用方明确给定 local 或 `BrowserOpen`、URL、已有 Host 的私有目录、私有临时缓存及可信原生 helper；它不创建身份、Endpoint 或 Node。每个打开视图按需启动一个线程，最多四个视图；命令队列四条、状态只保留最新快照。Drop 取消租约和 helper，子进程回收后才释放视图容量。
+
+初次取得的 scope 保留到关闭；Host/原生进程失败只更新状态，显式 Retry／Navigate 才重接，仍核验原 scope。授权重授或 origin 改变不能借旧 Retry 得到新选择。管道记录上限 16 KiB、写入截止五秒、取消半条读取保留前缀。新导航 ticket、原生对象与 Workbench 意图共同拒绝迟到的页面事件；提交后的同 origin 重定向仅更新显示地址，不能改变授权或产生新业务请求。
+
+Linux 1.100 的 Desktop 27 项测试与 Clippy 已通过，新增两项使用私有假 helper 验证分包取消、容量、进程失败后不自动重启及 Drop 回收，不冒充 WebKit 验证。真实原生及真实 Host 证据见上一节；此 Rust API 尚未完成 Mac 产品窗口挂载，不标记 P4.4 交付完成。CI 的既有 Desktop `--all-features` 测试和 Clippy 会覆盖这条可选路径，核心 1.95 门不变。
