@@ -1,0 +1,34 @@
+[package]
+name = "khor-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.100"
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+khor-host.workspace = true
+khor-workbench.workspace = true
+khor-text-stats.workspace = true
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+khor-protocol = { path = "../../crates/protocol" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false, features = ["runtime_shaders", "font-kit"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+qa = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+
+[target.'cfg(target_os = "macos")'.dependencies.image]
+version = "0.25.10"
+default-features = false
+features = ["png"]
+optional = true
