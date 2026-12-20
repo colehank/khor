@@ -74,6 +74,22 @@ fn same_choice(a: &Choice, b: &Choice) -> bool {
         _ => false,
     }
 }
+fn choice_label(choice: &Choice) -> String {
+    match choice {
+        Choice::Local => "本机出口".into(),
+        Choice::Borrowed(choice) => format!(
+            "{} · {}",
+            choice.label,
+            choice
+                .selected
+                .exit
+                .node
+                .chars()
+                .take(8)
+                .collect::<String>()
+        ),
+    }
+}
 impl BrowserWindow {
     #[cfg(feature = "qa")]
     pub(crate) fn qa_command(
@@ -172,7 +188,8 @@ impl BrowserWindow {
     #[cfg(feature = "qa")]
     pub(crate) fn qa_snapshot(&self, cx: &App) -> serde_json::Value {
         serde_json::json!({"url":self.input.read(cx).text(),"querying":self.querying,
-            "manager":self.settings.manager.is_some(),"client":self.client.is_some(),"status":self.status(),"glyph_pixels":self.glyph_pixels,
+            "manager":self.settings.manager.is_some(),"client":self.client.is_some(),"status":self.status(),"notice":self.notice,"glyph_pixels":self.glyph_pixels,
+            "active_exit":self.active.as_ref().map(|active|choice_label(&active.choice)),"pending_exit":self.choice.as_ref().map(choice_label),"submitted_revision":self.submitted,"draft_revision":self.input.read(cx).revision(),
             "barrier":self.barrier.as_ref().map(|(serial,state)|serde_json::json!({"serial":serial,"content":format!("{:?}",state.content),"problem":state.problem.map(|problem|format!("{problem:?}")),"transport":state.transport})),
             "choices":self.choices.as_ref().map(|choices|choices.choices.iter().map(|choice|serde_json::json!({"label":choice.label,"node":choice.selected.exit.node,"scope":choice.selected.original_scope})).collect::<Vec<_>>()),
             "unconfirmed":self.choices.as_ref().map(|choices|choices.unconfirmed),
@@ -235,10 +252,25 @@ impl BrowserWindow {
     }
     fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
-        if let Some(client) = &self.client {
-            let _ = client.command(Command::Focus);
-        }
+        self.enqueue(Command::Focus);
         cx.notify();
+    }
+    fn enqueue(&mut self, command: Command) -> bool {
+        let result = self
+            .client
+            .as_ref()
+            .ok_or("尚未打开网页，先明确选择地址和出口")
+            .and_then(|client| client.command(command).map_err(|_| "操作繁忙，稍后重试"));
+        match result {
+            Ok(()) => {
+                self.notice = None;
+                true
+            }
+            Err(message) => {
+                self.notice = Some(message);
+                false
+            }
+        }
     }
     fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.querying {
@@ -329,7 +361,7 @@ impl BrowserWindow {
             cx.notify();
             return;
         };
-        if let Some(client) = &self.client {
+        if self.client.is_some() {
             if self
                 .state
                 .as_ref()
@@ -349,9 +381,8 @@ impl BrowserWindow {
                 cx.notify();
                 return;
             }
-            self.submitted = self.input.read(cx).revision();
-            if client.command(Command::Navigate(text)).is_err() {
-                self.notice = Some("操作繁忙，稍后重试");
+            if self.enqueue(Command::Navigate(text)) {
+                self.submitted = self.input.read(cx).revision();
             }
             cx.notify();
             return;
@@ -419,10 +450,7 @@ impl BrowserWindow {
         cx.notify();
     }
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(client) = &self.client
-            && client.command(Command::Retry).is_err() {
-            self.notice = Some("操作繁忙，稍后重试");
-        }
+        self.enqueue(Command::Retry);
         cx.notify();
     }
     fn close_page(&mut self, cx: &mut Context<Self>) {
@@ -434,9 +462,6 @@ impl BrowserWindow {
         cx.notify();
     }
     fn status(&self) -> String {
-        if let Some(notice) = self.notice {
-            return notice.into();
-        }
         let Some(state) = &self.state else {
             return "输入地址并选择出口".into();
         };
@@ -520,7 +545,7 @@ impl Render for BrowserWindow {
                         .hover(|s| s.bg(colors.fill))
                         .child(format!(
                             "{}{} · {}",
-                            if selected { "已选 · " } else { "" },
+                            if selected { "待打开 · " } else { "" },
                             choice.label,
                             choice
                                 .selected
@@ -589,7 +614,7 @@ impl Render for BrowserWindow {
                     .flex()
                     .flex_col()
                     .gap(px(GAP_ROW))
-                    .child(div().child("网址"))
+                    .child(div().child("待打开的网址"))
                     .child(self.input.clone())
                     .child(
                         div()
@@ -599,7 +624,7 @@ impl Render for BrowserWindow {
                                 control(
                                     "browser-local",
                                     if matches!(self.choice, Some(Choice::Local)) {
-                                        "已选 · 本机出口"
+                                        "待打开 · 本机出口"
                                     } else {
                                         "使用本机出口"
                                     },
@@ -661,27 +686,25 @@ impl Render for BrowserWindow {
                             ),
                     )
                     .child(div().text_color(colors.muted).child(self.status()))
+                    .children(self.notice.map(|notice| {
+                        div()
+                            .text_size(px(CAPTION))
+                            .child(format!("操作提示 · {notice}"))
+                    }))
                     .children(self.active.as_ref().map(|active| {
-                        let exit = match &active.choice {
-                            Choice::Local => "本机出口".into(),
-                            Choice::Borrowed(choice) => format!(
-                                "{} · {}",
-                                choice.label,
-                                choice
-                                    .selected
-                                    .exit
-                                    .node
-                                    .chars()
-                                    .take(8)
-                                    .collect::<String>()
-                            ),
-                        };
+                        let exit = choice_label(&active.choice);
+                        let origin = self
+                            .state
+                            .as_ref()
+                            .and_then(|state| parsed(&state.url))
+                            .map(|url| url.origin().ascii_serialization())
+                            .unwrap_or_else(|| active.origin.clone());
                         div()
                             .text_size(px(CAPTION))
                             .text_color(colors.muted)
                             .w_full()
                             .truncate()
-                            .child(format!("当前网页 · {} · {exit}", active.origin))
+                            .child(format!("当前网页 · {origin} · {exit}"))
                     }))
                     .children(self.state.as_ref().map(|state| {
                         div()

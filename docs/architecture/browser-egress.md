@@ -124,3 +124,5 @@ Desktop 的可选 `browser` feature 提供 `browser_client::BrowserClient`，普
 必需 Linux quality job 显式运行 `cargo test --locked -p khor-desktop --features browser --lib browser_client`，覆盖 Linux 专用管道竞态，不依赖默认 feature 或 Mac job 间接执行。该命令在开发隔离目录三项通过（测试本体约 0.5 秒）。既有 Mac job 继续全 feature 检查，并用 `build_probe.py` 编译真实内容 SDK、私有控制桥与视图 fixture；编译不冒充像素/网络验收。没有延长任何 CI 截止或删除旧检查。
 
 代理报告 `unconfirmed` 或 `timed_out` 时同样退休原生票并释放旧租约，保留原选择供用户明确重试；不得把代理未确认归成站点 HTTP 失败。这些状态不证明授权已撤销，也不证明请求未执行。五种失效来源与关闭／明确重试的十种组合验证旧 helper 状态和导航意图不能复活当前票，网络事件不会重新发出页面请求。
+
+GPUI 控制窗口分别显示真实页面状态和最近的操作提示。被拒绝的 Open 不能遮住出口未确认、正在加载或已经载入；成功入队的 Navigate、Retry、Focus 清除旧提示，拒绝入队保留未提交草稿。没有网页时 Retry／Focus 明确要求先选择地址与出口。输入区与选项标为「待打开」，「当前网页」始终显示实际持有的出口；改变待选项不会改变现有租约。真实双 Host／WebKit 回归覆盖失联后误点 Open、原 Host 恢复、明确 Retry 成功，原实现页面已经 Ready 却仍显示旧拒绝提示，修正后状态与提示分开且旧提示清除。

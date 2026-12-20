@@ -136,6 +136,10 @@ def verify(args):
         original = (initial['active_task'], initial['result'])
         action('show'); wait(browser, lambda b: b.get('manager') is True, 'explicit existing manager')
         assert not cache.exists() and not helpers() and not absent.exists()
+        for command in ('retry', 'focus'):
+            action(command)
+            assert browser().get('notice') == '尚未打开网页，先明确选择地址和出口'
+            assert browser()['status'] == '输入地址并选择出口' and not helpers()
         borrowed = f'http://borrowed.test:{target.server_port}/marker'
         action('url', url=borrowed); action('open')
         assert browser().get('client') is False and not requests
@@ -146,7 +150,13 @@ def verify(args):
         window = json.loads(subprocess.check_output([str(args.window), str(owned[0][1])], text=True))
         assert window['width'] > 0 and window['height'] > 0
         action('show'); page('Ready'); assert len(requests) == 1
+        submitted = browser()['submitted_revision']
+        action('url', url='invalid draft'); action('open')
+        assert browser().get('notice') == '输入完整的 http 或 https 网址'
+        assert browser()['status'] == '网页已载入'
+        assert browser()['url'] == 'invalid draft' and browser()['submitted_revision'] == submitted
         action('url', url=f'http://127.0.0.1:{target.server_port}/empty'); action('open'); page('Blank')
+        assert browser().get('notice') is None
         action('url', url=f'http://127.0.0.1:{target.server_port}/error'); action('open'); page('SiteError(503)')
         assert len(requests) == 3
         close_page()
@@ -155,15 +165,28 @@ def verify(args):
         listed = wait(browser, lambda b: len(b.get('choices') or []) == 1 and not b.get('querying'), 'authorized pinned choice')
         scope = listed['choices'][0]['scope']
         action('exit', index=0); action('open'); page('Ready'); assert len(requests) == 4
+        active_exit = browser()['active_exit']; assert active_exit != '本机出口'
+        action('local')
+        assert browser()['pending_exit'] == '本机出口' and browser()['active_exit'] == active_exit
+        action('open')
+        assert browser()['status'] == '网页已载入' and browser().get('notice')
+        assert browser()['active_exit'] == active_exit and len(requests) == 4
+        action('exit', index=0)
         action('capture', path=str(lab/'browser-controls.png'))
         wait(browser, lambda b: (b.get('glyph_pixels') or 0) > 100, 'owned GPUI controls pixels')
         subprocess.run([str(args.desktop), '--verify-image', str(lab/'browser-controls.png')], check=True, capture_output=True, timeout=10)
         stop(aproc)
         wait(browser, lambda b: (b.get('page') or {}).get('problem') == 'ExitUnconfirmed', 'lost manager retains original exit')
         assert len(requests) == 4
+        action('open')  # A refused action must not hide the real recovery state.
+        assert len(requests) == 4
+        assert browser()['status'] == '原出口未确认，页面不会自动重载'
+        assert browser().get('notice') == '先重试原出口，或关闭网页后重新选择'
         aproc, restarted = serve('serve-browser', a); assert restarted['id'] == ar['id']
         assert len(requests) == 4
         action('retry'); page('Ready'); assert len(requests) == 5
+        assert browser()['status'] == '网页已载入', browser()
+        assert browser().get('notice') is None
         run('grant-exit', c, exit_info['resource'], aid, aid, 0)
         action('retry')
         wait(browser, lambda b: (b.get('page') or {}).get('problem') == 'ExitUnconfirmed', 'withdrawn exit is not a site failure')
@@ -201,7 +224,8 @@ def verify(args):
         action('show'); wait(browser, lambda b: b.get('manager') is False, 'explicit missing manager mode')
         assert not cache.exists() and not helpers()
         action('url', url=borrowed); action('discover')
-        assert browser()['status'] == '访问设备尚未连接，借网不可用' and len(requests) == 7
+        assert browser()['status'] == '输入地址并选择出口'
+        assert browser().get('notice') == '访问设备尚未连接，借网不可用' and len(requests) == 7
         action('url', url=f'http://127.0.0.1:{target.server_port}/marker'); action('local'); action('open'); page('Ready')
         assert len(requests) == 8
         action('close_workspace', wait_ack=False)

@@ -140,7 +140,8 @@ impl Desktop {
             return;
         }
         if let Some(handle) = &self.browser_window
-            && crate::browser_window::focus(handle, cx) {
+            && crate::browser_window::focus(handle, cx)
+        {
             return;
         }
         self.browser_opening = true;
