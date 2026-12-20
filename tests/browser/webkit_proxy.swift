@@ -6,6 +6,9 @@ import Security
 import WebKit
 
 struct Input: Decodable {
+    let restrictedOrigin: Bool?
+    let ruleStore: String?
+    let path: String?
     let proxyKind: String?
     let targetHost: String
     let scheme: String?
@@ -40,6 +43,14 @@ final class Probe: NSObject, WKNavigationDelegate {
         } else { completionHandler(.performDefaultHandling, nil) }
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard input.restrictedOrigin == true else { decisionHandler(.allow); return }
+        let url = action.request.url
+        let allowed = url?.scheme == (input.scheme ?? "http") && url?.host == input.targetHost
+            && url?.port == Int(input.targetPort) && url?.user == nil && url?.password == nil
+        decisionHandler(allowed ? .allow : .cancel)
+    }
     var view: WKWebView?
     var done = false
     func finish(_ result: [String: Any]) {
@@ -52,8 +63,10 @@ final class Probe: NSObject, WKNavigationDelegate {
         NSApplication.shared.terminate(nil)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        webView.evaluateJavaScript("document.body.innerText") { value, error in
-            self.finish(["loaded": error == nil && (value as? String) == "isolated-proxy-marker"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            webView.evaluateJavaScript("document.body.innerText.trim()") { value, error in
+                self.finish(["loaded": error == nil && (value as? String) == "isolated-proxy-marker"])
+            }
         }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -74,7 +87,7 @@ if let port = input.proxyPort {
     let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
     var proxy = input.proxyKind == "socks5" ? ProxyConfiguration(socksv5Proxy: endpoint) : ProxyConfiguration(httpCONNECTProxy: endpoint, tlsOptions: nil)
     proxy.allowFailover = false
-    proxy.matchDomains = [input.targetHost]
+    proxy.matchDomains = input.restrictedOrigin == true ? [""] : [input.targetHost]
     proxy.excludedDomains = []
     if let username = input.username, let password = input.password {
         proxy.applyCredential(username: username, password: password)
@@ -82,10 +95,34 @@ if let port = input.proxyPort {
     store.proxyConfigurations = [proxy]
 }
 config.websiteDataStore = store
+if input.restrictedOrigin == true {
+    config.defaultWebpagePreferences.allowsContentJavaScript = false
+}
 let probe = Probe(input)
 let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: config)
 probe.view = view
 view.navigationDelegate = probe
-view.load(URLRequest(url: URL(string: "\(input.scheme ?? "http")://\(input.targetHost):\(input.targetPort)/marker")!))
+let pageURL = URL(string: "\(input.scheme ?? "http")://\(input.targetHost):\(input.targetPort)\(input.path ?? "/marker")")!
+func load() { view.load(URLRequest(url: pageURL)) }
+if input.restrictedOrigin == true {
+    // A fixed logical DNS origin avoids WebKit's implicit local-address proxy bypass.
+    guard input.targetHost.contains("."), !input.targetHost.contains(":"),
+          input.targetHost != "localhost", !input.targetHost.hasSuffix(".localhost"),
+          !input.targetHost.allSatisfy({ $0.isNumber || $0 == "." }),
+          let directory = input.ruleStore else { probe.finish(["loaded": false, "origin_rejected": true]); exit(0) }
+    let escaped = NSRegularExpression.escapedPattern(for: "\(input.scheme ?? "http")://\(input.targetHost):\(input.targetPort)/")
+    let rules: [[String: Any]] = [
+        ["trigger": ["url-filter": ".*"], "action": ["type": "block"]],
+        ["trigger": ["url-filter": "^" + escaped, "url-filter-is-case-sensitive": true],
+         "action": ["type": "ignore-previous-rules"]]
+    ]
+    let encoded = String(data: try JSONSerialization.data(withJSONObject: rules), encoding: .utf8)!
+    let ruleStore = WKContentRuleListStore(url: URL(fileURLWithPath: directory))!
+    ruleStore.compileContentRuleList(forIdentifier: UUID().uuidString, encodedContentRuleList: encoded) { rules, error in
+        guard let rules = rules, error == nil else { probe.finish(["loaded": false, "rules_failed": true]); return }
+        config.userContentController.add(rules)
+        load()
+    }
+} else { load() }
 DispatchQueue.main.asyncAfter(deadline: .now() + 12) { probe.finish(["loaded": false, "deadline": true]) }
 app.run()

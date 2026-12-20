@@ -54,3 +54,12 @@ python3 tests/browser/proxy_probe.py --probe "$LAB/ProxyProbe.app/Contents/MacOS
 原生保留域名 `borrowed.test` 的 HTTPS 对照（仅在测试代理内映射到受控目标，不改 DNS/hosts）已通过五项：正确凭据一笔认证 CONNECT/一笔 GET，错误/缺失凭据与代理停止均加载失败、零目标 GET；代理认证 challenge 仅对明确的代理 host/port 提供一次凭据，失败取消。字面本机地址的绕过红例继续保留，页面二次请求、其他协议及真实渲染尚未通过；单域正例不能证明任意网页隔离。
 
 `proxy_for_authority(authority)` 可将一个显式选择的页面 authority 映射到原获准 IP:port。它要求端口与原目标相同，不允许 userinfo，不解析域名；代理仍只接受这个精确 authority，其他 origin 在拨号前拒绝。此映射不改变 C 的目标授权，不提供通配或多源访问。实际 curl 已分别验证 IP authority 和保留测试域名，目标仍是同一个受控 TCP 服务。
+
+## 原生单 origin 对照
+
+`origin_probe.py` 使用真实 Mac WKWebView 和自有两个 loopback HTTP 服务，未限制负控访问七类哨兵路径：样式、图片、iframe、CSS import、srcdoc、页面脚本及 CSS 背景。公开 [WKContentRuleList](https://developer.apple.com/documentation/webkit/wkcontentrulelist) 在首次加载前安装默认拒绝、仅允许明确 origin 的规则，配合原生导航门与禁止页面 JavaScript 后，主文档、同 origin 图片与样式仍通过认证 CONNECT，哨兵零请求；跨 origin 302 被拒，字面本机地址在加载前拒绝且零目标访问。规则编译失败同样不加载。此为单 origin、无页面 JavaScript 的初始范围，不代表任意网页或所有协议已隔离，也未验证像素与物理换网。规则存储仅在测试独占目录，原生数据存储不持久化。
+
+```sh
+python3 tests/browser/build_probe.py --root "$LAB"
+PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/origin_probe.py --probe "$LAB/ProxyProbe.app/Contents/MacOS/probe" --root "$LAB"
+```
