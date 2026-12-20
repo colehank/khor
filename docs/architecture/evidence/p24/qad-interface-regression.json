@@ -1,0 +1,229 @@
+{
+  "baseline": "d28b32abec8bad11a4d9e8adbabea50b95069d35",
+  "scope": "test fixture prerequisites; no product, certificate or probe-deadline change",
+  "root_cause": {
+    "netwatch": "0.20.3 interfaces::State::have_v6 requires Global or ULA",
+    "iroh": "1.7.0 src/net_report.rs::spawn_qad_probes gates IPv6 QAD on if_state.have_v6",
+    "loopback_business_does_not_imply_ipv6_qad_probe": true
+  },
+  "deterministic_baseline_red": {
+    "private_namespace": "IPv4 plus IPv6 loopback/link-local only",
+    "failure": "tests/network/qad.py:145 native QAD UDP reply was not observed",
+    "ipv4_enabled": {
+      "server_tx": 12,
+      "server_rx": 11,
+      "client_tx": 13,
+      "client_rx": 11
+    },
+    "ipv6_enabled": {
+      "server_tx": 0,
+      "server_rx": 0,
+      "client_tx": 0,
+      "client_rx": 0
+    }
+  },
+  "checks": {
+    "original_seven_dual_stack_assertions": "passed",
+    "seven_explicit_interface_negative_controls": "passed",
+    "unisolated_host_configuration": "rejected before ip lookup",
+    "unauthorized_sudo_fallbacks": 4,
+    "sudo_backend_local_execution": "not exercised; restricted to opted-in GitHub hosted CI"
+  },
+  "environments": [
+    {
+      "binary_sha256": {
+        "peer": "693419606cb444eca64740e3e1fe2fe1c1b6848d895f7c9ffa5fa0a89a92f289",
+        "relay": "04796327307be20c7ff189082eb744762aaeaf444b719160e187b8e2d9eceacc",
+        "observer": "b532bff40bd5b0796d113f9255e662bb91e99a422e012dcacd55ef5f2ff9fa60"
+      },
+      "profile_directory_hint": "debug",
+      "native_net_report_observation_required": true,
+      "linux_ipv6_disabled_all": false,
+      "linux_ipv6_disabled_loopback": false,
+      "python_socket_ipv6_supported": true,
+      "linux_nonlocal_ipv6_present": true
+    },
+    {
+      "binary_sha256": {
+        "peer": "693419606cb444eca64740e3e1fe2fe1c1b6848d895f7c9ffa5fa0a89a92f289",
+        "relay": "04796327307be20c7ff189082eb744762aaeaf444b719160e187b8e2d9eceacc",
+        "observer": "b532bff40bd5b0796d113f9255e662bb91e99a422e012dcacd55ef5f2ff9fa60"
+      },
+      "profile_directory_hint": "debug",
+      "native_net_report_observation_required": true,
+      "linux_ipv6_disabled_all": false,
+      "linux_ipv6_disabled_loopback": false,
+      "python_socket_ipv6_supported": true,
+      "linux_nonlocal_ipv6_present": false
+    }
+  ],
+  "cases": {
+    "dual-stack": [
+      {
+        "case": "ipv4-disabled",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv4-enabled",
+        "passed": true,
+        "qad_server_udp_attempts": 12,
+        "qad_client_udp_attempts": 13,
+        "qad_server_udp_replies": 10,
+        "qad_client_udp_replies": 11,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv4-strict",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv4-direct",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv6-disabled",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv6-enabled",
+        "passed": true,
+        "qad_server_udp_attempts": 12,
+        "qad_client_udp_attempts": 12,
+        "qad_server_udp_replies": 10,
+        "qad_client_udp_replies": 11,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv6-direct",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "dual-stack",
+        "mapping_values_redacted": true
+      }
+    ],
+    "without-global-ipv6": [
+      {
+        "case": "ipv4-disabled",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv4-enabled",
+        "passed": true,
+        "qad_server_udp_attempts": 12,
+        "qad_client_udp_attempts": 13,
+        "qad_server_udp_replies": 10,
+        "qad_client_udp_replies": 11,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv4-strict",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv4-direct",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv6-disabled",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv6-enabled",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      },
+      {
+        "case": "ipv6-direct",
+        "passed": true,
+        "qad_server_udp_attempts": 0,
+        "qad_client_udp_attempts": 0,
+        "qad_server_udp_replies": 0,
+        "qad_client_udp_replies": 0,
+        "single_bound_ip": true,
+        "control": "without-global-ipv6",
+        "mapping_values_redacted": true
+      }
+    ]
+  },
+  "independent_release_reported": {
+    "same_candidate": "d28b32abe",
+    "with_global_ipv6": "seven passed",
+    "without_global_or_ula_ipv6": "IPv6 enabled tx/rx zero; original test failed"
+  },
+  "not_claimed": [
+    "cross-NAT connectivity",
+    "IPv6-literal HTTPS strict Relay registration"
+  ]
+}

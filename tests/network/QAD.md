@@ -9,10 +9,16 @@ cargo build --locked -p khor-cli --features p2p --bin khor-peer
 cargo build --locked -p khor-network --all-features --example private-relay
 cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -o "$RUNNER_TEMP/udp-gate.so" -ldl
 python3 tests/network/udp_observer.py "$RUNNER_TEMP/udp-gate.so" "$RUNNER_TEMP/udp-observer-results"
-python3 tests/network/qad.py target/debug/khor-peer target/debug/examples/private-relay "$RUNNER_TEMP/udp-gate.so" "$RUNNER_TEMP/qad-results"
+python3 tests/network/qad_namespace.py target/debug/khor-peer target/debug/examples/private-relay "$RUNNER_TEMP/udp-gate.so" "$RUNNER_TEMP/qad-results"
 ```
 
 `qad.py` 先用 OpenSSL 验证回环 IPv4 / IPv6 SAN，再验证真实 TLS-QAD、同一显式 IP 绑定和经过认证的 status。七个场景包括两种地址族的自动配置开关与默认私有配置，以及 IPv4 严格中继。关闭场景要求专用 QAD 端口的收发计数均为零。固定 iroh-relay 1.7 的 HTTPS IPv6 字面量注册有独立基线问题，未算作通过，见[开发记录](../../docs/architecture/evidence/p24/qad-development.json)。
+
+CI 使用 `qad_namespace.py` 创建一次性的私有网络命名空间，只给该空间的合成 veth 设置 IPv4 / IPv6 ULA，不修改宿主接口、路由或 sysctl，也没有外部网络默认路由。脚本先核对自身已离开宿主网络命名空间，隔离失败直接终止。优先使用无特权 userns。只有 GitHub 托管的临时 CI 运行器显式传入 `--allow-ci-sudo`，才允许在受 AppArmor 限制时使用无交互 sudo 创建私有 netns。提权使用可信系统工具和平台 Python `-I -S`，配置完成后恢复调用者 UID/GID，再运行夹具。普通开发环境与自托管运行器不尝试 sudo。`qad_namespace_controls.py` 验证未隔离时拒绝配置，以及四种未授权 sudo 回退均被拒绝。
+
+原七组正例和零探测负例保持原断言。第二个私有空间只有 IPv4、IPv6 loopback 和 link-local，再跑七组作为明确的接口负控。固定 netwatch 的 `have_v6` 表示存在 Global/ULA，iroh 1.7 的 `net_report.rs::spawn_qad_probes` 在没有该状态时不启动 IPv6 QAD，即使 `::1` 本地业务可用。此负控要求 IPv6 enabled 两端专用端口均零收发、映射与原生 round-trip 均为 false，IPv4 成功条件保持。不能把这一组当成 IPv6 QAD 已通过。
+
+每组在断言前输出不含身份、映射地址或凭据的摘要，并写入结果目录 `diagnostics.json`。摘要包含场景、阶段、收发计数、原生报告/映射布尔状态与 Linux 是否存在非本地 IPv6 地址。失败还输出固定异常类型与阶段。仅有 loopback 的机器直接运行 `qad.py` 原正例仍会失败，不能以重跑或延长探测期限解决这一前提缺失。
 
 ## 专用端口观察器
 
