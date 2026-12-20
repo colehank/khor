@@ -1752,12 +1752,17 @@ dependencies = [
 name = "khor-host"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "khor-network",
  "khor-protocol",
  "khor-resource-graph",
  "khor-runtime",
  "khor-trust",
  "khor-workbench",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

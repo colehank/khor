@@ -6,6 +6,18 @@ pub struct Target {
     pub scope: Scope,
     pub generation: String,
 }
+impl Target {
+    pub fn new(node: String, resource: String, capability: String, generation: String) -> Self {
+        Self {
+            scope: Scope {
+                node,
+                resource,
+                capability,
+            },
+            generation,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
@@ -33,7 +45,11 @@ impl Selection {
         {
             return None;
         }
-        Some(Self { actor, execution, exit })
+        Some(Self {
+            actor,
+            execution,
+            exit,
+        })
     }
 
     pub fn location(&self) -> Location {
@@ -54,7 +70,14 @@ impl Selection {
 mod tests {
     use super::*;
     fn target(node: &str, generation: &str) -> Target {
-        Target { scope: Scope { node: node.into(), resource: "file".into(), capability: "read".into() }, generation: generation.into() }
+        Target {
+            scope: Scope {
+                node: node.into(),
+                resource: "file".into(),
+                capability: "read".into(),
+            },
+            generation: generation.into(),
+        }
     }
     #[test]
     fn recovery_cannot_change_actor_executor_generation_or_exit() {
