@@ -890,7 +890,9 @@ impl TerminalClient {
         if matches!(action, Action::Attach { .. }) {
             return error("use attach for a new view");
         }
-        if matches!(action, Action::Input { .. }) && !self.writable {
+        // Attach fixes the capability ceiling. A prior negative business
+        // result is not a revocation; current ownership is checked below.
+        if matches!(action, Action::Input { .. }) && !self.write_view {
             return error("view is not writable");
         }
         if matches!(action, Action::Receipt { .. }) && !self.write_view {
@@ -910,11 +912,15 @@ impl TerminalClient {
                     deadline,
                 )
                 .await?;
+            self.writable = ready.ok && self.write_view && ready.value["writable"] == true;
             if !ready.ok {
-                self.writable = false;
                 return Ok(ready);
             }
+            if !self.writable {
+                return error("write readiness did not confirm ownership");
+            }
         }
+        let readiness = matches!(action, Action::WriteReady);
         let detach = matches!(action, Action::Detach);
         let reply = self
             .exchange(
@@ -930,6 +936,8 @@ impl TerminalClient {
             .await?;
         if !reply.ok {
             self.writable = false;
+        } else if readiness {
+            self.writable = self.write_view && reply.value["writable"] == true;
         }
         if detach && reply.ok {
             self.scope = None;
