@@ -258,13 +258,12 @@ impl PeerHost {
         })
         .await
     }
-    pub(super) fn task_body(
+    pub(super) fn task_body_authority(
         &self,
         store: &Store,
         principal: &Principal,
         reference: &ArtifactRef,
-    ) -> Result<Value> {
-        use base64::Engine;
+    ) -> Result<Option<String>> {
         let origin = store.artifact_origin(&self.task_owner(), reference)?;
         let proof = || -> Option<String> {
             if origin.principal != *principal {
@@ -284,9 +283,18 @@ impl PeerHost {
                 .then(|| ticket.1.fingerprint().ok())
                 .flatten()
         };
-        let before = proof();
+        Ok(proof())
+    }
+    pub(super) fn task_body(
+        &self,
+        store: &Store,
+        principal: &Principal,
+        reference: &ArtifactRef,
+    ) -> Result<Value> {
+        use base64::Engine;
+        let before = self.task_body_authority(store, principal, reference)?;
         let bytes = store.body(principal, reference, before.as_deref(), self.task_now()?)?;
-        let after = proof();
+        let after = self.task_body_authority(store, principal, reference)?;
         if before != after {
             return Err(durable::Error::NotVisible.into());
         }

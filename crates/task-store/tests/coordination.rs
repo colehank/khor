@@ -54,6 +54,7 @@ impl Fixture {
             actor: &self.actor,
             approver,
             body_authority: Some(&self.proof),
+            target_authority: Some(&self.proof),
             now: 100,
         }
     }
@@ -404,6 +405,7 @@ fn body_scope_regrant_artifact_replacement_and_pairing_bindings_are_current() {
         actor: &repaired,
         approver: Some(&f.owner),
         body_authority: Some(&f.proof),
+        target_authority: Some(&f.proof),
         now: 100,
     };
     assert!(
@@ -455,6 +457,88 @@ fn body_scope_regrant_artifact_replacement_and_pairing_bindings_are_current() {
             .manifest_current(&f.actor, &new_manifest.id, &ctx)
             .unwrap()
     );
+}
+#[test]
+fn target_admission_loss_and_replacement_invalidate_original_scope() {
+    let f = Fixture::new();
+    f.store.initialize_coordination(&f.owner).unwrap();
+    let manifest = f.prepare("target-scope");
+    let mut context = f.context(Some(&f.owner));
+    let request = ApproveManifest {
+        manifest: manifest.id.clone(),
+        request: "target-approval".into(),
+        until: 150,
+    };
+    let decision = f
+        .store
+        .approve_manifest(&f.owner, &context, &request)
+        .unwrap()
+        .decision;
+    assert!(decision.applicable);
+    let replaced = durable_target_proof();
+    for target in [None, Some(replaced.as_str())] {
+        context.target_authority = target;
+        assert!(
+            !f.store
+                .manifest_current(&f.actor, &manifest.id, &context)
+                .unwrap()
+        );
+        assert!(
+            !f.store
+                .approval_current(&f.owner, &decision.id, &context)
+                .unwrap()
+                .applicable
+        );
+        assert!(
+            !f.store
+                .lookup_manifest(&f.actor, "target-scope", &context)
+                .unwrap()
+                .unwrap()
+                .applicable
+        );
+        assert!(
+            !f.store
+                .lookup_approval(&f.owner, "target-approval", &context)
+                .unwrap()
+                .unwrap()
+                .applicable
+        );
+        assert!(matches!(
+            f.store
+                .prepare_manifest(&f.actor, &context, &f.request("target-scope")),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            f.store.approve_manifest(&f.owner, &context, &request),
+            Err(Error::NotVisible)
+        ));
+    }
+    let fresh = f
+        .store
+        .prepare_manifest(&f.actor, &context, &f.request("new-target-scope"))
+        .unwrap()
+        .manifest;
+    assert_eq!(
+        fresh.binding.target_authority.as_deref(),
+        Some(replaced.as_str())
+    );
+    assert_ne!(fresh.id, manifest.id);
+    let approved = f
+        .store
+        .approve_manifest(
+            &f.owner,
+            &context,
+            &ApproveManifest {
+                manifest: fresh.id,
+                request: "new-target-approval".into(),
+                until: 150,
+            },
+        )
+        .unwrap();
+    assert!(approved.decision.applicable);
+}
+fn durable_target_proof() -> String {
+    digest(b"a different authenticated target admission")
 }
 #[test]
 fn changing_input_invalidates_a_previously_applicable_approval() {
@@ -578,6 +662,7 @@ fn reopening_preserves_the_original_intent_but_expires_its_execution_permission(
         actor: &actor,
         approver: Some(&owner),
         body_authority: Some(&proof),
+        target_authority: Some(&proof),
         now: 100,
     };
     let original = store
@@ -674,6 +759,7 @@ fn p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals() {
         actor: &actor,
         approver: Some(&owner),
         body_authority: Some(&proof),
+        target_authority: Some(&proof),
         now: 100,
     };
     assert_eq!(store.identity().version, 2);
@@ -890,6 +976,7 @@ fn full_shared_budget_still_revokes_approvals_and_source_permissions() {
         actor: &actor,
         approver: Some(&approver),
         body_authority: Some(&proof),
+        target_authority: Some(&proof),
         now: 100,
     };
     assert!(

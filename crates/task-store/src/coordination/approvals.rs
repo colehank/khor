@@ -26,6 +26,25 @@ struct Decision {
 }
 
 impl Store {
+    /// Native Host metadata lookup; it is never an execution permit.
+    pub fn approval_origin(
+        &self,
+        administrator: &Principal,
+        id: &str,
+    ) -> Result<ApprovalDecision, Error> {
+        administrator.validate()?;
+        if !self.is_owner(administrator) {
+            return Err(Error::NotVisible);
+        }
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        self.coordination_header(&meta)?;
+        let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
+        let decision = read_decision(&coord, id)?;
+        manifest_row(&coord, &decision.manifest)?;
+        Ok(summary(decision, false))
+    }
+
     pub fn lookup_approval(
         &self,
         principal: &Principal,

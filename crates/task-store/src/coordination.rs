@@ -169,6 +169,10 @@ impl Store {
         {
             return Err(Error::Invalid);
         }
+        let target_authority = context
+            .target_authority
+            .filter(|proof| valid_digest(proof))
+            .ok_or(Error::NotVisible)?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let head = self.head(&records, principal, &request.task)?;
@@ -262,6 +266,7 @@ impl Store {
                 &task_fence.generation,
             ))?,
             target: request.target.clone(),
+            target_authority: Some(target_authority.into()),
             operation: fingerprint(&(
                 "delegation-operation-v1",
                 &self.identity,
@@ -366,7 +371,12 @@ impl Store {
         context: &ApprovalContext<'_>,
     ) -> Result<(), Error> {
         let binding = &row.manifest.binding;
-        if row.active != 1 || row.epoch != self.epoch || binding.initiator != *context.actor {
+        if row.active != 1
+            || row.epoch != self.epoch
+            || binding.initiator != *context.actor
+            || binding.target_authority.as_deref().is_none()
+            || binding.target_authority.as_deref() != context.target_authority
+        {
             return Err(Error::NotVisible);
         }
         let head = self.head(records, context.actor, &binding.task)?;
