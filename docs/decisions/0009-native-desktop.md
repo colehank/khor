@@ -53,3 +53,22 @@ the original P2 policy, including mutated source/license/parent negative control
 The `tauri-winrt-notification` adapter through notify-rust is permitted only for
 Desktop, at its reviewed archive/Windows edge; Tauri and Wry application stacks
 remain forbidden, as do all GUI dependencies in Core and Headless roles.
+
+## Informational font-parser maintenance exception
+
+[RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192) reports
+`ttf-parser` as **Unmaintained**, with no fixed version. The native GPUI dependency
+uses 0.25.1 directly for font parsing and via fontdb/usvg for SVG text; the full
+platform graph also includes gpui_wgpu. This is reachable only from Desktop.
+The exact archive/source, version and parent edges are in the P4.1 evidence file;
+the policy rejects newly reachable Core, Headless and SessionHost paths with
+negative controls for each role.
+
+The one advisory ID is ignored while `unmaintained = "all"` remains enabled.
+This does not ignore other advisories or future vulnerabilities for ttf-parser.
+Reassess by **2027-01-15**, before distribution, and on any GPUI/parser version,
+source, dependency-path or supported-platform change. Prefer an upstream GPUI
+migration to the suggested `skrifa`/fontations APIs; it is not a drop-in package
+rename for the pinned GPUI interfaces. A safe compatible upstream replacement
+removes the exception. This narrowly permits development of the entry and makes
+no claim of completed distribution compliance.

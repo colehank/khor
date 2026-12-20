@@ -26,14 +26,14 @@ fn desktop_uses_one_reviewed_gpui_source() {
         1
     );
     for package in &graph.packages {
-        if let Some(source) = &package.source {
-            if source.repr.starts_with("git+") {
-                assert!(
-                    allowed.contains(&source.repr.as_str()),
-                    "unreviewed source {}",
-                    source.repr
-                );
-            }
+        if let Some(source) = &package.source
+            && source.repr.starts_with("git+")
+        {
+            assert!(
+                allowed.contains(&source.repr.as_str()),
+                "unreviewed source {}",
+                source.repr
+            );
         }
         if package.name.starts_with("gpui") {
             assert_eq!(

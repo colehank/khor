@@ -302,5 +302,52 @@
     "allow": [
       "MIT OR Apache-2.0"
     ]
+  },
+  "unmaintained": {
+    "name": "ttf-parser",
+    "version": "0.25.1",
+    "source": "registry+https://github.com/rust-lang/crates.io-index",
+    "declared_license": "MIT OR Apache-2.0",
+    "parents": [
+      {
+        "name": "fontdb",
+        "version": "0.23.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "kinds": [
+          {
+            "kind": null,
+            "target": null
+          }
+        ]
+      },
+      {
+        "name": "gpui",
+        "version": "0.2.2",
+        "source": "git+https://github.com/zed-industries/gpui?rev=72729192efec27c9f1072f5fba3c272dc38ee2fa#72729192efec27c9f1072f5fba3c272dc38ee2fa",
+        "kinds": [
+          {
+            "kind": null,
+            "target": null
+          }
+        ]
+      },
+      {
+        "name": "gpui_wgpu",
+        "version": "0.1.0",
+        "source": "git+https://github.com/zed-industries/gpui?rev=72729192efec27c9f1072f5fba3c272dc38ee2fa#72729192efec27c9f1072f5fba3c272dc38ee2fa",
+        "kinds": [
+          {
+            "kind": null,
+            "target": null
+          }
+        ]
+      }
+    ],
+    "checksum": "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31",
+    "advisory": "RUSTSEC-2026-0192",
+    "review_reminder": "2027-01-15",
+    "allowed_workspace_roots": [
+      "khor-desktop"
+    ]
   }
 }

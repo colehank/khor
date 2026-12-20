@@ -3,7 +3,10 @@ yanked = "deny"
 unmaintained = "all"
 # Windows-only transitive chrono. Exact graph scope is checked before cargo-deny.
 # Review reminder 2027-01-31; mandatory reassessment before Windows product support.
-ignore = [{ id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 only through Windows netwatch 0.20.3 / wmi 0.18.4; tools/architecture/check-network-policy.py enforces scope; see decision 0003" }]
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 only through Windows netwatch 0.20.3 / wmi 0.18.4; tools/architecture/check-network-policy.py enforces scope; see decision 0003" },
+  { id = "RUSTSEC-2026-0192", reason = "INFO Unmaintained: ttf-parser 0.25.1 only through fixed Desktop GPUI; exact archives, parents and workspace reachability enforced by check-network-policy.py; review 2027-01-15 and before distribution; decision 0009" },
+]
 
 [licenses]
 include-dev = true
