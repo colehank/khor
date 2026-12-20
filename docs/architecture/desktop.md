@@ -117,13 +117,47 @@ CR/LF/TAB paste becomes spaces; oversized/control-character edits are rejected
 whole and block sending the preceding draft. Closing the window does not stop
 its Shell. Window drafts and view preferences are not persisted in this slice.
 
-This is explicitly a **linear text view**, not a full terminal or agent GUI.
-The mature `vte` 0.15 parser handles escape/UTF-8 syntax; Unicode segmentation and
-width preserve graphemes when wrapping virtualized rows. Cursor-motion and
-alternate-screen semantics require the later real TUI view. Native input reuses
-the Apache-2.0 GPUI example at the pinned revision, including IME/UTF-16 handling.
-ACP messages, parsed CLI conversation records, full keyboard TUI, remote session
-navigation, and durable view preferences remain P4.2 follow-up work.
+The default text view uses mature `vte` syntax parsing and virtualized Unicode
+rows. “终端网格” uses the pinned Zed Alacritty backend on the **same existing PTY**,
+including cursor motion, alternate screens, wide characters and program colors.
+It begins read-only. “取得控制权” explicitly requests the existing Host's bounded
+controller proof; another window cannot claim or resize that terminal while it
+is held. Only the current holder submits the real painted viewport's geometry.
+Unsupported one-column geometry shows an unavailable state rather than stale
+cells. The viewer never creates another PTY or Host.
+
+Raw input reuses the Apache-2.0 GPUI example's native IME/UTF-16 path. Only committed
+text is sent; composition remains local. Enter, Escape, Tab, arrows, Home/End,
+Backspace/Delete and Ctrl-C/Ctrl-D use focused window actions. Multiline/control
+paste is rejected whole. This slice does not provide mouse reporting, all function
+key encodings, ACP messages or parsed CLI conversation records.
+
+A 64KiB queue coalesces only unsent compatible packets up to the existing protocol
+chunk limit. The immutable in-flight payload/intent is never modified. Delivery
+advances directly to queued input without a new offer per keystroke. Lost replies
+query that same intent immediately with a bounded short retry, then back off.
+Continuing uncertainty pauses further input; subsequent typing stays queued.
+Receipt recovery alone does not replay the paused queue: “发送保留的输入” is explicit.
+“丢弃保留输入” clears only input known not to be in flight. “交还控制权” preserves an
+unresolved receipt and keeps reconciling it without sending another input.
+
+Control expiry, ordinary capacity errors and uncertain metadata retain the grid,
+queued draft and focus while disabling new writes. The exact scoped source and
+Host identity are checked again before and after every operation. Confirmed
+withdrawal/replacement clears and retires the view, including protected raw input;
+restoring old records does not revive it. Device answers carry their controller
+epoch and cannot be replayed under a later claim. A view change pauses input and
+stops renewal. Returning rechecks the proof; continuing queued input is explicit. Closing the
+window does not end the Shell; any unreleased proof expires at the Host within
+its existing 30-second lease. View drafts are not persisted.
+
+ANSI 0–15 reuse Khor's existing MIT Warm Light/Soft Dark presets; the light bright
+cyan contrast against the existing canvas improves from 1.14:1 to 4.84:1. The
+canvas/ink remain Khor tokens. Program RGB and indices 16–255 stay unchanged;
+this is not a claim that arbitrary program-selected colors meet a contrast floor.
+
+Remote session navigation, gateway/controller bridging, remaining TUI keys/mouse,
+ACP/parsed conversation views and durable view preferences remain follow-up work.
 
 An explicit QA build adds `--acceptance-commands PRIVATE_JSON_FILE`. It reads a
 bounded owned 0600 file in the background; serial-numbered commands act only on
@@ -141,3 +175,12 @@ partial Node/scoped records, retained draft/focus, rejected paste, a 90KiB final
 window, and withdrawal of completed views. PNGs come only from the owned GPUI
 scene and are decoded after owned process cleanup. Native interactive testing is
 required in addition to unit/CI checks.
+
+```sh
+python3 tests/desktop/raw.py OWNED_TARGET/debug NEW_PRIVATE_FIXTURE
+```
+
+The raw harness uses two owned windows and one real Vim/Shell, window-local IME
+and focused actions, a bounded controlled channel that drops actual business
+replies, capacity failures, early release, protected drafts and confirmed resource
+replacement. It checks real file effects and decodes owned PNGs after cleanup.

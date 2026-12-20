@@ -102,6 +102,9 @@ impl Grid {
             Vec::new()
         }
     }
+    pub fn application_cursor(&self) -> bool {
+        self.terminal.mode().contains(TermMode::APP_CURSOR)
+    }
     pub fn snapshot(&self) -> GridSnapshot {
         let content = self.terminal.renderable_content();
         let columns = self.terminal.columns();

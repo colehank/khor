@@ -1,5 +1,9 @@
 //! One retained view of an existing local terminal. Navigation owns its lifetime.
-use crate::{appearance::*, line_input::LineInput};
+mod raw;
+use crate::{
+    appearance::*,
+    line_input::{LineInput, TerminalEvent},
+};
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Window,
     actions, div, prelude::*, px,
@@ -9,6 +13,7 @@ use khor_desktop::local_sessions::{
 };
 use khor_desktop::terminal_grid::Grid;
 use khor_protocol::InputOffer;
+use raw::RawState;
 use std::time::{Duration, Instant};
 actions!(
     khor_session_view,
@@ -43,6 +48,11 @@ pub struct SessionView {
     #[cfg(feature = "qa")]
     grid_report: Option<serde_json::Value>,
     input: Entity<LineInput>,
+    raw_input: Entity<LineInput>,
+    raw: RawState,
+    raw_events: Vec<TerminalEvent>,
+    raw_event_bytes: usize,
+    _raw_updates: Subscription,
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
     list_scroll: gpui::UniformListScrollHandle,
@@ -76,6 +86,24 @@ impl SessionView {
     pub fn new(handle: SessionHandle, cx: &mut Context<Self>) -> Self {
         let input = cx.new(LineInput::new);
         let updates = cx.observe(&input, |_, _, cx| cx.notify());
+        let raw_input = cx.new(LineInput::terminal);
+        let raw_updates = cx.subscribe(&raw_input, |this, _, event: &TerminalEvent, cx| {
+            if this.stream == StreamState::Revoked {
+                return;
+            }
+            let bytes = match event {
+                TerminalEvent::Text(text) => text.len(),
+                TerminalEvent::Key(_) => 8,
+            };
+            if this.raw_event_bytes.saturating_add(bytes) > 64 * 1024 {
+                this.raw.pause();
+                this.notice = "输入队列已满，已暂停；末次输入未接收";
+            } else {
+                this.raw_event_bytes += bytes;
+                this.raw_events.push(event.clone());
+            }
+            cx.notify();
+        });
         let list_scroll = gpui::UniformListScrollHandle::new();
         let scroll = list_scroll.0.borrow().base_handle.clone();
         Self {
@@ -93,6 +121,11 @@ impl SessionView {
             #[cfg(feature = "qa")]
             grid_report: None,
             input,
+            raw_input,
+            raw: RawState::default(),
+            raw_events: Vec::new(),
+            raw_event_bytes: 0,
+            _raw_updates: raw_updates,
             focus: cx.focus_handle(),
             scroll,
             list_scroll,
@@ -126,7 +159,13 @@ impl SessionView {
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = true;
         if self.stream != StreamState::Revoked {
-            window.focus(&self.input.read(cx).focus_handle(cx), cx);
+            if self.grid_open && self.raw.has_controller() {
+                window.focus(&self.raw_input.read(cx).focus_handle(cx), cx);
+            } else if self.grid_open {
+                window.focus(&self.focus, cx);
+            } else {
+                window.focus(&self.input.read(cx).focus_handle(cx), cx);
+            }
         }
         self.refresh(window, cx);
         if !self.polling {
@@ -159,13 +198,19 @@ impl SessionView {
         cx.notify();
     }
     pub fn has_unfinished_input(&self, cx: &App) -> bool {
-        !self.input.read(cx).text().is_empty()
+        self.raw.unfinished()
+            || !self.raw_input.read(cx).text().is_empty()
+            || !self.input.read(cx).text().is_empty()
             || self.pending.is_some()
             || self.discarded.is_some()
             || self.sending
     }
     pub fn deactivate(&mut self) {
         self.active = false;
+        self.raw.pause();
+        if let Some(grid) = &mut self.grid {
+            grid.feed_in_epoch(&[], None);
+        }
     }
     pub fn revoke(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.epoch = self.epoch.saturating_add(1);
@@ -180,13 +225,19 @@ impl SessionView {
         }
         self.grid_open = false;
         self.grid_loading = false;
+        self.raw = RawState::default();
+        self.raw_events.clear();
+        self.raw_event_bytes = 0;
+        self.raw_input
+            .update(cx, |input, cx| input.clear(window, cx));
         self.lines.clear();
         self.plain.clear();
         self.row_cells = 0;
         self.offer = None;
         self.pending = None;
         self.discarded = None;
-        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let focused = self.input.read(cx).focus_handle(cx).is_focused(window)
+            || self.raw_input.read(cx).focus_handle(cx).is_focused(window);
         self.input.update(cx, |input, cx| input.clear(window, cx));
         if focused {
             window.focus(&self.focus, cx);
@@ -218,6 +269,11 @@ impl SessionView {
     }
     fn toggle_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.grid_loading || self.stream == StreamState::Revoked {
+            return;
+        }
+        if self.grid_open && (self.raw.unfinished() || self.raw.has_controller()) {
+            self.notice = "请先核实输入并交还控制权";
+            cx.notify();
             return;
         }
         self.grid_epoch = self.grid_epoch.saturating_add(1);
@@ -278,7 +334,7 @@ impl SessionView {
                         this.offer = None;
                         this.offer_at = None;
                         window.focus(&this.focus, cx);
-                        this.notice = "终端网格 · 只读观察";
+                        this.notice = "";
                     } else {
                         this.notice = "暂时无法确认终端尺寸，保留文本；可重试网格";
                     }
@@ -440,6 +496,7 @@ impl SessionView {
         self.expire_offer(cx);
         self.refresh_offer(window, cx);
         self.refresh_grid_geometry(window, cx);
+        self.refresh_raw(window, cx);
         if !self.reading && self.stream == StreamState::Ended {
             self.reading = true;
             let handle = self.handle.clone();
@@ -498,6 +555,7 @@ impl SessionView {
                                     .unwrap_or(px(0.));
                                 let following = this.scroll.offset().y + maximum <= px(1.);
                                 let mut appended = false;
+                                let mut device_replies = Vec::new();
                                 for output in outputs {
                                     appended |= output.next > this.transcript.cursor;
                                     if let Some(grid) = &mut this.grid
@@ -515,16 +573,39 @@ impl SessionView {
                                             .saturating_sub(output.start)
                                             .min(output.bytes.len() as u64)
                                             as usize;
-                                        grid.feed_in_epoch(&output.bytes[skip..], None);
+                                        let bytes = &output.bytes[skip..];
+                                        let boundary = this
+                                            .raw
+                                            .live_cursor()
+                                            .saturating_sub(output.start + skip as u64)
+                                            .min(bytes.len() as u64)
+                                            as usize;
+                                        if boundary > 0 {
+                                            grid.feed_in_epoch(&bytes[..boundary], None);
+                                        }
+                                        let authority = if this.active {
+                                            this.raw.controlled_epoch()
+                                        } else {
+                                            None
+                                        };
+                                        device_replies.extend(
+                                            grid.feed_in_epoch(&bytes[boundary..], authority),
+                                        );
                                         this.grid_cursor = output.next;
                                     }
                                     this.host_exited |= output.exited;
+                                    if output.exited {
+                                        this.raw.pause();
+                                    }
                                     this.stream = if output.exited {
                                         StreamState::Ended
                                     } else {
                                         StreamState::Live
                                     };
                                     this.transcript.apply(output);
+                                }
+                                for bytes in device_replies {
+                                    this.queue_device(bytes, window, cx);
                                 }
                                 changed |= appended;
                                 #[cfg(feature = "qa")]
@@ -802,6 +883,50 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         use gpui::EntityInputHandler;
+        if let Some(action) = command
+            .get("controller_action")
+            .and_then(|value| value.as_str())
+        {
+            match action {
+                "acquire" => self.request_control(false, window, cx),
+                "release" => self.request_control(true, window, cx),
+                _ => {}
+            }
+        }
+        if command.get("discard_raw").and_then(|value| value.as_bool()) == Some(true) {
+            self.discard_raw(window, cx);
+        }
+        if command.get("resume_raw").and_then(|value| value.as_bool()) == Some(true) {
+            self.resume_raw(window, cx);
+        }
+        if let Some(text) = command.get("raw_text").and_then(|value| value.as_str()) {
+            self.raw_input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, text, window, cx)
+            });
+        }
+        if let Some(values) = command.get("raw_burst").and_then(|value| value.as_array()) {
+            for text in values.iter().take(256).filter_map(|value| value.as_str()) {
+                self.raw_input.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, text, window, cx)
+                });
+            }
+        }
+        if let Some(key) = command.get("raw_key").and_then(|value| value.as_str()) {
+            use crate::line_input::TerminalKey;
+            let key = match key {
+                "enter" => Some(TerminalKey::Enter),
+                "escape" => Some(TerminalKey::Escape),
+                "up" => Some(TerminalKey::Up),
+                "down" => Some(TerminalKey::Down),
+                "ctrl-c" => Some(TerminalKey::Interrupt),
+                _ => None,
+            };
+            if let Some(key) = key {
+                self.raw_input
+                    .update(cx, |input, cx| input.terminal_test_key(key, window, cx));
+            }
+        }
+
         if let Some(open) = command.get("grid").and_then(|value| value.as_bool())
             && open != self.grid_open
         {
@@ -856,7 +981,7 @@ impl SessionView {
         serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
             "host_pid":self.handle.host_pid(),"shell_pid":self.handle.shell_pid(),"cursor":self.transcript.cursor,
             "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
-            "grid_open":self.grid_open,"grid_loading":self.grid_loading,"grid_dimensions":self.grid_geometry,"grid":self.grid_report,
+            "raw_events":self.raw_events.len(),"raw_event_bytes":self.raw_event_bytes,"raw_input_painted":self.raw_input.read(cx).painted(),"raw_input_focused":self.raw_input.read(cx).focus_handle(cx).is_focused(window),"raw_control":self.raw.report(),"grid_open":self.grid_open,"grid_loading":self.grid_loading,"grid_dimensions":self.grid_geometry,"grid":self.grid_report,
             "output_bytes":self.transcript.len(),"input_bytes":self.input.read(cx).text().len(),
             "input_revision":self.input.read(cx).revision(),"input_focused":self.input.read(cx).focus_handle(cx).is_focused(window),
             "scroll_y":f32::from(self.scroll.offset().y),"output_width":self.list_scroll.0.borrow().last_item_size.map(|size|f32::from(size.item.width)),"row_cells":self.row_cells,"retired":self.stream==StreamState::Revoked,
@@ -866,6 +991,10 @@ impl SessionView {
 }
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.raw_event_bytes = 0;
+        for event in std::mem::take(&mut self.raw_events) {
+            self.raw_event(&event, window, cx);
+        }
         let measured = self.list_scroll.0.borrow().last_item_size;
         let width = measured
             .map(|size| f32::from(size.item.width))
@@ -886,6 +1015,7 @@ impl Render for SessionView {
             .advance(font, px(BODY), 'M')
             .map(|size| f32::from(size.width))
             .unwrap_or(BODY);
+        cx.on_next_frame(window, move |this, _, _| this.observe_raw_viewport(cell));
         let cells = ((width - GAP_ROW * 2.).max(cell) / cell.max(1.)) as usize;
         if self.row_cells != cells {
             self.lines = khor_desktop::text_output::rows(&self.plain, cells);
@@ -902,7 +1032,7 @@ impl Render for SessionView {
         let status = match self.stream {
             StreamState::Loading => "正在确认会话",
             StreamState::Live if self.transcript.gap => "已连接原宿主 · 较早输出已略去",
-            StreamState::Live => "已连接原宿主",
+            StreamState::Live => "已连接",
             StreamState::Stalled => "输出暂不可用，保留内容",
             StreamState::Draining => "宿主已结束，正在读取余下输出",
             StreamState::Ended => "宿主已结束，保留记录",
@@ -931,7 +1061,7 @@ impl Render for SessionView {
                         if self.grid_open && self.grid.is_none() {
                             "当前尺寸不支持网格"
                         } else if self.grid_open {
-                            "网格观察 · 未取得控制权"
+                            self.raw.label()
                         } else if self.host_exited {
                             "已结束"
                         } else if self.pending.is_some() {
@@ -942,6 +1072,10 @@ impl Render for SessionView {
                             "等待写入就绪"
                         }
                     ))
+                    .when(self.grid_open && !self.host_exited, |view| view.child(div().id("terminal-controller").p(px(GAP_IN)).on_click({let release=self.raw.has_controller();cx.listener(move |this, _, window, cx|this.request_control(release,window,cx))}).child(if self.raw.has_controller() { "交还控制权" } else { "取得控制权" })))
+                    .when(self.grid_open && self.raw.discardable(), |view|view.child(div().id("discard-raw-draft").p(px(GAP_IN)).on_click(cx.listener(|this,_,window,cx|this.discard_raw(window,cx))).child("丢弃保留输入")))
+                    .when(self.grid_open && self.raw.can_resume(), |view| view.child(div().id("resume-terminal-input").p(px(GAP_IN)).on_click(cx.listener(|this, _, window,cx|this.resume_raw(window,cx))).child(self.raw.resume_label())))
+                    .when(self.grid_open && !self.notice.is_empty(), |view|view.child(div().text_size(px(CAPTION)).child(self.notice)))
                     .child(
                         div()
                             .id("terminal-view-mode")
@@ -968,6 +1102,9 @@ impl Render for SessionView {
                     .min_h_0()
                     .overflow_scroll()
                     .track_scroll(&self.grid_scroll)
+                    .on_mouse_down(gpui::MouseButton::Left,cx.listener(|this,_,window,cx|{
+                        if this.raw.has_controller() && !this.host_exited {window.focus(&this.raw_input.read(cx).focus_handle(cx),cx);}
+                    }))
                     .when_some(self.grid.as_ref(), |view, grid| {
                         view.child(crate::grid_output::render(grid.snapshot(), cell, colors))
                     })
@@ -1003,6 +1140,7 @@ impl Render for SessionView {
                 .px(px(GAP_ROW))
                 .into_any_element()
             })
+            .when(self.grid_open && self.raw.has_controller() && !self.host_exited, |view|view.child(div().flex_none().p(px(GAP_ROW)).child(self.raw_input.clone()).child(div().text_size(px(CAPTION)).child(self.notice))))
             .when(
                 self.stream != StreamState::Revoked && !self.grid_open,
                 |view| {
