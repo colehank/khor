@@ -194,9 +194,11 @@ async fn serve_lease(host: PeerHost, stream: UnixStream) {
                 {
                     return error("invalid browser selection");
                 }
-                let binding = host
-                    .prepare_browser_exit(selected.exit, selected.hint.parse()?)
-                    .await?;
+                // Bound the MSRV Send proof before Hyper adds its server/upgrade wrappers.
+                let preparing: Pin<
+                    Box<dyn std::future::Future<Output = Result<BrowserBinding>> + Send + '_>,
+                > = Box::pin(host.prepare_browser_exit(selected.exit, selected.hint.parse()?));
+                let binding = preparing.await?;
                 let scope = khor_protocol::digest(
                     format!(
                         "browser-origin-v1:{}:{}",
