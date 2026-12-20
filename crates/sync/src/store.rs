@@ -1352,9 +1352,10 @@ impl<D: Doc + 'static> SnapshotReader<D> {
             if snapshot_fingerprint(dir)? != *blocks || read_epoch(dir) != epoch {
                 return Err(SNAPSHOT_CHANGED.into());
             }
-            // An additive publication can reuse decoded history. Fork first:
-            // leases holding the previous Arc must retain their exact snapshot.
-            let additive = slot.as_ref().filter(|old| {
+            // No live lease: move the decoded document into the next
+            // publication. A live lease requires an isolated fork; Loro's fork
+            // encodes/decodes a snapshot, so never pay that cost otherwise.
+            let old = slot.take().filter(|old| {
                 old.directory == dir
                     && old.epoch == epoch
                     && old.object == object
@@ -1364,14 +1365,19 @@ impl<D: Doc + 'static> SnapshotReader<D> {
                         .iter()
                         .all(|block| blocks.binary_search(block).is_ok())
             });
-            let refreshed = match additive {
-                Some(old) => match old.doc.as_ref() {
-                    Some(doc) => doc.fork_reader(peer)?.map(|doc| (doc, old.blocks.clone())),
+            let refreshed = match old {
+                Some(old) => match old.doc {
+                    Some(doc) => {
+                        let doc = match std::sync::Arc::try_unwrap(doc) {
+                            Ok(doc) => Some(doc),
+                            Err(doc) => doc.fork_reader(peer)?,
+                        };
+                        doc.map(|doc| (doc, old.blocks))
+                    }
                     None => None,
                 },
                 None => None,
             };
-            *slot = None;
             let doc = if let Some((doc, held)) = refreshed {
                 let kept = held.into_iter().map(|(name, _, _)| name).collect();
                 let imported = read_blocks(dir, &doc, &kept)?;
@@ -1476,6 +1482,23 @@ mod snapshot_boundaries {
         assert!(new.get("later").is_some());
         assert_eq!(new.version(), writer.doc.version());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn device_batch_retains_unresolved_dependencies_and_resolves_out_of_order() {
+        let writer = DeviceDoc::open(0x779).unwrap();
+        writer.upsert("one", "one", &[]).unwrap();
+        let base = writer.snapshot().unwrap();
+        let version = writer.version();
+        writer.upsert("two", "two", &[]).unwrap();
+        let delta = writer.changes_since(&version).unwrap();
+        let reader = DeviceDoc::open(0x780).unwrap();
+        let report = reader.merge_batch(&[delta.clone(), delta.clone()]).unwrap();
+        assert!(!report.pending.is_empty());
+        assert!(reader.get("two").is_none());
+        reader.merge_batch(&[delta, base]).unwrap();
+        assert_eq!(reader.version(), writer.version());
+        assert!(reader.get("two").is_some());
     }
 
     #[test]
