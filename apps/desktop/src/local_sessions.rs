@@ -1,4 +1,5 @@
-//! A local owner's existing Runtime sessions. Reading never starts a process.
+//! A local owner's existing Runtime sessions. Discovery never starts an execution Host.
+pub mod cli;
 pub mod control;
 pub mod native;
 use khor_protocol::{

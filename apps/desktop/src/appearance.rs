@@ -7,6 +7,8 @@ pub const PANE_HEAD: f32 = 52.;
 pub const LIST_WIDTH: f32 = 340.;
 pub const LIST_MIN: f32 = 180.;
 pub const BODY: f32 = 13.;
+// Existing long-reading role; terminal/UI body geometry stays unchanged.
+pub const READ: f32 = 16.;
 pub const CAPTION: f32 = 11.;
 pub const CONTROL: f32 = 28.;
 pub const RADIUS_SM: f32 = 6.;
