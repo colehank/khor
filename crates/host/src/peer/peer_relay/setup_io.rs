@@ -245,6 +245,51 @@ where
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn cancelling_the_admission_owner_releases_its_io_permit_and_adapter_slot() {
+        let directory = tempfile::tempdir().unwrap();
+        let host = PeerHost::initialize(&directory.path().join("source")).unwrap();
+        let target = PeerHost::initialize(&directory.path().join("target"))
+            .unwrap()
+            .id();
+        let endpoint =
+            khor_network::p2p::carrier::CarrierEndpoint::bind(&host.identity().await.unwrap())
+                .await
+                .unwrap();
+        let io = Arc::new(tokio::sync::Semaphore::new(1));
+        let pending_io = io.clone();
+        let (started, waiting) = oneshot::channel();
+        let (writer, _remote) = tokio::io::duplex(16);
+        let (reader, writer, admitted) = prepare(
+            async move {
+                let _permit = pending_io.acquire_owned().await?;
+                let _ = started.send(());
+                std::future::pending::<Result<(tokio::io::DuplexStream, Deadline)>>().await
+            },
+            writer,
+        );
+        let owner = endpoint
+            .links()
+            .attach(target, None, reader, writer, Duration::from_millis(MAX_TTL))
+            .unwrap();
+        waiting.await.unwrap();
+        assert_eq!(io.available_permits(), 0);
+        drop(admitted);
+        owner.close().await.unwrap();
+        let permit = tokio::time::timeout(Duration::from_millis(200), io.acquire_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        drop(permit);
+        let (reader, _reader_peer) = tokio::io::duplex(16);
+        let (writer, _writer_peer) = tokio::io::duplex(16);
+        let replacement = endpoint
+            .links()
+            .attach(target, None, reader, writer, Duration::from_secs(1))
+            .unwrap();
+        replacement.close().await.unwrap();
+        endpoint.close().await.unwrap();
+    }
 
     #[tokio::test]
     async fn dropping_ready_read_wakes_the_writer_blocked_after_initial() {

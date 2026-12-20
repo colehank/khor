@@ -72,7 +72,9 @@ khor-peer terminal-via A_DATA A_IP:0 M_ID M_IP:PORT M_GRANT B_ID SESSION GENERAT
 | `inner_connect` | 通过载体完成 A→B 内层认证 |
 | `terminal_attach` | 原终端 Attach 或 resume 到业务响应 |
 
-每项仅有 `calls`、`completed` 和 `elapsed_ms`，总耗时 `total_ms` 从 CLI 启动计量。`attach_response_received` 表示收到 Attach 响应，允许与否仍看原 `ok`。错误或取消保留最后未完成阶段。失败时 stderr 额外输出一行 `peer_relay_setup_failure`，只有固定错误分类 `deadline` / `operation_failed`、`outcome: unconfirmed` 和这些阶段，不包含地址、身份、授权、载荷或不可信错误文本。它不能证明未发生副作用，输入失答仍按原号查回执。
+每项有 `calls`、`completed`、`in_flight` 和 `elapsed_ms`，总耗时 `total_ms` 从 CLI 启动计量。`attach_response_received` 表示收到 Attach 响应，允许与否仍看原 `ok`。错误或取消保留最后未完成阶段。失败时 stderr 额外输出一行 `peer_relay_setup_failure`，只有固定错误分类 `deadline` / `operation_failed`、`outcome: unconfirmed` 和这些阶段，不包含地址、身份、授权、载荷或不可信错误文本。它不能证明未发生副作用，输入失答仍按原号查回执。
+
+`in_flight` 是该阶段尚未结束的调用数，`elapsed_ms` 同时包含其正在进行的时长。重复观察不会写回累计值，调用结束后也不重复计时。同阶段并发调用按各自耗时合计，跨阶段重叠仍以 `timings_overlap` 标明，不能作为总墙钟时间相加。
 
 ```sh
 khor-peer --observe-network --network PRIVATE_CONFIG terminal-via A_DATA relay M_ID relay M_GRANT B_ID SESSION GENERATION VIEW resume
