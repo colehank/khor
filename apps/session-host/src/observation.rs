@@ -68,9 +68,9 @@ pub(crate) struct Service {
     shared: Arc<Shared>,
     metadata: mpsc::SyncSender<MetadataWork>,
 }
-impl Service {
-    pub(crate) fn new(dir: PathBuf, session: Session, start: Start) -> Self {
-        let shared = Arc::new(Shared {
+impl Shared {
+    fn new(dir: PathBuf, session: Session, start: Start) -> Arc<Self> {
+        Arc::new(Shared {
             dir,
             state: Mutex::new(State {
                 life: Lifecycle::new(session.id.clone()),
@@ -96,7 +96,12 @@ impl Service {
             session,
             start,
             stopped: AtomicBool::new(false),
-        });
+        })
+    }
+}
+impl Service {
+    pub(crate) fn new(dir: PathBuf, session: Session, start: Start) -> Self {
+        let shared = Shared::new(dir, session, start);
         let (metadata, receive) = mpsc::sync_channel(4);
         let worker = shared.clone();
         std::thread::spawn(move || metadata_loop(worker, receive));
@@ -406,6 +411,11 @@ impl State {
         self.opens.remove(reader);
         Ok(Some(lease))
     }
+    fn invalidate_source_proof(&mut self, now: Instant) {
+        if let Some(binding) = self.life.binding().cloned() {
+            self.life.checked(&binding.id, now, false);
+        }
+    }
     fn install_configuration(
         &mut self,
         config: Arc<Stored>,
@@ -419,6 +429,8 @@ impl State {
         self.revision = self.revision.saturating_add(1);
         self.provider = CliReadState::Starting;
         self.provider_checked = None;
+        self.agent_name = None;
+        self.agent_version = None;
         self.observed = None;
         self.cursor = None;
         self.retry_after = None;
@@ -485,9 +497,8 @@ fn metadata_loop(shared: Arc<Shared>, receive: mpsc::Receiver<MetadataWork>) {
                 state.opens.clear();
                 state.provider = CliReadState::Revoked;
             } else {
-                state
-                    .life
-                    .checked(&config.binding.id, started, evidence == Evidence::Confirmed);
+                let confirmed = evidence == Evidence::Confirmed && !state.publishing;
+                state.life.checked(&config.binding.id, started, confirmed);
             }
             state.config = Some(Arc::new(config));
         }
@@ -565,9 +576,8 @@ fn check_source(shared: &Arc<Shared>) {
             state.log = Arc::new(buffer::Log::default());
             state.child.take()
         } else {
-            state
-                .life
-                .checked(&config.binding.id, started, evidence == Evidence::Confirmed);
+            let confirmed = evidence == Evidence::Confirmed && !state.publishing;
+            state.life.checked(&config.binding.id, started, confirmed);
             if !state.life.fresh(Instant::now()) || !state.life.has_readers() {
                 state.child.take()
             } else {
@@ -627,11 +637,26 @@ fn configure_checked(
             for entry in state.receipts.values_mut() {
                 entry.candidate = None;
             }
+            state.invalidate_source_proof(Instant::now());
             state.publishing = true;
         }
         candidate = Some(config.clone());
         publication_started = true;
         save(&source::path(&shared.dir), &*config)?;
+        // A successful atomic publication is a witnessed replacement. The old
+        // resource may not revive if its file is subsequently restored.
+        let previous = {
+            let mut state = shared.state.lock().map_err(|_| "observation unavailable")?;
+            if let Some(binding) = state.life.binding().cloned() {
+                state.life.retire(&binding.id);
+            }
+            state.provider = CliReadState::Revoked;
+            state.opens.clear();
+            state.child.take()
+        };
+        if let Some(previous) = previous {
+            previous.stop();
+        }
         let checked = Instant::now();
         let evidence = confirm(&config);
         changed = evidence == Evidence::Changed;
@@ -642,6 +667,9 @@ fn configure_checked(
     })();
     let mut old = None;
     if let Ok(mut state) = shared.state.lock() {
+        if publication_started {
+            state.invalidate_source_proof(Instant::now());
+        }
         state.pending = None;
         state.publishing = false;
         match result {
@@ -789,7 +817,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    fn configured() -> (Fixture, Service) {
+    fn fixture_parts() -> (Fixture, PathBuf, Session, Start, Stored) {
         let root = std::env::temp_dir().join(format!("khor-cli-observer-{}", token().unwrap()));
         directory(&root);
         let fixture = Fixture(root.clone());
@@ -835,7 +863,11 @@ mod tests {
         )
         .unwrap();
         save(&source::path(&root), &config).unwrap();
-        let service = Service::new(root.clone(), session, start);
+        (fixture, root, session, start, config)
+    }
+    fn configured() -> (Fixture, Service) {
+        let (fixture, root, session, start, _) = fixture_parts();
+        let service = Service::new(root, session, start);
         until(|| {
             service
                 .shared
@@ -1094,5 +1126,122 @@ mod tests {
                 .is_err()
         );
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    fn without_worker() -> (Fixture, Service, mpsc::Receiver<MetadataWork>) {
+        let (fixture, root, session, start, config) = fixture_parts();
+        let shared = Shared::new(root, session, start);
+        let checked = Instant::now();
+        assert_eq!(
+            config.evidence(&shared.dir, &shared.session, &shared.start),
+            Evidence::Confirmed
+        );
+        {
+            let mut state = shared.state.lock().unwrap();
+            state.initializing = false;
+            state
+                .install_configuration(Arc::new(config), checked)
+                .unwrap();
+            state.agent_name = Some("profile A".into());
+            state.agent_version = Some("A-version".into());
+        }
+        let (metadata, receive) = mpsc::sync_channel(4);
+        (fixture, Service { shared, metadata }, receive)
+    }
+    fn proposal(shared: &Arc<Shared>, request: &str) -> (Option<String>, CliObservationSpec) {
+        let mut state = shared.state.lock().unwrap();
+        let original = state.config.clone().unwrap();
+        let mut spec = original.spec.clone();
+        spec.native_id = "profile-B-native".into();
+        let expected = Some(original.binding.id.clone());
+        state.pending = Some(request.into());
+        state.receipts.insert(
+            request.into(),
+            Configuration {
+                spec: spec.clone(),
+                expected: expected.clone(),
+                receipt: CliConfigurationReceipt {
+                    generation: original.binding.generation.clone(),
+                    request: request.into(),
+                    state: CliConfigurationState::Pending,
+                    binding: None,
+                },
+                candidate: None,
+            },
+        );
+        (expected, spec)
+    }
+    #[test]
+    fn returned_uncertain_publication_cannot_read_or_start_a_from_cached_evidence() {
+        for outcome in [Evidence::Unconfirmed, Evidence::Changed] {
+            let (_fixture, service, _receive) = without_worker();
+            let shared = &service.shared;
+            let original = shared.state.lock().unwrap().config.clone().unwrap();
+            let target = CliObservationTarget {
+                session: shared.session.id.clone(),
+                generation: original.binding.generation.clone(),
+                observation: original.binding.id.clone(),
+                native_id: original.binding.native_id.clone(),
+            };
+            let lease = shared
+                .state
+                .lock()
+                .unwrap()
+                .life
+                .open(&target, "reader-A", "reader-A-token".into(), Instant::now())
+                .unwrap();
+            let late_check = Instant::now();
+            let (expected, spec) = proposal(shared, "uncertain-B");
+            configure_checked(shared, "uncertain-B".into(), expected, spec, |config| {
+                if outcome == Evidence::Unconfirmed {
+                    fs::write(shared.dir.join("session.json"), b"{").unwrap();
+                } else {
+                    let mut changed = config.clone();
+                    changed.spec.native_id = "different-record".into();
+                    changed.binding.native_id = changed.spec.native_id.clone();
+                    save(&source::path(&shared.dir), &changed).unwrap();
+                }
+                let evidence = config.evidence(&shared.dir, &shared.session, &shared.start);
+                assert_eq!(evidence, outcome);
+                evidence
+            });
+            // Deterministically stopped immediately after configure_checked:
+            // there is no metadata worker, reconcile or check_source call.
+            {
+                let mut state = shared.state.lock().unwrap();
+                assert!(!state.publishing);
+                assert!(!state.life.fresh(Instant::now()));
+                state.life.checked(&original.binding.id, late_check, true);
+                assert!(!state.life.fresh(Instant::now()));
+                assert_eq!(
+                    state.life.touch(&target, &lease, Instant::now()),
+                    Err(AccessFailure::Revoked)
+                );
+            }
+            driver::ensure(shared);
+            assert!(shared.state.lock().unwrap().child.is_none());
+        }
+    }
+    #[test]
+    fn invalid_prepublication_does_not_expire_a_and_b_never_inherits_a_labels() {
+        let (_fixture, service, _receive) = without_worker();
+        let shared = &service.shared;
+        let original = shared.state.lock().unwrap().config.clone().unwrap();
+        let (expected, mut spec) = proposal(shared, "invalid-B");
+        spec.program = shared.dir.join("no-such-adapter").to_str().unwrap().into();
+        configure_checked(shared, "invalid-B".into(), expected, spec, |_| {
+            panic!("invalid proposal published")
+        });
+        {
+            let state = shared.state.lock().unwrap();
+            assert!(state.life.fresh(Instant::now()));
+            assert_eq!(state.life.binding(), Some(&original.binding));
+            assert_eq!(state.agent_name.as_deref(), Some("profile A"));
+        }
+        let (expected, spec) = proposal(shared, "confirmed-B");
+        configure(shared, "confirmed-B".into(), expected, spec);
+        let state = shared.state.lock().unwrap();
+        assert_ne!(state.life.binding(), Some(&original.binding));
+        assert!(state.agent_name.is_none());
+        assert!(state.agent_version.is_none());
     }
 }

@@ -155,9 +155,8 @@ fn source_current(shared: &Shared, config: &Stored, control: &Arc<Control>) -> b
             state.provider = CliReadState::Revoked;
             state.log = Arc::new(Log::default());
         } else {
-            state
-                .life
-                .checked(&config.binding.id, started, evidence == Evidence::Confirmed);
+            let confirmed = evidence == Evidence::Confirmed && !state.publishing;
+            state.life.checked(&config.binding.id, started, confirmed);
         }
     }
     if evidence != Evidence::Confirmed {
