@@ -23,9 +23,9 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
-if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','healthy-500']:
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500']:
     raise ValueError('unknown fallback fixture')
-children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None
+children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
 def launch(argv,env=None):
     with (root/f'process-{len(children)}.stderr').open('wb') as log:
@@ -112,7 +112,15 @@ try:
     effect=root/'effect'
     command={'op':'input','request':'1','bytes':list(f"printf X >> '{effect}'\n".encode())}
     def fault():
+        global fault_at
+        fault_at=time.monotonic()
         mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16));gate.wedged=True
+    def observe_read(scope):
+        if scope['session']==session['id'] and scope.get('cursor')==0:
+            log=root/f'process-{children.index(client)}.stderr'
+            read_arrivals.append({'before_fault':fault_at is None,'after_fault_ms':(time.monotonic()-fault_at)*1000 if fault_at is not None else None,
+                'before_restore_marker':b'restored_original_binding' not in log.read_bytes()})
+    if case in ['native-return','native-unblock-observe']:runtime_gate.on_read=observe_read
     if case=='unknown-input':
         runtime_gate.pause=('Input','1')
         client.stdin.write((json.dumps(command)+'\n').encode());client.stdin.flush()
@@ -220,7 +228,26 @@ try:
             healthy.stdin.close();assert healthy.wait(timeout=7)==0
             wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
             print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'explicit_inputs_only':True,'slots_reclaimed':True}));sys.exit(0)
-        if case in ['ready-race','relay-return']:
+        if case=='native-return':
+            original_entered,original_release=runtime_gate.pause_operation('Read',cursor=0)
+            preparing,prepare_release=runtime_gate.pause_operation('Read',cursor=2**64-1)
+            at=time.monotonic()
+            client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
+            wait(original_entered.is_set)
+            # The original business request is already at B. Lose its return
+            # traffic while the candidate is held at B's real Ready preflight.
+            fault_at=time.monotonic();gate.wedged=True
+            server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
+            wait(preparing.is_set,within=1.5)
+            assert slots(a)>0 and not runtime_gate.errors
+            assert struct.unpack('QQQ',server_mapping)[1]>0, 'original business return traffic was not blocked'
+            server_mapping[:8]=struct.pack('Q',0);original_release.set()
+            reply=receive(client);elapsed=(time.monotonic()-at)*1000
+            assert reply['ok'] and elapsed<5000 and reply['_network']['after']['mode']=='auto_direct_relay'
+            assert not prepare_release.is_set() and not runtime_gate.errors
+            assert b'candidate_ready' not in (root/f'process-{children.index(client)}.stderr').read_bytes()
+            prepare_release.set()
+        elif case in ['ready-race','relay-return']:
             runtime_gate.pause=('Read',None);runtime_gate.pause_cursor=0
             client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
             wait(lambda:runtime_gate.entered.is_set())
@@ -239,10 +266,12 @@ try:
             timer=threading.Timer(.8,runtime_gate.release.set);timer.start()
         else:
             fault()
-            if case in ['native-return','relay-unblock-observe']:
+            if case in ['native-unblock-observe','relay-unblock-observe']:
                 def restore():
-                    if case=='native-return':mapping[:8]=struct.pack('Q',0)
+                    global unblocked_ms
+                    if case=='native-unblock-observe':mapping[:8]=struct.pack('Q',0)
                     else:gate.wedged=False
+                    unblocked_ms=(time.monotonic()-fault_at)*1000
                 timer=threading.Timer(.9,restore);timer.start()
         if case in ['revoke','cancel']:
             client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
@@ -266,11 +295,11 @@ try:
             wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
             assert effect.read_bytes()==b'X'
             print(json.dumps({'case':case,'passed':True,'fallback_disabled_or_ungranted':True}));sys.exit(0)
-        if case not in ['ready-race','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
-        if case in ['native-return','relay-return','relay-unblock-observe','healthy-slow','ready-race']:timer.join(timeout=1)
+        if case not in ['native-return','ready-race','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
+        if case in ['native-unblock-observe','relay-return','relay-unblock-observe','healthy-slow','ready-race']:timer.join(timeout=1)
         assert reply['ok'] and elapsed<5000, reply
     actual_mode=reply['_network']['after']['mode']
-    native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case=='relay-unblock-observe' and actual_mode=='auto_direct_relay')
+    native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case in ['native-unblock-observe','relay-unblock-observe'] and actual_mode=='auto_direct_relay')
     if native_won:
         assert actual_mode=='auto_direct_relay', reply
         wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
@@ -281,6 +310,9 @@ try:
         assert any(p['selected'] and p['stream_frames_rx']>0 for p in paths)
         assert reply['_network']['after']['local_addresses']==[]
         assert struct.unpack('QQQ',mapping)[1]>0 and gate.data_dropped>0 and gate.control_pongs>=2
+    if case in ['native-return','native-unblock-observe']:
+        assert read_arrivals, 'no real business Read reached the executing Node'
+        if native_won:assert any(item['before_restore_marker'] for item in read_arrivals)
     receipt,_=act(client,{'op':'receipt','request':'1'})
     assert receipt['ok'] and receipt['value']['state']=='delivered' and effect.read_bytes()==b'X'
     assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==1, 'input was replayed'
@@ -293,8 +325,12 @@ try:
     client.stdin.close();assert client.wait(timeout=7)==0
     healthy.stdin.close();assert healthy.wait(timeout=7)==0
     wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
-    print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True}))
+    print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'native_recovery':actual_mode=='auto_direct_relay'}))
 finally:
+    if case in ['native-return','native-unblock-observe']:
+        observed_mode=reply.get('_network',{}).get('after',{}).get('mode') if 'reply' in globals() else None
+        if observed_mode not in ['auto_direct_relay','peer_relay']:observed_mode=None
+        (root/'return-observations.json').write_text(json.dumps({'case':case,'actual_mode':observed_mode,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'input_dispatches':sum(kind=='Input' for kind,_ in runtime_gate.calls) if runtime_gate is not None else None},indent=2)+'\n')
     for current in [session,sibling]:
         if current is not None:
             try:call(node,'request',runtime,json.dumps({'End':{'session':current['id'],'generation':current['generation']}}))

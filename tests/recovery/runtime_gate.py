@@ -19,7 +19,7 @@ class RuntimeGate:
         target=self.root/'sessions'/session['id'];target.mkdir(mode=0o700,parents=True)
         (target/'session.json').write_bytes((runtime/'sessions'/session['id']/'session.json').read_bytes())
         self.barriers={};self.pause=None;self.pause_cursor=None;self.entered=threading.Event();self.release=threading.Event();self.closed=False
-        self.slots=threading.BoundedSemaphore(4);self.calls=[];self.receipts=[];self.errors=[]
+        self.slots=threading.BoundedSemaphore(4);self.calls=[];self.receipts=[];self.errors=[];self.on_read=None
         self.thread=threading.Thread(target=self.accept,daemon=True);self.thread.start()
 
     def pause_operation(self, kind, request=None, cursor=None):
@@ -62,6 +62,7 @@ class RuntimeGate:
             if kind not in ['Read','Input','Receipt'] or self.sessions.get(scope['session'])!=scope['generation']:
                 raise ValueError('fixture IPC scope rejected')
             self.calls.append((kind,scope.get('request')))
+            if kind=='Read' and self.on_read is not None:self.on_read(scope)
             with socket.create_connection(('127.0.0.1',self.original['port']),2) as backend:
                 backend.settimeout(2);backend.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
                 value['cookie']=self.original['cookie'];self.write(backend,value);reply=self.read(backend)
