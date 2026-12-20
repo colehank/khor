@@ -243,9 +243,10 @@ jobs:
         run: cargo test --locked -p khor-desktop --all-features
       - name: Compile the on-demand native browser and its WebKit fixture
         run: |
-          mkdir -m 700 "$RUNNER_TEMP/browser-helper" "$RUNNER_TEMP/browser-view"
+          mkdir -m 700 "$RUNNER_TEMP/browser-helper" "$RUNNER_TEMP/browser-view" "$RUNNER_TEMP/browser-data"
           python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-helper" --entry host
           python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-view" --entry view
+          python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-data" --entry data
       - name: Build ordinary desktop without QA writers
         run: |
           cargo build --locked -p khor-desktop
@@ -259,7 +260,7 @@ jobs:
           target/debug/khor-desktop --node-data "$RUNNER_TEMP/absent-node" --acceptance-commands "$RUNNER_TEMP/forbidden-command" || qa_exit_code=$?
           test "$qa_exit_code" -eq 2
           test ! -e "$RUNNER_TEMP/forbidden-command"
-          python3 -m py_compile tests/desktop/sessions.py tests/desktop/grids.py tests/desktop/grid_performance.py tests/desktop/raw.py tests/desktop/native.py tests/browser/desktop.py
+          python3 -m py_compile tests/desktop/sessions.py tests/desktop/grids.py tests/desktop/grid_performance.py tests/desktop/raw.py tests/desktop/native.py tests/browser/desktop.py tests/browser/data_isolation.py
 
   gate:
     name: Rebuild quality gate

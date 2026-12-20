@@ -2,6 +2,9 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
 static VIEWS_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+#[cfg(all(target_os = "macos", feature = "browser"))]
+#[path = "native_windows.rs"]
+mod native_windows;
 
 #[tokio::test]
 async fn cancelled_record_keeps_prefix_and_oversize_is_rejected() {

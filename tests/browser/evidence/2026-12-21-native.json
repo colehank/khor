@@ -1,0 +1,46 @@
+{
+  "product_commit": "7689f6d8a7148d42ae4b39df11617d6ab23cb803",
+  "test_changes_only": true,
+  "platform": "macOS ARM64",
+  "rust": "1.100.1",
+  "four_local_windows": {
+    "samples": 1,
+    "native_helpers_ready": 4,
+    "target_gets": 4,
+    "fifth_rejected": true,
+    "helpers_after_close": 0,
+    "profiles_after_close": 0,
+    "runtime_host_created": false,
+    "rss_samples": 19,
+    "nominal_sampling_interval_ms": 25,
+    "sampled_peak_helper_rss_kib": 311792,
+    "os_high_water_mark": false,
+    "webkit_xpc_memory_attributed": false
+  },
+  "same_domain_data": {
+    "borrowed_profiles": 2,
+    "local_profiles": 1,
+    "nonpersistent_distinct_stores": true,
+    "cookie_positive_control_both_modes": true,
+    "cookie_isolation_both_directions": true,
+    "borrowed_target_gets": 3,
+    "authorized_connects": 3,
+    "cookie_positive_requests": 2,
+    "fresh_profile_cookie_absent": true,
+    "same_profile_local_storage_retained": true,
+    "fresh_borrowed_local_storage_absent": true,
+    "local_cookie_api_only": true,
+    "user_default_store_accessed": false
+  },
+  "clippy_all_targets_all_features": "passed",
+  "physical_gpui_recovery": {
+    "passed": false,
+    "host_start_attempts": 5,
+    "registration_failures": 4,
+    "successful_host_only_probe_seconds": 2.883,
+    "target_gets": 0,
+    "mode": "relay_only",
+    "other_exit_fallback": false,
+    "reason": "relay_registration/no_connected_relay_observed; cause not determined"
+  }
+}
