@@ -454,6 +454,7 @@ impl OpenedConnection {
                 connection,
                 _owner: None,
                 transport: TransportInfo {
+                    address_discovery: None,
                     isolated: false,
                     local_addresses: recovery.endpoint.bound_sockets(),
                     mode: self.config.mode(),

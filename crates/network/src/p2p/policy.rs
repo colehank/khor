@@ -34,12 +34,14 @@ impl From<SocketAddr> for Address {
 #[derive(Clone, Default)]
 pub struct NetworkConfig {
     relay: Option<Arc<RelaySettings>>,
+    observe_discovery: bool,
 }
 struct RelaySettings {
     automatic: bool,
     url: iroh::RelayUrl,
     map: iroh::RelayMap,
     ca: Option<Vec<u8>>,
+    qad_port: Option<u16>,
 }
 impl fmt::Debug for NetworkConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -61,6 +63,7 @@ enum FileConfig {
         relay_url: String,
         token_file: Option<String>,
         ca_file: Option<String>,
+        qad_port: Option<u16>,
     },
 }
 impl NetworkConfig {
@@ -75,18 +78,22 @@ impl NetworkConfig {
         let data = read_private(path, 8192)?;
         let config: FileConfig = serde_json::from_slice(&data)
             .map_err(|_| std::io::Error::other("invalid network configuration"))?;
-        let (automatic, relay_url, token_file, ca_file) = match config {
+        let (automatic, relay_url, token_file, ca_file, qad_port) = match config {
             FileConfig::RelayOnly {
                 relay_url,
                 token_file,
                 ca_file,
-            } => (false, relay_url, token_file, ca_file),
+            } => (false, relay_url, token_file, ca_file, None),
             FileConfig::AutoDirectRelay {
                 relay_url,
                 token_file,
                 ca_file,
-            } => (true, relay_url, token_file, ca_file),
+                qad_port,
+            } => (true, relay_url, token_file, ca_file, qad_port),
         };
+        if qad_port == Some(0) {
+            return error("QAD requires an explicit nonzero UDP port");
+        }
         let url: iroh::RelayUrl = relay_url
             .parse()
             .map_err(|_| std::io::Error::other("invalid relay URL"))?;
@@ -107,6 +114,9 @@ impl NetworkConfig {
             );
         }
         let mut relay = iroh::RelayConfig::new(url.clone(), None);
+        if let Some(port) = qad_port {
+            relay.quic.get_or_insert_with(Default::default).port = port;
+        }
         if let Some(file) = token_file {
             let data = read_private(&sibling(parent, &file)?, 4097)?;
             let mut token = Zeroizing::new(data.to_vec());
@@ -135,7 +145,9 @@ impl NetworkConfig {
                 url,
                 map,
                 ca,
+                qad_port,
             })),
+            observe_discovery: false,
         })
     }
     pub fn mode(&self) -> &'static str {
@@ -152,6 +164,18 @@ impl NetworkConfig {
     }
     pub fn relay_url(&self) -> Option<&iroh::RelayUrl> {
         self.relay.as_ref().map(|r| &r.url)
+    }
+    /// QAD uses only the explicitly configured Relay host and UDP port.
+    pub fn qad_port(&self) -> Option<u16> {
+        self.relay.as_ref().and_then(|r| r.qad_port)
+    }
+    /// Local observation only; this does not alter the allowed routes or credentials.
+    pub fn with_discovery_diagnostics(mut self, enabled: bool) -> Self {
+        self.observe_discovery = enabled;
+        self
+    }
+    pub(super) fn observes_discovery(&self) -> bool {
+        self.observe_discovery
     }
     pub(super) fn relay_map(&self) -> Option<iroh::RelayMap> {
         self.relay.as_ref().map(|r| r.map.clone())
@@ -235,4 +259,57 @@ fn read_private(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
         return error("network configuration file oversized");
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod qad_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn qad_is_explicit_nonzero_and_only_for_automatic_mode() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+        let path = directory.path().join("network.json");
+        let write = |value: serde_json::Value| -> Result<()> {
+            std::fs::write(&path, serde_json::to_vec(&value)?)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            Ok(())
+        };
+        for mode in ["relay_only", "auto_direct_relay"] {
+            write(serde_json::json!({"mode":mode,"relay_url":"https://relay.example:8443/"}))?;
+            let config = NetworkConfig::load(&path)?;
+            assert_eq!(config.qad_port(), None);
+            assert!(!config.observes_discovery());
+            assert!(
+                config.relay_map().unwrap().relays::<Vec<_>>()[0]
+                    .quic
+                    .is_none()
+            );
+        }
+        write(
+            serde_json::json!({"mode":"auto_direct_relay","relay_url":"https://relay.example:8443/","qad_port":17482}),
+        )?;
+        let config = NetworkConfig::load(&path)?;
+        let relay = config.relay_map().unwrap().relays::<Vec<_>>();
+        assert_eq!(relay.len(), 1);
+        assert_eq!(relay[0].url.to_string(), "https://relay.example:8443/");
+        assert_eq!(relay[0].quic.as_ref().unwrap().port, 17482);
+        assert_eq!(config.qad_port(), Some(17482));
+        assert!(config.same_instance(&config.clone().with_discovery_diagnostics(true)));
+        for mode in ["relay_only", "direct_private"] {
+            write(
+                serde_json::json!({"mode":mode,"relay_url":"https://relay.example/","qad_port":17482}),
+            )?;
+            assert!(NetworkConfig::load(&path).is_err());
+        }
+        for port in [0, -1, 65536] {
+            write(
+                serde_json::json!({"mode":"auto_direct_relay","relay_url":"https://relay.example/","qad_port":port}),
+            )?;
+            assert!(NetworkConfig::load(&path).is_err());
+        }
+        assert_eq!(NetworkConfig::default().qad_port(), None);
+        Ok(())
+    }
 }

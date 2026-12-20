@@ -60,7 +60,11 @@ async fn main() -> Result<()> {
     } else {
         PeerHost::open(data)?
     }
-    .with_network(network.unwrap_or_default())
+    .with_network(
+        network
+            .unwrap_or_default()
+            .with_discovery_diagnostics(observe),
+    )
     .with_catalog(data)?;
     let _catalog_owner = if matches!(
         args[0].as_str(),

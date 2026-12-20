@@ -59,10 +59,29 @@ pub struct TransportInfo {
     pub local_addresses: Vec<SocketAddr>,
     pub mode: &'static str,
     pub paths: Vec<PathInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address_discovery: Option<AddressDiscoveryInfo>,
     #[serde(skip_serializing_if = "zero_recoveries")]
     pub recoveries: u32,
     #[serde(skip_serializing_if = "zero_probes")]
     pub probe_attempts: u64,
+}
+
+/// Explicit local observations. Mapping values and infrastructure credentials are omitted.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AddressDiscoveryInfo {
+    pub qad_enabled: bool,
+    pub configured_qad_port: Option<u16>,
+    pub primary_endpoint_report_ready: bool,
+    pub primary_endpoint_matches_connection: bool,
+    pub qad_ipv4_round_trip: bool,
+    pub qad_ipv6_round_trip: bool,
+    pub mapped_ipv4_observed: bool,
+    pub mapped_ipv6_observed: bool,
+    // These belong to this business QUIC connection, not its separate QAD connection.
+    pub connection_reach_out_tx: u64,
+    pub connection_path_challenge_tx: u64,
+    pub connection_path_response_rx: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -124,6 +143,27 @@ impl OpenedConnection {
             .recovery
             .as_ref()
             .map_or(0, |recovery| recovery.attempts.load(Ordering::Relaxed));
+        if self.config.observes_discovery() {
+            use iroh::Watcher;
+            let report = self
+                .recovery
+                .as_ref()
+                .and_then(|r| r.endpoint.net_report().get());
+            let stats = self.connection.stats();
+            result.address_discovery = Some(AddressDiscoveryInfo {
+                qad_enabled: self.config.qad_port().is_some(),
+                configured_qad_port: self.config.qad_port(),
+                primary_endpoint_report_ready: report.is_some(),
+                primary_endpoint_matches_connection: self._owner.is_none(),
+                qad_ipv4_round_trip: report.as_ref().is_some_and(|r| r.udp_v4),
+                qad_ipv6_round_trip: report.as_ref().is_some_and(|r| r.udp_v6),
+                mapped_ipv4_observed: report.as_ref().is_some_and(|r| r.global_v4.is_some()),
+                mapped_ipv6_observed: report.as_ref().is_some_and(|r| r.global_v6.is_some()),
+                connection_reach_out_tx: stats.frame_tx.reach_out,
+                connection_path_challenge_tx: stats.frame_tx.path_challenge,
+                connection_path_response_rx: stats.frame_rx.path_response,
+            });
+        }
         result
     }
 }
@@ -355,6 +395,7 @@ impl DirectEndpoint {
                 connection,
                 _owner: None,
                 transport: TransportInfo {
+                    address_discovery: None,
                     isolated: false,
                     local_addresses: self.addresses(),
                     mode: self.mode(),
@@ -455,6 +496,7 @@ impl DirectEndpoint {
                 return error("unexpected authenticated peer");
             }
             let transport = TransportInfo {
+                address_discovery: None,
                 recoveries: 0, probe_attempts: 0,
                 mode: self.mode(),
                 paths: vec![],
@@ -959,6 +1001,7 @@ mod tests {
                 connection,
                 _owner: Some(owner),
                 transport: TransportInfo {
+                    address_discovery: None,
                     recoveries: 0,
                     probe_attempts: 0,
                     isolated: true,
