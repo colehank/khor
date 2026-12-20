@@ -13,6 +13,11 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
+mod browser;
+pub use browser::{
+    BrowserAdmin, BrowserBinding, BrowserLease, BrowserOpen, BrowserProxy, BrowserStream,
+    ProxyCredentials, ProxyEvent, ProxyState,
+};
 mod journal;
 mod selected_terminal;
 #[cfg(feature = "tasks")]
@@ -165,6 +170,13 @@ impl PeerHost {
             .collect()
             .await?
             .to_bytes();
+        if path == "/browser/permit" {
+            let selected: ExitInfo = serde_json::from_slice(&bytes)?;
+            return Ok(response(
+                StatusCode::OK,
+                self.browser_permit(peer, selected).await?,
+            ));
+        }
         if path == "/routes" {
             let host = self.clone();
             let routes = self
