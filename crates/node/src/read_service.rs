@@ -272,7 +272,10 @@ impl Generation {
             return Ok(None);
         };
         let devices = node.device_reader.read_guarded(
-            &khor_sync::devices::devices_dir(root),
+            // Use this Node's lexical path, as devices()/routing do. Authority
+            // still uses the canonical root and checks it before publication.
+            // Mixing aliases here evicts the same decoded table on every check.
+            &khor_sync::devices::devices_dir(node.root()),
             node.writer_peer(),
             || {
                 if process_epoch.load(Ordering::SeqCst) == epoch_at_capture
@@ -1047,6 +1050,45 @@ mod tests {
         assert!(cloned.check().is_err());
         assert!(replacement.check().is_err());
         open(directory.path()).unwrap().check().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_alias_authority_checks_and_device_queries_share_one_snapshot() {
+        let (directory, _original) = fixture();
+        let links = tempfile::tempdir().unwrap();
+        let alias = links.path().join("home");
+        std::os::unix::fs::symlink(directory.path(), &alias).unwrap();
+        let node = Node::open_existing_reader(alias).unwrap().unwrap();
+        assert_ne!(node.root(), &node.root().canonicalize().unwrap());
+        let devices = khor_sync::devices::devices_dir(node.root());
+        let snapshot = node
+            .device_reader
+            .read(&devices, node.writer_peer())
+            .unwrap();
+        for _ in 0..8 {
+            let generation = Generation::capture(&node).unwrap().unwrap();
+            assert_eq!(
+                generation.authority.root,
+                directory.path().canonicalize().unwrap()
+            );
+            assert!(
+                node.devices()
+                    .unwrap()
+                    .iter()
+                    .any(|device| device.id == node.device_str())
+            );
+            assert!(
+                Arc::ptr_eq(
+                    &snapshot,
+                    &node
+                        .device_reader
+                        .read(&devices, node.writer_peer())
+                        .unwrap()
+                ),
+                "authority and device reads evicted each other's snapshot"
+            );
+        }
     }
 
     #[cfg(unix)]
