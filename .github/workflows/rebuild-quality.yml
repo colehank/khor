@@ -217,6 +217,7 @@ jobs:
       - name: Preserve the ordinary PTY host without native dependencies
         run: |
           cargo build --locked --no-default-features -p khor-session-host --target-dir "$RUNNER_TEMP/native-plain-target"
+          python3 tests/runtime/owned_process_test.py "$RUNNER_TEMP/native-runtime-lab/cleanup-controls"
           python3 tests/runtime/controller.py target/debug/khor-node "$RUNNER_TEMP/native-plain-target/debug/khor-session-host" "$RUNNER_TEMP/native-runtime-lab/plain"
 
   desktop:
