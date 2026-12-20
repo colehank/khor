@@ -459,13 +459,20 @@ fn open_terminal_with(
 /// came through (`None` when the row is hosted here). No lock is held:
 /// a far one waits on the network.
 fn attach(root: &Path, id: &str, cols: u16, rows: u16) -> Result<TerminalRoute, OpenError> {
-    let n = Node::open(root.to_path_buf())?;
     let sid = SessionId(id.to_owned());
+    let (far, local_host) = khor_node::read_service::with_admitted_node(root, |n| {
+        let (far, _) = n.interactive_route(&sid)?;
+        let host = if far.is_none() {
+            Some(n.terminal_address(&sid)?)
+        } else {
+            None
+        };
+        Ok((far, host))
+    })?;
     // **The fork is on the row, not on a flag** (`Node::far_machine`):
     // one list holds every machine's sessions, so one click has to mean
     // the same thing wherever the row lives. The CLI's `attach` forks on
     // this very question, and this door now matches it.
-    let far = n.far_machine(&sid)?;
     let (conn, attachment_shell) = match &far {
         // Reached, not hosted here: the resident serve binds a local
         // port onto the far host, and what arrives is still a TCP
@@ -484,7 +491,7 @@ fn attach(root: &Path, id: &str, cols: u16, rows: u16) -> Result<TerminalRoute, 
                 .map_err(|error| host_open_error(error, far.as_deref()))?
         }
         None => {
-            let host = n.terminal_address(&sid)?;
+            let host = local_host.expect("local route has a validated host");
             khor_node::host::connect_terminal_for_attachments(
                 &format!("127.0.0.1:{}", host.port),
                 &host.cookie,

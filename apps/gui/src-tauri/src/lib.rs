@@ -683,13 +683,16 @@ async fn quota() -> khor_gui_core::QuotaAnswer {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn seen(id: String, at_ms: Option<i64>) -> Result<(), String> {
-    khor_gui_core::seen(&Node::root_from_env(), &id, at_ms)
+async fn seen(id: String, at_ms: Option<i64>) -> Result<(), String> {
+    off_main(move || khor_gui_core::seen(&Node::root_from_env(), &id, at_ms)).await
 }
 
 #[tauri::command]
-fn seen_snapshot(id: String, messages: Vec<khor_gui_core::SeenMessage>) -> Result<(), String> {
-    khor_gui_core::seen_snapshot(&Node::root_from_env(), &id, &messages)
+async fn seen_snapshot(
+    id: String,
+    messages: Vec<khor_gui_core::SeenMessage>,
+) -> Result<(), String> {
+    off_main(move || khor_gui_core::seen_snapshot(&Node::root_from_env(), &id, &messages)).await
 }
 
 #[tauri::command]
