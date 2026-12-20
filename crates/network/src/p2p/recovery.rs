@@ -591,7 +591,9 @@ fn classify_error(error: &(dyn std::error::Error + 'static)) -> &'static str {
     use iroh::endpoint::{ConnectionError, ReadError, ReadToEndError, StoppedError, WriteError};
     let mut current = Some(error);
     for _ in 0..8 {
-        let Some(error) = current else { break; };
+        let Some(error) = current else {
+            break;
+        };
         if let Some(error) = error.downcast_ref::<ConnectionError>() {
             return match error {
                 ConnectionError::VersionMismatch => "quic_version_mismatch",
@@ -614,18 +616,51 @@ fn classify_error(error: &(dyn std::error::Error + 'static)) -> &'static str {
                 ConnectionError::CidsExhausted => "quic_connection_ids_exhausted",
             };
         }
-        if matches!(error.downcast_ref::<ReadError>(), Some(ReadError::Reset(_))) { return "stream_reset_by_peer"; }
-        if matches!(error.downcast_ref::<ReadError>(), Some(ReadError::ClosedStream)) { return "read_stream_closed"; }
-        if matches!(error.downcast_ref::<WriteError>(), Some(WriteError::Stopped(_))) { return "stream_stopped_by_peer"; }
-        if matches!(error.downcast_ref::<WriteError>(), Some(WriteError::ClosedStream)) { return "write_stream_closed"; }
-        if matches!(error.downcast_ref::<ReadToEndError>(), Some(ReadToEndError::TooLong)) { return "response_too_long"; }
-        if matches!(error.downcast_ref::<ReadError>(), Some(ReadError::ZeroRttRejected))
-            || matches!(error.downcast_ref::<WriteError>(), Some(WriteError::ZeroRttRejected))
-            || matches!(error.downcast_ref::<StoppedError>(), Some(StoppedError::ZeroRttRejected)) { return "zero_rtt_rejected"; }
+        if matches!(error.downcast_ref::<ReadError>(), Some(ReadError::Reset(_))) {
+            return "stream_reset_by_peer";
+        }
+        if matches!(
+            error.downcast_ref::<ReadError>(),
+            Some(ReadError::ClosedStream)
+        ) {
+            return "read_stream_closed";
+        }
+        if matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::Stopped(_))
+        ) {
+            return "stream_stopped_by_peer";
+        }
+        if matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::ClosedStream)
+        ) {
+            return "write_stream_closed";
+        }
+        if matches!(
+            error.downcast_ref::<ReadToEndError>(),
+            Some(ReadToEndError::TooLong)
+        ) {
+            return "response_too_long";
+        }
+        if matches!(
+            error.downcast_ref::<ReadError>(),
+            Some(ReadError::ZeroRttRejected)
+        ) || matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::ZeroRttRejected)
+        ) || matches!(
+            error.downcast_ref::<StoppedError>(),
+            Some(StoppedError::ZeroRttRejected)
+        ) {
+            return "zero_rtt_rejected";
+        }
         if let Some(error) = error.downcast_ref::<std::io::Error>() {
             // Exact local literals only; never emit the source string.
             match error.to_string().as_str() {
-                "connection violated auto_direct_relay allowed routes" => return "route_policy_violation",
+                "connection violated auto_direct_relay allowed routes" => {
+                    return "route_policy_violation";
+                }
                 "peer stopped the request" => return "peer_stopped_request",
                 "too many progress frames" => return "progress_frame_limit",
                 "progress response oversized" => return "progress_response_limit",

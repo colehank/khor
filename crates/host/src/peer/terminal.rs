@@ -838,7 +838,8 @@ impl PeerHost {
                 *until = Instant::now() + lease::LIFETIME;
             }
             let renewed_until = *until;
-            if extend && owned
+            if extend
+                && owned
                 && let Some(epoch) = registry.write_epochs.get_mut(&current.id)
             {
                 epoch.until = renewed_until;
