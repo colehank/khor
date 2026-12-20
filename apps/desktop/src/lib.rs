@@ -5,6 +5,7 @@ use std::{fs::File, io::Read, path::Path, time::SystemTime};
 #[cfg(unix)]
 pub mod local_sessions;
 pub mod text_output;
+pub mod terminal_grid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeSummary {

@@ -1,0 +1,18 @@
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -102,0 +103,5 @@
++    /// Whether no escape sequence or UTF-8 scalar is pending.
++    pub fn is_ground(&self) -> bool {
++        self.state == State::Ground && self.partial_utf8_len == 0
++    }
++
+diff --git a/src/ansi.rs b/src/ansi.rs
+--- a/src/ansi.rs
++++ b/src/ansi.rs
+@@ -357,0 +358,5 @@
++    }
++
++    /// Whether parser and synchronized-update buffers are at a clean boundary.
++    pub fn is_ground(&self) -> bool {
++        self.parser.is_ground() && self.sync_bytes_count() == 0

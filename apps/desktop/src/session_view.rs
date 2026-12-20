@@ -7,6 +7,7 @@ use gpui::{
 use khor_desktop::local_sessions::{
     InputOutcome, PendingReceipt, ReadFailure, SessionHandle, Transcript,
 };
+use khor_desktop::terminal_grid::Grid;
 use khor_protocol::InputOffer;
 use std::time::{Duration, Instant};
 actions!(
@@ -30,6 +31,17 @@ struct Pending {
 pub struct SessionView {
     handle: SessionHandle,
     transcript: Transcript,
+    grid: Option<Grid>,
+    grid_cursor: u64,
+    grid_geometry: Option<(usize, usize)>,
+    grid_epoch: u64,
+    grid_open: bool,
+    grid_loading: bool,
+    grid_scroll: gpui::ScrollHandle,
+    grid_info_pending: bool,
+    grid_info_next: Instant,
+    #[cfg(feature = "qa")]
+    grid_report: Option<serde_json::Value>,
     input: Entity<LineInput>,
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
@@ -42,6 +54,8 @@ pub struct SessionView {
     offer: Option<InputOffer>,
     offer_at: Option<Instant>,
     offering: bool,
+    offer_failures: u8,
+    offer_after: Instant,
     pending: Option<Pending>,
     discarded: Option<PendingReceipt>,
     sending: bool,
@@ -67,6 +81,17 @@ impl SessionView {
         Self {
             handle,
             transcript: Transcript::default(),
+            grid: None,
+            grid_cursor: 0,
+            grid_geometry: None,
+            grid_epoch: 0,
+            grid_open: false,
+            grid_loading: false,
+            grid_scroll: gpui::ScrollHandle::new(),
+            grid_info_pending: false,
+            grid_info_next: Instant::now(),
+            #[cfg(feature = "qa")]
+            grid_report: None,
             input,
             focus: cx.focus_handle(),
             scroll,
@@ -79,6 +104,8 @@ impl SessionView {
             offer: None,
             offer_at: None,
             offering: false,
+            offer_failures: 0,
+            offer_after: Instant::now(),
             pending: None,
             discarded: None,
             sending: false,
@@ -144,6 +171,15 @@ impl SessionView {
         self.epoch = self.epoch.saturating_add(1);
         self.stream = StreamState::Revoked;
         self.transcript = Transcript::default();
+        self.grid = None;
+        self.grid_geometry = None;
+        self.grid_epoch = self.grid_epoch.saturating_add(1);
+        #[cfg(feature = "qa")]
+        {
+            self.grid_report = None;
+        }
+        self.grid_open = false;
+        self.grid_loading = false;
         self.lines.clear();
         self.plain.clear();
         self.row_cells = 0;
@@ -157,6 +193,156 @@ impl SessionView {
         }
         self.notice = "此会话的访问已失效";
         cx.notify();
+    }
+    #[cfg(feature = "qa")]
+    fn update_grid_report(&mut self) {
+        use alacritty_terminal::{
+            term::cell::Flags,
+            vte::ansi::{Color, NamedColor},
+        };
+        self.grid_report = self.grid.as_ref().map(|grid| {
+            let snapshot = grid.snapshot();
+            let mut nonblank = 0; let mut wide = 0; let mut styled = 0; let mut cursor = None;
+            for (row, cells) in snapshot.rows.iter().enumerate() {
+                let mut column = 0;
+                for cell in cells {
+                    nonblank += usize::from(!cell.text.trim().is_empty());
+                    wide += usize::from(cell.width == 2);
+                    styled += usize::from(cell.foreground != Color::Named(NamedColor::Foreground) || cell.background != Color::Named(NamedColor::Background) || cell.flags.contains(Flags::INVERSE));
+                    if cell.cursor { cursor = Some((column, row)); }
+                    column += cell.width;
+                }
+            }
+            serde_json::json!({"columns":snapshot.columns,"rows":snapshot.rows.len(),"nonblank":nonblank,"wide":wide,"styled":styled,"cursor":cursor,"alternate":snapshot.alternate_screen,"display_offset":snapshot.display_offset})
+        });
+    }
+    fn toggle_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid_loading || self.stream == StreamState::Revoked {
+            return;
+        }
+        self.grid_epoch = self.grid_epoch.saturating_add(1);
+        if self.grid_open {
+            self.grid_open = false;
+            self.grid_geometry = None;
+            self.grid_info_pending = false;
+            self.grid = None;
+            self.plain = khor_desktop::text_output::project(self.transcript.raw_bytes());
+            self.row_cells = 0;
+            self.offer_after = Instant::now();
+            self.offer_failures = 0;
+            window.focus(&self.input.read(cx).focus_handle(cx), cx);
+            self.refresh(window, cx);
+            cx.notify();
+            return;
+        }
+        self.grid_loading = true;
+        let handle = self.handle.clone();
+        let epoch = self.epoch;
+        let grid_epoch = self.grid_epoch;
+        let work = cx
+            .background_executor()
+            .spawn(async move { handle.terminal_info() });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    if epoch != this.epoch || grid_epoch != this.grid_epoch {
+                        return;
+                    }
+                    this.grid_loading = false;
+                    if !this.active {
+                        return;
+                    }
+                    if this.handle.is_retired() || matches!(result, Err(ReadFailure::Revoked)) {
+                        this.revoke(window, cx);
+                        return;
+                    }
+                    if let Ok(info) = result {
+                        let dimensions = (
+                            usize::from(info.geometry.columns),
+                            usize::from(info.geometry.rows),
+                        );
+                        let Some(mut grid) = Grid::new(dimensions.0, dimensions.1) else {
+                            this.notice = "当前终端尺寸不支持网格，保留文本（至少2列、1行）";
+                            cx.notify();
+                            return;
+                        };
+                        this.grid_geometry = Some(dimensions);
+                        grid.feed_in_epoch(this.transcript.raw_bytes(), None);
+                        this.grid = Some(grid);
+                        this.grid_cursor = this.transcript.cursor;
+                        this.grid_open = true;
+                        #[cfg(feature = "qa")]
+                        this.update_grid_report();
+                        this.offer_epoch = this.offer_epoch.saturating_add(1);
+                        this.offer = None;
+                        this.offer_at = None;
+                        window.focus(&this.focus, cx);
+                        this.notice = "终端网格 · 只读观察";
+                    } else {
+                        this.notice = "暂时无法确认终端尺寸，保留文本；可重试网格";
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn refresh_grid_geometry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.grid_open
+            || self.grid_info_pending
+            || Instant::now() < self.grid_info_next
+            || self.host_exited
+        {
+            return;
+        }
+        self.grid_info_pending = true;
+        self.grid_info_next = Instant::now() + Duration::from_secs(1);
+        let handle = self.handle.clone();
+        let epoch = self.epoch;
+        let grid_epoch = self.grid_epoch;
+        let work = cx
+            .background_executor()
+            .spawn(async move { handle.terminal_info() });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = work.await;
+            let _ = cx.update(|window, app| {
+                weak.update(app, |this, cx| {
+                    if epoch != this.epoch || grid_epoch != this.grid_epoch || !this.grid_open {
+                        return;
+                    }
+                    this.grid_info_pending = false;
+                    if this.handle.is_retired() || matches!(result, Err(ReadFailure::Revoked)) {
+                        this.revoke(window, cx);
+                        return;
+                    }
+                    if let Ok(info) = result {
+                        let dimensions = (
+                            usize::from(info.geometry.columns),
+                            usize::from(info.geometry.rows),
+                        );
+                        if this.grid_geometry != Some(dimensions) {
+                            this.grid_geometry = Some(dimensions);
+                            this.grid = Grid::new(dimensions.0, dimensions.1).map(|mut grid| {
+                                grid.feed_in_epoch(this.transcript.raw_bytes(), None);
+                                grid
+                            });
+                            this.grid_cursor = this.transcript.cursor;
+                            this.notice = if this.grid.is_some() {
+                                "终端网格 · 只读观察"
+                            } else {
+                                "当前终端尺寸不支持网格，原始记录保留；可返回文本"
+                            };
+                            #[cfg(feature = "qa")]
+                            this.update_grid_report();
+                            cx.notify();
+                        }
+                    }
+                })
+            });
+        })
+        .detach();
     }
     fn offer_fresh(&self) -> bool {
         self.offer.is_some()
@@ -175,7 +361,12 @@ impl SessionView {
         }
     }
     fn refresh_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.offering || self.host_exited || self.stream == StreamState::Revoked {
+        if self.grid_open
+            || self.offering
+            || Instant::now() < self.offer_after
+            || self.host_exited
+            || self.stream == StreamState::Revoked
+        {
             return;
         }
         self.offering = true;
@@ -203,18 +394,29 @@ impl SessionView {
                         .as_ref()
                         .map(|offer| (offer.sequence, offer.nonce.clone()));
                     if offer_epoch == this.offer_epoch
+                        && !this.grid_open
                         && !this.host_exited
                         && started.elapsed() <= Duration::from_millis(750)
-                        && let Ok(offer) = result
                     {
-                        this.offer = offer.offer.filter(|value| {
-                            offer.input_ready
-                                && value.sequence >= this.accepted_floor
-                                && !this.pending.as_ref().is_some_and(|pending| {
-                                    pending.receipt.request_id() == value.sequence.to_string()
-                                })
-                        });
-                        this.offer_at = Some(started);
+                        if let Ok(offer) = result {
+                            this.offer = offer.offer.filter(|value| {
+                                offer.input_ready
+                                    && value.sequence >= this.accepted_floor
+                                    && !this.pending.as_ref().is_some_and(|pending| {
+                                        pending.receipt.request_id() == value.sequence.to_string()
+                                    })
+                            });
+                            this.offer_at = Some(started);
+                            this.offer_failures = 0;
+                            this.offer_after = Instant::now() + Duration::from_millis(250);
+                        } else {
+                            // Capacity/IPC uncertainty withdraws admission, not read authority.
+                            this.offer = None;
+                            this.offer_at = None;
+                            this.offer_failures = this.offer_failures.saturating_add(1);
+                            this.offer_after = Instant::now()
+                                + Duration::from_millis(250 << this.offer_failures.min(4));
+                        }
                     }
                     this.expire_offer(cx);
                     if previous
@@ -237,6 +439,7 @@ impl SessionView {
         }
         self.expire_offer(cx);
         self.refresh_offer(window, cx);
+        self.refresh_grid_geometry(window, cx);
         if !self.reading && self.stream == StreamState::Ended {
             self.reading = true;
             let handle = self.handle.clone();
@@ -297,6 +500,24 @@ impl SessionView {
                                 let mut appended = false;
                                 for output in outputs {
                                     appended |= output.next > this.transcript.cursor;
+                                    if let Some(grid) = &mut this.grid
+                                        && output.next > this.grid_cursor
+                                    {
+                                        if output.start > this.grid_cursor {
+                                            let (columns, rows) = grid.dimensions();
+                                            if let Some(replacement) = Grid::new(columns, rows) {
+                                                *grid = replacement;
+                                            }
+                                            this.grid_cursor = output.start;
+                                        }
+                                        let skip = this
+                                            .grid_cursor
+                                            .saturating_sub(output.start)
+                                            .min(output.bytes.len() as u64)
+                                            as usize;
+                                        grid.feed_in_epoch(&output.bytes[skip..], None);
+                                        this.grid_cursor = output.next;
+                                    }
                                     this.host_exited |= output.exited;
                                     this.stream = if output.exited {
                                         StreamState::Ended
@@ -306,7 +527,11 @@ impl SessionView {
                                     this.transcript.apply(output);
                                 }
                                 changed |= appended;
-                                if appended {
+                                #[cfg(feature = "qa")]
+                                if appended && this.grid_open {
+                                    this.update_grid_report();
+                                }
+                                if appended && !this.grid_open {
                                     this.plain = khor_desktop::text_output::project(
                                         this.transcript.text().as_bytes(),
                                     );
@@ -340,6 +565,9 @@ impl SessionView {
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.expire_offer(cx);
+        if self.grid_open {
+            return;
+        }
         if self.input.read(cx).composing() || self.sending || self.stream == StreamState::Revoked {
             return;
         }
@@ -574,6 +802,34 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         use gpui::EntityInputHandler;
+        if let Some(open) = command.get("grid").and_then(|value| value.as_bool())
+            && open != self.grid_open
+        {
+            self.toggle_grid(window, cx);
+        }
+        if self.grid_open
+            && (command.get("grid_scroll_y").is_some() || command.get("grid_scroll_x").is_some())
+        {
+            let scroll = self.grid_scroll.clone();
+            let x = command
+                .get("grid_scroll_x")
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.) as f32;
+            let y = command
+                .get("grid_scroll_y")
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.) as f32;
+            window.on_next_frame(move |window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: scroll.bounds().center(),
+                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            });
+        }
         if let Some(text) = command.get("text").and_then(|value| value.as_str()) {
             self.input.update(cx, |input, cx| {
                 let end = input.text().encode_utf16().count();
@@ -599,6 +855,8 @@ impl SessionView {
     pub fn snapshot(&self, window: &Window, cx: &App) -> serde_json::Value {
         serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
             "host_pid":self.handle.host_pid(),"shell_pid":self.handle.shell_pid(),"cursor":self.transcript.cursor,
+            "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
+            "grid_open":self.grid_open,"grid_loading":self.grid_loading,"grid_dimensions":self.grid_geometry,"grid":self.grid_report,
             "output_bytes":self.transcript.len(),"input_bytes":self.input.read(cx).text().len(),
             "input_revision":self.input.read(cx).revision(),"input_focused":self.input.read(cx).focus_handle(cx).is_focused(window),
             "scroll_y":f32::from(self.scroll.offset().y),"output_width":self.list_scroll.0.borrow().last_item_size.map(|size|f32::from(size.item.width)),"row_cells":self.row_cells,"retired":self.stream==StreamState::Revoked,
@@ -670,7 +928,11 @@ impl Render for SessionView {
                     .child(format!(
                         "{} · {}",
                         status,
-                        if self.host_exited {
+                        if self.grid_open && self.grid.is_none() {
+                            "当前尺寸不支持网格"
+                        } else if self.grid_open {
+                            "网格观察 · 未取得控制权"
+                        } else if self.host_exited {
                             "已结束"
                         } else if self.pending.is_some() {
                             "核实原请求"
@@ -679,9 +941,39 @@ impl Render for SessionView {
                         } else {
                             "等待写入就绪"
                         }
-                    )),
+                    ))
+                    .child(
+                        div()
+                            .id("terminal-view-mode")
+                            .p(px(GAP_IN))
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_grid(window, cx)),
+                            )
+                            .child(if self.grid_loading {
+                                "确认终端尺寸…"
+                            } else if self.grid_open {
+                                "返回文本"
+                            } else {
+                                "终端网格"
+                            }),
+                    ),
             )
-            .child(
+            .child(if self.grid_open {
+                div()
+                    .id("terminal-grid")
+                    .w_full()
+                    .min_w_0()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_scroll()
+                    .track_scroll(&self.grid_scroll)
+                    .when_some(self.grid.as_ref(), |view, grid| {
+                        view.child(crate::grid_output::render(grid.snapshot(), cell, colors))
+                    })
+                    .when(self.grid.is_none(), |view| view.child(div().id("unsupported-grid-geometry").p(px(GAP_ROW)).whitespace_normal().child(format!("当前终端尺寸 {}×{} 不支持网格（至少2列、1行）。原始记录保留，可返回文本查看。",self.grid_geometry.map(|value|value.0).unwrap_or(0),self.grid_geometry.map(|value|value.1).unwrap_or(0)))))
+                    .into_any_element()
+            } else {
                 gpui::uniform_list(
                     "terminal-output",
                     self.lines.len().max(1),
@@ -708,73 +1000,77 @@ impl Render for SessionView {
                 .on_scroll(cx.listener(|this, _, _, _| this.cancel_follow()))
                 .flex_1()
                 .min_h_0()
-                .px(px(GAP_ROW)),
-            )
-            .when(self.stream != StreamState::Revoked, |view| {
-                view.child(
-                    div()
-                        .flex_none()
-                        .p(px(GAP_ROW))
-                        .border_t(px(HAIRLINE))
-                        .border_color(colors.hairline)
-                        .flex()
-                        .flex_col()
-                        .gap(px(GAP_IN))
-                        .child(self.input.clone())
-                        .child(
-                            div()
-                                .text_size(px(CAPTION))
-                                .text_color(colors.muted)
-                                .child(self.notice),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(GAP_IN))
-                                .child(
-                                    div()
-                                        .id("send-terminal")
-                                        .h(px(CONTROL))
-                                        .px(px(GAP_IN))
-                                        .flex()
-                                        .items_center()
-                                        .rounded(px(RADIUS_SM))
-                                        .border(px(HAIRLINE))
-                                        .border_color(colors.hairline)
-                                        .hover(|style| style.bg(colors.fill))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.submit(window, cx)
-                                        }))
-                                        .child(if self.pending.is_some() {
-                                            "查询原请求"
-                                        } else {
-                                            "发送到终端"
-                                        }),
-                                )
-                                .when(self.pending.is_some() && !self.sending, |row| {
-                                    row.child(
+                .px(px(GAP_ROW))
+                .into_any_element()
+            })
+            .when(
+                self.stream != StreamState::Revoked && !self.grid_open,
+                |view| {
+                    view.child(
+                        div()
+                            .flex_none()
+                            .p(px(GAP_ROW))
+                            .border_t(px(HAIRLINE))
+                            .border_color(colors.hairline)
+                            .flex()
+                            .flex_col()
+                            .gap(px(GAP_IN))
+                            .child(self.input.clone())
+                            .child(
+                                div()
+                                    .text_size(px(CAPTION))
+                                    .text_color(colors.muted)
+                                    .child(self.notice),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(GAP_IN))
+                                    .child(
                                         div()
-                                            .id("discard-terminal-request")
+                                            .id("send-terminal")
                                             .h(px(CONTROL))
                                             .px(px(GAP_IN))
                                             .flex()
                                             .items_center()
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.discard(cx)),
-                                            )
-                                            .child("停止跟踪原请求"),
+                                            .rounded(px(RADIUS_SM))
+                                            .border(px(HAIRLINE))
+                                            .border_color(colors.hairline)
+                                            .hover(|style| style.bg(colors.fill))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.submit(window, cx)
+                                            }))
+                                            .child(if self.pending.is_some() {
+                                                "查询原请求"
+                                            } else {
+                                                "发送到终端"
+                                            }),
                                     )
-                                })
-                                .child(
-                                    div()
-                                        .text_size(px(CAPTION))
-                                        .text_color(colors.muted)
-                                        .child("文本视图 · 不启动或恢复进程"),
-                                ),
-                        ),
-                )
-            })
+                                    .when(self.pending.is_some() && !self.sending, |row| {
+                                        row.child(
+                                            div()
+                                                .id("discard-terminal-request")
+                                                .h(px(CONTROL))
+                                                .px(px(GAP_IN))
+                                                .flex()
+                                                .items_center()
+                                                .on_click(
+                                                    cx.listener(|this, _, _, cx| this.discard(cx)),
+                                                )
+                                                .child("停止跟踪原请求"),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .text_size(px(CAPTION))
+                                            .text_color(colors.muted)
+                                            .child("文本视图 · 不启动或恢复进程"),
+                                    ),
+                            ),
+                    )
+                },
+            )
     }
 }
 pub fn install(cx: &mut App) {

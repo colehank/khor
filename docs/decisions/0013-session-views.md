@@ -107,3 +107,76 @@ real lease expiry, independent sessions and a real separate-process legacy lock
 startup/crash/residual lifecycle. That lock fixture is not an authenticated QUIC
 integration test. Native grid rendering and continuous key input remain the next
 slice and are not claimed by this protocol test.
+
+## Mature grid presentation
+
+Desktop uses the same `alacritty_terminal 0.26.1-dev` Git revision as the reviewed
+Zed tree: `4c129667ce56611becdc82de6e28218c80e2e88f`, default features disabled,
+Apache-2.0. It consumes the existing Host stream; it never opens a PTY, starts a
+Host, executes a terminal application or infers an agent identity. Each retained
+view owns its screen parser. The existing one-MiB transcript and sixteen-view
+cache remain bounded; the grid's mature scrolling history is capped at 1,000
+lines and is released when switching back to text.
+
+The published `vte 0.15.0` archive is retained under `third_party/vte` with only
+two read-only boundary queries. The exact archive, patch explanation, licenses
+and per-file SHA-256 set are recorded there and in the registered vendor review.
+The mature parser retains its screen and partial UTF-8 state across ownership
+changes. An unfinished device request spanning replay or controller epochs is
+muted until that parser reaches a clean boundary; a new full request under the
+current epoch may then reply. OSC52 is disabled. No escape lexer or pattern
+matching parser is added. The dependency guard rejects a second backend/parser,
+a source or version change, changed vendor bytes and any Core, Headless or
+SessionHost reachability. Existing advisory and global license policies remain. Because cargo-deny 0.20.2
+skips path crates during advisory matching, the shared vendor policy also
+checks a separate, unpatched registry baseline with the same name/version and
+original archive checksum. The CI-only upstream-audit workspace is never linked
+into a product. It uses the same root deny.toml for advisories and yanked
+versions, and fails if a vendor registration or mirror dependency is removed,
+patched, duplicated or changed. The normal whole-product deny check still runs.
+
+`TerminalGrid` is an explicit view of a currently confirmed Host geometry. A
+failed initial geometry query keeps the text page and draft available. Ordinary
+read contention retains the grid; a confirmed source/generation withdrawal
+clears its cells, cached diagnostics and text without restoration reviving them.
+An observer never resizes the Host or forwards device replies. The wrapper
+uses the mature backend's own MIN_COLUMNS/MIN_SCREEN_LINES constants (currently
+two columns and one row). A confirmed unsupported PTY size withdraws the old
+grid and shows a visible explanation while retaining the original record and
+draft. It never silently clamps a one-column PTY into a fake two-column screen;
+a later supported size rebuilds the grid. Geometry queries
+are single-flight and at most once per second; unchanged observations neither
+reparse the screen nor repaint it. A real geometry change replays the retained
+stream once under the new confirmed dimensions. Missing retained history is
+still visibly marked; an old or ended Host with no verifiable geometry does not
+receive an invented screen size.
+
+The current native grid slice is **read-only observation**. Its explicit mode
+switch preserves the original single-line text draft. Continuous raw keyboard
+input, controller acquisition UI and controller-owned viewport resize follow the
+Runtime API above; they are not claimed by a grid screenshot. Existing receipt
+reconciliation remains active when switching presentation. Parsed CLI records
+and native ACP views remain separate follow-up work with verified source
+identity; a shell running Vim is still a shell session.
+
+The mobile libghostty decision is unchanged. Desktop Alacritty state and
+libghostty snapshots are not interchangeable. Their shared Khor boundary is the
+original raw stream/cursor and generation, current writer authority, immutable
+input receipts and authoritative geometry. Mobile must separately prove replay
+and observer muting and separate device responses from user input. Desktop's
+parser-boundary test is not evidence that an iPhone or Android wrapper does so.
+
+```sh
+cargo build --locked -p khor-desktop -p khor-node -p khor-session-host --features khor-desktop/qa
+python3 tests/desktop/grids.py target/debug NEW_PRIVATE_FIXTURE
+```
+
+This opens two test-only native windows onto real Vim in one existing PTY,
+verifies observer high-water/geometry invariance, actual controller resize,
+metadata contention and confirmed withdrawal. QA commands use the same view
+mode switch and window-local pointer-scroll path. Explicit `capture_image` uses
+a fresh path, the existing atomic no-clobber writer and a capture generation;
+no late previous completion can mark a newer image complete. Tests reclaim all
+owned processes and fully decode both PNGs before reporting success. No screen
+capture or global keyboard/mouse automation is used. Production builds do not
+accept the QA channel or publish terminal cells in reports.
