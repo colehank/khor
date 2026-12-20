@@ -20,6 +20,8 @@ khor-peer terminal CLIENT_DATA LOCAL_IP:0 SERVER_ID SERVER_IP:PORT SESSION GENER
 {"op":"detach"}
 ```
 
+回执不存在、已淘汰或暂时拒绝不等同于撤销会话授权，也不清掉已有读视图。Attach 的只读/可写范围是上限，新输入仍须使用原 grant、会话代次和附件做新的 WriteReady，执行端随后再核权。预检成功才允许发送这一次新输入。只读、detach、真正撤权、写者被取代和代次变化不会被这个恢复入口放宽，旧 Input 不自动重发。
+
 输出value.bytes为PTY字节，value.next是下一游标，gap明确告知窗口缺口。input请求ID遵守P1数字序号并递增，保存原请求标识、必要状态或摘要，避免落盘终端明文或口令。未知结果只查receipt，不盲发。EOF或连接断开不杀Shell；用同一附件与保存游标重新连接，若原连接还可能存活，用模式resume明确接管，旧连接之后不能再写。read模式只读，用EOF退出，不会释放别人的写者。写者detach后当前客户端不能输入，另一个附件默认busy。按会话独占一个授权写者，其余可显式授只读。
 
 ```sh
