@@ -4,50 +4,125 @@ use alacritty_terminal::{
     term::cell::Flags,
     vte::ansi::{Color, NamedColor},
 };
-use gpui::{Rgba, div, prelude::*, px, rgb};
+use gpui::{
+    Bounds, Pixels, Rgba, ShapedLine, TextRun, canvas, fill, font, point, prelude::*, px, rgb, size,
+};
 use khor_desktop::terminal_grid::GridSnapshot;
 
+struct PaintedCell {
+    bounds: Bounds<Pixels>,
+    background: Rgba,
+    line: Option<ShapedLine>,
+}
+
 pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(snapshot.columns as f32 * cell))
-        .children(snapshot.rows.into_iter().map(move |row| {
-            div()
-                .flex()
-                .flex_none()
-                .h(px(BODY * 1.4))
-                .line_height(px(BODY * 1.4))
-                .children(row.into_iter().map(move |cell_value| {
-                    let mut foreground = color(cell_value.foreground, colors.ink, colors);
-                    let mut background = color(cell_value.background, colors.canvas, colors);
-                    if cell_value.flags.contains(Flags::INVERSE) {
+    let width = snapshot.columns as f32 * cell;
+    let line_height = BODY * 1.4;
+    let height = snapshot.rows.len() as f32 * line_height;
+    canvas(
+        move |bounds, window, _| {
+            // Use GPUI's actual ancestor clip, including both scroll axes. The
+            // terminal model stays complete; only visible cells are shaped.
+            let clip = window.content_mask().bounds;
+            let top = clip.top().max(bounds.top());
+            let bottom = clip.bottom().min(bounds.bottom());
+            let left = clip.left().max(bounds.left());
+            let right = clip.right().min(bounds.right());
+            if top >= bottom || left >= right {
+                return Vec::new();
+            }
+            let first_row = (f32::from(top - bounds.top()) / line_height)
+                .floor()
+                .max(0.) as usize;
+            let last_row = ((f32::from(bottom - bounds.top()) / line_height).ceil() as usize)
+                .min(snapshot.rows.len());
+            let first_column = (f32::from(left - bounds.left()) / cell).floor().max(0.) as usize;
+            let last_column = (f32::from(right - bounds.left()) / cell).ceil() as usize;
+            let mut painted = Vec::new();
+            for (row, cells) in snapshot
+                .rows
+                .iter()
+                .enumerate()
+                .take(last_row)
+                .skip(first_row)
+            {
+                let mut column = 0;
+                for value in cells {
+                    let next = column + value.width;
+                    if next <= first_column {
+                        column = next;
+                        continue;
+                    }
+                    if column >= last_column {
+                        break;
+                    }
+                    let mut foreground = color(value.foreground, colors.ink, colors);
+                    let mut background = color(value.background, colors.canvas, colors);
+                    if value.flags.contains(Flags::INVERSE) {
                         std::mem::swap(&mut foreground, &mut background);
                     }
-                    if cell_value.cursor {
+                    if value.cursor {
                         std::mem::swap(&mut foreground, &mut background);
                     }
-                    let text = if cell_value.flags.contains(Flags::HIDDEN) {
-                        " ".repeat(cell_value.width)
+                    let origin = point(
+                        bounds.left() + px(column as f32 * cell),
+                        bounds.top() + px(row as f32 * line_height),
+                    );
+                    let text = &value.text;
+                    let line = if value.flags.contains(Flags::HIDDEN) || text.trim().is_empty() {
+                        None
                     } else {
-                        cell_value.text
+                        let mut face = font("Menlo");
+                        if value.flags.contains(Flags::BOLD) {
+                            face.weight = gpui::FontWeight::BOLD;
+                        }
+                        let run = TextRun {
+                            len: text.len(),
+                            font: face,
+                            color: foreground.into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        Some(window.text_system().shape_line(
+                            text.clone().into(),
+                            px(BODY),
+                            &[run],
+                            None,
+                        ))
                     };
-                    div()
-                        .flex_none()
-                        .w(px(cell_value.width as f32 * cell))
-                        .h(px(BODY * 1.4))
-                        .overflow_hidden()
-                        .font_family("Menlo")
-                        .text_size(px(BODY))
-                        .bg(background)
-                        .text_color(foreground)
-                        .when(cell_value.flags.contains(Flags::BOLD), |view| {
-                            view.font_weight(gpui::FontWeight::BOLD)
-                        })
-                        .child(text)
-                }))
-        }))
+                    painted.push(PaintedCell {
+                        bounds: Bounds::new(
+                            origin,
+                            size(px(value.width as f32 * cell), px(line_height)),
+                        ),
+                        background,
+                        line,
+                    });
+                    column = next;
+                }
+            }
+            painted
+        },
+        move |_, cells, window, cx| {
+            for value in cells {
+                window.paint_quad(fill(value.bounds, value.background));
+                if let Some(line) = value.line {
+                    let _ = line.paint(
+                        value.bounds.origin,
+                        px(line_height),
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
+                }
+            }
+        },
+    )
+    .flex_none()
+    .w(px(width))
+    .h(px(height))
 }
 fn color(value: Color, fallback: Rgba, colors: Palette) -> Rgba {
     match value {

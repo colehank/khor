@@ -180,3 +180,21 @@ no late previous completion can mark a newer image complete. Tests reclaim all
 owned processes and fully decode both PNGs before reporting success. No screen
 capture or global keyboard/mouse automation is used. Production builds do not
 accept the QA channel or publish terminal cells in reports.
+
+The initial per-cell GPUI element renderer was measured after its freeze. A real
+512×256 PTY in a 400×500 test window exceeded the fixture's memory safety stop
+and could not handle its next QA command. Rendering now uses one GPUI canvas,
+the existing ancestor content mask on both scroll axes, and GPUI's mature text
+shaping/paint API for visible fixed-position cells. The complete parser state
+remains in Alacritty; drawing does not resize or truncate the underlying screen.
+The same short fixture completed after this change; raw counts and limitations
+are in `docs/architecture/evidence/p42/grid-render-measurements.json`.
+
+```sh
+cc -O2 -Wall -Wextra -Werror tests/desktop/owned-memory.c -lproc -o OWN_PRIVATE_DIR/owned-memory
+python3 tests/desktop/grid_performance.py target/debug NEW_PRIVATE_FIXTURE OWN_PRIVATE_DIR/owned-memory
+```
+
+Only the fixture's verified PID is sampled. The safety threshold is a stop for
+this bounded experiment, not a product-memory allowance or a replacement for
+long-run/release measurements. Existing CLI and architecture budgets stay fixed.
