@@ -234,6 +234,7 @@ pub(crate) fn select(found: &mut Findings, hosts: &[(u32, Option<String>)]) {
                 category: "codex",
                 kind: khor_core::kind::TUI,
                 sighting: crate::adaptor::Sighting {
+                    state_pending: false,
                     vendor_session_id: id,
                     title: "codex".into(),
                     word: khor_core::State::Idle,
@@ -278,6 +279,7 @@ mod tests {
             category: "codex",
             kind: "tui",
             sighting: Sighting {
+                state_pending: false,
                 vendor_session_id: id.into(),
                 title: "project".into(),
                 word: khor_core::State::Done,

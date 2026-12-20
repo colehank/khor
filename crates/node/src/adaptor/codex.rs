@@ -967,14 +967,10 @@ impl Adaptor for Codex {
                 }
             };
             taken.push(&rollout.path);
-            let (word, at_ms) = last_word(&rollout.path)
-                // A transcript khor understands completely that records
-                // no turn: the session started and nothing has happened
-                // in it. That is 空闲, and it is a reading rather than a
-                // guess — the absence of turn events is itself the
-                // evidence.
-                .unwrap_or((State::Idle, rollout.started_ms));
+            let reading = discovered_state(&rollout.path, rollout.started_ms);
+            let (word, at_ms) = reading.unwrap_or((State::Idle, rollout.started_ms));
             sweep.rows.push(Sighting {
+                state_pending: reading.is_none(),
                 vendor_session_id: meta.session_id.clone(),
                 title: title_of(meta.cwd.as_deref()),
                 word,
@@ -1021,12 +1017,13 @@ impl Codex {
                 sweep.unmapped += 1;
                 continue;
             };
-            let (word, at_ms) =
-                last_word(&rollout.path).unwrap_or((State::Idle, rollout.started_ms));
+            let reading = discovered_state(&rollout.path, rollout.started_ms);
+            let (word, at_ms) = reading.unwrap_or((State::Idle, rollout.started_ms));
             if !meta.is_subagent {
                 sweep.terminal_threads.push(meta.session_id.clone());
             }
             sweep.rows.push(Sighting {
+                state_pending: reading.is_none(),
                 vendor_session_id: meta.session_id.clone(),
                 title: title_of(meta.cwd.as_deref()),
                 word,
@@ -1224,6 +1221,9 @@ impl<R: std::io::BufRead> std::io::Read for StateLine<'_, R> {
 struct StateCursor {
     metadata: std::fs::Metadata,
     upto: u64,
+    // Earlier bytes remain unknown until a bounded backward refresh finds
+    // the last state event or reaches the start of the rollout.
+    prefix: Option<u64>,
     word: Option<(State, Option<i64>)>,
     answer: Option<(State, Option<i64>)>,
     used: std::time::Instant,
@@ -1244,39 +1244,73 @@ fn same_rollout(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 }
 
 #[derive(Default)]
-struct StateCache(std::collections::HashMap<PathBuf, StateCursor>);
+struct StateCache {
+    cursors: std::collections::HashMap<PathBuf, StateCursor>,
+    last_read_succeeded: bool,
+}
 
 impl StateCache {
     fn read(&mut self, path: &Path) -> Option<(State, i64)> {
-        use std::io::{Read, Seek, SeekFrom};
+        self.last_read_succeeded = false;
+        self.read_inner(path, false)
+    }
+
+    fn read_inner(&mut self, path: &Path, full: bool) -> Option<(State, i64)> {
+        use std::io::{BufRead, Read, Seek, SeekFrom};
         let mut file = std::fs::File::open(path).ok()?;
         let metadata = file.metadata().ok()?;
         let previous = self
-            .0
+            .cursors
             .get_mut(path)
             .filter(|c| same_rollout(&c.metadata, &metadata));
         if let Some(c) = previous.as_ref()
             && c.metadata.len() == metadata.len()
             && c.metadata.modified().ok() == metadata.modified().ok()
         {
-            let c = self.0.get_mut(path)?;
+            let c = self.cursors.get_mut(path)?;
             c.used = std::time::Instant::now();
             #[cfg(test)]
             {
                 c.scanned = 0;
             }
+            self.last_read_succeeded = true;
             return c
                 .answer
                 .and_then(|(w, at)| Some((w, at.or_else(|| mtime_ms(path))?)));
         }
-        // A shorter file, a replacement, or an in-place rewrite of equal
-        // length starts over. A growing file resumes at the last newline.
-        let (from, mut word) = previous
-            .filter(|c| metadata.len() > c.metadata.len())
-            .map_or((0, None), |c| (c.upto, c.word));
+        // Cold/open discovery reads a recent bounded window. A missing state
+        // stays unknown while an isolated background reader fills the prefix.
+        const WINDOW: u64 = 1024 * 1024;
+        let previous = previous.filter(|c| metadata.len() > c.metadata.len());
+        let end = metadata.len();
+        let incremental = previous.as_ref().filter(|c| end - c.upto <= WINDOW);
+        let from = if full {
+            0
+        } else {
+            incremental.map_or(end.saturating_sub(WINDOW), |c| c.upto)
+        };
+        let mut word = incremental.and_then(|c| c.word);
+        let mut prefix = incremental.and_then(|c| c.prefix);
         file.seek(SeekFrom::Start(from)).ok()?;
-        let mut reader = std::io::BufReader::new(file.take(metadata.len() - from));
+        let mut reader = std::io::BufReader::new(file.take(end - from));
         let mut upto = from;
+        if incremental.is_none() && from > 0 {
+            // Discard the first fragment without allocating a huge tool result.
+            loop {
+                let chunk = reader.fill_buf().ok()?;
+                if chunk.is_empty() {
+                    break;
+                }
+                let newline = chunk.iter().position(|b| *b == b'\n');
+                let consumed = newline.map_or(chunk.len(), |i| i + 1);
+                reader.consume(consumed);
+                upto += consumed as u64;
+                if newline.is_some() {
+                    break;
+                }
+            }
+            prefix = Some(from);
+        }
         let mut provisional = None;
         #[cfg(test)]
         let mut scanned = 0;
@@ -1323,23 +1357,30 @@ impl StateCache {
             upto += line.bytes;
         }
         let answer = provisional.or(word);
+        if word.is_some() {
+            prefix = None;
+        }
+        if from == 0 && incremental.is_none() {
+            prefix = None;
+        }
         // One process normally sees a handful of active threads. Old paths
         // must not turn a long-running registry into another unbounded cache.
-        if self.0.len() >= 256
-            && !self.0.contains_key(path)
+        if self.cursors.len() >= 256
+            && !self.cursors.contains_key(path)
             && let Some(old) = self
-                .0
+                .cursors
                 .iter()
                 .min_by_key(|(_, c)| c.used)
                 .map(|(p, _)| p.clone())
         {
-            self.0.remove(&old);
+            self.cursors.remove(&old);
         }
-        self.0.insert(
+        self.cursors.insert(
             path.to_owned(),
             StateCursor {
                 metadata,
                 upto,
+                prefix,
                 word,
                 answer,
                 used: std::time::Instant::now(),
@@ -1347,18 +1388,105 @@ impl StateCache {
                 scanned,
             },
         );
+        self.last_read_succeeded = true;
         answer.and_then(|(w, at)| Some((w, at.or_else(|| mtime_ms(path))?)))
     }
 }
 
-/// Serialize same-file refreshes across concurrent list/background callers.
-fn last_word(path: &Path) -> Option<(State, i64)> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<StateCache>> = std::sync::OnceLock::new();
-    CACHE
+#[derive(Default)]
+struct StateSlot {
+    cache: std::sync::Mutex<StateCache>,
+    scanning: std::sync::atomic::AtomicBool,
+}
+
+// The registry lock covers lookup only; each file has an independent cursor.
+fn state_cache(path: &Path) -> std::sync::Arc<StateSlot> {
+    type Slot = std::sync::Arc<StateSlot>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Slot>>> =
+        std::sync::OnceLock::new();
+    let mut entries = CACHE
         .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if !entries.contains_key(path) && entries.len() >= 256 {
+        if let Some(old) = entries
+            .iter()
+            .find(|(_, slot)| std::sync::Arc::strong_count(slot) == 1)
+            .map(|(path, _)| path.clone())
+        {
+            entries.remove(&old);
+        }
+    }
+    entries.entry(path.to_owned()).or_default().clone()
+}
+
+#[cfg(test)]
+fn last_word(path: &Path) -> Option<(State, i64)> {
+    state_cache(path)
+        .cache
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .read(path)
+}
+
+fn fill_state_prefix(path: &Path, slot: &std::sync::Arc<StateSlot>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    if slot.scanning.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if RUNNING
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < 2).then_some(n + 1)
+        })
+        .is_err()
+    {
+        slot.scanning.store(false, Ordering::Release);
+        return;
+    }
+    let path = path.to_owned();
+    let worker_slot = slot.clone();
+    let result = std::thread::Builder::new()
+        .name("codex-state-prefix".into())
+        .spawn(move || {
+            let mut full = StateCache::default();
+            full.read_inner(&path, true);
+            if let Some(fresh) = full.cursors.remove(&path) {
+                let mut cache = worker_slot.cache.lock().unwrap_or_else(|p| p.into_inner());
+                if cache.cursors.get(&path).is_some_and(|current| {
+                    current.prefix.is_some()
+                        && same_rollout(&current.metadata, &fresh.metadata)
+                        && current.metadata.len() == fresh.metadata.len()
+                        && current.metadata.modified().ok() == fresh.metadata.modified().ok()
+                }) {
+                    cache.cursors.insert(path, fresh);
+                }
+            }
+            worker_slot.scanning.store(false, Ordering::Release);
+            RUNNING.fetch_sub(1, Ordering::AcqRel);
+        });
+    if result.is_err() {
+        slot.scanning.store(false, Ordering::Release);
+        RUNNING.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn discovered_state(path: &Path, started_ms: i64) -> Option<(State, i64)> {
+    let slot = state_cache(path);
+    let mut cache = slot.cache.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(word) = cache.read(path) {
+        return Some(word);
+    }
+    if !cache.last_read_succeeded {
+        return None;
+    }
+    let cursor = cache.cursors.get(path)?;
+    if cursor.prefix.is_none() {
+        return Some((State::Idle, started_ms));
+    }
+    drop(cache);
+    fill_state_prefix(path, &slot);
+    None
 }
 
 fn mtime_ms(path: &Path) -> Option<i64> {
@@ -2161,6 +2289,36 @@ mod current {
     }
 
     #[test]
+    fn a_pending_state_keeps_writer_identity_and_a_visible_unknown_row() {
+        use crate::adaptor::Discovery;
+        use crate::live::LiveKind;
+        let home = Home::new("pending-state-row");
+        let path = home.rollout(THREAD, "", "");
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        let _writer = home.writer(THREAD);
+        // Hold off the optional background fill to observe the cold answer.
+        let slot = state_cache(&path);
+        slot.scanning
+            .store(true, std::sync::atomic::Ordering::Release);
+        let codex = Codex::at(home.0.clone());
+        let sweep = codex.sweep(&Procs::default());
+        assert_eq!(sweep.terminal_threads, vec![THREAD.to_owned()]);
+        assert_eq!(sweep.rows.len(), 1);
+        assert!(sweep.rows[0].state_pending);
+        let base = home.0.parent().unwrap();
+        let kind = LiveKind::new(base.to_path_buf(), khor_core::DeviceId([9; 32])).discovering(
+            std::sync::Arc::new(Discovery::at(base).with_procs(Procs::default())),
+        );
+        let rows = kind.rows(|_| 0);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].state.is_none());
+        assert!(!rows[0].dead);
+        slot.scanning
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    #[test]
     fn a_writer_backed_row_updates_its_preview_state_and_unread_without_a_pid() {
         use crate::adaptor::Discovery;
         use crate::live::LiveKind;
@@ -2470,6 +2628,81 @@ mod current {
         assert_eq!(last_word(&path), Some((State::Done, expected)));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cold_state_read_is_bounded_on_a_multi_gigabyte_rollout() {
+        use std::io::{Seek, SeekFrom, Write};
+        let home = Home::new("state-sparse-tail");
+        let path = home.rollout(THREAD, "", "");
+        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(3 * 1024 * 1024 * 1024).unwrap();
+        file.seek(SeekFrom::End(0)).unwrap();
+        writeln!(
+            file,
+            "\n{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\"}}}}"
+        )
+        .unwrap();
+        let mut cache = StateCache::default();
+        assert_eq!(cache.read(&path).unwrap().0, State::Done);
+        assert!(cache.cursors[&path].scanned <= 1024 * 1024);
+        assert!(cache.cursors[&path].prefix.is_none());
+    }
+
+    #[test]
+    fn unknown_prefix_is_not_idle_and_full_recovery_keeps_the_latest_event() {
+        use std::io::Write;
+        let home = Home::new("state-unknown-prefix");
+        let path = home.rollout(
+            THREAD,
+            "",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        );
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        // The newest state itself is larger than the tail budget. A tail
+        // fragment must never override it with an older completion or Idle.
+        write!(
+            file,
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"ignored\":\""
+        )
+        .unwrap();
+        file.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        writeln!(file, "\"}}}}\ninvalid-record").unwrap();
+        let mut cache = StateCache::default();
+        assert_eq!(cache.read(&path), None);
+        assert!(cache.cursors[&path].prefix.is_some());
+        let mut recovered = StateCache::default();
+        assert_eq!(recovered.read_inner(&path, true).unwrap().0, State::Done);
+        assert!(recovered.cursors[&path].prefix.is_none());
+    }
+
+    #[test]
+    fn independent_rollouts_do_not_share_the_state_reader_lock() {
+        let home = Home::new("state-file-locks");
+        let first = home.0.join("one.jsonl");
+        let second = home.0.join("two.jsonl");
+        std::fs::write(
+            &second,
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        )
+        .unwrap();
+        let first_slot = state_cache(&first);
+        let _held = first_slot.cache.lock().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || sender.send(discovered_state(&second, 0)).unwrap());
+        assert_eq!(
+            receiver
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+                .0,
+            State::Busy
+        );
+        worker.join().unwrap();
+    }
+
     #[test]
     fn state_cache_only_reads_new_bytes_and_revisits_partial_records() {
         use std::io::Write;
@@ -2481,13 +2714,13 @@ mod current {
         );
         let mut cache = StateCache::default();
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
-        assert!(cache.0[&path].scanned > 0);
+        assert!(cache.cursors[&path].scanned > 0);
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
         assert_eq!(
-            cache.0[&path].scanned, 0,
+            cache.cursors[&path].scanned, 0,
             "unchanged files are not reparsed"
         );
-        let before = cache.0[&path].upto;
+        let before = cache.cursors[&path].upto;
         let tail = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}";
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -2496,11 +2729,11 @@ mod current {
         write!(f, "{tail}").unwrap();
         f.flush().unwrap();
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
-        assert_eq!(cache.0[&path].upto, before);
+        assert_eq!(cache.cursors[&path].upto, before);
         writeln!(f, "}}").unwrap();
         f.flush().unwrap();
         assert_eq!(cache.read(&path).unwrap().0, State::Done);
-        assert_eq!(cache.0[&path].scanned, tail.len() as u64 + 2);
+        assert_eq!(cache.cursors[&path].scanned, tail.len() as u64 + 2);
         // A complete JSON record without its final newline is still visible,
         // but its bytes remain uncommitted until the writer terminates it.
         write!(
@@ -2535,9 +2768,9 @@ mod current {
         f.flush().unwrap();
         let mut cache = StateCache::default();
         assert_eq!(cache.read(&path).unwrap().0, State::Done);
-        assert_eq!(cache.0[&path].upto, f.metadata().unwrap().len());
+        assert_eq!(cache.cursors[&path].upto, f.metadata().unwrap().len());
         assert_eq!(cache.read(&path).unwrap().0, State::Done);
-        assert_eq!(cache.0[&path].scanned, 0);
+        assert_eq!(cache.cursors[&path].scanned, 0);
     }
 
     #[test]
@@ -2557,7 +2790,7 @@ mod current {
         )
         .unwrap();
         assert_eq!(cache.read(&path).unwrap().0, State::Busy);
-        let previous = cache.0[&path].metadata.modified().unwrap();
+        let previous = cache.cursors[&path].metadata.modified().unwrap();
         std::fs::write(
             &path,
             "{\"type\":\"event_msg\",\"payload\":{\"type\":\"turn_aborted\"}}\n",
