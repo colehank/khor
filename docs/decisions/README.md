@@ -38,3 +38,5 @@
 
 - [0009 · One GPUI source for the native desktop](0009-native-desktop.md)
 - [0010 · 固定执行设备与显式借网出口](0010-execution-and-exit-selection.md)（P3.2）
+
+- [0013 · 会话视图与服务端输入意图](0013-session-views.md)

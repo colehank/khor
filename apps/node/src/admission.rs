@@ -91,9 +91,12 @@ impl Admission {
         let (lane, read) = match op {
             Op::Read {
                 cursor: u64::MAX, ..
-            } => (&self.metadata, false),
+            }
+            | Op::WriteOffer { .. } => (&self.metadata, false),
             Op::Read { .. } | Op::History { .. } => (&self.reads, true),
-            Op::Receipt { .. } | Op::CreateReceipt { .. } => (&self.metadata, false),
+            Op::Receipt { .. } | Op::ReceiptOffered { .. } | Op::CreateReceipt { .. } => {
+                (&self.metadata, false)
+            }
             _ => (&self.foreground, false),
         };
         let scope = if read {
