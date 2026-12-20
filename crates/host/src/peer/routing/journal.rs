@@ -83,6 +83,39 @@ impl Fetch {
 }
 
 impl PeerHost {
+    /// Private Task reconciliation may archive only the exact original claim's evidence.
+    /// This is never exposed as a routing receipt or a replacement body authorization.
+    #[cfg(feature = "tasks")]
+    pub(super) fn task_original_receipt(
+        &self,
+        actor: DeviceId,
+        admission: &str,
+        authority: &str,
+        request: &Fetch,
+    ) -> Result<Outcome> {
+        request.validate()?;
+        let journal = self.journal_load()?;
+        let entry = journal
+            .entries
+            .iter()
+            .find(|e| e.outcome.actor == actor.to_string() && e.outcome.request == request.request);
+        match entry {
+            Some(entry)
+                if journal.version == 2
+                    && khor_protocol::digest(&serde_json::to_vec(&(
+                        "task-admission-v1",
+                        actor.to_string(),
+                        &entry.admission,
+                    ))?) == admission
+                    && entry.authority.as_deref() == Some(authority)
+                    && entry.outcome.route == request.route
+                    && entry.path == request.path =>
+            {
+                Ok(entry.outcome.clone())
+            }
+            _ => Ok(request.outcome(actor, "unknown")),
+        }
+    }
     fn journal_load(&self) -> Result<Journal> {
         let root = self
             .catalog_root

@@ -15,6 +15,12 @@ khor-text-stats.workspace = true
 
 [features]
 p2p = ["khor-host/p2p", "dep:tokio", "dep:serde_json"]
+tasks = ["p2p", "khor-host/tasks", "dep:libc"]
+
+[[bin]]
+name = "khor-task"
+path = "src/task.rs"
+required-features = ["tasks"]
 
 [[bin]]
 name = "khor-peer"
@@ -33,4 +39,8 @@ optional = true
 
 [dependencies.serde_json]
 version = "1"
+optional = true
+
+[dependencies.libc]
+version = "0.2"
 optional = true

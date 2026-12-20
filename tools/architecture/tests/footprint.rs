@@ -20,6 +20,7 @@ fn profile(package: &str) -> Option<Profile> {
         | "khor-trust"
         | "khor-resource-graph"
         | "khor-text-stats"
+        | "khor-task-store"
         | "khor-workbench" => Some(Profile::Core),
         "khor-network" | "khor-host" | "khor-node" | "khor-cli" => Some(Profile::Headless),
         "khor-architecture" => None,

@@ -93,6 +93,8 @@ pub struct PeerHost {
     routing_endpoint: Option<Arc<DirectEndpoint>>,
     routing_epoch: Arc<std::sync::Mutex<Option<String>>>,
     routing_owner: Option<Arc<std::fs::File>>,
+    #[cfg(feature = "tasks")]
+    tasks: Option<Arc<routing::tasks::Service>>,
 }
 impl PeerHost {
     pub fn initialize(path: &Path) -> Result<Self> {
@@ -122,6 +124,8 @@ impl PeerHost {
             routing_endpoint: None,
             routing_epoch: Arc::new(std::sync::Mutex::new(None)),
             routing_owner: None,
+            #[cfg(feature = "tasks")]
+            tasks: None,
         })
     }
     pub fn with_network(mut self, network: NetworkConfig) -> Self {
@@ -280,6 +284,8 @@ impl PeerHost {
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
         let routed = guests.clone();
         let mut tasks = JoinSet::new();
+        #[cfg(feature = "tasks")]
+        self.start_task_admin(&mut tasks)?;
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
@@ -313,6 +319,8 @@ impl PeerHost {
         endpoint.close().await;
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
+        #[cfg(feature = "tasks")]
+        self.stop_task_jobs()?;
         Ok(())
     }
     async fn serve_connection(&self, connection: &khor_network::p2p::Connection) -> Result<()> {

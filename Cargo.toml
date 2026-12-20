@@ -14,6 +14,7 @@ khor-trust = { path = "crates/trust" }
 khor-network = { path = "crates/network" }
 khor-resource-graph = { path = "crates/resource-graph" }
 khor-workbench = { path = "crates/workbench" }
+khor-task-store = { path = "crates/task-store" }
 khor-host = { path = "crates/host" }
 khor-text-stats = { path = "plugins/text-stats" }
 cargo_metadata = "0.23.1"
