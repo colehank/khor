@@ -109,8 +109,17 @@ fn zero_recoveries(value: &u32) -> bool {
 fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
     connection.paths().iter().map(|path| {
         let stats=path.stats();
-        PathInfo{id:format!("{:?}",path.id()),kind:if path.is_relay(){"relay"}else if path.is_ip(){"ip"}else{"other"},selected:path.is_selected(),on_configured_relay:matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==config.relay_url()),tx_bytes:stats.udp_tx.bytes,rx_bytes:stats.udp_rx.bytes,tx_datagrams:stats.udp_tx.datagrams,rx_datagrams:stats.udp_rx.datagrams,stream_frames_tx:stats.frame_tx.stream,stream_frames_rx:stats.frame_rx.stream,rtt_ms:stats.rtt.as_secs_f64()*1000.0}
+        PathInfo{id:format!("{:?}",path.id()),kind:transport_kind(path.remote_addr()),selected:path.is_selected(),on_configured_relay:matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==config.relay_url()),tx_bytes:stats.udp_tx.bytes,rx_bytes:stats.udp_rx.bytes,tx_datagrams:stats.udp_tx.datagrams,rx_datagrams:stats.udp_rx.datagrams,stream_frames_tx:stats.frame_tx.stream,stream_frames_rx:stats.frame_rx.stream,rtt_ms:stats.rtt.as_secs_f64()*1000.0}
     }).collect()
+}
+fn transport_kind(address: &iroh::TransportAddr) -> &'static str {
+    match address {
+        iroh::TransportAddr::Relay(_) => "relay",
+        iroh::TransportAddr::Ip(_) => "ip",
+        #[cfg(feature = "peer-relay")]
+        iroh::TransportAddr::Custom(address) if carrier::is_address(address) => "peer_relay",
+        _ => "other",
+    }
 }
 
 pub struct OpenedConnection {
@@ -683,12 +692,7 @@ async fn build_with_until(
     deadline: tokio::time::Instant,
 ) -> Result<Endpoint> {
     config.check_address(bind)?;
-    let transport = QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(8u32.into())
-        .max_concurrent_uni_streams(0u32.into())
-        .stream_receive_window(if config.automatic() { 8192u32 } else { 4096u32 }.into())
-        .receive_window(32768u32.into())
-        .build();
+    let transport = stream_config(config.automatic());
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .keylog(false)
@@ -794,6 +798,15 @@ async fn build_with_until(
         }
     }
     Ok(endpoint)
+}
+
+fn stream_config(automatic: bool) -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(8u32.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(if automatic { 8192u32 } else { 4096u32 }.into())
+        .receive_window(32768u32.into())
+        .build()
 }
 
 fn close_failed(endpoint: Endpoint) {
