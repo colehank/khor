@@ -29,6 +29,14 @@ Host 组合回归接入真实 PTY、原请求去重、两侧授权撤销、过�
 持续 Ready 的入站帧与满接收队列、关闭确认早于名额返还都先复现失败。回归包含双线程和 current_thread 的反向进展及撤销，以及在测试中暂停确认后的任务尾部，验证满容量时 close 返回后可以立即补位。该暂停只编译进测试，不进入产品路径。
 
 
+## 恢复原视图的授权边界
+
+Host 内部的 `RecoveryBinding` 只能从已认证且完成 attach 的客户端视图取得，固定原访问主体、执行设备、会话、宿主代次、attachment、grant、读写上限及写者 epoch。它不序列化、不签发新权限，也不作为新的网络消息。原生恢复与后续候选载体必须共用 `restore_bound_view`，不得改用手动 `attach(resume=true)`。
+
+恢复仍使用现有 Attach 协议。执行端逐笔检查当前权限和原 epoch，成功后旋转 epoch 并保留原写视图截止。客户端还核对响应中的 grant、会话、宿主代次、读写上限及恢复版本。换写者、撤权再授权或旧 epoch 均不能恢复旧写权。读视图不能由恢复变成写视图。候选保留自己的 Host 与载体许可检查，不把内层连接移接到缺少转发检查的原 Host。
+
+这一步只共用校验入口，尚未启用自动 Peer Relay。现有默认请求仍由原生连接处理，既有手动双跳命令不变。测试 `cargo test --locked -p khor-host --all-features bound_restore` 使用真实认证连接，覆盖原 epoch 恢复、迟到恢复被围挡、撤权重授、错误主体或目标、错误会话或代次、原截止以及只读上限。原有 `automatic_resume_requires_current_grant_epoch_and_cannot_take_a_new_writer` 和 `recovery_keeps_original_lease_deadline_and_rejects_expired_epoch` 继续核对执行端协议。
+
 ## 手动双跳终端
 
 A 是访问设备，M 是转发设备，B 是原 Shell 所在设备。三者分别显式配对其余两者。配对本身不授权转发。B 还须用原 `grant-terminal` 授权 A 访问这个会话，读写范围完全沿用原授权。写原 Shell 仍可访问该账号的文件、程序与凭据，仅用于本人可信设备，不是访客沙盒。
