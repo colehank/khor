@@ -1042,7 +1042,17 @@ fn read_blocks<D: Doc>(
         imported += 1;
         match fs::read(&path) {
             Ok(bytes) => {
-                if D::batches_imports() {
+                // A compacted base can load its materialized state directly.
+                // Passing it to import_batch alongside updates instead detaches
+                // the document and reconstructs that state from the full log.
+                // Drop the base bytes before buffering the incremental tail.
+                if D::batches_imports()
+                    && imported == 1
+                    && kept.is_empty()
+                    && file_name(&path).is_some_and(|name| name.starts_with("snap-"))
+                {
+                    import_block(doc, &mut result, path, &bytes);
+                } else if D::batches_imports() {
                     if buffered.saturating_add(bytes.len()) > BATCH_BYTES {
                         import_buffer(doc, &mut result, &mut paths, &mut payloads);
                         buffered = 0;
@@ -1534,6 +1544,28 @@ mod snapshot_boundaries {
         assert!(old.get("later").is_none());
         assert!(new.get("later").is_some());
         assert_eq!(new.version(), writer.doc.version());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compacted_device_base_and_batched_tail_preserve_updates_and_damage() {
+        let (dir, mut writer) = fixture("snapshot-base-tail");
+        writer.store.compact(&writer.doc).unwrap();
+        for id in ["second", "third"] {
+            writer.doc.upsert(id, id, &[]).unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+        }
+        let files = blocks(&dir).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(file_name(&files[0]).unwrap().starts_with("snap-"));
+        let doc = read_snapshot::<DeviceDoc>(&dir, 0x777).unwrap();
+        assert_eq!(doc.version(), writer.doc.version());
+        assert_eq!(doc.all().len(), 3);
+        fs::write(&files[0], b"damaged base").unwrap();
+        assert!(read_snapshot::<DeviceDoc>(&dir, 0x778).is_err());
+        let loaded = load::<DeviceDoc>(&dir, 0x779).unwrap();
+        assert!(loaded.broken.contains(&files[0]));
+        drop((writer, loaded));
         fs::remove_dir_all(dir).unwrap();
     }
 
