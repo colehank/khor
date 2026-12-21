@@ -1053,24 +1053,23 @@ fn read_blocks<D: Doc>(
     let mut payloads = Vec::new();
     let mut buffered = 0usize;
     const BATCH_BYTES: usize = 8 * 1024 * 1024;
-    for path in blocks(dir)? {
+    let files = blocks(dir)?;
+    // Loro batch import detaches the materialized state and replays history.
+    // Stream compacted piles and incremental refreshes so the base stays live
+    // and only one input buffer is retained. Batch only cold update-only piles.
+    let batch = D::batches_imports()
+        && kept.is_empty()
+        && !files
+            .iter()
+            .any(|path| file_name(path).is_some_and(|name| name.starts_with("snap-")));
+    for path in files {
         if file_name(&path).is_some_and(|name| kept.contains(&name)) {
             continue;
         }
         imported += 1;
         match fs::read(&path) {
             Ok(bytes) => {
-                // A compacted base can load its materialized state directly.
-                // Passing it to import_batch alongside updates instead detaches
-                // the document and reconstructs that state from the full log.
-                // Drop the base bytes before buffering the incremental tail.
-                if D::batches_imports()
-                    && imported == 1
-                    && kept.is_empty()
-                    && file_name(&path).is_some_and(|name| name.starts_with("snap-"))
-                {
-                    import_block(doc, &mut result, path, &bytes);
-                } else if D::batches_imports() {
+                if batch {
                     if buffered.saturating_add(bytes.len()) > BATCH_BYTES {
                         import_buffer(doc, &mut result, &mut paths, &mut payloads);
                         buffered = 0;
@@ -1566,7 +1565,7 @@ mod snapshot_boundaries {
     }
 
     #[test]
-    fn compacted_device_base_and_batched_tail_preserve_updates_and_damage() {
+    fn compacted_device_base_and_streamed_tail_preserve_updates_and_damage() {
         let (dir, mut writer) = fixture("snapshot-base-tail");
         writer.store.compact(&writer.doc).unwrap();
         for id in ["second", "third"] {
