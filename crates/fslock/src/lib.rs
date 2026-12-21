@@ -138,6 +138,34 @@ impl FileLockExt for File {
     }
 }
 
+/// An exclusively locked file owned by one operation. Unlock explicitly
+/// before closing: on Unix a concurrent fork inherits the open-file
+/// description, so close alone can retain its flock until the child execs.
+/// Never construct this from a borrowed or cloned owner's file.
+pub struct ExclusiveFileLease(File);
+impl ExclusiveFileLease {
+    /// Transfer a successfully acquired exclusive lock into this lease.
+    pub fn from_locked(file: File) -> Self {
+        Self(file)
+    }
+}
+impl std::ops::Deref for ExclusiveFileLease {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for ExclusiveFileLease {
+    fn deref_mut(&mut self) -> &mut File {
+        &mut self.0
+    }
+}
+impl Drop for ExclusiveFileLease {
+    fn drop(&mut self) {
+        let _ = self.0.khor_unlock();
+    }
+}
+
 /// Publish a copy of `source` at `destination`, atomically and without
 /// replacing an existing destination. Android's SELinux policy forbids the
 /// hard-link publication used elsewhere for cancellation markers.

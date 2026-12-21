@@ -10,7 +10,7 @@
 //! the source/recipient and canonically encode the document/epoch/base/target
 //! (or other purpose) into `binding`; arbitrary JSON is not canonical encoding.
 
-use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{ExclusiveFileLease, FileLockExt, TryLockError as FileTryLockError};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -186,7 +186,7 @@ static LOCAL: Mutex<BTreeMap<PathBuf, TransferId>> = Mutex::new(BTreeMap::new())
 
 struct Gate<'a> {
     local: MutexGuard<'a, BTreeMap<PathBuf, TransferId>>,
-    file: Option<File>,
+    file: Option<ExclusiveFileLease>,
 }
 
 impl Drop for Gate<'_> {
@@ -197,7 +197,7 @@ impl Drop for Gate<'_> {
 
 struct Owner {
     path: PathBuf,
-    file: Option<File>,
+    file: Option<ExclusiveFileLease>,
 }
 
 impl Drop for Owner {
@@ -227,7 +227,7 @@ impl TransferStore {
         try_lock(&file)?;
         let gate = Gate {
             local,
-            file: Some(file),
+            file: Some(ExclusiveFileLease::from_locked(file)),
         };
         self.reconcile_initialization(&gate)?;
         Ok(gate)
@@ -442,7 +442,11 @@ impl TransferStore {
         Ok(Cancelled::Removed)
     }
 
-    fn available_owner(&self, id: TransferId, gate: &Gate<'_>) -> Result<(PathBuf, File)> {
+    fn available_owner(
+        &self,
+        id: TransferId,
+        gate: &Gate<'_>,
+    ) -> Result<(PathBuf, ExclusiveFileLease)> {
         let mut available = None;
         for slot in 0..MAX_OWNERS {
             let path = self.root.join(format!("owner-{slot}"));
@@ -455,6 +459,7 @@ impl TransferStore {
             let mut file = private_file(&path, true)?;
             match file.khor_try_lock() {
                 Ok(()) => {
+                    let file = ExclusiveFileLease::from_locked(file);
                     if available.is_none() {
                         available = Some((path, file));
                     }
@@ -1000,6 +1005,77 @@ mod tests {
             total_bytes: body.len() as u64,
             digest: *blake3::hash(body).as_bytes(),
         }
+    }
+
+    #[cfg(unix)]
+    fn while_forked_child_waits_before_exec<T>(run: impl FnOnce() -> T) -> T {
+        use std::os::{
+            fd::AsRawFd,
+            unix::{net::UnixStream, process::CommandExt},
+        };
+        use std::process::{Command, Stdio};
+        let (mut parent, child) = UnixStream::pair().unwrap();
+        let executable = std::env::current_exe().unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut command = Command::new(executable);
+            command
+                .arg("--list")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            // SAFETY: pre_exec uses only read/write syscalls on this private
+            // socket. In particular, it touches no inherited Rust mutexes.
+            unsafe {
+                command.pre_exec(move || {
+                    unsafe extern "C" {
+                        fn read(fd: i32, bytes: *mut u8, count: usize) -> isize;
+                        fn write(fd: i32, bytes: *const u8, count: usize) -> isize;
+                    }
+                    let fd = child.as_raw_fd();
+                    if write(fd, b"r".as_ptr(), 1) != 1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    let mut release = 0u8;
+                    if read(fd, &mut release, 1) != 1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            command.spawn().unwrap().wait().unwrap()
+        });
+        let mut ready = [0];
+        parent.read_exact(&mut ready).unwrap();
+        // The child's pre_exec callback has run, so it definitely inherited
+        // every open flock description. It cannot exec until we release it.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        parent.write_all(b"x").unwrap();
+        assert!(worker.join().unwrap().success());
+        match result {
+            Ok(value) => value,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_transfer_locks_releases_fork_inheritance_before_child_exec() {
+        let scratch = InitScratch::new();
+        let store = TransferStore::open(scratch.0.join("stages")).unwrap();
+        let manifest = init_manifest(b"fork-before-exec", b"body");
+        let sink = store.receive(manifest.clone()).unwrap();
+        assert!(matches!(store.receive(manifest.clone()), Err(Error::Busy)));
+        let gate = store.gate().unwrap();
+        let reopened = while_forked_child_waits_before_exec(|| {
+            drop(gate);
+            drop(sink);
+            store.receive(manifest)
+        });
+        let mut reopened =
+            reopened.expect("a forked child's inherited descriptors retained a released lock");
+        assert!(matches!(
+            reopened.append(0, b"body").unwrap(),
+            Progress::VerifiedComplete { .. }
+        ));
     }
 
     #[test]
