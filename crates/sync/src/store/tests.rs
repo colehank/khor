@@ -771,6 +771,70 @@ fn copies_in_turn_write_under_one_name() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Inherited descriptors are not live readers. Each real reader opens its
+/// pile lock independently, so releasing one must not release another's lock.
+#[cfg(unix)]
+#[test]
+fn inherited_descriptors_do_not_retire_another_readers_pen_or_shared_pile_lock() {
+    use super::{FileLease, FileTryLockError, Held, Lease, PILE_LOCK, open_owner_only};
+    use khor_fslock::FileLockExt;
+    let dir = tmpdir("inherited-pen-pile");
+    fs::create_dir_all(&dir).unwrap();
+    let first = Lease::take(&dir, 101);
+    let first_peer = first.peer;
+    let (pen_path, _) = first.pen_file().unwrap();
+    let inherited_pen = match &first.held {
+        Held::Pen(_, Some(file)) => file.try_clone().unwrap(),
+        _ => panic!("expected a real pen lease"),
+    };
+    let inherited_pile = first.pile.as_ref().unwrap().try_clone().unwrap();
+    let second = Lease::take(&dir, 102);
+    assert_ne!(first_peer, second.peer, "concurrent readers shared a pen");
+    let pile_probe = open_owner_only(&dir.join(PILE_LOCK)).unwrap();
+    drop(first);
+    assert!(
+        matches!(
+            pile_probe.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        ),
+        "dropping one shared lease unlocked another live reader"
+    );
+    let resumed = Lease::take(&dir, 103);
+    assert_eq!(resumed.peer, first_peer, "an inherited fd forced a new pen");
+    drop(inherited_pen);
+    let pen_probe = open_owner_only(&pen_path).unwrap();
+    assert!(
+        matches!(pen_probe.khor_try_lock(), Err(FileTryLockError::WouldBlock)),
+        "closing an old descriptor unlocked the new pen owner"
+    );
+    drop(second);
+    assert!(
+        matches!(
+            pile_probe.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        ),
+        "a live reader no longer blocked reseed"
+    );
+    drop(resumed);
+    pile_probe
+        .khor_try_lock()
+        .expect("inherited shared description blocked reseed");
+    let exclusive = FileLease::from_locked(pile_probe);
+    drop(inherited_pile);
+    let other_probe = open_owner_only(&dir.join(PILE_LOCK)).unwrap();
+    assert!(
+        matches!(
+            other_probe.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        ),
+        "closing an inherited shared descriptor unlocked the new exclusive owner"
+    );
+    drop(exclusive);
+    drop(other_probe);
+    drop(pen_probe);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// The other half of `pens_across_processes`, run as a child process:
 /// takes a pen, says which, waits until every sibling holds one, writes,
 /// flushes and exits. Does nothing when run as a test of its own.

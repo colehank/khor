@@ -10,7 +10,7 @@
 //! the source/recipient and canonically encode the document/epoch/base/target
 //! (or other purpose) into `binding`; arbitrary JSON is not canonical encoding.
 
-use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{FileLease, FileLockExt, TryLockError as FileTryLockError};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -186,7 +186,7 @@ static LOCAL: Mutex<BTreeMap<PathBuf, TransferId>> = Mutex::new(BTreeMap::new())
 
 struct Gate<'a> {
     local: MutexGuard<'a, BTreeMap<PathBuf, TransferId>>,
-    file: Option<File>,
+    file: Option<FileLease>,
 }
 
 impl Drop for Gate<'_> {
@@ -197,7 +197,7 @@ impl Drop for Gate<'_> {
 
 struct Owner {
     path: PathBuf,
-    file: Option<File>,
+    file: Option<FileLease>,
 }
 
 impl Drop for Owner {
@@ -227,7 +227,7 @@ impl TransferStore {
         try_lock(&file)?;
         let gate = Gate {
             local,
-            file: Some(file),
+            file: Some(FileLease::from_locked(file)),
         };
         self.reconcile_initialization(&gate)?;
         Ok(gate)
@@ -442,7 +442,7 @@ impl TransferStore {
         Ok(Cancelled::Removed)
     }
 
-    fn available_owner(&self, id: TransferId, gate: &Gate<'_>) -> Result<(PathBuf, File)> {
+    fn available_owner(&self, id: TransferId, gate: &Gate<'_>) -> Result<(PathBuf, FileLease)> {
         let mut available = None;
         for slot in 0..MAX_OWNERS {
             let path = self.root.join(format!("owner-{slot}"));
@@ -455,6 +455,7 @@ impl TransferStore {
             let mut file = private_file(&path, true)?;
             match file.khor_try_lock() {
                 Ok(()) => {
+                    let file = FileLease::from_locked(file);
                     if available.is_none() {
                         available = Some((path, file));
                     }
@@ -1000,6 +1001,38 @@ mod tests {
             total_bytes: body.len() as u64,
             digest: *blake3::hash(body).as_bytes(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_transfer_locks_releases_inherited_file_descriptions() {
+        let scratch = InitScratch::new();
+        let store = TransferStore::open(scratch.0.join("stages")).unwrap();
+        let manifest = init_manifest(b"inherited-descriptors", b"body");
+        let sink = store.receive(manifest.clone()).unwrap();
+        assert!(matches!(store.receive(manifest.clone()), Err(Error::Busy)));
+        let gate = store.gate().unwrap();
+        // A dup retains the same open-file description as fork, without
+        // inheriting unrelated parallel tests' locks into a paused child.
+        let inherited_gate = gate.file.as_ref().unwrap().try_clone().unwrap();
+        let inherited_owner = sink._owner.file.as_ref().unwrap().try_clone().unwrap();
+        drop(gate);
+        drop(sink);
+        let mut reopened = store
+            .receive(manifest.clone())
+            .expect("inherited descriptors retained a released lock");
+        drop(inherited_gate);
+        drop(inherited_owner);
+        assert!(matches!(store.receive(manifest), Err(Error::Busy)));
+        let physical = private_file(&reopened._owner.path, false).unwrap();
+        assert!(matches!(
+            physical.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        ));
+        assert!(matches!(
+            reopened.append(0, b"body").unwrap(),
+            Progress::VerifiedComplete { .. }
+        ));
     }
 
     #[test]

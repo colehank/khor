@@ -58,8 +58,12 @@ export async function checkWorkspaceBranches(browser, {port,report,engine,width}
     });
     assert(longBranch.right<=longBranch.next-longBranch.gap+1,'A long branch truncates before the destination controls');
     await page.screenshot({path:path.join(report,name+'-history.png')});
-    await activate(page.locator('[data-workspace-log-older]'));
-    await first.filter({hasText:'工作区分支预览 3'}).waitFor();
+    const older=page.locator('[data-workspace-log-older]');
+    // Scroll before the touch gesture so the floating controls and hit target settle.
+    await older.scrollIntoViewIfNeeded();
+    await older.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await activate(older);
+    await first.getByText('工作区分支预览 3',{exact:true}).waitFor();
 
     await activate(picker);
     assert.equal(await option('refs/heads/feat/workspace-preview').getAttribute('aria-checked'),'true');

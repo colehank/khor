@@ -12,14 +12,14 @@
 //! Loro increments merge in any order, so "immutable files + merge them
 //! all" is the entire consistency story.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use khor_catalog::msg;
-use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{FileLease, FileLockExt, TryLockError as FileTryLockError};
 use loro::VersionVector;
 
 use crate::plan::{Ledger, Side};
@@ -80,6 +80,26 @@ pub trait Doc: Sized {
     fn changes_since(&self, theirs: &VersionVector) -> Result<Vec<u8>, String>;
     fn snapshot(&self) -> Result<Vec<u8>, String>;
     fn merge_report(&self, bytes: &[u8]) -> Result<MergeReport, String>;
+    /// Import a pile with one CRDT materialization when supported. On failure
+    /// the caller replays individual blocks to identify damage precisely.
+    fn merge_batch(&self, blocks: &[Vec<u8>]) -> Result<MergeReport, String> {
+        let mut combined = MergeReport::default();
+        for bytes in blocks {
+            let report = self.merge_report(bytes)?;
+            combined.applied.extend(report.applied);
+            combined.pending.extend(report.pending);
+        }
+        Ok(combined)
+    }
+    /// Only tables with a batch implementation buffer multiple block payloads.
+    fn batches_imports() -> bool {
+        false
+    }
+    /// Clone an immutable reader for additive refresh. Unsupported documents
+    /// retain the cold loader; a published Arc is never mutated.
+    fn fork_reader(&self, _peer: u64) -> Result<Option<Self>, String> {
+        Ok(None)
+    }
     /// Idempotent; ordinary block recovery may legitimately park pending ops
     /// until a later block supplies their dependencies.
     fn merge(&self, bytes: &[u8]) -> Result<(), String> {
@@ -181,14 +201,13 @@ pub struct Loaded<D> {
 struct Lease {
     peer: u64,
     held: Held,
-    #[allow(dead_code)]
-    pile: Option<fs::File>,
+    pile: Option<FileLease>,
 }
 
 enum Held {
     /// A pen: its directory and number in this process's table, and the
     /// open file whose lock keeps every other process off it.
-    Pen((PathBuf, usize), #[allow(dead_code)] fs::File),
+    Pen((PathBuf, usize), Option<FileLease>),
     /// A name lent in this process only, for a directory with no pens.
     Spare((PathBuf, u64)),
 }
@@ -241,18 +260,20 @@ impl Lease {
         // pile, and takes a pen of the new pile's. Polled, not blocking:
         // a lock that never comes (a wedged NFS lock daemon) must not
         // hang every read, so after a while the copy goes on without it.
-        let pile = open_owner_only(&dir.join(PILE_LOCK)).filter(|f| {
-            let began = std::time::Instant::now();
-            loop {
-                match f.khor_try_lock_shared() {
-                    Ok(()) => return true,
-                    Err(FileTryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
-                        std::thread::sleep(std::time::Duration::from_millis(5))
+        let pile = open_owner_only(&dir.join(PILE_LOCK))
+            .filter(|f| {
+                let began = std::time::Instant::now();
+                loop {
+                    match f.khor_try_lock_shared() {
+                        Ok(()) => return true,
+                        Err(FileTryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
+                            std::thread::sleep(std::time::Duration::from_millis(5))
+                        }
+                        Err(_) => return false,
                     }
-                    Err(_) => return false,
                 }
-            }
-        });
+            })
+            .map(FileLease::from_locked);
         let mut taken = None;
         for k in 0..PENS {
             match Lease::pen(dir, k) {
@@ -289,7 +310,7 @@ impl Lease {
             }
             r
         };
-        let Some(mut file) = open_owner_only(&dir.join(format!("{PEN}{k}"))) else {
+        let Some(file) = open_owner_only(&dir.join(format!("{PEN}{k}"))) else {
             return give_back(Some(Err(())));
         };
         match file.khor_try_lock() {
@@ -297,10 +318,11 @@ impl Lease {
             Err(FileTryLockError::WouldBlock) => return give_back(None),
             Err(FileTryLockError::Error(_)) => return give_back(Some(Err(()))),
         }
+        let mut file = FileLease::from_locked(file);
         // Under the lock: the name the pen holds, or a new one written
         // and synced before any op can carry it.
         let mut text = String::new();
-        let _ = std::io::Read::read_to_string(&mut file, &mut text);
+        let _ = std::io::Read::read_to_string(&mut *file, &mut text);
         let peer = match u64::from_str_radix(text.trim(), 16) {
             Ok(peer) => peer,
             Err(_) => {
@@ -311,6 +333,7 @@ impl Lease {
                     && file.write_all(format!("{peer:016x}\n").as_bytes()).is_ok()
                     && file.sync_all().is_ok();
                 if !written {
+                    drop(file);
                     return give_back(Some(Err(())));
                 }
                 peer
@@ -318,7 +341,7 @@ impl Lease {
         };
         Some(Ok(Lease {
             peer,
-            held: Held::Pen(slot, file),
+            held: Held::Pen(slot, Some(file)),
             pile: None,
         }))
     }
@@ -372,8 +395,11 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        match &self.held {
-            Held::Pen((dir, k), _) => {
+        match &mut self.held {
+            Held::Pen((dir, k), file) => {
+                // Release the physical lease before advertising this pen as
+                // free locally. Fork-inherited descriptions are not owners.
+                drop(file.take());
                 if let Some(ks) = PENS_OUT
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -391,6 +417,10 @@ impl Drop for Lease {
                 }
             }
         }
+        // Every Lease::take independently opens its shared pile file. Release
+        // only this open's shared lock, after the pen and local reservation;
+        // another live reader's independently opened lock still blocks reseed.
+        drop(self.pile.take());
     }
 }
 
@@ -509,7 +539,11 @@ fn reseed(dir: &Path) -> bool {
     let Some(pile) = open_owner_only(&dir.join(PILE_LOCK)) else {
         return false;
     };
-    if pile.khor_try_lock().is_err() || read_epoch(dir) >= EPOCH {
+    if pile.khor_try_lock().is_err() {
+        return false;
+    }
+    let _pile = FileLease::from_locked(pile);
+    if read_epoch(dir) >= EPOCH {
         return false;
     }
     // A copy whose pile lock would not take may still hold a pen.
@@ -517,7 +551,9 @@ fn reseed(dir: &Path) -> bool {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.file_name().to_string_lossy().starts_with(PEN) {
             match open_owner_only(&e.path()) {
-                Some(f) if f.khor_try_lock().is_ok() => pens.push((e.path(), f)),
+                Some(f) if f.khor_try_lock().is_ok() => {
+                    pens.push((e.path(), FileLease::from_locked(f)))
+                }
                 _ => return false,
             }
         }
@@ -1003,6 +1039,7 @@ fn read_blocks<D: Doc>(
     doc: &D,
     kept: &std::collections::BTreeSet<String>,
 ) -> Result<ImportedBlocks, String> {
+    let started = std::time::Instant::now();
     let mut result = ImportedBlocks {
         names: Default::default(),
         broken: Vec::new(),
@@ -1010,30 +1047,94 @@ fn read_blocks<D: Doc>(
         vanished: false,
     };
     let mut imported = 0;
-    for path in blocks(dir)? {
+    let mut paths = Vec::new();
+    let mut payloads = Vec::new();
+    let mut buffered = 0usize;
+    const BATCH_BYTES: usize = 8 * 1024 * 1024;
+    let files = blocks(dir)?;
+    // Loro batch import detaches the materialized state and replays history.
+    // Stream compacted piles and incremental refreshes so the base stays live
+    // and only one input buffer is retained. Batch only cold update-only piles.
+    let batch = D::batches_imports()
+        && kept.is_empty()
+        && !files
+            .iter()
+            .any(|path| file_name(path).is_some_and(|name| name.starts_with("snap-")));
+    for path in files {
         if file_name(&path).is_some_and(|name| kept.contains(&name)) {
             continue;
         }
         imported += 1;
         match fs::read(&path) {
-            Ok(bytes) => match doc.merge_report(&bytes) {
-                Err(_) => result.broken.push(path),
-                Ok(report) => {
-                    remember_pending(&mut result.pending, &report);
-                    if let Some(name) = file_name(&path) {
-                        result.names.insert(name);
+            Ok(bytes) => {
+                if batch {
+                    if buffered.saturating_add(bytes.len()) > BATCH_BYTES {
+                        import_buffer(doc, &mut result, &mut paths, &mut payloads);
+                        buffered = 0;
                     }
+                    buffered += bytes.len();
+                    paths.push(path);
+                    payloads.push(bytes);
+                    if buffered >= BATCH_BYTES {
+                        import_buffer(doc, &mut result, &mut paths, &mut payloads);
+                        buffered = 0;
+                    }
+                } else {
+                    import_block(doc, &mut result, path, &bytes);
                 }
-            },
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => result.vanished = true,
             Err(_) => result.broken.push(path),
         }
+    }
+    import_buffer(doc, &mut result, &mut paths, &mut payloads);
+    if D::batches_imports() && imported > 1 {
+        note_device_read_cost(dir, started.elapsed());
     }
     let mut reads = READS.lock().unwrap_or_else(|p| p.into_inner());
     let count = reads.entry(dir.to_path_buf()).or_default();
     count.0 += 1;
     count.1 += imported;
     Ok(result)
+}
+
+fn import_block<D: Doc>(doc: &D, result: &mut ImportedBlocks, path: PathBuf, bytes: &[u8]) {
+    match doc.merge_report(bytes) {
+        Ok(report) => {
+            remember_pending(&mut result.pending, &report);
+            if let Some(name) = file_name(&path) {
+                result.names.insert(name);
+            }
+        }
+        Err(_) => result.broken.push(path),
+    }
+}
+
+fn import_buffer<D: Doc>(
+    doc: &D,
+    result: &mut ImportedBlocks,
+    paths: &mut Vec<PathBuf>,
+    payloads: &mut Vec<Vec<u8>>,
+) {
+    if payloads.is_empty() {
+        return;
+    }
+    match doc.merge_batch(payloads) {
+        Ok(report) => {
+            remember_pending(&mut result.pending, &report);
+            result
+                .names
+                .extend(paths.drain(..).filter_map(|p| file_name(&p)));
+            payloads.clear();
+        }
+        Err(_) => {
+            // Partial successes are idempotent. Replay every block to identify
+            // corruption and preserve unresolved dependency reports.
+            for (path, bytes) in paths.drain(..).zip(payloads.drain(..)) {
+                import_block(doc, result, path, &bytes);
+            }
+        }
+    }
 }
 
 const SNAPSHOT_CHANGED: &str = "configuration changed or is incomplete during read-only snapshot";
@@ -1203,7 +1304,7 @@ fn snapshot_fingerprint(dir: &Path) -> Result<Fingerprint, String> {
 
 /// Read-only access to one pile. Share the import across readers of the same
 /// publication. A version query alone need not keep the decoded CRDT alive.
-pub struct SnapshotReader<D>(std::sync::Mutex<Option<ReadSnapshot<D>>>);
+pub struct SnapshotReader<D>(std::sync::Mutex<Option<ReadSnapshot<D>>>, bool);
 struct ReadSnapshot<D> {
     directory: PathBuf,
     blocks: Fingerprint,
@@ -1215,10 +1316,15 @@ struct ReadSnapshot<D> {
 }
 impl<D> Default for SnapshotReader<D> {
     fn default() -> Self {
-        Self(std::sync::Mutex::new(None))
+        Self(std::sync::Mutex::new(None), false)
     }
 }
 impl<D: Doc + 'static> SnapshotReader<D> {
+    /// Opt in for a resident that alternates inventory and materialized reads.
+    /// Ordinary inventory readers retain only the version, as before.
+    pub fn retaining_document() -> Self {
+        Self(std::sync::Mutex::new(None), true)
+    }
     pub fn read(&self, dir: &Path, peer: u64) -> Result<std::sync::Arc<D>, String> {
         self.read_inner(dir, peer, None::<fn() -> Result<bool, String>>, |s| {
             s.doc.clone()
@@ -1280,9 +1386,51 @@ impl<D: Doc + 'static> SnapshotReader<D> {
             if snapshot_fingerprint(dir)? != *blocks || read_epoch(dir) != epoch {
                 return Err(SNAPSHOT_CHANGED.into());
             }
-            // Release the cache's old document before allocating a replacement.
-            *slot = None;
-            let doc = std::sync::Arc::new(read_snapshot_from::<D>(dir, peer, blocks, epoch)?);
+            // No live lease: move the decoded document into the next
+            // publication. A live lease requires an isolated fork; Loro's fork
+            // encodes/decodes a snapshot, so never pay that cost otherwise.
+            let old = slot.take().filter(|old| {
+                D::batches_imports()
+                    && old.directory == dir
+                    && old.epoch == epoch
+                    && old.object == object
+                    && old.peer == peer
+                    && old
+                        .blocks
+                        .iter()
+                        .all(|block| blocks.binary_search(block).is_ok())
+            });
+            let refreshed = match old {
+                Some(old) => match old.doc {
+                    Some(doc) => {
+                        let doc = match std::sync::Arc::try_unwrap(doc) {
+                            Ok(doc) => Some(doc),
+                            Err(doc) => doc.fork_reader(peer)?,
+                        };
+                        doc.map(|doc| (doc, old.blocks))
+                    }
+                    None => None,
+                },
+                None => None,
+            };
+            let doc = if let Some((doc, held)) = refreshed {
+                let kept = held.into_iter().map(|(name, _, _)| name).collect();
+                let imported = read_blocks(dir, &doc, &kept)?;
+                let version = doc.version();
+                if imported.vanished
+                    || !imported.broken.is_empty()
+                    || imported.names.len() + kept.len() != blocks.len()
+                    || imported
+                        .pending
+                        .iter()
+                        .any(|(writer, end)| version.get(writer).copied().unwrap_or(0) < *end)
+                {
+                    return Err(SNAPSHOT_CHANGED.into());
+                }
+                std::sync::Arc::new(doc)
+            } else {
+                std::sync::Arc::new(read_snapshot_from::<D>(dir, peer, blocks, epoch)?)
+            };
             let mut snapshot = ReadSnapshot {
                 directory: dir.to_path_buf(),
                 blocks: blocks.clone(),
@@ -1290,7 +1438,9 @@ impl<D: Doc + 'static> SnapshotReader<D> {
                 object,
                 peer,
                 version: doc.version(),
-                doc: None,
+                // Device inventory and authority checks share one materialized
+                // table even when inventory happened to ask for only the VV.
+                doc: self.1.then(|| doc.clone()),
             };
             let value = match project(&snapshot) {
                 Some(value) => value,
@@ -1333,6 +1483,184 @@ mod snapshot_boundaries {
         writer.doc.upsert("first", "first", &[]).unwrap();
         writer.store.flush(&writer.doc).unwrap();
         (dir, writer)
+    }
+
+    fn large_device_label(peer: u64) -> String {
+        // Incompressible deterministic data approximates certificates and
+        // historical settings; repeating one character compresses unrealistically.
+        (0..64)
+            .map(|part| {
+                blake3::hash(format!("device-{peer}-part-{part}").as_bytes())
+                    .to_hex()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn slow_device_piles_compact_on_resident_maintenance_with_debounce() {
+        let home = crate::testutil::tmpdir("cost-compaction");
+        let dir = home.join("devices");
+        let mut writer = load_pile::<DeviceDoc>(&dir, 0x776).unwrap();
+        writer.doc.upsert("one", "one", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        writer.doc.upsert("two", "two", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        assert!(blocks(&dir).unwrap().len() < PILE);
+        note_device_read_cost(&dir, std::time::Duration::from_millis(100));
+        assert!(!pressure_due(&dir));
+        read_pressure()
+            .lock()
+            .unwrap()
+            .get_mut(&dir)
+            .unwrap()
+            .requested = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(3));
+        assert!(pressure_due(&dir));
+        assert_eq!(compact_piles_under(&home, 0x777).len(), 1);
+        note_device_read_cost(&dir, std::time::Duration::from_millis(100));
+        assert!(!pressure_due(&dir));
+        let read = read_snapshot::<DeviceDoc>(&dir, 0x778).unwrap();
+        assert!(read.get("one").is_some());
+        assert!(read.get("two").is_some());
+        drop(writer);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn additive_device_refresh_imports_only_new_blocks_without_mutating_old_leases() {
+        let (dir, mut writer) = fixture("snapshot-additive");
+        // Many historical writers and a multi-megabyte table reproduce the
+        // expensive real device pile without copying any user's configuration.
+        let mut seeds = Vec::new();
+        for peer in 1..=1500 {
+            let remote = DeviceDoc::open(peer).unwrap();
+            remote
+                .upsert(&format!("device-{peer}"), &large_device_label(peer), &[])
+                .unwrap();
+            seeds.push(remote.snapshot().unwrap());
+        }
+        writer.doc.merge_batch(&seeds).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        for i in 0..62 {
+            writer
+                .doc
+                .upsert("first", &format!("revision-{i}"), &[])
+                .unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+        }
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        let old = reader.read(&dir, 0x777).unwrap();
+        let before = reads_of(&dir);
+        writer.doc.upsert("later", "later", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        let new = reader.read(&dir, 0x777).unwrap();
+        let after = reads_of(&dir);
+        assert_eq!(after.1 - before.1, 1, "history was imported again");
+        assert!(old.get("later").is_none());
+        assert!(new.get("later").is_some());
+        assert_eq!(new.version(), writer.doc.version());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compacted_device_base_and_streamed_tail_preserve_updates_and_damage() {
+        let (dir, mut writer) = fixture("snapshot-base-tail");
+        writer.store.compact(&writer.doc).unwrap();
+        for id in ["second", "third"] {
+            writer.doc.upsert(id, id, &[]).unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+        }
+        let files = blocks(&dir).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(file_name(&files[0]).unwrap().starts_with("snap-"));
+        let doc = read_snapshot::<DeviceDoc>(&dir, 0x777).unwrap();
+        assert_eq!(doc.version(), writer.doc.version());
+        assert_eq!(doc.all().len(), 3);
+        fs::write(&files[0], b"damaged base").unwrap();
+        assert!(read_snapshot::<DeviceDoc>(&dir, 0x778).is_err());
+        let loaded = load::<DeviceDoc>(&dir, 0x779).unwrap();
+        assert!(loaded.broken.contains(&files[0]));
+        drop((writer, loaded));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn large_device_history_with_small_concurrent_frontier_and_62_increments() {
+        let (dir, mut writer) = fixture("snapshot-realistic-history");
+        let history = DeviceDoc::new(10_000).unwrap();
+        for peer in 10_000..11_500 {
+            history.test_writer(peer);
+            history
+                .upsert(&format!("device-{peer}"), &large_device_label(peer), &[])
+                .unwrap();
+        }
+        writer.doc.merge(&history.snapshot().unwrap()).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        for i in 0..62 {
+            writer
+                .doc
+                .upsert("first", &format!("revision-{i}"), &[])
+                .unwrap();
+            writer.store.flush(&writer.doc).unwrap();
+        }
+        assert!(writer.doc.snapshot().unwrap().len() > 3_000_000);
+        let reader = SnapshotReader::<DeviceDoc>::default();
+        reader.read(&dir, 0x777).unwrap();
+        let before = reads_of(&dir);
+        writer.doc.upsert("first", "updated", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        let refreshed = reader.read(&dir, 0x777).unwrap();
+        assert_eq!(reads_of(&dir).1 - before.1, 1);
+        assert_eq!(refreshed.get("first").unwrap().name, "updated");
+        assert_eq!(refreshed.version(), writer.doc.version());
+        drop(writer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn device_inventory_retains_the_snapshot_for_authority_and_additive_refresh() {
+        let (dir, mut writer) = fixture("snapshot-inventory-retention");
+        let reader = SnapshotReader::<DeviceDoc>::retaining_document();
+        reader.pile_version(&dir, 0x777).unwrap();
+        let before = reads_of(&dir);
+        assert!(reader.read(&dir, 0x777).unwrap().get("first").is_some());
+        assert_eq!(reads_of(&dir), before);
+        writer.doc.upsert("later", "later", &[]).unwrap();
+        writer.store.flush(&writer.doc).unwrap();
+        assert!(reader.read(&dir, 0x777).unwrap().get("later").is_some());
+        assert_eq!(reads_of(&dir).1 - before.1, 1);
+        drop(writer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn device_batch_retains_unresolved_dependencies_and_resolves_out_of_order() {
+        let writer = DeviceDoc::open(0x779).unwrap();
+        writer.upsert("one", "one", &[]).unwrap();
+        let base = writer.snapshot().unwrap();
+        let version = writer.version();
+        writer.upsert("two", "two", &[]).unwrap();
+        let delta = writer.changes_since(&version).unwrap();
+        let reader = DeviceDoc::open(0x780).unwrap();
+        let report = reader.merge_batch(&[delta.clone(), delta.clone()]).unwrap();
+        assert!(!report.pending.is_empty());
+        assert!(reader.get("two").is_none());
+        reader.merge_batch(&[delta, base]).unwrap();
+        assert_eq!(reader.version(), writer.version());
+        assert!(reader.get("two").is_some());
+    }
+
+    #[test]
+    fn batch_failure_keeps_damage_and_pending_visible() {
+        let (dir, writer) = fixture("snapshot-batch-damage");
+        fs::write(dir.join(format!("broken.{EXT}")), b"damaged").unwrap();
+        assert!(read_snapshot::<DeviceDoc>(&dir, 0x777).is_err());
+        let loaded = load::<DeviceDoc>(&dir, 0x778).unwrap();
+        assert_eq!(loaded.broken.len(), 1);
+        assert!(loaded.doc.get("first").is_some());
+        drop(writer);
+        drop(loaded);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2059,6 +2387,55 @@ impl Doc for AnyDoc {
 /// writing does not trigger a rewrite.
 pub const PILE: usize = 64;
 
+// Read paths only record pressure in memory. The resident tick alone consumes
+// it, under the existing store gate and cross-process compaction lease.
+struct ReadPressure {
+    requested: Option<std::time::Instant>,
+    attempted: Option<std::time::Instant>,
+}
+fn read_pressure() -> &'static std::sync::Mutex<HashMap<PathBuf, ReadPressure>> {
+    static PRESSURE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, ReadPressure>>> =
+        std::sync::OnceLock::new();
+    PRESSURE.get_or_init(Default::default)
+}
+fn note_device_read_cost(dir: &Path, elapsed: std::time::Duration) {
+    if elapsed < std::time::Duration::from_millis(50) {
+        return;
+    }
+    let mut entries = read_pressure().lock().unwrap_or_else(|e| e.into_inner());
+    if entries.len() >= 64 && !entries.contains_key(dir) {
+        return;
+    }
+    let entry = entries.entry(dir.to_path_buf()).or_insert(ReadPressure {
+        requested: None,
+        attempted: None,
+    });
+    if entry
+        .attempted
+        .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60))
+    {
+        entry.requested.get_or_insert_with(std::time::Instant::now);
+    }
+}
+fn pressure_due(dir: &Path) -> bool {
+    read_pressure()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(dir)
+        .and_then(|entry| entry.requested)
+        .is_some_and(|at| at.elapsed() >= std::time::Duration::from_secs(2))
+}
+fn pressure_attempted(dir: &Path) {
+    if let Some(entry) = read_pressure()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(dir)
+    {
+        entry.requested = None;
+        entry.attempted = Some(std::time::Instant::now());
+    }
+}
+
 /// What [`compact_dir`] did.
 pub struct Compacted {
     pub before: usize,
@@ -2083,8 +2460,14 @@ pub struct Compacted {
 /// re-listing underneath.
 pub fn compact_dir(dir: &Path, peer: u64) -> Result<Option<Compacted>, String> {
     let before = blocks(dir)?.len();
-    if before <= PILE {
+    let pressured = pressure_due(dir);
+    if before <= PILE && !(before > 1 && pressured) {
         return Ok(None);
+    }
+    // Debounce failed attempts too: an unreadable pile must not make every
+    // maintenance beat repeat expensive work. Foreground reads never write.
+    if pressured {
+        pressure_attempted(dir);
     }
     let loaded: Loaded<AnyDoc> = load(dir, peer)?;
     let mut store = loaded.store;
@@ -2192,7 +2575,11 @@ fn now_ms() -> u64 {
 /// It exists so the ordinary tick, which finds nothing, costs directory
 /// listings and no writes at all.
 fn anything_piled(home: &Path) -> bool {
-    let piled = |d: &Path| blocks(d).map(|b| b.len() > PILE).unwrap_or(false);
+    let piled = |d: &Path| {
+        blocks(d)
+            .map(|b| b.len() > PILE || (b.len() > 1 && pressure_due(d)))
+            .unwrap_or(false)
+    };
     let Ok(top) = fs::read_dir(home) else {
         return false;
     };

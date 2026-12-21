@@ -88,8 +88,13 @@ pub struct GitDiff {
 /// that is the one thing that must not be painted when khor could not
 /// read the repository at all.
 pub async fn status(root: &Path, machine: &str, dir: &str) -> Result<GitStatus, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let s = n.git_status_on(machine, dir).await?;
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|e| e.to_string())??;
+    let result = n.git_status_on(machine, dir).await;
+    n.check_async().await?;
+    let s = result?;
     Ok(GitStatus {
         branch: s.branch,
         rows: s
@@ -108,8 +113,13 @@ pub async fn status(root: &Path, machine: &str, dir: &str) -> Result<GitStatus, 
 /// Refuses out loud for [`status`]'s reason: no hunks means the file
 /// matches HEAD.
 pub async fn diff(root: &Path, machine: &str, path: &str) -> Result<GitDiff, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let d = n.git_diff_on(machine, path).await?;
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|e| e.to_string())??;
+    let result = n.git_diff_on(machine, path).await;
+    n.check_async().await?;
+    let d = result?;
     Ok(GitDiff {
         hunks: d
             .hunks

@@ -9,6 +9,13 @@ use khor_node::Node;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+async fn reader(root: &Path) -> Result<khor_node::read_service::Reader, String> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || khor_node::read_service::open(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// A directory answer: where it is about (absolute, the far machine's
 /// own spelling — the asker may have said `""` for home), its rows in
 /// the node's order, and whether the cap cut it short.
@@ -46,12 +53,15 @@ pub async fn ls(root: &Path, machine: &str, path: &str) -> Result<DirListing, St
         Some(reply) => reply?,
         None => {
             mark(Stage::OpenStarted);
-            let n = Node::open(root.to_path_buf());
+            let n = reader(root).await;
             mark(Stage::OpenFinished);
             if n.is_err() {
                 mark(Stage::OpenFailed);
             }
-            n?.ls_of(machine, path).await?
+            let n = n?;
+            let result = n.ls_of(machine, path).await;
+            n.check_async().await?;
+            result?
         }
     };
     Ok(DirListing {
@@ -194,8 +204,10 @@ pub struct Found {
 /// across the wire to look for one word, which is the shape this layer
 /// refuses for the git marks and for `touched` as well.
 pub async fn search(root: &Path, machine: &str, dir: &str, query: &str) -> Result<Found, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let found = n.search(machine, dir, query).await?;
+    let n = reader(root).await?;
+    let result = n.search(machine, dir, query).await;
+    n.check_async().await?;
+    let found = result?;
     Ok(Found {
         names: found.names,
         lines: found
@@ -584,8 +596,10 @@ pub struct FileStat {
 }
 
 pub async fn stat_text(root: &Path, machine: &str, path: &str) -> Result<FileStat, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let (total, at_ms, digest) = n.stat_of(machine, path).await?;
+    let n = reader(root).await?;
+    let result = n.stat_of(machine, path).await;
+    n.check_async().await?;
+    let (total, at_ms, digest) = result?;
     Ok(FileStat {
         total,
         at_ms,
@@ -667,7 +681,7 @@ pub async fn dirs_begin(
     machine: &str,
     scopes: Vec<DirWatchScope>,
 ) -> Result<DirWatchOpened, String> {
-    let node = Node::open(root.to_path_buf())?;
+    let node = reader(root).await?;
     let scopes = scopes
         .into_iter()
         .map(|scope| match scope {
@@ -676,6 +690,12 @@ pub async fn dirs_begin(
         })
         .collect();
     let opened = node.dirs_begin(machine, scopes).await?;
+    if let Err(error) = node.check_async().await {
+        // The observation has already been allocated by the execution owner.
+        // Retire it if its admission generation changed before publication.
+        let _ = node.dirs_leave(&opened.machine_id, &opened.id).await;
+        return Err(error);
+    }
     Ok(DirWatchOpened {
         id: opened.id,
         machine_id: opened.machine_id,
@@ -690,17 +710,15 @@ pub async fn dirs_wait(
     cursor: Option<&str>,
     wait_ms: u32,
 ) -> Result<DirWatchBatch, String> {
-    let node = Node::open(root.to_path_buf())?;
-    Ok(node
-        .dirs_wait(machine_id, id, cursor, wait_ms)
-        .await?
-        .into())
+    let node = reader(root).await?;
+    let result = node.dirs_wait(machine_id, id, cursor, wait_ms).await;
+    node.check_async().await?;
+    Ok(result?.into())
 }
 
 pub async fn dirs_leave(root: &Path, machine_id: &str, id: &str) -> Result<(), String> {
-    Node::open(root.to_path_buf())?
-        .dirs_leave(machine_id, id)
-        .await
+    let node = reader(root).await?;
+    node.dirs_leave(machine_id, id).await
 }
 
 #[cfg(test)]
@@ -763,109 +781,114 @@ mod directory_watch_tests {
 const TEXT_CAP: u64 = 64 * 1024 * 1024;
 
 pub async fn read_text(root: &Path, machine: &str, path: &str) -> Result<FileText, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let (total, at_ms, first) = n.read_head(machine, path).await?;
+    let n = reader(root).await?;
+    let result = async {
+        let (total, at_ms, first) = n.read_head(machine, path).await?;
 
-    // **Small files: the one-slice path stays exactly as it was.** One round
-    // trip, one digest, no loop.
-    if total <= khor_node::proto::SLICE {
-        return Ok(shape(total, at_ms, &first));
-    }
+        // **Small files: the one-slice path stays exactly as it was.** One round
+        // trip, one digest, no loop.
+        if total <= khor_node::proto::SLICE {
+            return Ok(shape(total, at_ms, &first));
+        }
 
-    // **Large files: pull slices until the cap or the end.** The digest is
-    // computed incrementally as the bytes arrive, not after — so a binary
-    // sniffed in slice 3 refuses before slice 4 crosses the wire.
-    let mut bytes = first;
-    let mut hasher = blake3::Hasher::new();
+        // **Large files: pull slices until the cap or the end.** The digest is
+        // computed incrementally as the bytes arrive, not after — so a binary
+        // sniffed in slice 3 refuses before slice 4 crosses the wire.
+        let mut bytes = first;
+        let mut hasher = blake3::Hasher::new();
 
-    // Sniff the first slice for binary. This is the same check `shape` does,
-    // pulled out so a binary file is refused before pulling the rest.
-    if bytes.iter().take(SNIFF).any(|b| *b == 0) {
-        return Ok(FileText {
+        // Sniff the first slice for binary. This is the same check `shape` does,
+        // pulled out so a binary file is refused before pulling the rest.
+        if bytes.iter().take(SNIFF).any(|b| *b == 0) {
+            return Ok(FileText {
+                total,
+                at_ms,
+                text: String::new(),
+                cut: true,
+                binary: true,
+                digest: String::new(),
+            });
+        }
+
+        hasher.update(&bytes);
+        let want = total.min(TEXT_CAP);
+
+        while (bytes.len() as u64) < want {
+            let offset = bytes.len() as u64;
+            let (now_total, now_ms, slice) = n.read_at(machine, path, offset).await?;
+
+            // The file moved under us: total or mtime changed between slices.
+            if now_total != total || now_ms != at_ms {
+                return Err(khor_catalog::msg::file_moved_while_reading(path));
+            }
+
+            if slice.is_empty() {
+                // The peer claims there is more but sent nothing. This cannot
+                // make progress, so refuse rather than loop forever.
+                return Err(khor_catalog::msg::file_moved_while_reading(path));
+            }
+
+            // Sniff each slice for binary before adding it.
+            if slice.iter().take(SNIFF.min(slice.len())).any(|b| *b == 0) {
+                return Ok(FileText {
+                    total,
+                    at_ms,
+                    text: String::new(),
+                    cut: true,
+                    binary: true,
+                    digest: String::new(),
+                });
+            }
+
+            hasher.update(&slice);
+            bytes.extend_from_slice(&slice);
+        }
+
+        bytes.truncate(want as usize);
+        let cut = total > TEXT_CAP;
+
+        // Decode the whole thing. A file cut by the cap is not given a digest,
+        // because what is on screen is not what a save would write back — the
+        // invariant from the original code.
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(s) => s.to_owned(),
+            // A boundary cut mid-character: keep the valid prefix only if the
+            // file was not cut by the cap. If it was cut, the text is not the
+            // whole file, and `shape`'s rule applies: what is on screen must be
+            // what a save writes back.
+            Err(e) if e.error_len().is_none() && !cut => {
+                String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()
+            }
+            Err(_) => {
+                return Ok(FileText {
+                    total,
+                    at_ms,
+                    text: String::new(),
+                    cut: true,
+                    binary: true,
+                    digest: String::new(),
+                });
+            }
+        };
+
+        let digest = if cut {
+            String::new()
+        } else {
+            hasher.finalize().to_hex().to_string()
+        };
+
+        Ok(FileText {
             total,
             at_ms,
-            text: String::new(),
-            cut: true,
-            binary: true,
-            digest: String::new(),
-        });
+            text,
+            cut,
+            binary: false,
+            digest,
+        })
     }
-
-    hasher.update(&bytes);
-    let want = total.min(TEXT_CAP);
-
-    while (bytes.len() as u64) < want {
-        let offset = bytes.len() as u64;
-        let (now_total, now_ms, slice) = n.read_at(machine, path, offset).await?;
-
-        // The file moved under us: total or mtime changed between slices.
-        if now_total != total || now_ms != at_ms {
-            return Err(khor_catalog::msg::file_moved_while_reading(path));
-        }
-
-        if slice.is_empty() {
-            // The peer claims there is more but sent nothing. This cannot
-            // make progress, so refuse rather than loop forever.
-            return Err(khor_catalog::msg::file_moved_while_reading(path));
-        }
-
-        // Sniff each slice for binary before adding it.
-        if slice.iter().take(SNIFF.min(slice.len())).any(|b| *b == 0) {
-            return Ok(FileText {
-                total,
-                at_ms,
-                text: String::new(),
-                cut: true,
-                binary: true,
-                digest: String::new(),
-            });
-        }
-
-        hasher.update(&slice);
-        bytes.extend_from_slice(&slice);
-    }
-
-    bytes.truncate(want as usize);
-    let cut = total > TEXT_CAP;
-
-    // Decode the whole thing. A file cut by the cap is not given a digest,
-    // because what is on screen is not what a save would write back — the
-    // invariant from the original code.
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(s) => s.to_owned(),
-        // A boundary cut mid-character: keep the valid prefix only if the
-        // file was not cut by the cap. If it was cut, the text is not the
-        // whole file, and `shape`'s rule applies: what is on screen must be
-        // what a save writes back.
-        Err(e) if e.error_len().is_none() && !cut => {
-            String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()
-        }
-        Err(_) => {
-            return Ok(FileText {
-                total,
-                at_ms,
-                text: String::new(),
-                cut: true,
-                binary: true,
-                digest: String::new(),
-            });
-        }
-    };
-
-    let digest = if cut {
-        String::new()
-    } else {
-        hasher.finalize().to_hex().to_string()
-    };
-
-    Ok(FileText {
-        total,
-        at_ms,
-        text,
-        cut,
-        binary: false,
-        digest,
-    })
+    .await;
+    n.check_async().await?;
+    result
 }
 
 /// The whole judgment, with no machine in it — which is why it is a
@@ -961,42 +984,43 @@ pub async fn preview(
     office_bytes: bool,
 ) -> Result<Preview, String> {
     use base64::Engine as _;
-    let n = Node::open(root.to_path_buf())?;
-    let kind = khor_node::preview::kind(path);
-    let office_bytes = office_bytes
-        && Path::new(path)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                matches!(
-                    extension.to_ascii_lowercase().as_str(),
-                    "docx" | "pptx" | "xlsx"
-                )
-            });
-    let (total, _, bytes, cut) = if office_bytes {
-        n.read_complete(machine, path, 16 * 1024 * 1024).await?
-    } else {
-        n.read_all(machine, path, khor_node::preview::cap(path))
-            .await?
-    };
-    let mut out = Preview {
-        kind: match kind {
-            khor_node::preview::Kind::Image => "image",
-            khor_node::preview::Kind::Svg => "svg",
-            khor_node::preview::Kind::Pdf => "pdf",
-            khor_node::preview::Kind::Doc => "doc",
-            khor_node::preview::Kind::Text => "text",
-            khor_node::preview::Kind::Other => "other",
-        }
-        .to_owned(),
-        total,
-        data: String::new(),
-        media: khor_node::preview::media(path).to_owned(),
-        html: String::new(),
-        cut,
-        empty: false,
-    };
-    match kind {
+    let n = reader(root).await?;
+    let result = async {
+        let kind = khor_node::preview::kind(path);
+        let office_bytes = office_bytes
+            && Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "docx" | "pptx" | "xlsx"
+                    )
+                });
+        let (total, _, bytes, cut) = if office_bytes {
+            n.read_complete(machine, path, 16 * 1024 * 1024).await?
+        } else {
+            n.read_all(machine, path, khor_node::preview::cap(path))
+                .await?
+        };
+        let mut out = Preview {
+            kind: match kind {
+                khor_node::preview::Kind::Image => "image",
+                khor_node::preview::Kind::Svg => "svg",
+                khor_node::preview::Kind::Pdf => "pdf",
+                khor_node::preview::Kind::Doc => "doc",
+                khor_node::preview::Kind::Text => "text",
+                khor_node::preview::Kind::Other => "other",
+            }
+            .to_owned(),
+            total,
+            data: String::new(),
+            media: khor_node::preview::media(path).to_owned(),
+            html: String::new(),
+            cut,
+            empty: false,
+        };
+        match kind {
         khor_node::preview::Kind::Image | khor_node::preview::Kind::Svg
             // Half a picture is a broken picture, so a cut one carries
             // no bytes at all and the face says why.
@@ -1021,7 +1045,11 @@ pub async fn preview(
         }
         _ => {}
     }
-    Ok(out)
+        Ok(out)
+    }
+    .await;
+    n.check_async().await?;
+    result
 }
 
 #[cfg(test)]

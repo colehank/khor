@@ -72,34 +72,37 @@ pub struct WorkspaceRow {
 /// Every workspace, pinned first then by path — this machine's copy of
 /// the table, no network (`khor_node::Node::workspaces`).
 pub fn workspaces(root: &Path) -> Result<Vec<WorkspaceRow>, String> {
-    let n = Node::open(root.to_path_buf())?;
-    // One facts file per machine, read once for all its rows.
-    let mut facts: std::collections::HashMap<String, Vec<khor_core::WorkspaceFact>> =
-        Default::default();
-    Ok(n.workspaces()?
-        .into_iter()
-        .map(|w| {
-            let known = facts
-                .entry(w.device.clone())
-                .or_insert_with(|| n.workspace_facts_of(&w.device))
-                .iter()
-                .find(|f| f.path == w.path)
-                .cloned();
-            WorkspaceRow {
-                branch: known.as_ref().and_then(|f| f.branch.clone()),
-                changed: known.as_ref().and_then(|f| f.changed),
-                changed_capped: known.as_ref().is_some_and(|f| f.changed_capped),
-                changed_ms: known.as_ref().map(|f| f.changed_ms).filter(|&t| t > 0),
-                git: known.as_ref().and_then(|f| f.git.clone()),
-                newest: known.as_ref().and_then(|f| f.newest.clone()),
-                device: w.device,
-                machine: w.machine,
-                path: w.path,
-                name: w.name,
-                pinned: w.pinned,
-            }
-        })
-        .collect())
+    let n = khor_node::read_service::open(root)?;
+    let result = (|| {
+        // One facts file per machine, read once for all its rows.
+        let mut facts: std::collections::HashMap<String, Vec<khor_core::WorkspaceFact>> =
+            Default::default();
+        Ok(n.workspaces()?
+            .into_iter()
+            .map(|w| {
+                let known = facts
+                    .entry(w.device.clone())
+                    .or_insert_with(|| n.workspace_facts_of(&w.device))
+                    .iter()
+                    .find(|f| f.path == w.path)
+                    .cloned();
+                WorkspaceRow {
+                    branch: known.as_ref().and_then(|f| f.branch.clone()),
+                    changed: known.as_ref().and_then(|f| f.changed),
+                    changed_capped: known.as_ref().is_some_and(|f| f.changed_capped),
+                    changed_ms: known.as_ref().map(|f| f.changed_ms).filter(|&t| t > 0),
+                    git: known.as_ref().and_then(|f| f.git.clone()),
+                    newest: known.as_ref().and_then(|f| f.newest.clone()),
+                    device: w.device,
+                    machine: w.machine,
+                    path: w.path,
+                    name: w.name,
+                    pinned: w.pinned,
+                }
+            })
+            .collect())
+    })();
+    n.finish(result)
 }
 
 /// Declares a directory a workspace. `machine` empty is this one.
@@ -134,5 +137,11 @@ pub fn ws_pin(root: &Path, device: &str, path: &str, on: bool) -> Result<(), Str
 /// cannot answer refuses, and the face paints no time rather than a
 /// wrong one.
 pub async fn touched(root: &Path, machine: &str, path: &str) -> Result<i64, String> {
-    Node::open(root.to_path_buf())?.touched(machine, path).await
+    let read_root = root.to_path_buf();
+    let n = tokio::task::spawn_blocking(move || khor_node::read_service::open(&read_root))
+        .await
+        .map_err(|e| e.to_string())??;
+    let result = n.touched(machine, path).await;
+    n.check_async().await?;
+    result
 }

@@ -426,6 +426,12 @@ impl DeviceDoc {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_writer(&self, peer: u64) {
+        self.inner.commit();
+        self.inner.set_peer_id(peer).unwrap();
+    }
+
     fn map(&self) -> LoroMap {
         self.inner.get_map(DEVICES)
     }
@@ -1145,6 +1151,23 @@ impl Doc for DeviceDoc {
         glue::merge_report(&self.inner, bytes)
     }
 
+    fn merge_batch(&self, blocks: &[Vec<u8>]) -> Result<crate::store::MergeReport, String> {
+        self.inner
+            .import_batch(blocks)
+            .map(glue::import_report)
+            .map_err(|e| e.to_string())
+    }
+
+    fn batches_imports() -> bool {
+        true
+    }
+
+    fn fork_reader(&self, peer: u64) -> Result<Option<Self>, String> {
+        let inner = self.inner.fork();
+        inner.set_peer_id(peer).map_err(|e| e.to_string())?;
+        Ok(Some(Self { inner }))
+    }
+
     /// Devices, not keys. A flat table has several keys per device, so
     /// counting keys would report the table as four times its size in
     /// the sync line humans read.
@@ -1160,6 +1183,29 @@ fn as_map(v: loro::ValueOrContainer) -> Option<LoroMap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_import_commits_local_transaction_and_preserves_future_writes() {
+        let local = DeviceDoc::new(1).unwrap();
+        let remote = DeviceDoc::new(2).unwrap();
+        let another = DeviceDoc::new(4).unwrap();
+        local.map().insert("local/name", "uncommitted").unwrap();
+        remote.upsert("remote", "remote", &[]).unwrap();
+        another.upsert("another", "another remote", &[]).unwrap();
+        local
+            .merge_batch(&[remote.snapshot().unwrap(), another.snapshot().unwrap()])
+            .unwrap();
+        assert_eq!(local.get("local").unwrap().name, "uncommitted");
+        assert_eq!(local.get("remote").unwrap().name, "remote");
+        assert_eq!(local.get("another").unwrap().name, "another remote");
+        local.upsert("after", "after", &[]).unwrap();
+        let reopened = DeviceDoc::new(3).unwrap();
+        reopened.merge(&local.snapshot().unwrap()).unwrap();
+        assert!(reopened.get("local").is_some());
+        assert!(reopened.get("after").is_some());
+        assert_eq!(reopened.get("remote").unwrap().name, "remote");
+        assert_eq!(reopened.get("another").unwrap().name, "another remote");
+    }
 
     /// The watch list travels like a pin, and an upsert leaves it alone:
     /// pairing writes names and addresses for every peer, and a list

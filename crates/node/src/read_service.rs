@@ -17,6 +17,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 struct Service {
     id: u64,
     node: Weak<Node>,
+    anchor: Option<[u8; 32]>,
 }
 fn services() -> &'static Mutex<HashMap<PathBuf, Service>> {
     static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Service>>> = OnceLock::new();
@@ -88,6 +89,7 @@ pub(crate) fn register(node: &Arc<Node>) -> Result<Registration, String> {
     let root = canonical_root(node.root())?;
     let epoch = epoch(&root)?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let anchor = Authority::capture(node)?.ok_or_else(changed)?.anchor;
     let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
     entries.retain(|_, service| service.node.strong_count() != 0);
     if entries.len() >= LIMIT && !entries.contains_key(&root) {
@@ -104,6 +106,7 @@ pub(crate) fn register(node: &Arc<Node>) -> Result<Registration, String> {
         Service {
             id,
             node: Arc::downgrade(node),
+            anchor,
         },
     );
     Ok(Registration { root, id, epoch })
@@ -135,6 +138,7 @@ struct Generation {
     authority: Authority,
     trust: [u8; 32],
     pairing: [u8; 32],
+    admission: crate::doc_transfer_state::pairing::ReaderAdmission,
     admitted: bool,
 }
 pub(crate) fn store_object(root: &Path) -> Result<(u64, u64), String> {
@@ -236,9 +240,22 @@ impl Authority {
 
 impl Generation {
     fn capture(node: &Node) -> Result<Option<Self>, String> {
-        read_trace::measure("read_generation", || Self::capture_inner(node))
+        let admission =
+            crate::doc_transfer_state::pairing::ReaderAdmission::open(node.root(), node.device().0)
+                .map_err(String::from)?;
+        Self::capture_admitted(node, admission)
     }
-    fn capture_inner(node: &Node) -> Result<Option<Self>, String> {
+
+    fn capture_admitted(
+        node: &Node,
+        admission: crate::doc_transfer_state::pairing::ReaderAdmission,
+    ) -> Result<Option<Self>, String> {
+        read_trace::measure("read_generation", || Self::capture_inner(node, admission))
+    }
+    fn capture_inner(
+        node: &Node,
+        admission: crate::doc_transfer_state::pairing::ReaderAdmission,
+    ) -> Result<Option<Self>, String> {
         let Some(authority) = Authority::capture(node)? else {
             return Ok(None);
         };
@@ -259,27 +276,24 @@ impl Generation {
                 Err(changed())
             }
         };
-        let Some(pairing) = crate::doc_transfer_state::pairing::settled_reader_stamp_guarded(
-            root,
-            node.device().0,
-            &unchanged_authority,
-        )
-        .map_err(String::from)?
+        let Some(pairing) = admission
+            .stamp(root, node.device().0, &unchanged_authority)
+            .map_err(String::from)?
         else {
             return Ok(None);
         };
         let devices = node.device_reader.read_guarded(
-            &khor_sync::devices::devices_dir(root),
+            // Use this Node's lexical path, as devices()/routing do. Authority
+            // still uses the canonical root and checks it before publication.
+            // Mixing aliases here evicts the same decoded table on every check.
+            &khor_sync::devices::devices_dir(node.root()),
             node.writer_peer(),
             || {
                 if process_epoch.load(Ordering::SeqCst) == epoch_at_capture
                     && Authority::capture(node)?.as_ref() == Some(&authority)
-                    && crate::doc_transfer_state::pairing::settled_reader_stamp_guarded(
-                        root,
-                        node.device().0,
-                        &unchanged_authority,
-                    )
-                    .map_err(String::from)?
+                    && admission
+                        .stamp(root, node.device().0, &unchanged_authority)
+                        .map_err(String::from)?
                         == Some(pairing)
                 {
                     Ok(true)
@@ -316,6 +330,7 @@ impl Generation {
             authority,
             trust: *trust.finalize().as_bytes(),
             pairing,
+            admission,
             admitted: standing.admitted(),
         }))
     }
@@ -404,7 +419,8 @@ impl Reader {
                 return Err(changed());
             }
         }
-        if Generation::capture(&self.node)?.as_ref() != Some(&self.generation)
+        if Generation::capture_admitted(&self.node, self.generation.admission)?.as_ref()
+            != Some(&self.generation)
             || self.epoch.load(Ordering::SeqCst) != self.epoch_at_open
         {
             return Err(changed());
@@ -440,6 +456,18 @@ impl Drop for Joining {
         self.0.users.fetch_sub(1, Ordering::Relaxed);
     }
 }
+#[cfg(test)]
+struct ColdTestHook {
+    entered: std::sync::Barrier,
+    release: std::sync::Barrier,
+    joined: Option<std::sync::Barrier>,
+}
+#[cfg(test)]
+fn cold_test_hooks() -> &'static Mutex<HashMap<PathBuf, Arc<ColdTestHook>>> {
+    static HOOKS: OnceLock<Mutex<HashMap<PathBuf, Arc<ColdTestHook>>>> = OnceLock::new();
+    HOOKS.get_or_init(Default::default)
+}
+
 fn cold(root: &Path, canonical: &Path) -> Result<Arc<Node>, String> {
     let (opening, owner) = {
         let mut entries = openings().lock().unwrap_or_else(|e| e.into_inner());
@@ -477,9 +505,29 @@ fn cold(root: &Path, canonical: &Path) -> Result<Arc<Node>, String> {
         },
         0,
     );
+    #[cfg(test)]
+    if !owner {
+        let hook = cold_test_hooks().lock().unwrap().get(canonical).cloned();
+        if let Some(hook) = hook
+            && let Some(joined) = &hook.joined
+        {
+            joined.wait();
+        }
+    }
     if owner {
+        #[cfg(test)]
+        {
+            let hook = cold_test_hooks().lock().unwrap().get(canonical).cloned();
+            if let Some(hook) = hook {
+                hook.entered.wait();
+                hook.release.wait();
+            }
+        }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            Node::open(root.to_path_buf()).map(Arc::new)
+            match Node::open_existing_reader(root.to_path_buf())? {
+                Some(node) => Ok(Arc::new(node)),
+                None => Node::open(root.to_path_buf()).map(Arc::new),
+            }
         }));
         let result = match &outcome {
             Ok(result) => result.clone(),
@@ -508,13 +556,42 @@ pub fn open(root: &Path) -> Result<Reader, String> {
     read_trace::measure("read_service_open", || {
         let canonical = canonical_root(root)?;
         let epoch = epoch(&canonical)?;
-        let epoch_at_open = epoch.load(Ordering::SeqCst);
-        let candidate = services()
+        let mut epoch_at_open = epoch.load(Ordering::SeqCst);
+        let mut candidate = services()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&canonical)
-            .and_then(|entry| entry.node.upgrade().map(|node| (entry.id, node)));
-        if let Some((id, node)) = candidate {
+            .and_then(|entry| {
+                entry
+                    .node
+                    .upgrade()
+                    .map(|node| (entry.id, entry.anchor, node))
+            });
+        if let Some((id, _, node)) = &candidate
+            && store_object(&canonical)? != node.initialized_store_object
+        {
+            // A replaced directory is a new store, not a failed authority
+            // proof on this store. Retire the old registration and validate
+            // the replacement entirely through the cold path.
+            let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
+            candidate = if entries.get(&canonical).is_some_and(|entry| entry.id == *id) {
+                entries.remove(&canonical);
+                epoch.fetch_add(1, Ordering::SeqCst);
+                None
+            } else {
+                // A new resident may already own the replacement. Validate
+                // that registration rather than stepping around it via cold.
+                entries.get(&canonical).and_then(|entry| {
+                    entry
+                        .node
+                        .upgrade()
+                        .map(|node| (entry.id, entry.anchor, node))
+                })
+            };
+            drop(entries);
+            epoch_at_open = epoch.load(Ordering::SeqCst);
+        }
+        if let Some((id, registered_anchor, node)) = candidate {
             // Preserve ClientRead's existing lexical source-domain boundary.
             if node.root().as_path() == root {
                 let generation = match revalidate_publication(|| Generation::capture(&node)) {
@@ -523,11 +600,21 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                     Err(why) if why == crate::doc_transfer_state::BUSY_MESSAGE => return Err(why),
                     result => result,
                 };
-                if let Ok(Some(generation)) = generation {
+                if let Some(generation) = generation? {
                     if generation.authority.root == canonical
-                        && generation.authority.anchor.is_some()
-                        && generation.admitted
+                        && (registered_anchor.is_none() || generation.authority.anchor.is_some())
                     {
+                        // A settled, validated adoption may replace the root
+                        // without replacing the Node. Once any root is known,
+                        // its removal must never fall back to Legacy admission.
+                        if let Some(anchor) = generation.authority.anchor {
+                            let mut entries = services().lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(entry) =
+                                entries.get_mut(&canonical).filter(|entry| entry.id == id)
+                            {
+                                entry.anchor = Some(anchor);
+                            }
+                        }
                         read_trace::Span::event("read_service_hit", id);
                         let reader = Reader {
                             valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -543,6 +630,9 @@ pub fn open(root: &Path) -> Result<Reader, String> {
                         return Ok(reader);
                     }
                 }
+                // A rejected resident is an authority failure, never an
+                // invitation to reconstruct and bypass its admission proof.
+                return Err(changed());
             }
         }
         read_trace::Span::event("read_service_cold", 0);
@@ -593,6 +683,48 @@ mod tests {
             Node::open_hosting(directory.path().to_path_buf(), "read-fixture", false).unwrap(),
         );
         (directory, node)
+    }
+
+    #[test]
+    fn cold_existing_readers_do_not_enter_constructor_admission_or_register_devices() {
+        let (directory, node) = fixture();
+        let devices = khor_sync::devices::devices_dir(directory.path());
+        let fingerprint = || {
+            let mut files: Vec<_> = std::fs::read_dir(&devices)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "loro"))
+                .map(|path| {
+                    let meta = std::fs::metadata(&path).unwrap();
+                    (path, meta.len(), meta.modified().unwrap())
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let before = fingerprint();
+        let _held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
+        let readers = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let reader = open(directory.path()).unwrap();
+                        reader.finish(Ok(())).unwrap();
+                        reader
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            readers
+                .iter()
+                .all(|reader| reader.device() == node.device())
+        );
+        assert_eq!(fingerprint(), before, "readers rewrote device registration");
     }
 
     #[test]
@@ -723,31 +855,25 @@ mod tests {
     #[test]
     fn first_registration_preserves_inflight_cold_admission_until_shutdown() {
         let (directory, node) = fixture();
-        let held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
         let root = directory.path().to_path_buf();
+        let hook = Arc::new(ColdTestHook {
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+            joined: None,
+        });
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .insert(canonical_root(&root).unwrap(), hook.clone());
         let worker_root = root.clone();
         let worker = std::thread::spawn(move || open(&worker_root));
-        let key = (canonical_root(&root).unwrap(), root.clone());
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let mut joined = false;
-        while std::time::Instant::now() < until {
-            joined = openings()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .and_then(Weak::upgrade)
-                .is_some();
-            if joined {
-                break;
-            }
-            std::thread::yield_now();
-        }
-        assert!(
-            joined,
-            "cold open must have captured its epoch before registration"
-        );
+        hook.entered.wait();
         let registration = register(&node).unwrap();
-        drop(held);
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .remove(&canonical_root(&root).unwrap());
+        hook.release.wait();
         let cold = worker.join().unwrap().unwrap();
         assert_eq!(cold.finish(Ok(42)).unwrap(), 42);
         let warm = open(&root).unwrap();
@@ -772,6 +898,58 @@ mod tests {
         current.check().unwrap();
         drop(second);
         assert!(current.check().is_err());
+    }
+
+    #[test]
+    fn legacy_cold_reads_work_but_a_trusted_resident_cannot_lose_its_anchor() {
+        let (directory, node) = fixture();
+        let registration = register(&node).unwrap();
+        std::fs::remove_file(directory.path().join(".khor/root.pub")).unwrap();
+        assert!(open(directory.path()).is_err());
+        assert!(with_admitted_node(directory.path(), |_| Ok(())).is_err());
+        drop(registration);
+        let legacy = open(directory.path()).unwrap();
+        legacy.finish(Ok(())).unwrap();
+        assert!(legacy.generation.authority.anchor.is_none());
+        assert!(legacy.generation.admitted);
+    }
+
+    #[test]
+    fn settled_root_adoption_reuses_resident_and_retires_previous_results() {
+        let (directory, node) = fixture();
+        let _registration = register(&node).unwrap();
+        let old = open(directory.path()).unwrap();
+        let key = iroh::SecretKey::generate();
+        let bytes = khor_net::trust::genesis(
+            &key,
+            crate::now_ms(),
+            &[khor_net::trust::Member::device(node.device().0)],
+        );
+        let roster = khor_net::trust::verify_roster(&bytes, &key.public()).unwrap();
+        let loaded = node.devices_loaded().unwrap();
+        loaded.doc.put_roster("reader-adoption", &bytes).unwrap();
+        loaded
+            .doc
+            .set_cert(
+                node.device_str(),
+                roster.signed_cert(&node.device().0).unwrap(),
+            )
+            .unwrap();
+        let mut store = loaded.store;
+        store.flush(&loaded.doc).unwrap();
+        crate::doc_transfer_state::publish_anchor(
+            directory.path(),
+            format!("{}\n", key.public()).as_bytes(),
+        )
+        .unwrap();
+        assert!(old.check().is_err());
+        let adopted = open(directory.path()).unwrap();
+        assert!(Arc::ptr_eq(&adopted.node, &node));
+        assert!(adopted.generation.admitted);
+        adopted.check().unwrap();
+        with_admitted_node(directory.path(), |_| Ok(())).unwrap();
+        std::fs::remove_file(directory.path().join(".khor/root.pub")).unwrap();
+        assert!(open(directory.path()).is_err());
     }
 
     #[test]
@@ -812,6 +990,10 @@ mod tests {
         )
         .unwrap();
         assert!(reader.check().is_err());
+        assert!(
+            open(directory.path()).is_err(),
+            "foreign owner was bypassed by reopening"
+        );
     }
 
     #[test]
@@ -882,38 +1064,69 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn root_alias_authority_checks_and_device_queries_share_one_snapshot() {
+        let (directory, _original) = fixture();
+        let links = tempfile::tempdir().unwrap();
+        let alias = links.path().join("home");
+        std::os::unix::fs::symlink(directory.path(), &alias).unwrap();
+        let node = Node::open_existing_reader(alias).unwrap().unwrap();
+        assert_ne!(node.root(), &node.root().canonicalize().unwrap());
+        let devices = khor_sync::devices::devices_dir(node.root());
+        let snapshot = node
+            .device_reader
+            .read(&devices, node.writer_peer())
+            .unwrap();
+        for _ in 0..8 {
+            let generation = Generation::capture(&node).unwrap().unwrap();
+            assert_eq!(
+                generation.authority.root,
+                directory.path().canonicalize().unwrap()
+            );
+            assert!(
+                node.devices()
+                    .unwrap()
+                    .iter()
+                    .any(|device| device.id == node.device_str())
+            );
+            assert!(
+                Arc::ptr_eq(
+                    &snapshot,
+                    &node
+                        .device_reader
+                        .read(&devices, node.writer_peer())
+                        .unwrap()
+                ),
+                "authority and device reads evicted each other's snapshot"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_root_symlink_pivot_during_cold_admission_cannot_publish_another_domain() {
         let (first_directory, _first) = fixture();
         let (second_directory, _second) = fixture();
         let links = tempfile::tempdir().unwrap();
         let link = links.path().join("home");
         std::os::unix::fs::symlink(first_directory.path(), &link).unwrap();
-        let held = crate::doc_transfer_state::RootPermit::acquire(&link).unwrap();
+        let canonical = canonical_root(first_directory.path()).unwrap();
+        let hook = Arc::new(ColdTestHook {
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+            joined: None,
+        });
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .insert(canonical.clone(), hook.clone());
         let root = link.clone();
         let worker = std::thread::spawn(move || open(&root));
-        let key = (
-            canonical_root(first_directory.path()).unwrap(),
-            link.clone(),
-        );
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
-        let mut waiting = false;
-        while std::time::Instant::now() < until {
-            waiting = openings()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .and_then(Weak::upgrade)
-                .is_some();
-            if waiting {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+        hook.entered.wait();
         std::fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(second_directory.path(), &link).unwrap();
-        drop(held);
+        cold_test_hooks().lock().unwrap().remove(&canonical);
+        hook.release.wait();
         let result = worker.join().unwrap();
-        assert!(waiting);
         assert!(
             result
                 .err()
@@ -924,39 +1137,27 @@ mod tests {
     #[test]
     fn cold_concurrent_readers_join_one_initialization_then_check_independently() {
         let (directory, _node) = fixture();
-        let held = crate::doc_transfer_state::RootPermit::acquire(directory.path()).unwrap();
-        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let canonical = canonical_root(directory.path()).unwrap();
+        let hook = Arc::new(ColdTestHook {
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+            joined: Some(std::sync::Barrier::new(2)),
+        });
+        cold_test_hooks()
+            .lock()
+            .unwrap()
+            .insert(canonical.clone(), hook.clone());
         let mut workers = Vec::new();
-        for _ in 0..2 {
-            let (root, barrier) = (directory.path().to_path_buf(), barrier.clone());
-            workers.push(std::thread::spawn(move || {
-                barrier.wait();
-                open(&root)
-            }));
-        }
-        barrier.wait();
-        let key = (
-            canonical_root(directory.path()).unwrap(),
-            directory.path().to_path_buf(),
-        );
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(750);
-        let mut joined = false;
-        while std::time::Instant::now() < until {
-            joined = openings()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&key)
-                .and_then(Weak::upgrade)
-                .is_some_and(|opening| opening.users.load(Ordering::Relaxed) == 2);
-            if joined {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        drop(held);
+        let root = directory.path().to_path_buf();
+        workers.push(std::thread::spawn(move || open(&root)));
+        hook.entered.wait();
+        let root = directory.path().to_path_buf();
+        workers.push(std::thread::spawn(move || open(&root)));
+        hook.joined.as_ref().unwrap().wait();
+        cold_test_hooks().lock().unwrap().remove(&canonical);
+        hook.release.wait();
         let first = workers.remove(0).join().unwrap().unwrap();
         let second = workers.remove(0).join().unwrap().unwrap();
-        assert!(joined);
         assert!(Arc::ptr_eq(&first.node, &second.node));
         first.check().unwrap();
         second.check().unwrap();

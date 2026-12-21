@@ -1268,8 +1268,15 @@ mod mut_inner_kv {
 
             let mut total_len = 0;
             let mut estimated_size = new_change.estimate_storage_size();
+            // The dependency frontier alone can exceed the target block size
+            // after many independent writers merge. It cannot be split away:
+            // leave room for an operation so subtraction remains valid and
+            // slicing always makes progress. Subsequent split headers shrink
+            // to one dependency. MAX_BLOCK_SIZE is a storage target, not a
+            // limit on the number of concurrent writers.
+            let block_size = MAX_BLOCK_SIZE.max(estimated_size.saturating_add(64));
             'outer: for mut op in change.ops.into_iter() {
-                if op.estimate_storage_size() >= MAX_BLOCK_SIZE - estimated_size {
+                if op.estimate_storage_size() >= block_size.saturating_sub(estimated_size) {
                     new_change = self._insert_splitted_change(
                         new_change,
                         &mut total_len,
@@ -1278,9 +1285,9 @@ mod mut_inner_kv {
                     );
                 }
 
-                while let Some(end) =
-                    op.check_whether_slice_content_to_fit_in_size(MAX_BLOCK_SIZE - estimated_size)
-                {
+                while let Some(end) = op.check_whether_slice_content_to_fit_in_size(
+                    block_size.saturating_sub(estimated_size),
+                ) {
                     // The new op can take the rest of the room
                     let new = op.slice(0, end);
                     new_change.ops.push(new);
@@ -1299,7 +1306,7 @@ mod mut_inner_kv {
                 }
 
                 estimated_size += op.estimate_storage_size();
-                if estimated_size > MAX_BLOCK_SIZE && !new_change.ops.is_empty() {
+                if estimated_size > block_size && !new_change.ops.is_empty() {
                     new_change = self._insert_splitted_change(
                         new_change,
                         &mut total_len,

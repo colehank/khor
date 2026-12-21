@@ -30,6 +30,10 @@ pub(crate) fn merge_report(doc: &LoroDoc, bytes: &[u8]) -> Result<MergeReport, S
         return Ok(MergeReport::default());
     }
     let status = doc.import(bytes).map_err(msg::cant_merge)?;
+    Ok(import_report(status))
+}
+
+pub(crate) fn import_report(status: loro::ImportStatus) -> MergeReport {
     let mut applied: Vec<_> = status
         .success
         .iter()
@@ -51,5 +55,5 @@ pub(crate) fn merge_report(doc: &LoroDoc, bytes: &[u8]) -> Result<MergeReport, S
         .collect();
     applied.sort_by_key(|span| span.writer);
     pending.sort_by_key(|span| span.writer);
-    Ok(MergeReport { applied, pending })
+    MergeReport { applied, pending }
 }

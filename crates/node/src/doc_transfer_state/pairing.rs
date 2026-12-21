@@ -385,18 +385,74 @@ pub(crate) fn needs_recovery(root: &Path, local: Id) -> Result<bool, Error> {
         return Ok(true);
     };
     for bytes in images {
-        super::validate_records(&bytes, local)?;
-        let rows: AllRecords = rmp_serde::from_slice(&bytes).map_err(Error::from_std)?;
-        if rows
-            .pairing
-            .settlements
-            .iter()
-            .any(|s| s.ready && !s.finished)
-        {
+        if !settled_image(&bytes, local)? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// A complete receipt awaiting rename may be observed only by a query
+/// admitted during that exact publication. Never cache a pending selector
+/// or extend a previous reader's authority to a new pending image.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ReaderAdmission(Option<(io::ReaderDirectoryObject, Id)>);
+
+impl ReaderAdmission {
+    pub(crate) fn open(root: &Path, local: Id) -> Result<Self, Error> {
+        let Some(_fence) = io::reader_fence(root)? else {
+            return Ok(Self::default());
+        };
+        Self::pending(root, local)
+    }
+
+    fn pending(root: &Path, local: Id) -> Result<Self, Error> {
+        let directory = root.join(".khor/doc-transfer-state");
+        let object = io::reader_directory_object(&directory)?;
+        if io::reader_stamp(&directory)?.is_some() || !io::publisher_active(&directory)? {
+            return Ok(Self::default());
+        }
+        let io::BootstrapView::Images(images) = io::bootstrap_view(&directory)? else {
+            return Ok(Self::default());
+        };
+        let mut digest = blake3::Hasher::new();
+        for bytes in images {
+            if !settled_image(&bytes, local)? {
+                return Ok(Self::default());
+            }
+            digest.update(&(bytes.len() as u64).to_le_bytes());
+            digest.update(&bytes);
+        }
+        if object != io::reader_directory_object(&directory)?
+            || io::reader_stamp(&directory)?.is_some()
+            || !io::publisher_active(&directory)?
+        {
+            return Ok(Self::default());
+        }
+        Ok(Self(Some((object, *digest.finalize().as_bytes()))))
+    }
+
+    pub(crate) fn stamp(
+        &self,
+        root: &Path,
+        local: Id,
+        guard: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<Id>, Error> {
+        if self.0.is_some() && Self::pending(root, local)? == *self {
+            return Ok(guard()?.then(|| *blake3::hash(b"settled reader trust").as_bytes()));
+        }
+        settled_reader_stamp_guarded(root, local, guard)
+    }
+}
+
+fn settled_image(bytes: &[u8], local: Id) -> Result<bool, Error> {
+    super::validate_records(bytes, local)?;
+    let rows: AllRecords = rmp_serde::from_slice(bytes).map_err(Error::from_std)?;
+    Ok(!rows
+        .pairing
+        .settlements
+        .iter()
+        .any(|s| s.ready && !s.finished))
 }
 
 /// A stable, fully validated settled image is sufficient for a read lease.
@@ -462,15 +518,7 @@ fn settled_reader_stamp_inner(
         let complete = match io::bootstrap_view(&directory)? {
             io::BootstrapView::Images(images) => {
                 for bytes in images {
-                    super::validate_records(&bytes, local)?;
-                    let rows: AllRecords =
-                        rmp_serde::from_slice(&bytes).map_err(Error::from_std)?;
-                    if rows
-                        .pairing
-                        .settlements
-                        .iter()
-                        .any(|s| s.ready && !s.finished)
-                    {
+                    if !settled_image(&bytes, local)? {
                         return Ok(None);
                     }
                 }
@@ -1534,6 +1582,31 @@ mod tests {
             );
             assert_eq!(calls.get(), revoke_at);
             assert_eq!(views, revoke_at - 1);
+        }
+    }
+
+    #[test]
+    fn admitted_receipt_requires_its_live_publisher_and_unchanged_authority() {
+        let _serial = io::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for ready in [false, true] {
+            let pending = if ready {
+                settlement(true, false)
+            } else {
+                AllRecords::default()
+            };
+            let fixture = Fixture::new(&AllRecords::default(), &pending);
+            drop(io::root_gate(&fixture.0).unwrap());
+            let directory = fixture.directory();
+            let next = directory.join("registry.next");
+            let original = fs::read(&next).unwrap();
+            let owner = io::gate(&directory).unwrap();
+            let admission = ReaderAdmission::open(&fixture.0, [42; 32]).unwrap();
+            let stamp = |allowed| admission.stamp(&fixture.0, [42; 32], || Ok(allowed));
+            assert_eq!(stamp(true).unwrap().is_some(), !ready);
+            assert!(stamp(false).unwrap().is_none());
+            drop(owner);
+            assert!(!matches!(stamp(true), Ok(Some(_))));
+            assert_eq!(original, fs::read(&next).unwrap());
         }
     }
 

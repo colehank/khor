@@ -32,7 +32,7 @@
 use std::path::{Path, PathBuf};
 
 use khor_core::State;
-use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{FileLease, FileLockExt, TryLockError as FileTryLockError};
 
 use super::{Adaptor, Proc, Procs, Sighting, Sweep};
 
@@ -373,13 +373,17 @@ impl Codex {
         coordination
             .khor_try_lock_shared()
             .map_err(|e| e.to_string())?;
+        let _coordination = FileLease::from_locked(coordination);
         let file = match std::fs::File::open(directory.join(format!("{uuid}.lock"))) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.to_string()),
         };
         match file.khor_try_lock_shared() {
-            Ok(()) => Ok(false),
+            Ok(()) => file
+                .khor_unlock()
+                .map(|()| false)
+                .map_err(|e| e.to_string()),
             Err(FileTryLockError::WouldBlock) => Ok(true),
             Err(FileTryLockError::Error(error)) => Err(error.to_string()),
         }
@@ -1077,13 +1081,14 @@ fn writer_owned(path: &Path) -> std::io::Result<bool> {
         Err(FileTryLockError::WouldBlock) => return Err(std::io::ErrorKind::WouldBlock.into()),
         Err(FileTryLockError::Error(e)) => return Err(e),
     }
+    let _coordination = FileLease::from_locked(coordination);
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
     match file.khor_try_lock_shared() {
-        Ok(()) => Ok(false), // Closing the handle immediately releases our probe.
+        Ok(()) => file.khor_unlock().map(|()| false),
         Err(FileTryLockError::WouldBlock) => Ok(true),
         Err(FileTryLockError::Error(e)) => Err(e),
     }

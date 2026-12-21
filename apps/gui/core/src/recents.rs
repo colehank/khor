@@ -44,22 +44,25 @@ fn kind_of(word: &str) -> Result<PlaceKind, String> {
 }
 
 pub fn recents(root: &Path, kind: &str, limit: usize) -> Result<Vec<RecentRow>, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let devices = n.devices()?;
-    Ok(n.recents(kind_of(kind)?, limit)?
-        .into_iter()
-        .map(|p| RecentRow {
-            name: devices
-                .iter()
-                .find(|d| d.id == p.machine)
-                .map(|d| d.name.clone())
-                .unwrap_or_else(|| p.machine.chars().take(8).collect()),
-            device: p.machine,
-            place: p.place,
-            at_ms: p.at_ms,
-            session: p.session,
-        })
-        .collect())
+    let n = khor_node::read_service::open(root)?;
+    let result = (|| {
+        let devices = n.devices()?;
+        Ok(n.recents(kind_of(kind)?, limit)?
+            .into_iter()
+            .map(|p| RecentRow {
+                name: devices
+                    .iter()
+                    .find(|d| d.id == p.machine)
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| p.machine.chars().take(8).collect()),
+                device: p.machine,
+                place: p.place,
+                at_ms: p.at_ms,
+                session: p.session,
+            })
+            .collect())
+    })();
+    n.finish(result)
 }
 
 /// Records a visit. Called when a tab actually lands somewhere, never
@@ -71,7 +74,10 @@ pub fn recent_visit(
     place: &str,
     session: Option<&str>,
 ) -> Result<(), String> {
-    Node::open(root.to_path_buf())?.recent_visit_from(kind_of(kind)?, machine, place, session)
+    let kind = kind_of(kind)?;
+    khor_node::read_service::with_admitted_node(root, |node| {
+        node.recent_visit_from(kind, machine, place, session)
+    })
 }
 
 /// "Stop suggesting this." Travels like every other decision, and going

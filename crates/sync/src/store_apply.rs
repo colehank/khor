@@ -219,6 +219,7 @@ impl<D: Doc> Loaded<D> {
                 Err(e) => return Err(ApplyError::FenceUnavailable(e.to_string())),
             }
         }
+        let file = FileLease::from_locked(file);
         check_identity(&file, &self.store.dir.join(PILE_LOCK))?;
         let disk = strict_epoch(&self.store.dir)?;
         if exclusive {

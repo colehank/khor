@@ -84,30 +84,33 @@ pub struct CandidateRow {
 }
 
 pub fn import_candidates(root: &Path) -> Result<Vec<CandidateRow>, String> {
-    let n = Node::open(root.to_path_buf())?;
-    let names: std::collections::HashMap<String, String> = n
-        .devices()?
-        .into_iter()
-        .map(|d| (d.id.clone(), d.shown().to_owned()))
-        .collect();
-    Ok(n.import_candidates()?
-        .into_iter()
-        .map(|c| CandidateRow {
-            machine: names
-                .get(&c.home)
-                .cloned()
-                .unwrap_or_else(|| c.home.clone()),
-            device: c.home,
-            id: c.id,
-            form: c.form,
-            title: c.title,
-            place: c.place,
-            at_ms: c.at_ms,
-            category: c.category,
-            agent: c.agent,
-            command: c.command,
-        })
-        .collect())
+    let n = khor_node::read_service::open(root)?;
+    let result = (|| {
+        let names: std::collections::HashMap<String, String> = n
+            .devices()?
+            .into_iter()
+            .map(|d| (d.id.clone(), d.shown().to_owned()))
+            .collect();
+        Ok(n.import_candidates()?
+            .into_iter()
+            .map(|c| CandidateRow {
+                machine: names
+                    .get(&c.home)
+                    .cloned()
+                    .unwrap_or_else(|| c.home.clone()),
+                device: c.home,
+                id: c.id,
+                form: c.form,
+                title: c.title,
+                place: c.place,
+                at_ms: c.at_ms,
+                category: c.category,
+                agent: c.agent,
+                command: c.command,
+            })
+            .collect())
+    })();
+    n.finish(result)
 }
 
 /// Brings each onto the list, in order; answers the session ids. **Stops
