@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use khor_catalog::msg;
-use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{
+    ExclusiveFileLease, FileLockExt, SharedFileLease, TryLockError as FileTryLockError,
+};
 use loro::VersionVector;
 
 use crate::plan::{Ledger, Side};
@@ -201,14 +203,13 @@ pub struct Loaded<D> {
 struct Lease {
     peer: u64,
     held: Held,
-    #[allow(dead_code)]
-    pile: Option<fs::File>,
+    pile: Option<SharedFileLease>,
 }
 
 enum Held {
     /// A pen: its directory and number in this process's table, and the
     /// open file whose lock keeps every other process off it.
-    Pen((PathBuf, usize), #[allow(dead_code)] fs::File),
+    Pen((PathBuf, usize), Option<ExclusiveFileLease>),
     /// A name lent in this process only, for a directory with no pens.
     Spare((PathBuf, u64)),
 }
@@ -261,18 +262,20 @@ impl Lease {
         // pile, and takes a pen of the new pile's. Polled, not blocking:
         // a lock that never comes (a wedged NFS lock daemon) must not
         // hang every read, so after a while the copy goes on without it.
-        let pile = open_owner_only(&dir.join(PILE_LOCK)).filter(|f| {
-            let began = std::time::Instant::now();
-            loop {
-                match f.khor_try_lock_shared() {
-                    Ok(()) => return true,
-                    Err(FileTryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
-                        std::thread::sleep(std::time::Duration::from_millis(5))
+        let pile = open_owner_only(&dir.join(PILE_LOCK))
+            .filter(|f| {
+                let began = std::time::Instant::now();
+                loop {
+                    match f.khor_try_lock_shared() {
+                        Ok(()) => return true,
+                        Err(FileTryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
+                            std::thread::sleep(std::time::Duration::from_millis(5))
+                        }
+                        Err(_) => return false,
                     }
-                    Err(_) => return false,
                 }
-            }
-        });
+            })
+            .map(SharedFileLease::from_locked);
         let mut taken = None;
         for k in 0..PENS {
             match Lease::pen(dir, k) {
@@ -309,7 +312,7 @@ impl Lease {
             }
             r
         };
-        let Some(mut file) = open_owner_only(&dir.join(format!("{PEN}{k}"))) else {
+        let Some(file) = open_owner_only(&dir.join(format!("{PEN}{k}"))) else {
             return give_back(Some(Err(())));
         };
         match file.khor_try_lock() {
@@ -317,10 +320,11 @@ impl Lease {
             Err(FileTryLockError::WouldBlock) => return give_back(None),
             Err(FileTryLockError::Error(_)) => return give_back(Some(Err(()))),
         }
+        let mut file = ExclusiveFileLease::from_locked(file);
         // Under the lock: the name the pen holds, or a new one written
         // and synced before any op can carry it.
         let mut text = String::new();
-        let _ = std::io::Read::read_to_string(&mut file, &mut text);
+        let _ = std::io::Read::read_to_string(&mut *file, &mut text);
         let peer = match u64::from_str_radix(text.trim(), 16) {
             Ok(peer) => peer,
             Err(_) => {
@@ -331,6 +335,7 @@ impl Lease {
                     && file.write_all(format!("{peer:016x}\n").as_bytes()).is_ok()
                     && file.sync_all().is_ok();
                 if !written {
+                    drop(file);
                     return give_back(Some(Err(())));
                 }
                 peer
@@ -338,7 +343,7 @@ impl Lease {
         };
         Some(Ok(Lease {
             peer,
-            held: Held::Pen(slot, file),
+            held: Held::Pen(slot, Some(file)),
             pile: None,
         }))
     }
@@ -392,8 +397,11 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        match &self.held {
-            Held::Pen((dir, k), _) => {
+        match &mut self.held {
+            Held::Pen((dir, k), file) => {
+                // Release the physical lease before advertising this pen as
+                // free locally. Fork-inherited descriptions are not owners.
+                drop(file.take());
                 if let Some(ks) = PENS_OUT
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -411,6 +419,10 @@ impl Drop for Lease {
                 }
             }
         }
+        // Every Lease::take independently opens its shared pile file. Release
+        // only this open's shared lock, after the pen and local reservation;
+        // another live reader's independently opened lock still blocks reseed.
+        drop(self.pile.take());
     }
 }
 
@@ -529,7 +541,11 @@ fn reseed(dir: &Path) -> bool {
     let Some(pile) = open_owner_only(&dir.join(PILE_LOCK)) else {
         return false;
     };
-    if pile.khor_try_lock().is_err() || read_epoch(dir) >= EPOCH {
+    if pile.khor_try_lock().is_err() {
+        return false;
+    }
+    let _pile = ExclusiveFileLease::from_locked(pile);
+    if read_epoch(dir) >= EPOCH {
         return false;
     }
     // A copy whose pile lock would not take may still hold a pen.
@@ -537,7 +553,9 @@ fn reseed(dir: &Path) -> bool {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.file_name().to_string_lossy().starts_with(PEN) {
             match open_owner_only(&e.path()) {
-                Some(f) if f.khor_try_lock().is_ok() => pens.push((e.path(), f)),
+                Some(f) if f.khor_try_lock().is_ok() => {
+                    pens.push((e.path(), ExclusiveFileLease::from_locked(f)))
+                }
                 _ => return false,
             }
         }

@@ -166,6 +166,30 @@ impl Drop for ExclusiveFileLease {
     }
 }
 
+/// One shared lock on an independently opened file description. Each logical
+/// reader must own its own open, or share this entire lease (for example with
+/// Arc) until the last reader leaves. A cloned File is not another lease.
+/// Explicit unlock releases this reader's flock even if a fork inherited its
+/// descriptor; it does not release other independently opened shared leases.
+pub struct SharedFileLease(File);
+impl SharedFileLease {
+    /// Transfer a successfully acquired shared lock into this lease.
+    pub fn from_locked(file: File) -> Self {
+        Self(file)
+    }
+}
+impl std::ops::Deref for SharedFileLease {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+impl Drop for SharedFileLease {
+    fn drop(&mut self) {
+        let _ = self.0.khor_unlock();
+    }
+}
+
 /// Publish a copy of `source` at `destination`, atomically and without
 /// replacing an existing destination. Android's SELinux policy forbids the
 /// hard-link publication used elsewhere for cancellation markers.
