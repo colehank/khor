@@ -776,7 +776,7 @@ fn copies_in_turn_write_under_one_name() {
 #[cfg(unix)]
 #[test]
 fn inherited_descriptors_do_not_retire_another_readers_pen_or_shared_pile_lock() {
-    use super::{ExclusiveFileLease, FileTryLockError, Held, Lease, PILE_LOCK, open_owner_only};
+    use super::{FileLease, FileTryLockError, Held, Lease, PILE_LOCK, open_owner_only};
     use khor_fslock::FileLockExt;
     let dir = tmpdir("inherited-pen-pile");
     fs::create_dir_all(&dir).unwrap();
@@ -819,7 +819,7 @@ fn inherited_descriptors_do_not_retire_another_readers_pen_or_shared_pile_lock()
     pile_probe
         .khor_try_lock()
         .expect("inherited shared description blocked reseed");
-    let exclusive = ExclusiveFileLease::from_locked(pile_probe);
+    let exclusive = FileLease::from_locked(pile_probe);
     drop(inherited_pile);
     let other_probe = open_owner_only(&dir.join(PILE_LOCK)).unwrap();
     assert!(

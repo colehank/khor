@@ -10,7 +10,7 @@
 //! the source/recipient and canonically encode the document/epoch/base/target
 //! (or other purpose) into `binding`; arbitrary JSON is not canonical encoding.
 
-use khor_fslock::{ExclusiveFileLease, FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{FileLease, FileLockExt, TryLockError as FileTryLockError};
 use std::{
     collections::BTreeMap,
     fmt, fs,
@@ -186,7 +186,7 @@ static LOCAL: Mutex<BTreeMap<PathBuf, TransferId>> = Mutex::new(BTreeMap::new())
 
 struct Gate<'a> {
     local: MutexGuard<'a, BTreeMap<PathBuf, TransferId>>,
-    file: Option<ExclusiveFileLease>,
+    file: Option<FileLease>,
 }
 
 impl Drop for Gate<'_> {
@@ -197,7 +197,7 @@ impl Drop for Gate<'_> {
 
 struct Owner {
     path: PathBuf,
-    file: Option<ExclusiveFileLease>,
+    file: Option<FileLease>,
 }
 
 impl Drop for Owner {
@@ -227,7 +227,7 @@ impl TransferStore {
         try_lock(&file)?;
         let gate = Gate {
             local,
-            file: Some(ExclusiveFileLease::from_locked(file)),
+            file: Some(FileLease::from_locked(file)),
         };
         self.reconcile_initialization(&gate)?;
         Ok(gate)
@@ -442,11 +442,7 @@ impl TransferStore {
         Ok(Cancelled::Removed)
     }
 
-    fn available_owner(
-        &self,
-        id: TransferId,
-        gate: &Gate<'_>,
-    ) -> Result<(PathBuf, ExclusiveFileLease)> {
+    fn available_owner(&self, id: TransferId, gate: &Gate<'_>) -> Result<(PathBuf, FileLease)> {
         let mut available = None;
         for slot in 0..MAX_OWNERS {
             let path = self.root.join(format!("owner-{slot}"));
@@ -459,7 +455,7 @@ impl TransferStore {
             let mut file = private_file(&path, true)?;
             match file.khor_try_lock() {
                 Ok(()) => {
-                    let file = ExclusiveFileLease::from_locked(file);
+                    let file = FileLease::from_locked(file);
                     if available.is_none() {
                         available = Some((path, file));
                     }

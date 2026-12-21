@@ -138,53 +138,31 @@ impl FileLockExt for File {
     }
 }
 
-/// An exclusively locked file owned by one operation. Unlock explicitly
+/// A shared or exclusive lock owned by one operation. Each independent
+/// reader must use its own open file, or share this entire lease via Arc.
+/// Unlock explicitly
 /// before closing: on Unix a concurrent fork inherits the open-file
 /// description, so close alone can retain its flock until the child execs.
 /// Never construct this from a borrowed or cloned owner's file.
-pub struct ExclusiveFileLease(File);
-impl ExclusiveFileLease {
-    /// Transfer a successfully acquired exclusive lock into this lease.
+pub struct FileLease(File);
+impl FileLease {
+    /// Transfer a successfully acquired lock into this lease.
     pub fn from_locked(file: File) -> Self {
         Self(file)
     }
 }
-impl std::ops::Deref for ExclusiveFileLease {
+impl std::ops::Deref for FileLease {
     type Target = File;
     fn deref(&self) -> &File {
         &self.0
     }
 }
-impl std::ops::DerefMut for ExclusiveFileLease {
+impl std::ops::DerefMut for FileLease {
     fn deref_mut(&mut self) -> &mut File {
         &mut self.0
     }
 }
-impl Drop for ExclusiveFileLease {
-    fn drop(&mut self) {
-        let _ = self.0.khor_unlock();
-    }
-}
-
-/// One shared lock on an independently opened file description. Each logical
-/// reader must own its own open, or share this entire lease (for example with
-/// Arc) until the last reader leaves. A cloned File is not another lease.
-/// Explicit unlock releases this reader's flock even if a fork inherited its
-/// descriptor; it does not release other independently opened shared leases.
-pub struct SharedFileLease(File);
-impl SharedFileLease {
-    /// Transfer a successfully acquired shared lock into this lease.
-    pub fn from_locked(file: File) -> Self {
-        Self(file)
-    }
-}
-impl std::ops::Deref for SharedFileLease {
-    type Target = File;
-    fn deref(&self) -> &File {
-        &self.0
-    }
-}
-impl Drop for SharedFileLease {
+impl Drop for FileLease {
     fn drop(&mut self) {
         let _ = self.0.khor_unlock();
     }

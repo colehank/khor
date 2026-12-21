@@ -1,7 +1,7 @@
 //! Private bounded metadata publication. File sync + atomic rename supports
 //! process restart; this is not a cross-platform power-loss transaction.
 use super::Error;
-use khor_fslock::{ExclusiveFileLease, FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{FileLease, FileLockExt, TryLockError as FileTryLockError};
 use std::{
     cell::Cell,
     collections::BTreeSet,
@@ -52,7 +52,7 @@ impl Drop for LocalGate {
 
 pub(super) struct Gate {
     _local: LocalGate,
-    _file: Option<ExclusiveFileLease>,
+    _file: Option<FileLease>,
     _same_thread: PhantomData<Rc<()>>,
     trace_owner: u64,
 }
@@ -325,7 +325,7 @@ impl Drop for RootPermit {
 /// One local reservation owns bootstrap, including its metadata-lock handoff.
 pub(crate) struct RootGate {
     permit: RootPermit,
-    file: Option<ExclusiveFileLease>,
+    file: Option<FileLease>,
 }
 impl RootGate {
     pub(crate) fn require_held(&self, root: &Path) -> Result<(), Error> {
@@ -360,7 +360,7 @@ impl RootGate {
         loop {
             match file.khor_try_lock() {
                 Ok(()) => {
-                    self.file = Some(ExclusiveFileLease::from_locked(file));
+                    self.file = Some(FileLease::from_locked(file));
                     return Ok(());
                 }
                 Err(FileTryLockError::WouldBlock) if wait => {
@@ -748,7 +748,7 @@ pub(super) fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     crate::read_trace::Span::event("metadata_acquired", crate::read_trace::Span::current());
     Ok(Some(Gate {
         _local: local,
-        _file: Some(ExclusiveFileLease::from_locked(file)),
+        _file: Some(FileLease::from_locked(file)),
         _same_thread: PhantomData,
         trace_owner: crate::read_trace::Span::current(),
     }))

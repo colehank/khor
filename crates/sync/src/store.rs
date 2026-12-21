@@ -19,9 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use khor_catalog::msg;
-use khor_fslock::{
-    ExclusiveFileLease, FileLockExt, SharedFileLease, TryLockError as FileTryLockError,
-};
+use khor_fslock::{FileLease, FileLockExt, TryLockError as FileTryLockError};
 use loro::VersionVector;
 
 use crate::plan::{Ledger, Side};
@@ -203,13 +201,13 @@ pub struct Loaded<D> {
 struct Lease {
     peer: u64,
     held: Held,
-    pile: Option<SharedFileLease>,
+    pile: Option<FileLease>,
 }
 
 enum Held {
     /// A pen: its directory and number in this process's table, and the
     /// open file whose lock keeps every other process off it.
-    Pen((PathBuf, usize), Option<ExclusiveFileLease>),
+    Pen((PathBuf, usize), Option<FileLease>),
     /// A name lent in this process only, for a directory with no pens.
     Spare((PathBuf, u64)),
 }
@@ -275,7 +273,7 @@ impl Lease {
                     }
                 }
             })
-            .map(SharedFileLease::from_locked);
+            .map(FileLease::from_locked);
         let mut taken = None;
         for k in 0..PENS {
             match Lease::pen(dir, k) {
@@ -320,7 +318,7 @@ impl Lease {
             Err(FileTryLockError::WouldBlock) => return give_back(None),
             Err(FileTryLockError::Error(_)) => return give_back(Some(Err(()))),
         }
-        let mut file = ExclusiveFileLease::from_locked(file);
+        let mut file = FileLease::from_locked(file);
         // Under the lock: the name the pen holds, or a new one written
         // and synced before any op can carry it.
         let mut text = String::new();
@@ -544,7 +542,7 @@ fn reseed(dir: &Path) -> bool {
     if pile.khor_try_lock().is_err() {
         return false;
     }
-    let _pile = ExclusiveFileLease::from_locked(pile);
+    let _pile = FileLease::from_locked(pile);
     if read_epoch(dir) >= EPOCH {
         return false;
     }
@@ -554,7 +552,7 @@ fn reseed(dir: &Path) -> bool {
         if e.file_name().to_string_lossy().starts_with(PEN) {
             match open_owner_only(&e.path()) {
                 Some(f) if f.khor_try_lock().is_ok() => {
-                    pens.push((e.path(), ExclusiveFileLease::from_locked(f)))
+                    pens.push((e.path(), FileLease::from_locked(f)))
                 }
                 _ => return false,
             }
