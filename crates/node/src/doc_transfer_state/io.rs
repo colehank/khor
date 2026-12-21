@@ -1075,6 +1075,7 @@ mod tests {
     #[test]
     fn metadata_and_root_leases_unlock_even_with_inherited_file_descriptions() {
         let fixture = Fixture::new();
+        private_dir(&fixture.0).unwrap();
         let directory = fixture.0.join("metadata");
         let metadata = gate(&directory).unwrap();
         // try_clone retains the same open-file description as fork inheritance,
