@@ -84,6 +84,74 @@ fn metadata_contention_is_busy_and_releasing_each_real_lock_allows_reopen() {
 }
 
 #[test]
+fn independent_metadata_roots_do_not_block_each_other_or_release_same_root_ownership() {
+    let fixture = Fixture::new();
+    let first = fixture.context("independent-first", 73);
+    let second = fixture.context("independent-second", 74);
+    let held = State::open(&first).unwrap();
+    // This used to fail immediately against the process-global LOCAL mutex.
+    let other = State::open(&second).expect("another root's metadata owner caused Busy");
+    assert_eq!(
+        State::open(&first).err().unwrap().kind,
+        crate::proto::DocTransferFailure::Busy
+    );
+    assert_eq!(
+        State::open(&second).err().unwrap().kind,
+        crate::proto::DocTransferFailure::Busy
+    );
+    // Dropping one same-thread metadata lease must retain lock-order state
+    // for the other; a waiting root constructor remains forbidden.
+    drop(other);
+    assert!(super::io::RootPermit::acquire(&second.root).is_err());
+    drop(held);
+    drop(State::open(&first).unwrap());
+    drop(State::open(&second).unwrap());
+}
+
+#[test]
+fn parallel_metadata_owners_are_isolated_by_root() {
+    let fixture = Fixture::new();
+    let first = fixture.context("parallel-first", 75);
+    let second = fixture.context("parallel-second", 76);
+    let held = State::open(&first).unwrap();
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                assert_eq!(
+                    State::open(&first).err().unwrap().kind,
+                    crate::proto::DocTransferFailure::Busy
+                );
+                drop(State::open(&second).expect("unrelated parallel metadata root was busy"));
+            })
+            .join()
+            .unwrap();
+    });
+    drop(held);
+    drop(State::open(&first).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn root_aliases_still_share_one_local_metadata_owner() {
+    let fixture = Fixture::new();
+    let context = fixture.context("metadata-alias", 77);
+    let alias = fixture.0.join("alias");
+    std::os::unix::fs::symlink(&context.root, &alias).unwrap();
+    let aliased = Context {
+        root: alias,
+        writer: context.writer,
+        local: context.local,
+    };
+    let held = State::open(&context).unwrap();
+    assert_eq!(
+        State::open(&aliased).err().unwrap().kind,
+        crate::proto::DocTransferFailure::Busy
+    );
+    drop(held);
+    drop(State::open(&aliased).unwrap());
+}
+
+#[test]
 fn invalid_metadata_and_opaque_diagnostics_remain_storage_failures() {
     let _serial = super::io::TEST_SERIAL
         .lock()

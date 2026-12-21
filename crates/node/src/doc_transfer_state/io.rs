@@ -1,15 +1,16 @@
 //! Private bounded metadata publication. File sync + atomic rename supports
 //! process restart; this is not a cross-platform power-loss transaction.
 use super::Error;
-use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
+use khor_fslock::{ExclusiveFileLease, FileLockExt, TryLockError as FileTryLockError};
 use std::{
     cell::Cell,
+    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     marker::PhantomData,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Condvar, Mutex, MutexGuard, TryLockError},
+    sync::{Condvar, Mutex, MutexGuard},
     thread::ThreadId,
     time::{Duration, Instant},
 };
@@ -17,7 +18,7 @@ use std::{
 pub(super) const MAX_IMAGE: usize = 32 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"khor-d01";
 const HEADER: usize = 8 + 8 + 8 + 32;
-static LOCAL: Mutex<()> = Mutex::new(());
+static LOCAL: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 const ROOT_LIMIT: usize = 64;
 const WAITER_LIMIT: usize = 64;
 pub(super) const OPEN_WAIT: Duration = Duration::from_secs(1);
@@ -29,20 +30,38 @@ static ROOTS: Mutex<RootAdmission> = Mutex::new(RootAdmission {
 static ROOT_CHANGED: Condvar = Condvar::new();
 static ROOT_NOTIFIED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 thread_local! {
-    static METADATA_HELD: Cell<bool> = const { Cell::new(false) };
+    static METADATA_HELD: Cell<usize> = const { Cell::new(0) };
+}
+fn metadata_held() -> bool {
+    METADATA_HELD.get() != 0
 }
 #[cfg(test)]
 pub(super) static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
+// Hold only this canonical metadata directory, never the registry mutex
+// during filesystem work. The kernel lease still excludes other processes.
+struct LocalGate(PathBuf);
+impl Drop for LocalGate {
+    fn drop(&mut self) {
+        LOCAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
 pub(super) struct Gate {
-    _local: MutexGuard<'static, ()>,
-    _file: File,
+    _local: LocalGate,
+    _file: Option<ExclusiveFileLease>,
+    _same_thread: PhantomData<Rc<()>>,
     trace_owner: u64,
 }
 impl Drop for Gate {
     fn drop(&mut self) {
         crate::read_trace::Span::event("metadata_releasing", self.trace_owner);
-        METADATA_HELD.set(false);
+        // Release the kernel lease before retiring the local reservation.
+        self._file.take();
+        METADATA_HELD.set(METADATA_HELD.get() - 1);
     }
 }
 
@@ -97,7 +116,7 @@ impl RootAdmission {
         waiter: &mut Option<RootWaiter>,
     ) -> Result<Option<RootPermit>, Error> {
         // A metadata->root or root->root caller must never become a waiter.
-        if METADATA_HELD.get()
+        if metadata_held()
             || self
                 .owners
                 .iter()
@@ -260,7 +279,7 @@ impl RootPermit {
     fn wait_for_lock(&mut self) -> Result<(), Error> {
         // Waiting while holding metadata would reverse the worker's order.
         // None belongs to control/transfer: it always remains a single try.
-        if METADATA_HELD.get() {
+        if metadata_held() {
             return Err(Error::busy());
         }
         let left = self
@@ -306,7 +325,7 @@ impl Drop for RootPermit {
 /// One local reservation owns bootstrap, including its metadata-lock handoff.
 pub(crate) struct RootGate {
     permit: RootPermit,
-    file: Option<File>,
+    file: Option<ExclusiveFileLease>,
 }
 impl RootGate {
     pub(crate) fn require_held(&self, root: &Path) -> Result<(), Error> {
@@ -321,7 +340,7 @@ impl RootGate {
         if self
             .permit
             .wait_remaining
-            .is_some_and(|left| left.is_zero() || (wait && METADATA_HELD.get()))
+            .is_some_and(|left| left.is_zero() || (wait && metadata_held()))
         {
             return Err(Error::busy());
         }
@@ -341,7 +360,7 @@ impl RootGate {
         loop {
             match file.khor_try_lock() {
                 Ok(()) => {
-                    self.file = Some(file);
+                    self.file = Some(ExclusiveFileLease::from_locked(file));
                     return Ok(());
                 }
                 Err(FileTryLockError::WouldBlock) if wait => {
@@ -361,7 +380,7 @@ impl RootGate {
         if self.permit.root != root || self.file.is_none() {
             return Err("bootstrap metadata needs its held root fence".into());
         }
-        if METADATA_HELD.get() {
+        if metadata_held() {
             return Err(Error::busy());
         }
         // The same owner keeps local admission and the cumulative allowance.
@@ -702,15 +721,17 @@ pub(super) fn gate(root: &Path) -> Result<Gate, Error> {
     try_gate(root)?.ok_or_else(Error::busy)
 }
 pub(super) fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
-    let local = match LOCAL.try_lock() {
-        Ok(guard) => guard,
-        Err(TryLockError::Poisoned(error)) => error.into_inner(),
-        Err(TryLockError::WouldBlock) => {
+    private_dir(root)?;
+    let canonical = root.canonicalize().map_err(error)?;
+    let local = {
+        let mut owned = LOCAL.lock().unwrap_or_else(|e| e.into_inner());
+        if owned.contains(&canonical) {
             crate::read_trace::Span::event("metadata_wait_local_owner", 0);
             return Ok(None);
         }
+        owned.insert(canonical.clone());
+        LocalGate(canonical)
     };
-    private_dir(root)?;
     let file = open(root.join("gate").as_path(), true)?;
     if file.metadata().map_err(error)?.len() != 0 {
         return Err("unexpected transfer metadata gate bytes".to_owned().into());
@@ -723,11 +744,12 @@ pub(super) fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
         }
         Err(FileTryLockError::Error(why)) => return Err(error(why).into()),
     }
-    METADATA_HELD.set(true);
+    METADATA_HELD.set(METADATA_HELD.get() + 1);
     crate::read_trace::Span::event("metadata_acquired", crate::read_trace::Span::current());
     Ok(Some(Gate {
         _local: local,
-        _file: file,
+        _file: Some(ExclusiveFileLease::from_locked(file)),
+        _same_thread: PhantomData,
         trace_owner: crate::read_trace::Span::current(),
     }))
 }
@@ -850,7 +872,7 @@ impl Journal {
         #[cfg(all(test, unix))]
         crate::link::documents::query_concurrency_tests::publication_ready(
             &self.root,
-            METADATA_HELD.get(),
+            metadata_held(),
             OPEN_WAIT,
             (&header, body),
         );
@@ -1049,6 +1071,43 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[cfg(unix)]
+    #[test]
+    fn metadata_and_root_leases_unlock_even_with_inherited_file_descriptions() {
+        let fixture = Fixture::new();
+        let directory = fixture.0.join("metadata");
+        let metadata = gate(&directory).unwrap();
+        // try_clone retains the same open-file description as fork inheritance.
+        // Transfer's subprocess regression also holds a real child before exec.
+        let inherited = metadata._file.as_ref().unwrap().try_clone().unwrap();
+        drop(metadata);
+        let replacement =
+            gate(&directory).expect("inherited metadata descriptor retained the lock");
+        drop(inherited);
+        let another = open(&directory.join("gate"), false).unwrap();
+        assert!(matches!(
+            another.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        ));
+        drop(replacement);
+        drop(gate(&directory).unwrap());
+
+        private_trust_root(&fixture.0);
+        let owner = root_gate(&fixture.0).unwrap();
+        let inherited = owner.file.as_ref().unwrap().try_clone().unwrap();
+        drop(owner);
+        let replacement =
+            root_gate(&fixture.0).expect("inherited root descriptor retained the lock");
+        drop(inherited);
+        let another = open(&fixture.0.join(".khor/trust-mutation/gate"), false).unwrap();
+        assert!(matches!(
+            another.khor_try_lock(),
+            Err(FileTryLockError::WouldBlock)
+        ));
+        drop(replacement);
+        drop(root_gate(&fixture.0).unwrap());
+    }
+
     fn image(generation: u64, body: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::from(MAGIC.as_slice());
         bytes.extend_from_slice(&generation.to_be_bytes());
@@ -1385,7 +1444,7 @@ mod tests {
             let mut observations = 0;
             let started = Instant::now();
             let result = root.bootstrap_metadata(&fixture.0, || {
-                assert!(!METADATA_HELD.get());
+                assert!(!metadata_held());
                 let fence = open(&fixture.0.join(".khor/trust-mutation/gate"), false).unwrap();
                 assert!(
                     matches!(fence.khor_try_lock(), Err(FileTryLockError::WouldBlock)),
@@ -1846,7 +1905,7 @@ mod tests {
         // actual admission and attach. Nobody contends or waits for any lock.
         std::thread::sleep(OPEN_WAIT + Duration::from_millis(50));
         assert!(started.elapsed() >= OPEN_WAIT);
-        assert!(!METADATA_HELD.get());
+        assert!(!metadata_held());
         let free = open(&path, false).unwrap();
         free.khor_try_lock()
             .expect("the same physical gate remains unowned");
@@ -1957,14 +2016,14 @@ mod tests {
             .bootstrap_metadata(&fixture.0, || Ok(true))
             .unwrap()
             .unwrap();
-        assert!(METADATA_HELD.get());
+        assert!(metadata_held());
         let same_file = open(&fixture.0.join(".khor/trust-mutation/gate"), false).unwrap();
         assert!(matches!(
             same_file.khor_try_lock(),
             Err(FileTryLockError::WouldBlock)
         ));
         drop(metadata);
-        assert!(!METADATA_HELD.get());
+        assert!(!metadata_held());
         assert!(matches!(
             same_file.khor_try_lock(),
             Err(FileTryLockError::WouldBlock)
