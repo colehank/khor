@@ -78,6 +78,20 @@ def plan():
             "source_sha": sha, "run_id": run_id})
 
 
+def require_candidate_job(run_id):
+    # A full page of jobs with steps from several attempts can exceed GitHub's gateway timeout.
+    path = f"repos/{repository()}/actions/runs/{run_id}/jobs?filter=all"
+    try:
+        pages = gh("api", path + "&per_page=50", "--paginate", "--slurp")
+    except RuntimeError as error:
+        if "HTTP 502" not in str(error):
+            raise
+        pages = gh("api", path + "&per_page=20", "--paginate", "--slurp")
+    jobs = (job for page in json.loads(pages) for job in page["jobs"])
+    if not any(job["name"] == "candidate" and job["conclusion"] == "success" for job in jobs):
+        raise ValueError("The candidate aggregation and all required checks must succeed first")
+
+
 def fetch():
     tag = parse_tag(required("RELEASE_TAG"))
     run_id = required("CANDIDATE_RUN_ID")
@@ -89,9 +103,7 @@ def fetch():
         raise ValueError("Only Release candidates artifacts can be distributed")
     if result["head_sha"] != source:
         raise ValueError("Run source differs from the release tag")
-    pages = json.loads(gh("api", f"repos/{repository()}/actions/runs/{run_id}/jobs?filter=all&per_page=100", "--paginate", "--slurp"))
-    if not any(job["name"] == "candidate" and job["conclusion"] == "success" for page in pages for job in page["jobs"]):
-        raise ValueError("The candidate aggregation and all required checks must succeed first")
+    require_candidate_job(run_id)
     gh("run", "download", run_id, "--repo", repository(), "--name", "candidate-manifest",
        "--dir", str(ROOT / "candidate-manifest"))
     declared = validate_manifest(read_manifest(ROOT))

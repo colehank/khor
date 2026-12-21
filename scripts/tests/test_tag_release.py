@@ -321,6 +321,24 @@ class DistributionGateTest(unittest.TestCase):
                 distribute.fetch()
             self.assertEqual(gh.call_count, 1)
 
+    def test_distribution_retries_large_job_history_with_smaller_pages(self):
+        history = [{"jobs": [{"name": "candidate", "conclusion": state}]} for state in ("failure", "success")]
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo"}), patch.object(distribute, "gh") as gh:
+            gh.side_effect = [RuntimeError("gh: Server Error (HTTP 502)"), json.dumps(history)]
+            distribute.require_candidate_job("42")
+            path = "repos/owner/repo/actions/runs/42/jobs?filter=all&per_page="
+            self.assertEqual([request.args for request in gh.call_args_list],
+                             [("api", path + size, "--paginate", "--slurp") for size in ("50", "20")])
+
+    def test_job_lookup_fails_closed_on_denial_or_repeated_gateway_error(self):
+        for status, requests in ((403, 1), (502, 2)):
+            with self.subTest(status=status), patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo"}), \
+                    patch.object(distribute, "gh") as gh:
+                gh.side_effect = RuntimeError(f"gh: error (HTTP {status})")
+                with self.assertRaisesRegex(RuntimeError, str(status)):
+                    distribute.require_candidate_job("42")
+                self.assertEqual(gh.call_count, requests)
+
     def test_stable_tag_never_rebuilds(self):
         with patch.dict(os.environ, {"GITHUB_REF": "refs/tags/v1.2.3"}), self.assertRaisesRegex(ValueError, "never build"):
             distribute.check_build()
