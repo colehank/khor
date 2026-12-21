@@ -228,7 +228,7 @@ fn dsh_lock(path: &Path) -> Option<bool> {
         }
         let lease = std::fs::File::open(path).ok()?;
         match lease.khor_try_lock_shared() {
-            Ok(()) => Some(false),
+            Ok(()) => lease.khor_unlock().ok().map(|()| false),
             Err(khor_fslock::TryLockError::WouldBlock) => Some(true),
             Err(_) => None,
         }
@@ -347,6 +347,7 @@ mod tests {
         let owner = std::fs::File::create(&path).unwrap();
         owner.khor_try_lock().unwrap();
         assert_eq!(dsh_lock(&path), Some(true));
+        owner.khor_unlock().unwrap();
         drop(owner);
         assert_eq!(dsh_lock(&path), Some(false));
     }
@@ -409,6 +410,7 @@ mod tests {
         let coordinator = std::fs::File::create(base.join(".coordination.lock")).unwrap();
         coordinator.khor_try_lock().unwrap();
         assert_eq!(check(), RecoveryExecution::Unknown);
+        coordinator.khor_unlock().unwrap();
         drop(coordinator);
         assert_eq!(check(), RecoveryExecution::Ended);
         assert!(verify_occupied(root, "codex", &key, root).is_err());
@@ -416,6 +418,7 @@ mod tests {
         held.khor_try_lock().unwrap();
         assert_eq!(check(), RecoveryExecution::Live);
         verify_occupied(root, "codex", &key, root).unwrap();
+        held.khor_unlock().unwrap();
         drop(held);
         assert_eq!(check(), RecoveryExecution::Ended);
         assert!(verify_occupied(root, "dsh", &key, root).is_err());
