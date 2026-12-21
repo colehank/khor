@@ -1077,8 +1077,8 @@ mod tests {
         let fixture = Fixture::new();
         let directory = fixture.0.join("metadata");
         let metadata = gate(&directory).unwrap();
-        // try_clone retains the same open-file description as fork inheritance.
-        // Transfer's subprocess regression also holds a real child before exec.
+        // try_clone retains the same open-file description as fork inheritance,
+        // without retaining unrelated parallel tests' descriptors in a child.
         let inherited = metadata._file.as_ref().unwrap().try_clone().unwrap();
         drop(metadata);
         let replacement =
