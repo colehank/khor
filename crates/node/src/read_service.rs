@@ -138,6 +138,7 @@ struct Generation {
     authority: Authority,
     trust: [u8; 32],
     pairing: [u8; 32],
+    admission: crate::doc_transfer_state::pairing::ReaderAdmission,
     admitted: bool,
 }
 pub(crate) fn store_object(root: &Path) -> Result<(u64, u64), String> {
@@ -239,9 +240,22 @@ impl Authority {
 
 impl Generation {
     fn capture(node: &Node) -> Result<Option<Self>, String> {
-        read_trace::measure("read_generation", || Self::capture_inner(node))
+        let admission =
+            crate::doc_transfer_state::pairing::ReaderAdmission::open(node.root(), node.device().0)
+                .map_err(String::from)?;
+        Self::capture_admitted(node, admission)
     }
-    fn capture_inner(node: &Node) -> Result<Option<Self>, String> {
+
+    fn capture_admitted(
+        node: &Node,
+        admission: crate::doc_transfer_state::pairing::ReaderAdmission,
+    ) -> Result<Option<Self>, String> {
+        read_trace::measure("read_generation", || Self::capture_inner(node, admission))
+    }
+    fn capture_inner(
+        node: &Node,
+        admission: crate::doc_transfer_state::pairing::ReaderAdmission,
+    ) -> Result<Option<Self>, String> {
         let Some(authority) = Authority::capture(node)? else {
             return Ok(None);
         };
@@ -262,12 +276,9 @@ impl Generation {
                 Err(changed())
             }
         };
-        let Some(pairing) = crate::doc_transfer_state::pairing::settled_reader_stamp_guarded(
-            root,
-            node.device().0,
-            &unchanged_authority,
-        )
-        .map_err(String::from)?
+        let Some(pairing) = admission
+            .stamp(root, node.device().0, &unchanged_authority)
+            .map_err(String::from)?
         else {
             return Ok(None);
         };
@@ -280,12 +291,9 @@ impl Generation {
             || {
                 if process_epoch.load(Ordering::SeqCst) == epoch_at_capture
                     && Authority::capture(node)?.as_ref() == Some(&authority)
-                    && crate::doc_transfer_state::pairing::settled_reader_stamp_guarded(
-                        root,
-                        node.device().0,
-                        &unchanged_authority,
-                    )
-                    .map_err(String::from)?
+                    && admission
+                        .stamp(root, node.device().0, &unchanged_authority)
+                        .map_err(String::from)?
                         == Some(pairing)
                 {
                     Ok(true)
@@ -322,6 +330,7 @@ impl Generation {
             authority,
             trust: *trust.finalize().as_bytes(),
             pairing,
+            admission,
             admitted: standing.admitted(),
         }))
     }
@@ -410,7 +419,8 @@ impl Reader {
                 return Err(changed());
             }
         }
-        if Generation::capture(&self.node)?.as_ref() != Some(&self.generation)
+        if Generation::capture_admitted(&self.node, self.generation.admission)?.as_ref()
+            != Some(&self.generation)
             || self.epoch.load(Ordering::SeqCst) != self.epoch_at_open
         {
             return Err(changed());

@@ -476,6 +476,63 @@ pub(crate) fn publish_anchor(root: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(next, target).map_err(error)
 }
 
+/// Observe existing gates only. A read must not initialize or repair a store.
+fn existing_gate(directory: &Path) -> Result<Option<File>, Error> {
+    if reader_directory_object(directory)?.is_none() {
+        return Ok(None);
+    }
+    let path = directory.join("gate");
+    if !path.try_exists().map_err(error)? {
+        return Ok(None);
+    }
+    check_file(&path)?;
+    let file = open(&path, false)?;
+    if file.metadata().map_err(error)?.len() != 0 {
+        return Err("unexpected reader gate bytes".into());
+    }
+    Ok(Some(file))
+}
+
+pub(super) fn publisher_active(directory: &Path) -> Result<bool, Error> {
+    let Some(file) = existing_gate(directory)? else {
+        return Ok(false);
+    };
+    match file.khor_try_lock_shared() {
+        Ok(()) => {
+            file.khor_unlock().map_err(error)?;
+            Ok(false)
+        }
+        Err(FileTryLockError::WouldBlock) => Ok(true),
+        Err(FileTryLockError::Error(e)) => Err(error(e).into()),
+    }
+}
+
+/// Devices apply owns metadata and the trust fence. A registration alone
+/// must never put ordinary reads behind the constructor. Drop the metadata
+/// probe before waiting, and never hold a fence across device decoding.
+pub(super) fn reader_fence(root: &Path) -> Result<Option<FileLease>, Error> {
+    if !publisher_active(&root.join(".khor/doc-transfer-state"))? {
+        return Ok(None);
+    }
+    let Some(file) = existing_gate(&root.join(".khor/trust-mutation"))? else {
+        return Err(Error::busy());
+    };
+    let until = Instant::now() + OPEN_WAIT;
+    loop {
+        match file.khor_try_lock_shared() {
+            Ok(()) => return Ok(Some(FileLease::from_locked(file))),
+            Err(FileTryLockError::WouldBlock) => {
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() || metadata_held() {
+                    return Err(Error::busy());
+                }
+                std::thread::sleep(left.min(Duration::from_millis(5)));
+            }
+            Err(FileTryLockError::Error(e)) => return Err(error(e).into()),
+        }
+    }
+}
+
 pub(super) enum BootstrapView {
     Images(Vec<Vec<u8>>),
     Recover,
