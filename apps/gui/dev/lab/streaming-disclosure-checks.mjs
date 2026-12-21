@@ -26,17 +26,29 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
     trigger=page.locator('[data-khor-agent-turn] [data-chat-older-tools]').first();
     finish=async()=>{await api('__ai_preview/khor-approval',{pending:false});await page.locator('[data-khor-agent-status=done]').waitFor();};
    }else{
+    // Keep the real streamed chunks, but let the test decide when the turn seals.
+    // On a busy runner it can otherwise archive between finding and opening the group.
+    const id='gui/ai-elements-review';
+    await api('__ai_preview/runtime-hold',{hold:true});
     const prompt='保留工具阅读位置';await page.locator('[data-chat-input]').fill(prompt);await page.locator('[data-chat-send]:not([aria-hidden="true"])').click();await page.locator('[data-chat-stop]:not([aria-hidden="true"]):visible').waitFor();
     const note=(sessionUpdate,rest)=>({kind:'note',update:{update:{sessionUpdate,...rest}}});
-    await api('__ai_preview/acp',{id:'gui/ai-elements-review',frames:[note('user_message_chunk',{content:{type:'text',text:prompt}}),...['inspection-a','inspection-b'].map(toolCallId=>note('tool_call',{toolCallId,title:toolCallId,kind:'execute',status:'completed',rawInput:{command:'fixture inspection'},content:[{type:'content',content:{type:'text',text:Array.from({length:100},(_,i)=>'inspection line '+i).join('\n')}}]}))]});
+    await api('__ai_preview/acp',{id,frames:[note('user_message_chunk',{content:{type:'text',text:prompt}}),...['inspection-a','inspection-b'].map(toolCallId=>note('tool_call',{toolCallId,title:toolCallId,kind:'execute',status:'completed',rawInput:{command:'fixture inspection'},content:[{type:'content',content:{type:'text',text:Array.from({length:100},(_,i)=>'inspection line '+i).join('\n')}}]}))]});
     trigger=page.locator('[data-chat-activity]:has([data-chat-activity-preview="inspection-b"]) [data-chat-older-tools]');
-    finish=()=>page.locator('[data-chat-stop]:not([aria-hidden="true"]):visible').waitFor({state:'hidden'});
+    finish=async()=>{
+     await page.getByText('检查输出与复制按钮。',{exact:false}).last().waitFor({state:'attached'});
+     const stop=page.locator('[data-chat-stop]:not([aria-hidden="true"]):visible');
+     assert(await stop.isVisible(),'The inspected turn must still be streaming before completion');
+     await api('__ai_preview/runtime-finish',{id});
+     await stop.waitFor({state:'hidden'});
+    };
    }
    await trigger.waitFor();
    if(mode==='khor-closed'){
     await finish();const archive=page.locator('[data-khor-agent-turn] [data-chat-completed-toggle]');await archive.waitFor();assert.equal(await archive.getAttribute('aria-expanded'),'false');cases.push({mode,unattendedArchived:true});continue;
    }
-   const group=await trigger.elementHandle();await group.click();
+   const group=await trigger.elementHandle();
+   await settleDisclosure(group);
+   await group.click();
    await page.waitForFunction(el=>el.isConnected&&el.getAttribute('aria-expanded')==='true',group);
    assert.equal(await group.getAttribute('aria-expanded'),'true');await settleDisclosure(group);
    if(mode==='acp-tool'){
