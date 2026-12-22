@@ -137,9 +137,28 @@ local history preview.
 Built-ins resolve against the release installed on the execution machine.
 Registry registrations retain their recorded command and revision until
 explicitly replaced. Khor preserves custom commands and arguments and masks
-private arguments in the inventory. Older untagged registrations may be
-deliberate pins. They stay unchanged until you choose a replacement. Discovery
-and preview of recognized registry npm adapters use offline, no-install mode.
+private arguments in the inventory.
+
+For an older registration without an origin tag, Khor uses its built-in
+adapter only when both the registration name and the entire command match
+a historical default.
+
+| Registration | Exact command prefix | Recognized versions |
+| --- | --- | --- |
+| `codex-acp` | `npx -y @agentclientprotocol/codex-acp@` | 1.7.0, 2.2.2, 2.13.0 |
+| `claude-acp` | `npx -y @agentclientprotocol/claude-agent-acp@` | 0.70.0, 0.94.0, 0.115.0 |
+
+Resolution happens on each execution machine without rewriting the shared
+registration. Aliases, extra arguments, alternate executables and explicitly
+custom or registry launches keep their commands. If you originally entered an
+identical command by hand and want to keep it pinned, register it explicitly
+with `khor agents add codex-acp -- npx -y @agentclientprotocol/codex-acp@2.2.2`
+or the corresponding Claude command.
+
+Refresh after upgrading. Khor ignores catalog results from the previous
+launch and still verifies ownership before allowing a writable import.
+Discovery and preview of recognized registry npm adapters run offline and
+never install packages.
 Changing a configuration domain can invalidate an old import binding.
 
 ## Retry and verification

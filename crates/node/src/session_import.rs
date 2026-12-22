@@ -44,23 +44,11 @@ pub(crate) fn native_history_agent(spec: &AgentSpec) -> Option<&'static str> {
             return Some(native);
         }
     }
-    // Synced registrations retain the argv from the release that created
-    // them. Keep the exact previously shipped pins readable without changing
-    // what will launch, accepting arbitrary package versions or extra flags.
-    if spec.command == "npx"
-        && let [yes, package] = spec.args.as_slice()
-        && yes == "-y"
-    {
-        return match package.as_str() {
-            "@agentclientprotocol/codex-acp@1.7.0" | "@agentclientprotocol/codex-acp@2.2.2" => {
-                Some("codex")
-            }
-            "@agentclientprotocol/claude-agent-acp@0.70.0"
-            | "@agentclientprotocol/claude-agent-acp@0.94.0" => Some("claude"),
-            _ => None,
-        };
-    }
-    None
+    // A custom alias of a previously shipped command may still use its
+    // native reader. Only AgentDoc resolves registrations to built-in launches.
+    crate::agent_registry::legacy_builtin_id(spec)
+        .and_then(crate::agent_registry::shim)
+        .map(|(provider, _)| provider)
 }
 
 /// Aliases are proven by identical launch specifications. The final two names
@@ -908,6 +896,65 @@ mod tests {
             "@other/codex-acp@2.2.2",
         ] {
             assert_eq!(native_history_agent(&launch(package)), None);
+        }
+    }
+
+    #[test]
+    fn session_import_migrates_default_launch_and_requires_a_fresh_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        let node = Node::open(root.path().to_path_buf()).unwrap();
+        for (agent, pin, shim) in [
+            (
+                "codex-acp",
+                "@agentclientprotocol/codex-acp@2.2.2",
+                "_codexagent",
+            ),
+            (
+                "claude-acp",
+                "@agentclientprotocol/claude-agent-acp@0.70.0",
+                "_cagent",
+            ),
+        ] {
+            let old = AgentSpec::from_argv(&["npx".into(), "-y".into(), pin.into()]).unwrap();
+            node.register_spec(agent, old.clone()).unwrap();
+            let path = snapshot_path(root.path(), agent);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let snapshot = Snapshot {
+                spec: old.clone(),
+                at_ms: crate::live::now_ms(),
+                catalog: khor_acp::SessionCatalog {
+                    capabilities: khor_acp::CatalogCapabilities {
+                        list: true,
+                        load: true,
+                        ..Default::default()
+                    },
+                    sessions: vec![record()],
+                    conflicts: Default::default(),
+                },
+                workspaces: Default::default(),
+                profile: None,
+                installation: Default::default(),
+                exclusive_cli: None,
+                external_owners: Default::default(),
+            };
+            std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            let current = node.agent_or_refuse(agent).unwrap();
+            assert_eq!(
+                current,
+                crate::agent_registry::builtin(agent)
+                    .unwrap()
+                    .spec()
+                    .unwrap()
+            );
+            let command = history_command(root.path(), &current).unwrap();
+            let launch: serde_json::Value = serde_json::from_str(&command).unwrap();
+            assert_eq!(launch["args"], serde_json::json!([shim]));
+            assert!(read_snapshot(root.path(), agent, &old).unwrap().is_some());
+            let catalog = node.import_catalog_here().unwrap();
+            let source = catalog.agents.iter().find(|a| a.agent == agent).unwrap();
+            assert_eq!(source.source.as_deref(), Some("builtin"));
+            assert_eq!(source.status, "unasked");
+            assert!(catalog.rows.is_empty());
         }
     }
 

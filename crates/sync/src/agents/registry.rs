@@ -100,6 +100,33 @@ pub fn builtin(id: &str) -> Option<&'static Known<true>> {
     BUILTIN_ACP.iter().find(|agent| agent.id == id)
 }
 
+/// The built-in id for one of the exact shipped adapter argv forms, if any.
+///
+/// This checks argv only so callers with their own provenance rules (such as
+/// node's native-history readers) can reuse the list. [`crate::agents::AgentDoc::get`]
+/// separately checks that the stored registration is untagged and has the
+/// standard id before replacing its effective launch.
+pub fn legacy_builtin_id(spec: &super::Spec) -> Option<&'static str> {
+    if spec.command != "npx" {
+        return None;
+    }
+    let [yes, package] = spec.args.as_slice() else {
+        return None;
+    };
+    if yes != "-y" {
+        return None;
+    }
+    match package.as_str() {
+        "@agentclientprotocol/codex-acp@1.7.0"
+        | "@agentclientprotocol/codex-acp@2.2.2"
+        | "@agentclientprotocol/codex-acp@2.13.0" => Some("codex-acp"),
+        "@agentclientprotocol/claude-agent-acp@0.70.0"
+        | "@agentclientprotocol/claude-agent-acp@0.94.0"
+        | "@agentclientprotocol/claude-agent-acp@0.115.0" => Some("claude-acp"),
+        _ => None,
+    }
+}
+
 /// Every agent in the snapshot, `npx`-startable ones first, each group
 /// by id. Sorted so the list a person reads never reorders itself
 /// between builds.
