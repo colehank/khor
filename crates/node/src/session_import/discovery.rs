@@ -125,12 +125,10 @@ impl Discovery {
                 if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
                     && let Some((provider, _)) = crate::agent_registry::shim(id)
                 {
-                    if agent_name.as_deref() != Some(format!("khor-{provider}").as_str())
-                        || agent_version.as_deref() != Some(crate::agent_registry::ADAPTER_VERSION)
-                    {
+                    if agent_name.as_deref() != Some(format!("khor-{provider}").as_str()) {
                         return Err("The installed Khor adapter does not match this release".into());
                     }
-                    // The in-process version contract qualifies execution;
+                    // The bundled shim negotiates execution capabilities;
                     // the provider's native store supplies discovery only.
                     let native = local_catalog(node, provider).await?;
                     catalog.sessions = native.sessions;
@@ -150,8 +148,8 @@ impl Discovery {
                     stored::fill_titles(&mut catalog, local);
                 }
                 let verified_adapter = match (agent_name, agent_version) {
-                    (Some(name), Some(version)) if native_history_agent(spec) == Some("dsh") => {
-                        name == "deepseek-harness-acp" && version == "0.0.1"
+                    (Some(name), _) if native_history_agent(spec) == Some("dsh") => {
+                        name == "deepseek-harness-acp"
                     }
                     (Some(name), Some(version)) if registry_runner(spec) => spec
                         .args

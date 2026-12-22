@@ -1,5 +1,6 @@
 import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
-import {markImportApplying} from '@/lib/session-import-progress';
+import {importFailure} from '@/lib/session-import-feedback';
+import {isImportApplying,markImportApplying} from '@/lib/session-import-progress';
 import {importAgentFacts} from '@/lib/import-agent-facts';
 import {useFocusedPage} from "@/lib/focused-page";
 /** Discovery stays in the sidebar. Reading owns one ephemeral content tab. */
@@ -26,14 +27,7 @@ import {gui,speaking} from '@/gen/catalog';
 import {ago} from '@/words';
 import {imeKey} from '@/lib/ime';
 
-const reasons:Record<string,string>={stale:gui.import_refresh_required,directory_unknown:gui.import_directory_unknown,directory_unavailable:gui.import_directory_unavailable,running_elsewhere:gui.import_external_readonly,restore_unsupported:gui.import_restore_unsupported,owner_unknown:gui.import_owner_unknown,auth_required:gui.import_auth_required,identity_conflict:gui.import_identity_conflict,already_managed:gui.import_existing};
-function why(error:unknown){
-  const message=String(error instanceof Error?error.message:error);
-  const refusal=/^Session import (?:is unavailable|refused): ([a-z_-]+)$/.exec(message);
-  if(!refusal)return message;
-  const reason=refusal[1].replaceAll('-','_');
-  return Object.hasOwn(reasons,reason)?reasons[reason]:gui.import_restore_failed;
-}
+const why=(error:unknown)=>importFailure(error,undefined,gui.import_refresh_required);
 type Source={catalog:ImportCatalog;fleet:AgentFleet|null};
 type Choice={home:string;row:ImportRow};
 
@@ -52,8 +46,9 @@ function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
   return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKey,onCancel,onPreview,onImported,onOpen}:{
+export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKey,onCancel,onPreview,onImported,onFailure,onOpen}:{
   devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;previewKey:string|null;
+  onFailure:(key:string,issue:string)=>void;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen:(id:string)=>void;
 }){
   useFocusedPage();
@@ -127,7 +122,28 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKe
   useEffect(()=>{
     if(!home||offline)return;
     const updated=(event:Event)=>{const catalog=(event as CustomEvent<ImportCatalog>).detail;
-      if(catalog?.home===home)setSources(was=>receiveImportCatalog(was,home,catalog));};
+      if(catalog?.home!==home)return;
+      const previous=sourcesRef.current[home]?.catalog;
+      if(!previous||catalog.at_ms<previous.at_ms)return;
+      setSources(was=>receiveImportCatalog(was,home,catalog));
+      setFailures(was=>{
+        if(!Object.keys(was).length)return was;
+        const refreshed=new Set(catalog.agents.filter(agent=>agent.at_ms!==previous.agents.find(old=>old.agent===agent.agent)?.at_ms).map(agent=>agent.agent));
+        const next={...was};
+        for(const row of catalog.rows){
+          if(refreshed.has(row.agent)||row.existing_id&&!row.legacy_readonly)delete next[importRowKey(home,row)];
+        }
+        return next;
+      });
+      setPicked(was=>{
+        if(!was.size)return was;
+        const next=new Map(was);
+        for(const row of catalog.rows){
+          if(row.existing_id&&!row.legacy_readonly)next.delete(importRowKey(home,row));
+        }
+        return next.size===was.size?was:next;
+      });
+    };
     window.addEventListener('agent-catalog:updated',updated);
     return()=>window.removeEventListener('agent-catalog:updated',updated);
   },[home,offline]);
@@ -153,10 +169,19 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKe
   },[getPreview]);
   const showPreview=async(row:ImportRow)=>{
     if(!home||offline)return;
-    if(row.existing_id){previewEpoch.current++;onOpen(row.existing_id);return;}
+    const watching=row.legacy_readonly&&(row.execution==='live'||row.reason==='running_elsewhere');
+    if(row.existing_id&&(!row.legacy_readonly||watching)){previewEpoch.current++;onOpen(row.existing_id);return;}
     const request=++previewEpoch.current;setError(null);
-    try{const preview=await getPreview(home,row);if(live.current&&request===previewEpoch.current)onPreview(preview);}
-    catch(error){if(live.current&&request===previewEpoch.current)setError(why(error));}
+    const source=sourcesRef.current[home]?.catalog.agents.find(item=>item.agent===row.agent);
+    const key=importRowKey(home,row);
+    const unavailable=(issue:string)=>onPreview({home,row,id:key,locator:'',issue:failures[key]??issue});
+    if(!canPreviewImport(row,source)){unavailable(gui.import_read_unsupported);return;}
+    try{
+      const preview=await getPreview(home,row);
+      if(live.current&&request===previewEpoch.current)onPreview({...preview,row,issue:failures[key]});
+    }catch(error){
+      if(live.current&&request===previewEpoch.current)unavailable(importFailure(error,row,gui.content_unreadable));
+    }
   };
   const selected=[...picked.values()];
   const eligible=selected.filter(choice=>{
@@ -172,7 +197,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKe
     for(const choice of eligible){
       if(!live.current)break;
       const key=importRowKey(choice.home,choice.row),row=sources[choice.home]?.catalog.rows.find(row=>importRowKey(choice.home,row)===key);
-      if(!row)continue;
+      if(!row||isImportApplying(choice.home,row.agent,row.native_id))continue;
       markImportApplying(choice.home,row.agent,row.native_id,true);
       try{
         const action=importAction(row,sources[choice.home]?.catalog.agents.find(agent=>agent.agent===row.agent));let id:string;
@@ -187,7 +212,13 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKe
         setPicked(was=>{const next=new Map(was);next.delete(key);return next;});setImported(count=>count+1);
         setSources(was=>{const old=was[choice.home];return old?{...was,[choice.home]:{...old,catalog:{...old.catalog,rows:old.catalog.rows.map(item=>importRowKey(choice.home,item)===key?{...item,existing_id:id,legacy_readonly:false,takeover:false}:item)}}}:was;});
         onImported(choice,id);
-      }catch(error){if(live.current)setFailures(was=>({...was,[key]:why(error)}));}
+      }catch(error){
+        if(live.current){
+          const issue=importFailure(error,row);
+          setFailures(was=>({...was,[key]:issue}));
+          onFailure(key,issue);
+        }
+      }
       finally{markImportApplying(choice.home,row.agent,row.native_id,false);}
     }
     applying.current=false;if(live.current)setBatch(false);
@@ -198,13 +229,14 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKe
     const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
     const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,sourceAgent);
     const readable=canPreviewImport(row,sourceAgent),failure=failures[key];
-    const state=row.legacy_readonly?gui.import_legacy_readonly:action==='import'?gui.import_ready:row.reason&&reasons[row.reason]||row.execution==='live'&&gui.import_external_readonly||row.execution==='offline'&&gui.import_status_offline||gui.import_unknown_readonly;
+    const state=failure?gui.import_details:action==='import'?gui.import_ready:
+      row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
     return {id:key,group,pinned:false,face:{machine:device?.face??null},mark:sessionKind('observe',row.agent),title:row.title,
       name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
-      sub:failure?<span role="alert" className="text-destructive">{failure}</span>:!readable?gui.import_read_unsupported:row.preview_on_demand?undefined:
+      sub:!readable||row.preview_on_demand?undefined:
         <ImportExcerpt key={JSON.stringify([key,row.updated_at])} row={row} home={home!} read={message}/>,
       corners:{top:admitted.current.has(key)||row.existing_id&&!row.legacy_readonly?gui.import_existing:state,bottom:row.updated_at&&Number.isFinite(Date.parse(row.updated_at))?<span title={gui.import_updated_at}>{ago(Date.parse(row.updated_at))}</span>:undefined},
-      menu:[],onOpen:row.existing_id||readable?()=>void showPreview(row):undefined,rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
+      menu:[],onOpen:()=>void showPreview(row),rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
       after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={action!=='import'||batch}
         onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
         className="flex min-h-touch w-touch flex-none items-center justify-center rounded-md disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring">
@@ -248,7 +280,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,previewKe
     </details>}
     {(Object.keys(problems).length>0||agents.some(item=>item.status==='cannot'||item.status==='failed'))&&<details className="text-caption text-muted-foreground"><summary>{gui.import_discovery_status}</summary>
       {Object.entries(problems).map(([agent,reason])=><p key={agent}>{agent==='inventory'?gui.agent_recognition:agentPresentation(agent).name} · {reason}</p>)}
-      {agents.filter(item=>!problems[item.agent]&&(item.status==='cannot'||item.status==='failed')).map(item=><p key={item.agent}>{agentPresentation(item.agent).name} · {item.reason??gui.import_read_unsupported}</p>)}
+      {agents.filter(item=>!problems[item.agent]&&(item.status==='cannot'||item.status==='failed')).map(item=><p key={item.agent}>{agentPresentation(item.agent).name} · {item.reason?why(item.reason):gui.import_read_unsupported}</p>)}
     </details>}
   </div></SideSeat>;
   return <ListPane mark="data-import-sidebar" name={gui.import_title} pane={pane} narrow={narrow} seat="side" head={head}

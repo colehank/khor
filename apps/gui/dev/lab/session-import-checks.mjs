@@ -75,7 +75,8 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
   const admissionBefore=await admitted();
   await row('original-a').locator('[data-side-open]').click();await page.locator('[data-import-preview]').getByText('撤销和重做的浏览器测试已通过。',{exact:true}).waitFor();
   const previewId='new-tab:import-preview';assert.equal((await tabs()).active,previewId);
-  assert.equal(await page.locator('[data-import-preview] [data-composer-box], [data-import-preview] [data-chat-input], [data-import-preview] [data-composer-column]').count(),0,'preview has no composer');
+  await page.locator('[data-chat-readonly]:visible').waitFor();
+  assert.equal(await page.locator('[data-import-preview] [data-chat-input]').count(),0,'preview cannot send messages');
   assert.equal(await admitted(),admissionBefore,'preview does not import or take control');
   await page.screenshot({path:`${out}/${name}-preview.png`});await back();
   assert.equal(await find.inputValue(),'项目讨论');
@@ -98,17 +99,14 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
   assert.equal(await row('external-running').getAttribute('data-import-intent'),'preview','read capability never becomes a saved observation');
   assert.equal((await page.evaluate(()=>window.__importProbe.calls)).filter(call=>call.action.kind==='observe'||call.action.kind==='apply'&&call.action.intent==='fork').length,0,'import has no silent readonly admission or fork');
   await segment('workspace').click();
-  // This source never advertised read. The production row explains that
-  // limitation before a click and deliberately has no preview callback;
-  // it is not a failed read that should raise an alert in the seated header.
-  const unavailable=row('dsh-history'),beforeUnavailableTabs=await tabs();
-  await unavailable.getByText('智能体尚未提供只读历史接口',{exact:true}).waitFor();
+  // An unreadable source still has actionable information in the review seat.
+  const unavailable=row('dsh-history');
   assert(await unavailable.locator('[data-import-select]').isDisabled(),'unsupported source cannot be selected for import');
   const dshPreviews=()=>page.evaluate(()=>window.__importProbe.calls.filter(call=>call.action.kind==='preview'&&call.action.native_id==='dsh-history').length);
   const beforeUnavailableReads=await dshPreviews();assert.equal(beforeUnavailableReads,0,'unsupported rows never read eagerly');
   await unavailable.locator('[data-side-open]').click();
   assert.equal(await dshPreviews(),beforeUnavailableReads,'known unsupported source never starts a speculative preview');
-  assert.deepEqual(await tabs(),beforeUnavailableTabs,'unsupported source does not open or replace a conversation');
+  await page.locator('[data-import-review]').getByText('智能体尚未提供只读历史接口',{exact:true}).waitFor();await back();
   assert(await list.isVisible(),'the capability limitation remains visible in the source list');
   await header.locator('[data-import-machines]').click();const machines=await page.locator('[data-import-machine]').evaluateAll(nodes=>nodes.map(el=>el.dataset.importMachine));assert(machines.length>0);const home=machines[0];
   await page.locator(`[data-import-machine="${home}"]`).click();

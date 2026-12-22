@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -67,6 +68,51 @@ async function startBridge(root, env) {
 // Use the web face's normal same-origin /api/ path. Forward every call,
 // including lock_state, unchanged to the current isolated Rust process.
 const commandPath = url => new URL(url).pathname.replace(/^\/api\//,'/');
+// Exercise the shipped ACP process separately so a later writer is tested
+// at prompt time as well as at the catalog and admission boundaries.
+async function checkClaudePrompt(root,env,source,writer,registry) {
+  // Keep a launcher process between the adapter and Claude, as npm shims do.
+  // The direct executable is covered by the GUI's subsequent import.
+  const launcher=join(root,'launcher');
+  writeFileSync(launcher,'#!/bin/sh\n"$KHOR_PATH/claude" "$@"\nexit $?\n',{mode:0o700});
+  const child=spawn(join(root,binary('khor')),['_cagent'],{
+    cwd:root,env:{...env,KHOR_CLAUDE:launcher,KHOR_VERIFY_IMPORT:'1',KHOR_IMPORT_ORIGINAL_CWD:source.original},
+    stdio:['pipe','pipe','inherit'],
+  });
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const stopped=once(child,'exit');
+  let serial=0;
+  async function request(method,params) {
+    const id=++serial;
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
+    const timeout=setTimeout(()=>child.kill(),15000);
+    try {
+      for(;;){
+        const line=await lines.next();assert(!line.done,'adapter closed before '+method);
+        const reply=JSON.parse(line.value);
+        if(reply.id===id)return reply;
+      }
+    } finally {clearTimeout(timeout);}
+  }
+  try {
+    const air={version:1,capabilities:['sessionWriterGuard']};
+    const init=await request('initialize',{protocolVersion:1,clientCapabilities:{_meta:{jetbrains:{air}}}});
+    assert(init.result._meta.jetbrains.air.capabilities.includes('sessionWriterGuard'));
+    const load={sessionId:source.id,cwd:source.cwd,mcpServers:[]};
+    writer();
+    assert.equal((await request('session/load',load)).error.data.reason,'thread_active_writer');
+    rmSync(registry);
+    const opened=await request('session/load',load);assert(opened.result,JSON.stringify(opened.error));
+    writer();
+    const prompt=await request('session/prompt',{sessionId:source.id,prompt:[{type:'text',text:'must not be sent'}]});
+    assert.equal(prompt.error.code,-32600);assert.equal(prompt.error.data.reason,'thread_active_writer');
+  } finally {
+    rmSync(registry,{force:true});child.stdin.end();
+    const timeout=setTimeout(()=>child.kill(),5000);
+    try{await stopped;}finally{clearTimeout(timeout);}
+  }
+}
+
 async function checkProfile(browser, usage, profile) {
   const root = mkdtempSync(join(scratch,profile+'-'));
   const home = join(root,'home'), bin = join(home,'bin');
@@ -107,7 +153,8 @@ async function checkProfile(browser, usage, profile) {
   const open = async () => {
     const proxy = {'/api/':{target:'http://127.0.0.1:'+bridge.port, rewrite:path=>path.slice(4)}};
     server = await preview({root:gui,preview:{host:'127.0.0.1',port:await freePort(),strictPort:true,proxy}});
-    page = await browser.newPage({locale:'en-US',viewport:{width:1260,height:940},reducedMotion:'reduce'});
+    const viewport=profile==='claude'?{width:390,height:844}:{width:1260,height:940};
+    page = await browser.newPage({locale:'en-US',viewport,reducedMotion:'reduce'});
     const p = page;
     p.setDefaultTimeout(20000);
     const start = Date.now();
@@ -154,8 +201,7 @@ async function checkProfile(browser, usage, profile) {
   const methods = join(home,'methods.jsonl');
   const assertReadonly = async (region, preview=false) => {
     // The saved view has a non-editable status in the composer column.
-    // The preview hides the entire column.
-    if (preview) assert.equal(await region.locator('[data-composer-column]').count(),0);
+    if (preview) await region.locator('[data-composer-column] [data-chat-readonly]').waitFor();
     else await region.locator('[data-chat-readonly]:visible').first().waitFor();
     assert.equal(await region.locator('[data-chat-input], [data-composer-column] :is(textarea,input,[contenteditable=true])').count(),0);
     assert.equal(await region.locator('[data-notice-raw]').count(),0,'readonly history displayed raw startup noise');
@@ -165,9 +211,9 @@ async function checkProfile(browser, usage, profile) {
   try {
     const fleet = (await bridge.api('session_import',{home:bridge.home,action:{kind:'inventory'}})).value;
     const codex = fleet.agents.find(agent=>agent.id==='codex');
-    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'builtin',writable:'builtin'})[profile]);
+    assert.equal(codex.road,({empty:null,claude:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'builtin',writable:'builtin'})[profile]);
     assert.equal(!!codex.program,profile==='cli'||profile==='adapters'||profile==='writable');
-    assert.equal(!!codex.config,profile!=='empty'&&!custom);
+    assert.equal(!!codex.config,profile!=='empty'&&profile!=='claude'&&!custom);
     assert.equal(fleet.runner,profile==='adapters'?'npx':null);
     if (custom) assert(!fleet.agents.some(agent=>agent.id==='custom-work'));
     else if (profile==='adapters') {
@@ -244,22 +290,61 @@ async function checkProfile(browser, usage, profile) {
       assert.equal(await page.locator('[data-import-detected-agent]').count(),0);
       assert.equal(await page.locator('[data-import-row]').count(),0);
       assert(!actions.some(a=>a.kind==='refresh'));
+    } else if(profile==='claude'){
+      const [source]=rows;
+      const registry=join(home,'.claude','sessions',process.pid+'.json');
+      const writer=()=>writeFileSync(registry,JSON.stringify({pid:process.pid,sessionId:source.id}));
+      const refresh=async()=> (await bridge.api('session_import',{home:bridge.home,action:{kind:'refresh',agent:source.agent}})).value.rows.find(r=>r.native_id===source.id);
+      await row(source.id).waitFor();
+      writer();
+      const held=await refresh();
+      assert.equal(held.reason,'running_elsewhere');assert.equal(held.takeover,false);
+      rmSync(registry);
+      assert.equal((await refresh()).reason,'directory_missing');
+      await row(source.id).locator('[data-side-open]').click();
+      const review=page.locator('[data-import-review]');
+      await review.getByText(source.original,{exact:false}).waitFor();
+      await page.locator('[data-import-preview] [data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
+      await page.getByRole('button',{name:'Change working directory'}).click();
+      await review.locator('input').fill(source.cwd);
+      const apply=page.locator('[data-import-single]');
+      const bounds=await apply.boundingBox();
+      assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=390&&bounds.y+bounds.height<=844);
+      writer();
+      await apply.click();await review.getByRole('alert').waitFor();
+      assert.match(await review.innerText(),/other host/i);
+      assert.equal((await bridge.sessions()).length,0);
+      assert(!existsSync(join(home,'.claude/launch.json')));
+      rmSync(registry);
+      await checkClaudePrompt(root,env,source,writer,registry);
+      assert(!existsSync(join(home,'.claude/unexpected-turn')));
+      rmSync(join(home,'.claude/launch.json'));
+      await apply.click();
+      await page.locator('[data-chat-input]:visible').first().waitFor();
+      const saved=await bridge.sessions();assert.equal(saved.length,1);assert(saved[0].can_control);
+      assert.deepEqual(JSON.parse(readFileSync(join(home,'.claude/launch.json'),'utf8')),{sessionId:source.id,cwd:source.cwd});
+      assert(!existsSync(source.original));assert(!existsSync(join(home,'.claude/unexpected-turn')));
     } else if(profile==='writable'){
-      const [first,second,third]=rows;
+      const [first,second,third,moved]=rows;
       for(const source of rows){
-        await row(source.id).waitFor();assert.equal(await row(source.id).getAttribute('data-import-intent'),'import');
+        await row(source.id).waitFor();
+        assert.equal(await row(source.id).getAttribute('data-import-intent'),source.original?'preview':'import');
         await row(source.id).locator('[data-side-open]').click();
         await page.locator('[data-import-preview]:visible [data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
         await assertReadonly(page.locator('[data-import-preview]:visible'),true);
       }
       assert.equal((await bridge.sessions()).length,0);
+      await row(first.id).locator('[data-side-open]').click();
+      await page.locator('[data-import-preview] [data-chat-column]').getByText(first.text,{exact:true}).first().waitFor();
       writeFileSync(join(home,'fault'),'load-fail:'+first.id);
       await row(first.id).locator('[data-import-select]').click();
       await row(second.id).locator('[data-import-select]').click();
       await page.locator('[data-import-confirm]:enabled').click();
       await row(second.id).and(page.locator('[data-import-intent="open"]')).waitFor();
-      await row(first.id).getByRole('alert').waitFor();
-      assert.match(await row(first.id).getByRole('alert').innerText(),/unavailable|失败|启动|恢复|original/i);
+      const alert=page.locator('[data-import-review] [role=alert]');
+      await alert.waitFor();
+      assert(!/Session import refused|setup-failed/.test(await alert.innerText()));
+      assert.equal(await row(first.id).getByRole('alert').count(),0);
       assert.equal(await row(first.id).locator('[data-import-select]').getAttribute('aria-pressed'),'true');
       assert(await row(second.id).locator('[data-import-select]').isDisabled());
       assert.equal(await importHeader().locator('[data-import-confirm]').textContent(),'Import 1');
@@ -267,7 +352,7 @@ async function checkProfile(browser, usage, profile) {
       rmSync(join(home,'fault'));
       await page.locator('[data-import-confirm]:enabled').click();
       await row(first.id).and(page.locator('[data-import-intent="open"]')).waitFor();
-      assert.equal(await row(first.id).getByRole('alert').count(),0,'successful retry retires the per-row failure');
+      assert.equal(await page.locator('[data-import-review] [role=alert]').count(),0,'successful retry retires the per-row failure');
       saved=await bridge.sessions();assert.equal(saved.length,2);assert(saved.every(item=>item.can_control));
       // A second caller races a held real original-session recovery. Its
       // different token cannot spawn another native writer or save a duplicate.
@@ -284,13 +369,26 @@ async function checkProfile(browser, usage, profile) {
       }finally{rmSync(join(home,'fault'),{force:true});}
       assert((await delivered).ok());
       await row(third.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      await row(moved.id).locator('[data-side-open]').click();
+      await page.getByRole('button',{name:'Change working directory'}).click();
+      await page.locator('[data-import-review] input').fill(moved.cwd);
+      await page.locator('[data-import-single]').click();
+      await row(moved.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      const relocation=actions.find(action=>action.kind==='apply_in_directory');
+      assert.equal(relocation.original,moved.original);
+      assert.equal(relocation.cwd,moved.cwd);
+      assert(!existsSync(moved.original));
+      const replay=action=>bridge.api('session_import',{home:bridge.home,action});
+      const receipt=await replay(relocation);
+      await assert.rejects(replay({...relocation,cwd:home}),/token was used for another action/);
       const catalog=await bridge.catalog(),identities=rows.map(source=>({source,id:catalog.rows.find(item=>item.agent===source.agent&&item.native_id===source.id)?.existing_id}));
-      assert(identities.every(item=>item.id));assert.equal(new Set(identities.map(item=>item.id)).size,3);
+      assert.equal(receipt.id,identities.find(item=>item.source===moved).id);
+      assert(identities.every(item=>item.id));assert.equal(new Set(identities.map(item=>item.id)).size,rows.length);
       const applies=actions.filter(action=>action.kind==='apply'),firstTokens=applies.filter(action=>action.native_id===first.id).map(action=>action.token);
       assert.equal(firstTokens.length,2);assert.equal(firstTokens[0],firstTokens[1],'a failed retry keeps its durable original action token');
       assert(!actions.some(action=>action.kind==='observe'||action.kind==='apply'&&action.intent!=='import'));
       const device=bridge.home;await close();bridge=await startBridge(root,env);assert.equal(bridge.home,device);await open();
-      saved=await bridge.sessions();assert.equal(saved.length,3);assert(saved.every(item=>item.can_control));
+      saved=await bridge.sessions();assert.equal(saved.length,rows.length);assert(saved.every(item=>item.can_control));
       for(const {source,id}of identities){
         await page.locator('[data-row="'+id+'"]:visible [data-row-open]').first().click();
         await page.locator('[data-chat-column]:visible').getByText(source.text,{exact:true}).first().waitFor();
@@ -311,6 +409,9 @@ async function checkProfile(browser, usage, profile) {
         const preview = page.locator('[data-import-preview]:visible');
         await preview.locator('[data-chat-column]').getByText(text,{exact:true}).first().waitFor();
         await assertReadonly(preview,true);
+        if(profile==='desktop'){
+          await preview.locator('[data-chat-box] [data-import-review]').getByText(/could not find the .* runtime/i).waitFor();
+        }
         assert(await item.locator('[data-import-select]').isDisabled(),'read-only histories cannot be admitted as imported');
       }
       if (profile==='adapters') {
@@ -326,7 +427,10 @@ async function checkProfile(browser, usage, profile) {
           writeFileSync(join(home,'fault'),fault);
           await page.reload();await sidebar();await row('opaque-session').waitFor();
           await row('opaque-session').locator('[data-side-open]').click();
-          await importHeader().getByRole('alert').waitFor();
+          const issue=page.locator('[data-chat-box] [data-import-review] [role=alert]');
+          await issue.waitFor();
+          if(fault==='read-login')assert.match(await issue.innerText(),/sign in to custom-work/i);
+          else assert.doesNotMatch(await issue.innerText(),/sign in|fixture read-disconnect/i);
           assert.equal((await bridge.sessions()).length,0);
         }
         rmSync(join(home,'fault'));
@@ -388,7 +492,7 @@ async function checkProfile(browser, usage, profile) {
     throw error;
   } finally {
     rmSync(join(home,'fault'),{force:true});
-    if(profile==='writable')for(const item of await bridge.sessions().catch(()=>[]))await bridge.api('close_session',{id:item.id}).catch(()=>{});
+    if(profile==='writable'||profile==='claude')for(const item of await bridge.sessions().catch(()=>[]))await bridge.api('close_session',{id:item.id}).catch(()=>{});
     await close();
   }
 }
@@ -397,7 +501,7 @@ let usage;
 try {
   usage = await fakeUsage();
   const failures = [];
-  for (const profile of (process.env.IMPORT_PROFILES??'empty,desktop,cli,adapters,custom,faults,writable').split(',')) {
+  for (const profile of (process.env.IMPORT_PROFILES??('empty,desktop,cli,adapters,custom,faults,writable'+(windows?'':',claude'))).split(',')) {
     // Give each machine its own browser process as well as its own bridge.
     const browser = await (process.env.IMPORT_ENGINE==='webkit' ? webkit.launch() : chromium.launch({channel}));
     try { await checkProfile(browser,usage,profile); }

@@ -175,7 +175,7 @@ export async function openRow(page,source,formal){
   await page.locator('[data-row='+JSON.stringify(formal)+']:visible [data-row-open]').first().click();
  }else{
   await importUi(page);const entry=row(page,source.id);await entry.waitFor();await entry.locator('[data-side-open]').click();
-  await page.locator('[data-import-preview]:visible').waitFor();assert.equal(await page.locator('[data-import-preview] [data-composer-column]').count(),0);
+  await page.locator('[data-import-preview]:visible').waitFor();await page.locator('[data-chat-readonly]:visible').waitFor();assert.equal(await page.locator('[data-import-preview] [data-chat-input]').count(),0);
  }
  await page.locator('[data-chat-column]:visible').first().waitFor();
 }

@@ -10,6 +10,8 @@ struct Source {
     registration: String,
     fingerprint: String,
     workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original: Option<String>,
 }
 
 /// The spelling alone survives a symlink retarget or a store replaced at
@@ -104,20 +106,30 @@ pub(crate) fn registration(
     Ok(Some(source.registration))
 }
 
-/// Caller holds the execution home's per-source admission lock. Binding can
-/// survive a failed or interrupted start, but never publishes a session.
+pub(crate) fn original(root: &Path, id: &SessionId) -> Result<Option<String>, String> {
+    let bytes = read_metadata(&path(root, id))?.ok_or(CONFLICT)?;
+    let source: Source = serde_json::from_slice(&bytes).map_err(|_| CONFLICT)?;
+    Ok(source.original)
+}
+
+/// Caller holds the per-source admission lock. A binding alone never publishes a session.
 pub(super) fn bind(
     root: &Path,
     id: &SessionId,
     agent: &str,
     spec: &AgentSpec,
     workspace: &str,
+    recorded: Option<&str>,
 ) -> Result<(), String> {
     if registration(root, id, spec)?.is_some() {
+        if original(root, id)?.as_deref() != recorded {
+            return Err(CONFLICT.into());
+        }
         return check_workspace(root, id, workspace);
     }
     let source = Source {
         workspace: workspace.to_owned(),
+        original: recorded.map(str::to_owned),
         registration: agent.into(),
         fingerprint: fingerprint(root, spec)?,
     };
@@ -154,7 +166,7 @@ mod tests {
         let id = SessionId("observe/fake".into());
         let mut spec =
             AgentSpec::from_argv(&["agent".into(), "synthetic-private-argument".into()]).unwrap();
-        bind(root, &id, "custom", &spec, "directory").unwrap();
+        bind(root, &id, "custom", &spec, "directory", None).unwrap();
         let bytes = std::fs::read_to_string(path(root, &id)).unwrap();
         assert!(!bytes.contains("synthetic-private-argument"));
         assert_eq!(
@@ -162,7 +174,7 @@ mod tests {
             Some("custom")
         );
         spec.args.push("--another-account".into());
-        assert!(bind(root, &id, "custom", &spec, "directory").is_err());
+        assert!(bind(root, &id, "custom", &spec, "directory", None).is_err());
         assert_eq!(std::fs::read_to_string(path(root, &id)).unwrap(), bytes);
         assert!(Observation::all(root).unwrap().is_empty());
     }
@@ -176,13 +188,13 @@ mod tests {
         let key = directory_key(&work).unwrap();
         let id = SessionId("observe/domain".into());
         let spec = AgentSpec::from_argv(&["custom".into()]).unwrap();
-        bind(root, &id, "custom", &spec, &key).unwrap();
+        bind(root, &id, "custom", &spec, &key, None).unwrap();
         std::fs::rename(&work, root.join("previous")).unwrap();
         std::fs::create_dir(&work).unwrap();
         let replacement = directory_key(&work).unwrap();
         assert_ne!(key, replacement);
-        assert!(bind(root, &id, "custom", &spec, &replacement).is_err());
-        assert!(bind(root, &id, "custom", &spec, &key).is_ok());
+        assert!(bind(root, &id, "custom", &spec, &replacement, None).is_err());
+        assert!(bind(root, &id, "custom", &spec, &key, None).is_ok());
     }
 
     #[cfg(unix)]
@@ -201,7 +213,7 @@ mod tests {
         }
         let link = root.join(".codex");
         symlink(root.join("one"), &link).unwrap();
-        bind(root, &id, "alias", &spec, "directory").unwrap();
+        bind(root, &id, "alias", &spec, "directory", None).unwrap();
         std::fs::remove_file(&link).unwrap();
         symlink(root.join("two"), &link).unwrap();
         assert!(registration(root, &id, &spec).is_err());

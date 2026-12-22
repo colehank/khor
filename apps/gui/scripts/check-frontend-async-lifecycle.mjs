@@ -238,14 +238,15 @@ try{
       },
     });
     const {SessionImportSidebar}=await sidebar();
-    const f=hooks(SessionImportSidebar,{devices,pane:null,narrow:false,previewKey:null,onCancel:()=>{},onPreview:()=>{},onImported:()=>{}});await f.flush();
+    const previews=[];
+    const f=hooks(SessionImportSidebar,{devices,pane:null,narrow:false,previewKey:null,onCancel:()=>{},onPreview:value=>previews.push(value),onImported:()=>{}});await f.flush();
     const titles=()=>{const list=f.find(value=>value.type==='SideList');assert(list,'Missing production import list');return list.props.rows.map(value=>value.title).sort();};
     const emit=value=>window.dispatchEvent(new CustomEvent('agent-catalog:updated',{detail:value}));
     const reply=(request,value)=>request.resolve({kind:'catalog',value});
     const cleanup=async()=>{f.unmount();for(const request of requests)request.resolve?.({kind:'catalog',value:catalog(0,[])});await f.flush();};
-    return {...f,requests,titles,emit,reply,cleanup};
+    return {...f,requests,previews,titles,emit,reply,cleanup};
   }
-  await check('catalog','a listed Khor terminal stays previewable and a list-only source offers no preview',async()=>{
+  await check('catalog','a listed Khor terminal stays accessible and a list-only source explains the missing preview without requesting history',async()=>{
     const f=await catalogFixture({installed:false});
     try{
       f.emit({home:'source',at_ms:200,agents:[agent('a'),{...agent('b'),read:false}],rows:[
@@ -259,8 +260,14 @@ try{
       assert.equal(typeof hosted.onOpen,'function');
       assert.equal(hosted.sub,undefined,'scrolling must not unpack an archived transcript');
       assert.equal(hosted.after.props.disabled,true);
-      assert.equal(limited.sub,'import_read_unsupported');
-      assert.equal(limited.onOpen,undefined);
+      assert.equal(limited.sub,undefined,'the list reserves excerpts for messages');
+      limited.onOpen();
+      await f.flush();
+      assert.equal(f.previews.length,1);
+      assert.equal(f.previews[0].issue,'import_read_unsupported');
+      assert.equal(f.previews[0].row.native_id,'b');
+      assert.equal(f.previews[0].locator,'');
+      assert(!f.requests.some(request=>request.action.kind==='preview'));
       assert.equal(limited.after.props.disabled,false,'a separate import offer remains available');
       f.emit({home:'source',at_ms:201,agents:[{...agent('b'),read:false}],rows:[{...row('b'),takeover:undefined}]});
       await f.flush();

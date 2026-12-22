@@ -7,7 +7,7 @@ export async function inspectTakeoverRefusal({home,agent,native_id,token,timeout
   if(typeof value!=='string')return 0;
   const text=value.trim();
   if(text==='The source cannot confirm a writable import')return 1;
-  const reasons=['stale','directory_unknown','directory_unavailable','running_elsewhere','restore_unsupported','owner_unknown','auth_required','identity_conflict','already_managed','action_changed'];
+  const reasons=['stale','directory_unknown','directory_unavailable','running_elsewhere','restore_unsupported','owner_unknown','auth_required','identity_conflict','already_managed','action_changed','runtime_missing','directory_missing'];
   const prefix='Session import is unavailable: ';
   if(!text.startsWith(prefix))return 0;
   const index=reasons.indexOf(text.slice(prefix.length));return index<0?0:index+2;

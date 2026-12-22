@@ -390,6 +390,23 @@ impl Claude {
         cwd_in(&self.transcript_path(leaf)?.0)
     }
 
+    /// A bare ID is resolved relative to Claude's current project. Bind the
+    /// resume argument and directory check to the very same history file.
+    pub(crate) fn import_path(&self, sid: &str, cwd: &Path) -> Option<PathBuf> {
+        let leaf = crate::live::clean_leaf(sid);
+        let (path, id) = self.unique_transcript_path(&leaf, None).ok()??;
+        if id != sid || !path.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let canonical = path.canonicalize().ok()?;
+        if !canonical.starts_with(self.projects_dir().canonicalize().ok()?)
+            || !crate::session_import::matches_launch(cwd, &cwd_in(&path)?)
+        {
+            return None;
+        }
+        Some(path)
+    }
+
     pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
         let mut rows = Vec::new();
         let Ok(projects) = std::fs::read_dir(self.projects_dir()) else {

@@ -23,7 +23,7 @@ export function installSources(home, profile) {
   const cold = profile === 'desktop';
   const custom = profile === 'custom' || profile === 'faults';
   const rows = [];
-  if (profile !== 'empty' && !custom) {
+  if (profile !== 'empty' && profile!=='claude' && !custom) {
     const text = cold ? 'Codex 压缩归档中的正文' : 'Codex CLI history body';
     const header = lines({type:'session_meta',payload:{id:codex,cwd}});
     const message = lines({type:'event_msg',payload:{type:'agent_message',message:text}});
@@ -53,6 +53,12 @@ export function installSources(home, profile) {
         {type:'event_msg',payload:{type:'agent_message',message:text}}));
       rows.push({id,agent:'codex-acp',text});
     }
+    const moved='52345678-1234-7234-8234-123456789abc';
+    const original=join(home,'deleted codex project'),text='Codex context in a deleted directory';
+    save('.codex/sessions/2026/12/12/rollout-2026-12-12T10-00-00-'+moved+'.jsonl',lines(
+      {type:'session_meta',payload:{id:moved,cwd:original}},
+      {type:'event_msg',payload:{type:'agent_message',message:text}}));
+    rows.push({id:moved,agent:'codex-acp',text,original,cwd});
     const locks=join(home,'.codex/thread-writer-locks');mkdirSync(locks,{recursive:true});writeFileSync(join(locks,'.coordination.lock'),'');
     const python=execFileSync(process.env.KHOR_TEST_PYTHON??(process.platform==='win32'?'python':'python3'),['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim();
     const source=readFileSync(new URL('./import-codex-server.py',import.meta.url),'utf8'),bin=join(home,'bin');mkdirSync(bin,{recursive:true});
@@ -73,6 +79,15 @@ export function installSources(home, profile) {
     writeFileSync(join(tools,name+'.cjs'),source);
     writeFileSync(join(tools,name+'.cmd'),'@"'+process.execPath+'" "%~dp0'+name+'.cjs" %*\r\n');
   };
+  if(profile==='claude'){
+    const text='Original Claude transcript',original=join(home,'deleted project');
+    save('.claude/projects/private/'+claude+'.jsonl',lines(
+      {type:'user',sessionId:claude,cwd:original,message:{role:'user',content:text}},
+      {type:'ai-title',aiTitle:'Claude external conversation'}));
+    mkdirSync(join(home,'.claude/sessions'),{recursive:true});
+    executable('claude',readFileSync(new URL('./import-claude.cjs',import.meta.url),'utf8'));
+    rows.push({id:claude,agent:'claude-acp',text,original,cwd});
+  }
   if (profile === 'cli' || profile === 'adapters') {
     executable('codex', "if(process.argv.includes('--version')){console.log('codex-cli 0.0-fixture');process.exit(0);}require('node:fs').writeFileSync(process.env.HOME+'/unexpected-cli','called');process.exit(1);");
   }

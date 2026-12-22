@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 mod admission;
 pub(crate) mod binding;
+pub(crate) mod claude_writer;
 mod discovery;
 mod dsh_auth;
 #[cfg(any(windows, target_os = "macos"))]
@@ -18,6 +19,22 @@ mod external_owner;
 pub(crate) use discovery::{LOGIN as IMPORT_LOGIN, history_command, public_refusal};
 mod stored;
 pub(crate) use stored::same_directory;
+
+/// The execution home supplies this only for an explicitly rebound import.
+/// A changed or restored source path invalidates the exception.
+pub(crate) fn matches_launch(cwd: &Path, recorded: &Path) -> bool {
+    same_directory(cwd, recorded)
+        || (std::env::var_os("KHOR_IMPORT_ORIGINAL_CWD").as_deref() == Some(recorded.as_os_str())
+            && missing_directory(recorded)
+            && cwd.is_absolute()
+            && cwd.is_dir())
+}
+fn missing_directory(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
 
 type ImportSources = std::collections::HashMap<(String, String), SessionId>;
 
@@ -77,8 +94,8 @@ struct Snapshot {
     installation: exclusive::Installation,
     #[serde(default)]
     profile: Option<String>,
-    #[serde(default)]
-    exclusive_cli: Option<String>,
+    #[serde(default, alias = "exclusive_cli")]
+    cli_version: Option<String>,
     spec: AgentSpec,
     at_ms: i64,
     catalog: khor_acp::SessionCatalog,
@@ -354,6 +371,9 @@ impl Node {
             return Ok(RecoveryExecution::Live);
         }
         let identity = self.import_identity(agent, native);
+        if verified_native && external == Some(RecoveryExecution::Unknown) {
+            return Ok(RecoveryExecution::Unknown);
+        }
         if self.live.observed_execution_ended(&identity)? {
             return Ok(RecoveryExecution::Ended);
         }
@@ -400,6 +420,13 @@ impl Node {
     }
 
     fn import_catalog_here(&self) -> Result<ImportCatalog, String> {
+        self.catalog_for_admission(None)
+    }
+
+    fn catalog_for_admission(
+        &self,
+        change: Option<(&str, &str, &Path, &Path, &str)>,
+    ) -> Result<ImportCatalog, String> {
         let now = crate::live::now_ms();
         let mut out = ImportCatalog {
             home: self.device_str().into(),
@@ -410,6 +437,7 @@ impl Node {
         let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
         let compressed = std::cell::OnceCell::new();
+        let claude_writers = std::cell::OnceCell::new();
         let dsh_missing = std::cell::OnceCell::new();
         let mut workspace_keys = std::collections::HashMap::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
@@ -417,7 +445,6 @@ impl Node {
         for (agent, spec) in &agents {
             let snapshot = read_snapshot(self.root(), agent, spec)?;
             let failure = read_failure(self.root(), agent, spec);
-            let external = self.external_import_executions(agent)?;
             let caps = snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.catalog.capabilities.clone())
@@ -436,7 +463,7 @@ impl Node {
                 version: caps.version.clone(),
                 cli: snapshot.as_ref().and_then(|s| s.installation.cli),
                 desktop: snapshot.as_ref().and_then(|s| s.installation.desktop),
-                cli_version: snapshot.as_ref().and_then(|s| s.exclusive_cli.clone()),
+                cli_version: snapshot.as_ref().and_then(|s| s.cli_version.clone()),
                 history: snapshot.as_ref().map(|s| !s.catalog.sessions.is_empty()),
                 authenticated: match &failure {
                     Some(failure) => (failure.reason == discovery::LOGIN).then_some(false),
@@ -465,7 +492,7 @@ impl Node {
                 archive: caps.archive,
                 read: caps.read || provider.is_some(),
             });
-            let Some(snapshot) = snapshot else {
+            let Some(mut snapshot) = snapshot else {
                 continue;
             };
             let aliases = agent_aliases(agent, spec, &agents);
@@ -479,6 +506,29 @@ impl Node {
             let fresh =
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
             let exclusive_provider = exclusive::provider(&snapshot);
+            let external = if exclusive_provider.is_none() {
+                self.external_import_executions(agent)?
+            } else {
+                Default::default()
+            };
+            if let Some((target, id, original, cwd, key)) = change
+                && target == agent
+            {
+                if !matches!(exclusive_provider, Some("codex" | "claude"))
+                    || !missing_directory(original)
+                    || binding::directory_key(cwd).as_deref() != Some(key)
+                {
+                    return Err("Session import is unavailable: directory_unavailable".into());
+                }
+                let row = snapshot
+                    .catalog
+                    .sessions
+                    .iter_mut()
+                    .find(|r| r.id == id && r.cwd == original)
+                    .ok_or("Session import is unavailable: identity_conflict")?;
+                row.cwd = cwd.to_owned();
+                snapshot.workspaces.insert(cwd.to_owned(), key.to_owned());
+            }
             for native_id in snapshot.catalog.conflicts {
                 out.rows.push(ImportRow {
                     agent: agent.clone(),
@@ -513,7 +563,15 @@ impl Node {
                     &row.id,
                     &activity.running,
                     exclusive_provider
-                        .map(|provider| exclusive::execution(self.root(), provider, &row))
+                        .map(|provider| {
+                            if provider == "claude" {
+                                claude_writers
+                                    .get_or_init(|| claude_writer::Writers::scan(self.root()))
+                                    .state(&row.id, None)
+                            } else {
+                                exclusive::execution(self.root(), provider, &row)
+                            }
+                        })
                         .or_else(|| external.get(&row.id).copied()),
                     exclusive_provider.is_some(),
                 )?;
@@ -536,6 +594,12 @@ impl Node {
                 if existing_id.is_some() && !legacy {
                     intent = None;
                     reason = Some("already_managed".into());
+                } else if execution == RecoveryExecution::Live && provider.is_some() {
+                    intent = None;
+                    reason = Some("running_elsewhere".into());
+                } else if snapshot.installation.cli == Some(false) && provider.is_some() {
+                    intent = None;
+                    reason = Some("runtime_missing".into());
                 } else if snapshot.installation.authenticated == Some(false)
                     || failure
                         .as_ref()
@@ -545,12 +609,16 @@ impl Node {
                 {
                     intent = None;
                     reason = Some("auth_required".into());
+                } else if reason.as_deref() == Some("directory_unavailable")
+                    && matches!(exclusive_provider, Some("claude" | "codex"))
+                    && missing_directory(&row.cwd)
+                {
+                    reason = Some("directory_missing".into());
                 } else if intent == Some(ImportIntent::Import)
                     && exclusive_provider.is_none()
                     && (provider.is_some() || !caps.load)
                 {
-                    // Claude currently accepts two concurrent loads. A historical
-                    // PID release cannot prevent its next external writer.
+                    // A previous PID release alone cannot qualify an unknown adapter.
                     intent = None;
                     reason = Some("owner_unknown".into());
                 }
@@ -665,8 +733,8 @@ impl Node {
         } = discovery::Discovery::list(self, &spec).await?;
         let external_owners = if verified_adapter && catalog.capabilities.list {
             if let Some(native) = external_owner::audited(agent, &spec) {
-                // The two exact audited upstream pins exclude archived rows
-                // by default. Do not apply this fact to older or custom argv.
+                // The built-in catalog excludes archived rows. Do not
+                // apply that assumption to arbitrary custom commands.
                 external_owner::qualify_unarchived(agent, &spec, &mut catalog);
                 let previous = read_snapshot(self.root(), agent, &spec)?;
                 let root = self.root().to_path_buf();
@@ -703,8 +771,8 @@ impl Node {
                 home: Some(self.device().0),
             }
         };
-        let exclusive_cli = if verified_adapter {
-            exclusive::verified_cli(&spec).await
+        let cli_version = if verified_adapter {
+            exclusive::cli_version(&spec).await
         } else {
             None
         };
@@ -722,7 +790,7 @@ impl Node {
             workspaces: binding::workspaces(&catalog),
             installation,
             profile: exclusive::profile(self.root(), &spec),
-            exclusive_cli,
+            cli_version,
             spec,
             at_ms: crate::live::now_ms(),
             catalog,
@@ -767,13 +835,29 @@ impl Node {
                     value: self.import_catalog_here()?,
                 })
             }
+            SessionImportAction::ApplyInDirectory {
+                agent,
+                native_id,
+                original,
+                cwd,
+                token,
+            } => {
+                self.apply_import(
+                    agent,
+                    native_id,
+                    ImportIntent::Import,
+                    token,
+                    Some((original, cwd)),
+                )
+                .await
+            }
             SessionImportAction::Apply {
                 agent,
                 native_id,
                 intent: requested,
                 token,
             } => {
-                self.apply_import(agent,native_id,requested,token).await
+                self.apply_import(agent, native_id, requested, token, None).await
             }
         }
     }
@@ -934,7 +1018,7 @@ mod tests {
                 workspaces: Default::default(),
                 profile: None,
                 installation: Default::default(),
-                exclusive_cli: None,
+                cli_version: None,
                 external_owners: Default::default(),
             };
             std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
@@ -978,7 +1062,7 @@ mod tests {
             let snapshot = Snapshot {
                 workspaces: Default::default(),
                 profile: None,
-                exclusive_cli: None,
+                cli_version: None,
                 installation: Default::default(),
                 external_owners: Default::default(),
                 spec: spec.clone(),
@@ -1072,7 +1156,7 @@ mod tests {
         let snapshot = Snapshot {
             workspaces: Default::default(),
             profile: None,
-            exclusive_cli: None,
+            cli_version: None,
             installation: Default::default(),
             external_owners: Default::default(),
             spec,
@@ -1313,7 +1397,7 @@ mod tests {
         let snapshot = Snapshot {
             workspaces: Default::default(),
             profile: None,
-            exclusive_cli: None,
+            cli_version: None,
             installation: Default::default(),
             external_owners: Default::default(),
             spec: spec.clone(),
@@ -1367,7 +1451,7 @@ mod tests {
         let snapshot = Snapshot {
             workspaces: Default::default(),
             profile: None,
-            exclusive_cli: None,
+            cli_version: None,
             installation: Default::default(),
             external_owners: Default::default(),
             spec,

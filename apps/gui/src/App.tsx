@@ -185,8 +185,8 @@ import { useEdgeSwipe } from "@/hooks/use-edge-swipe";
 import { FIND_ALL, NarrowHead, SideHead, SideSeatsProvider, useSideSeats } from "@/components/SideHead";
 import { SessionScreen } from "@/components/SessionBar";
 import { useShortcuts, useTabHost } from "@/lib/shortcuts";
+import { SessionImportReview } from "@/views/SessionImportReview";
 import { SessionImportSidebar } from "@/views/SessionImportSidebar";
-import { ObservedSession } from '@/views/DetailPane';
 import type {ImportPreview} from '@/lib/session-import-preview';
 import {importRowKey} from '@/lib/session-import';
 import { NewSessionPage } from "@/views/NewSessionPage";
@@ -1944,6 +1944,8 @@ export default function App() {
     onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
     onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
     onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
+    onFailure={(key,issue)=>setImportPreview(current=>
+      current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
     onImported={(choice,id)=>{
       justOpened.current.set(id,Date.now());
       const preview=importPreviewRef.current;
@@ -2590,7 +2592,12 @@ export default function App() {
   const detail = sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
     <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
       <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
-        <ObservedSession key={importPreview.id} preview previewSource={{home:importPreview.home,agent:importPreview.row.agent,native:importPreview.row.native_id}} row={{id:importPreview.id,home:importPreview.home,content_locator:importPreview.locator,kind:'observe',category:importPreview.row.agent,word:null,can_control:false}}/>
+        <SessionImportReview key={importRowKey(importPreview.home,importPreview.row)} preview={importPreview}
+          machine={devices.find(device=>device.id===importPreview.home)?.name}
+          onUpdate={value=>{if(importPreviewRef.current===importPreview)setImportPreview(value);}}
+          onOpen={id=>{if(importPreviewRef.current===importPreview){
+            justOpened.current.set(id,Date.now());sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
+          }}}/>
       </SessionLinkScope>
     </div>
   ) : sessions && selectedRow === null && isChatTab(selected) ? (

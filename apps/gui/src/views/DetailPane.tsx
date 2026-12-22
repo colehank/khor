@@ -31,7 +31,7 @@ import {ConversationAccessProvider,ConversationState} from '@/components/Convers
 import {ConversationComposer} from '@/components/ConversationComposer';
 import {sessionCwd} from '@/lib/session-cwd';
 
-export function ObservedSession({ row, onReading, preview=false,previewSource }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean;previewSource?:{home:string;agent:string;native:string} }) {
+export function ObservedSession({ row, onReading, preview=false,previewSource,previewControls }: { previewControls?:(fault?:string,retry?:()=>void)=>ReactNode; row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean;previewSource?:{home:string;agent:string;native:string} }) {
   const viewport=useRef<HTMLDivElement|null>(null);
   const authority=useRef({generation:0,invalid:false});
   const [answer, setAnswer] = useState<{key: string; content: SessionContent} | null>(null);
@@ -106,7 +106,7 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
   </>:undefined;
   if (content?.kind === 'available') {
     return <ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
-      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} readOnlyDetail={detail} reportedConfiguration={content.configuration} readFault={failure} onReadRetry={()=>setAttempt(value=>value+1)}/>;
+      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} previewControls={previewControls?.(failure?gui.session_follow_failed:undefined,failure?()=>setAttempt(value=>value+1):undefined)} readOnlyDetail={detail} reportedConfiguration={content.configuration} readFault={failure} onReadRetry={()=>setAttempt(value=>value+1)}/>;
   }
   const reason = content?.kind === 'unavailable' ? {
     no_source: gui.content_no_source,
@@ -115,7 +115,9 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
     ambiguous_source: gui.content_ambiguous_source,
   }[content.reason] : failure ?? gui.content_loading;
   if(preview)return <div data-chat-surface data-session-content={content?.kind??(failure?'failed':'loading')} className="flex min-h-0 flex-1 flex-col">
-    <EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>
+    {previewControls?<><div ref={viewport} className="min-h-0 flex-1"/>
+      <ConversationComposer readingViewport={viewport}>{previewControls(locator&&content?reason:failure?gui.content_unreadable:undefined,
+        locator&&(content||failure)?()=>setAttempt(value=>value+1):undefined)}</ConversationComposer></>:<EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>}
   </div>;
   return <div data-chat-surface className="flex min-h-0 flex-1 flex-col" data-session-content={content?.kind ?? (failure ? 'failed' : 'loading')}>
     <div ref={viewport} className="min-h-0 flex-1"/>

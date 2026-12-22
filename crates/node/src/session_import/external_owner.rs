@@ -66,15 +66,10 @@ enum Proof {
 /// Only these current, source-audited commands exclude archived sessions when
 /// list omits the archive argument. Old pins, overrides and custom IDs do not.
 pub(super) fn audited(agent: &str, spec: &AgentSpec) -> Option<&'static str> {
-    let (native, package) = match agent {
-        "codex-acp" => ("codex", "@agentclientprotocol/codex-acp@2.13.0"),
-        "claude-acp" => ("claude", "@agentclientprotocol/claude-agent-acp@0.115.0"),
-        _ => return None,
-    };
-    (spec.command == "npx"
-        && matches!(spec.args.as_slice(), [yes, pin] if yes == "-y" && pin == package)
-        && crate::agent_registry::builtin(agent)?.spec().as_ref() == Some(spec))
-    .then_some(native)
+    if crate::agent_registry::builtin(agent)?.spec().as_ref() != Some(spec) {
+        return None;
+    }
+    crate::agent_registry::shim(agent).map(|(provider, _)| provider)
 }
 
 pub(super) fn qualify_unarchived(
@@ -403,7 +398,7 @@ mod tests {
         Snapshot {
             workspaces: Default::default(),
             profile: None,
-            exclusive_cli: None,
+            cli_version: None,
             installation: Default::default(),
             spec: spec("codex-acp"),
             at_ms: crate::live::now_ms(),
@@ -587,6 +582,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let file = writer(root.path());
         let held = snapshot(root.path(), None);
+        // Other tests may fork while this descriptor is live. Release the
+        // shared open-file description before checking coordinator identity.
+        file.khor_unlock().unwrap();
         drop(file);
         let directory = native_home(root.path(), "codex").join("thread-writer-locks");
         std::fs::rename(

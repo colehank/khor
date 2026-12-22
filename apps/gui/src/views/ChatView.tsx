@@ -694,13 +694,15 @@ export function ChatView({
   onReading,
   readOnlyDetail,
   hideComposer = false,
+  previewControls,
   reportedConfiguration,
   readFault,
   onReadRetry,
 }: {
   id: string;
   readOnlyDetail?: ReactNode;
-  /** The temporary import preview is a reader, with no composer surface. */
+  /** The temporary import preview never mounts an editable draft. */
+  previewControls?:ReactNode;
   hideComposer?: boolean;
   reportedConfiguration?: unknown;
   readFault?:string|null;
@@ -2358,6 +2360,7 @@ export function ChatView({
           has its row of accessory keys, a chat has its input box」) —
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
+      {hideComposer&&previewControls&&<ConversationComposer readingViewport={scroller}>{previewControls}</ConversationComposer>}
       {!hideComposer&&<><DraftAlternatives draftKey={`gui:${id}`} />
       <ConversationComposer readingViewport={scroller}>
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}

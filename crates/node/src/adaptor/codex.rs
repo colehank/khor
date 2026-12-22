@@ -457,7 +457,7 @@ impl Codex {
             .is_some_and(|meta| {
                 meta.session_id == uuid
                     && meta.cwd.as_deref().is_some_and(|recorded| {
-                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                        crate::session_import::matches_launch(cwd, Path::new(recorded))
                     })
             })
     }
@@ -506,7 +506,7 @@ impl Codex {
                 let meta = parse_meta(&line).ok_or(INVALID)?;
                 if meta.session_id != uuid
                     || !meta.cwd.as_deref().is_some_and(|recorded| {
-                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                        crate::session_import::matches_launch(cwd, Path::new(recorded))
                     })
                 {
                     return Err(CONFLICT.into());

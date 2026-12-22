@@ -71,6 +71,13 @@ const CLAUDE_ENV: &str = "KHOR_CLAUDE";
 /// every binary that parses it stays as it is.
 pub(crate) const AGENT_ENV: &str = "KHOR_AGENT";
 
+/// A launcher can own the pipe while a different PID registers the session.
+/// Only the process handle we spawned can be used for termination.
+struct ClaudeChild {
+    process: std::process::Child,
+    writer_pid: u32,
+}
+
 /// One claude child and the turn in flight against it.
 struct Shim {
     config: Mutex<config::Config>,
@@ -96,7 +103,9 @@ struct Shim {
     frames: mpsc::UnboundedSender<serde_json::Value>,
     stdin: Mutex<Option<std::process::ChildStdin>>,
     /// The claude child, so the shim's own ending can take it along.
-    child_pid: Mutex<Option<u32>>,
+    child: Mutex<Option<ClaudeChild>>,
+    loading: tokio::sync::Mutex<()>,
+    writer_guard: AtomicBool,
     session: Mutex<Option<String>>,
     /// The pending `session/prompt`, resolved when claude's `result`
     /// frame arrives. One at a time — `gui_host` already refuses a
@@ -167,7 +176,9 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         mcp: Mutex::new(Vec::new()),
         frames: frames_tx,
         stdin: Mutex::new(None),
-        child_pid: Mutex::new(None),
+        child: Mutex::new(None),
+        loading: tokio::sync::Mutex::new(()),
+        writer_guard: AtomicBool::new(false),
         session: Mutex::new(None),
         turn: Mutex::new(None),
         interrupted: AtomicBool::new(false),
@@ -176,6 +187,7 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         pending: Mutex::new(HashMap::new()),
         asked: AtomicU64::new(0),
     });
+    let s_init = shim.clone();
     let s_mode = shim.clone();
     let s_options = shim.clone();
     let s_new = shim.clone();
@@ -184,13 +196,19 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
     let s_cancel = shim.clone();
     let s_drain = shim.clone();
 
-    Agent
+    let result = Agent
         .builder()
         .name("khor-cagent")
         .on_receive_request(
             async move |initialize: InitializeRequest, responder, _connection| {
-                responder.respond(
-                    InitializeResponse::new(initialize.protocol_version)
+                let capabilities = serde_json::json!(initialize.client_capabilities);
+                let guarded = khor_acp::session_catalog::supports_writer_guard(&capabilities);
+                s_init.writer_guard.store(guarded, Ordering::SeqCst);
+                let mut response = InitializeResponse::new(initialize.protocol_version);
+                if guarded {
+                    response = response.meta(khor_acp::session_catalog::writer_guard_meta());
+                }
+                responder.respond(response
                         .agent_info(agent_client_protocol::schema::v1::Implementation::new(
                             "khor-claude", crate::agent_registry::ADAPTER_VERSION,
                         ))
@@ -283,6 +301,13 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                 } else {
                     format!("{}\n\n{}", files.join("\n\n"), text)
                 };
+                if s_prompt.session.lock().unwrap().as_deref() != Some(prompt.session_id.0.as_ref()) {
+                    return responder.respond_with_internal_error(msg::cagent_one_session());
+                }
+                if let Err(error) = s_prompt.check_writer(&prompt.session_id.0) {
+                    s_prompt.stop_child();
+                    return responder.respond_with_error(error);
+                }
                 let (tx, rx) = oneshot::channel::<StopReason>();
                 {
                     let mut turn = s_prompt.turn.lock().unwrap();
@@ -308,10 +333,15 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
         )
         .on_receive_request(
             async move |load: LoadSessionRequest, responder, connection| {
+                // A second load must see the first child's completed handshake.
+                let _loading = s_load.loading.lock().await;
                 // Replay is answered from the transcript — the same
                 // file, and the very translation the GUI's history()
                 // uses for discovered rows, so both pasts read alike.
                 let sid = load.session_id.0.to_string();
+                if let Err(error) = s_load.check_writer(&sid) {
+                    return responder.respond_with_error(error);
+                }
                 let started = s_load.session.lock().unwrap().clone();
                 match started {
                     Some(cur) if cur == sid => {}
@@ -320,17 +350,42 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                     }
                     None => {
                         s_load.history_required.store(true, Ordering::SeqCst);
-                        // A load before any new is the takeover: resume
-                        // the recorded conversation. Its world (cwd) is
-                        // the transcript's own record, not the loader's
-                        // — the resumer may stand anywhere.
-                        let home = crate::adaptor::claude_home(&s_load.root);
-                        let cwd = crate::adaptor::claude::Claude::at(home)
-                            .recorded_cwd(&crate::live::clean_leaf(&sid))
-                            .unwrap_or_else(|| load.cwd.clone());
-                        *s_load.mcp.lock().unwrap()=load.mcp_servers.clone();
-                        if let Err(e) = s_load.start_claude_resume(&cwd, &sid) {
+                        let claude = crate::adaptor::claude::Claude::at(crate::adaptor::claude_home(&s_load.root));
+                        let (cwd, target) = if verifying_import() {
+                            let Some(path) = claude.import_path(&sid, &load.cwd) else {
+                                return responder.respond_with_internal_error("Session import is unavailable: identity_conflict");
+                            };
+                            (load.cwd.clone(), path)
+                        } else {
+                            let recorded = claude.recorded_cwd(&crate::live::clean_leaf(&sid));
+                            (recorded.unwrap_or_else(|| load.cwd.clone()), PathBuf::from(&sid))
+                        };
+                        *s_load.mcp.lock().unwrap() = load.mcp_servers.clone();
+                        if let Err(e) = s_load.start_claude_resume(&cwd, &sid, &target) {
                             return responder.respond_with_internal_error(e);
+                        }
+                        // Claude can publish its PID before rejecting a resume.
+                        // Require the control handshake before accepting the writer.
+                        if verifying_import() && s_load.initialize_child().await.is_err() {
+                            s_load.stop_child();
+                            return responder.respond_with_internal_error("Claude did not restore the session");
+                        }
+                    }
+                }
+                // The CLI registers asynchronously. Never publish a writable
+                // import merely because some process now holds the session.
+                if verifying_import() {
+                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+                    loop {
+                        match s_load.writer_status(&sid) {
+                            Ok(true) => break,
+                            Ok(false) if tokio::time::Instant::now() < deadline => {
+                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            }
+                            result => {
+                                s_load.stop_child();
+                                return responder.respond_with_error(result.err().unwrap_or_else(unknown_writer));
+                            }
                         }
                     }
                 }
@@ -348,6 +403,10 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
                     let Some(update) = replayed(u) else { continue };
                     let _ =
                         connection.send_notification(SessionNotification::new(sid.clone(), update));
+                }
+                if let Err(error) = s_load.check_writer(&sid) {
+                    s_load.stop_child();
+                    return responder.respond_with_error(error);
                 }
                 let mut loaded = LoadSessionResponse::new();
                 loaded.modes = Some(modes_listed("default"));
@@ -459,21 +518,67 @@ async fn serve(root: PathBuf) -> Result<(), agent_client_protocol::Error> {
             },
         )
         .await
-        .map(|_| ())?;
+        .map(|_| ());
     // However serve ended — client EOF, claude death, a protocol error —
     // the claude child must not outlive the shim.
-    if let Some(pid) = shim.child_pid.lock().unwrap().take() {
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGTERM);
-        }
-        #[cfg(not(unix))]
-        let _ = pid;
-    }
-    Ok(())
+    shim.stop_child();
+    result
+}
+
+fn verifying_import() -> bool {
+    std::env::var_os("KHOR_VERIFY_IMPORT").is_some()
+}
+
+fn unknown_writer() -> agent_client_protocol::Error {
+    agent_client_protocol::Error::invalid_request()
+        .data(serde_json::json!({"reason":"owner_unknown"}))
 }
 
 impl Shim {
+    fn stop_child(&self) {
+        self.stdin.lock().unwrap().take();
+        if let Some(mut child) = self.child.lock().unwrap().take() {
+            let _ = child.process.kill();
+            let _ = child.process.wait();
+        }
+    }
+
+    fn writer_status(&self, sid: &str) -> Result<bool, agent_client_protocol::Error> {
+        use khor_core::recovery::RecoveryExecution;
+        let mut child = self.child.lock().unwrap();
+        let own = match child.as_mut() {
+            Some(child) => {
+                if !matches!(child.process.try_wait(), Ok(None)) {
+                    return Err(unknown_writer());
+                }
+                Some(child.writer_pid)
+            }
+            None => None,
+        };
+        let writers = crate::session_import::claude_writer::Writers::scan(&self.root);
+        match writers.state(sid, own) {
+            RecoveryExecution::Live => Err(agent_client_protocol::Error::invalid_request()
+                .data(serde_json::json!({"reason":"thread_active_writer","sessionId":sid}))),
+            RecoveryExecution::Ended => Ok(own.is_some_and(|pid| writers.registered(sid, pid))),
+            _ => Err(unknown_writer()),
+        }
+    }
+
+    fn check_writer(&self, sid: &str) -> Result<(), agent_client_protocol::Error> {
+        if !self.writer_guard.load(Ordering::SeqCst) {
+            return if verifying_import() {
+                Err(unknown_writer())
+            } else {
+                Ok(())
+            };
+        }
+        let registered = self.writer_status(sid)?;
+        if verifying_import() && self.session.lock().unwrap().is_some() && !registered {
+            return Err(unknown_writer());
+        }
+        Ok(())
+    }
+
     /// Spawns the claude child for one freshly-minted session id.
     fn start_claude(self: &Arc<Self>, cwd: &std::path::Path) -> Result<String, String> {
         let sid = crate::adaptor::uuid_v4()?;
@@ -482,16 +587,16 @@ impl Shim {
         Ok(sid)
     }
 
-    /// Spawns the claude child **resuming** an existing session — the
-    /// takeover path (批C): the conversation already exists on disk, and
-    /// `--resume` continues the same id into the same transcript
-    /// (probed: same file, and it works across cwd).
+    /// Imported sessions resume by verified transcript path, including
+    /// when the user chose a replacement working directory.
     fn start_claude_resume(
         self: &Arc<Self>,
         cwd: &std::path::Path,
         sid: &str,
+        target: &std::path::Path,
     ) -> Result<(), String> {
-        self.start_claude_with(cwd, &["--resume", sid])?;
+        let target = target.to_str().ok_or("Invalid Claude transcript path")?;
+        self.start_claude_with(cwd, &["--resume", target])?;
         *self.session.lock().unwrap() = Some(sid.to_owned());
         Ok(())
     }
@@ -549,8 +654,11 @@ impl Shim {
         .env_remove("CLAUDE_CODE_CHILD_SESSION");
         let mut child = c.spawn().map_err(|e| msg::wont_start(&bin, e))?;
         let stdout = child.stdout.take().ok_or(msg::cagent_no_pipe())?;
-        *self.child_pid.lock().unwrap() = Some(child.id());
         *self.stdin.lock().unwrap() = child.stdin.take();
+        *self.child.lock().unwrap() = Some(ClaudeChild {
+            writer_pid: child.id(),
+            process: child,
+        });
         let frames = self.frames.clone();
         std::thread::spawn(move || {
             let reader = std::io::BufReader::new(stdout);
@@ -565,20 +673,32 @@ impl Shim {
             // The child ended; a pending turn must not hang forever.
             let _ = frames.send(serde_json::json!({ "type": "khor_child_gone" }));
         });
-        let shim = self.clone();
-        tokio::spawn(async move {
-            if let Ok(answer) = shim
-                .request_control(serde_json::json!({"subtype":"initialize","hooks":null}))
-                .await
-            {
-                if let Some(models) = answer["models"].as_array() {
-                    shim.config.lock().unwrap().models = models.clone();
-                    let _ = shim
-                        .frames
-                        .send(serde_json::json!({"type":"khor_config_ready"}));
-                }
-            }
-        });
+        if !verifying_import() {
+            let shim = self.clone();
+            tokio::spawn(async move {
+                let _ = shim.initialize_child().await;
+            });
+        }
+        Ok(())
+    }
+
+    async fn initialize_child(&self) -> Result<(), String> {
+        let answer = self
+            .request_control(serde_json::json!({"subtype":"initialize","hooks":null}))
+            .await?;
+        if let Some(pid) = answer["pid"]
+            .as_u64()
+            .filter(|p| (2..=i32::MAX as u64).contains(p))
+            && let Some(child) = self.child.lock().unwrap().as_mut()
+        {
+            child.writer_pid = pid as u32;
+        }
+        if let Some(models) = answer["models"].as_array() {
+            self.config.lock().unwrap().models = models.clone();
+            let _ = self
+                .frames
+                .send(serde_json::json!({"type":"khor_config_ready"}));
+        }
         Ok(())
     }
 

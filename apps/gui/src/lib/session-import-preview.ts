@@ -3,7 +3,7 @@ import type {HistoryEntry} from '@/gen/bindings/HistoryEntry';
 import {gui} from '@/gen/catalog';
 import {historySource} from '@/lib/history-source';
 
-export type ImportPreview={home:string;row:ImportRow;id:string;locator:string};
+export type ImportPreview={home:string;row:ImportRow;id:string;locator:string;issue?:string};
 
 export async function openImportPreview(home:string,row:ImportRow):Promise<ImportPreview>{
   const reply=await sessionImport(home,{kind:'preview',agent:row.agent,native_id:row.native_id});
