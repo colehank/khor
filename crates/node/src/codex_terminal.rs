@@ -565,7 +565,8 @@ mod tests {
         select(&mut found, &[(10, Some(title(A)))]);
         assert!(found.rows[0].sighting.pids.is_empty());
         assert_eq!(found.rows[1].sighting.pids, vec![11]);
-        found.codex_threads.retain(|id| id != B); // A subagent can remain a row but is ineligible.
+        // Even a stale row cannot bind a pane without an eligible root writer.
+        found.codex_threads.retain(|id| id != B);
         select(&mut found, &[(10, Some(title(A)))]);
         assert!(found.rows.iter().all(|r| r.sighting.pids.is_empty()));
         found.procs = found.procs.clone().with_commands([(

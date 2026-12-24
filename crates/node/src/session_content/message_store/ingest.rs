@@ -269,6 +269,8 @@ impl Pending {
         };
         left["sessionId"] == right["sessionId"]
             && left["update"]["sessionUpdate"] == right["update"]["sessionUpdate"]
+            && crate::session_content::message_kind(&left["update"])
+                == crate::session_content::message_kind(&right["update"])
     }
     fn fits(&self, chunk: &Chunk) -> bool {
         self.chunk.template == chunk.template

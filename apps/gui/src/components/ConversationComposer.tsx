@@ -25,8 +25,12 @@ export function ConversationComposer({children,readingViewport}:{children:ReactN
     const insets={paddingLeft:`${Math.max(0,left-frame.left)}px`,paddingRight:`${Math.max(0,frame.right-right)}px`};
     for(const key of ['paddingLeft','paddingRight'] as const)if(element.style[key]!==insets[key])element.style[key]=insets[key];
    }
-   const height=footer.querySelector('[data-chat-box]')?footer.getBoundingClientRect().height:0;
-   const value=`${height}px`;if(screen.style.getPropertyValue('--chat-composer-room')!==value)screen.style.setProperty('--chat-composer-room',value);
+   const box=footer.querySelector('[data-chat-box]');
+   const bounds=box && footer.getBoundingClientRect();
+   const room=`${bounds?.height ?? 0}px`;
+   const glass=`${box && bounds ? bounds.bottom-box.getBoundingClientRect().top : 0}px`;
+   if(screen.style.getPropertyValue('--chat-composer-room')!==room)screen.style.setProperty('--chat-composer-room',room);
+   if(screen.style.getPropertyValue('--chat-glass-room')!==glass)screen.style.setProperty('--chat-glass-room',glass);
   };
   // Measuring writes the transcript's reserved room. Coalesce observer
   // notifications outside their delivery phase instead of resizing an
@@ -36,7 +40,12 @@ export function ConversationComposer({children,readingViewport}:{children:ReactN
   measure();const observer=new ResizeObserver(schedule);observer.observe(footer);
   if(readingViewport.current)observer.observe(readingViewport.current);
   const content=new MutationObserver(schedule);content.observe(footer,{childList:true,subtree:true});
-  return()=>{if(frame!==undefined)cancelAnimationFrame(frame);observer.disconnect();content.disconnect();screen.style.removeProperty('--chat-composer-room')};
+  return()=>{
+   if(frame!==undefined)cancelAnimationFrame(frame);
+   observer.disconnect();content.disconnect();
+   screen.style.removeProperty('--chat-composer-room');
+   screen.style.removeProperty('--chat-glass-room');
+  };
  },[element,readingViewport]);
  return <BarSeat at="above"><ConversationGlassContext.Provider value={true}><div ref={seat} data-conversation-composer data-composer-wide={!narrow||undefined}>{children}</div></ConversationGlassContext.Provider></BarSeat>;
 }

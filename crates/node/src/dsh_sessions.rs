@@ -49,6 +49,9 @@ pub struct DshSession {
     pub parent: Option<String>,
     /// `origin` when DSH wrote one (`"subagent"` today).
     pub origin: Option<String>,
+    /// Delegation may be recorded separately from the origin.
+    #[serde(skip)]
+    pub is_subagent: bool,
     /// Where the file is, for a later reader.
     pub path: String,
 }
@@ -71,6 +74,18 @@ struct Header {
     parent_session: Option<String>,
     #[serde(default)]
     origin: Option<String>,
+    #[serde(rename = "delegationDepth", default)]
+    delegation_depth: Option<u64>,
+    #[serde(skip)]
+    has_descriptor: bool,
+}
+
+impl Header {
+    fn is_subagent(&self) -> bool {
+        self.origin.as_deref() == Some("subagent")
+            || self.delegation_depth.is_some_and(|depth| depth > 0)
+            || self.has_descriptor
+    }
 }
 
 /// What one file's early events said.
@@ -87,6 +102,21 @@ struct Scan {
 }
 
 impl Scan {
+    fn into_session(self, file: &Path) -> Option<DshSession> {
+        let title = self.name();
+        let header = self.header.filter(|header| header.kind == "session")?;
+        Some(DshSession {
+            is_subagent: header.is_subagent(),
+            id: header.id,
+            cwd: header.cwd,
+            created_at_ms: header.created_at,
+            title,
+            parent: header.parent_session,
+            origin: header.origin,
+            path: file.display().to_string(),
+        })
+    }
+
     /// The best name this session has: a provider title, then a subagent
     /// label, then DSH's fallback title.
     fn name(&self) -> Option<String> {
@@ -119,44 +149,28 @@ pub fn sessions() -> Result<Vec<DshSession>, String> {
 /// [`sessions`] against a stated home, so the scan is testable without
 /// this machine's own DSH deciding the answer.
 pub(crate) fn sessions_in(home: &Path) -> Result<Vec<DshSession>, String> {
-    let root = home.join("sessions");
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for project in dirs(&root) {
-        for session in dirs(&project) {
-            // Newer stores name the file `session.v4.jsonl.zstd`; a
-            // directory without one is not a session.
-            let Some(file) = file_in(&session) else {
-                continue;
-            };
-            let Ok(scan) = read_session(&file) else {
-                // **A file this cannot read is skipped, not fatal.** One
-                // corrupt or newer-format session must not hide the rest,
-                // and there is no sentence a list could show per file that
-                // would be worth more than the other fifteen rows.
-                continue;
-            };
-            let Some(ref header) = scan.header else {
-                continue;
-            };
-            if header.kind != "session" {
-                continue;
-            }
-            out.push(DshSession {
-                id: header.id.clone(),
-                cwd: header.cwd.clone(),
-                created_at_ms: header.created_at,
-                title: scan.name(),
-                parent: header.parent_session.clone(),
-                origin: header.origin.clone(),
-                path: file.display().to_string(),
-            });
-        }
-    }
+    // Skip unreadable files individually so one damaged session cannot hide the rest.
+    let mut out: Vec<_> = session_files(home)
+        .filter_map(|file| read_session(&file).ok()?.into_session(&file))
+        .collect();
     out.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
     Ok(out)
+}
+
+fn session_files(home: &Path) -> impl Iterator<Item = PathBuf> {
+    dirs(&home.join("sessions"))
+        .into_iter()
+        .flat_map(|project| dirs(&project))
+        .filter_map(|session| file_in(&session))
+}
+
+/// A compatibility list needs the role only, not every transcript's title.
+pub(crate) fn subagent_ids(home: &Path) -> std::collections::HashSet<String> {
+    session_files(home)
+        .filter_map(|file| read_header(&file))
+        .filter(Header::is_subagent)
+        .map(|header| header.id)
+        .collect()
 }
 
 /// The whole conversation behind one session id, decompressed.
@@ -191,24 +205,12 @@ pub(crate) fn file_for_in(home: &Path, native_id: &str) -> Option<PathBuf> {
             return Some(file);
         }
     }
-    for project in dirs(&root) {
-        for session in dirs(&project) {
-            let Some(file) = file_in(&session) else {
-                continue;
-            };
-            let Ok(scan) = read_session(&file) else {
-                continue;
-            };
-            if scan
-                .header
-                .as_ref()
-                .is_some_and(|header| header.id == native_id)
-            {
-                return Some(file);
-            }
-        }
-    }
-    None
+    session_files(home).find(|file| {
+        read_session(file)
+            .ok()
+            .and_then(|scan| scan.header)
+            .is_some_and(|header| header.id == native_id)
+    })
 }
 
 /// A directory name alone is insufficient for writing. Recheck the
@@ -234,7 +236,7 @@ pub(crate) fn verified_file(home: &Path, id: &str, cwd: &Path) -> Option<PathBuf
     (header.kind == "session"
         && header.id == id
         && header.parent_session.is_none()
-        && header.origin.as_deref() != Some("subagent")
+        && !header.is_subagent()
         && Path::new(&header.cwd).is_absolute()
         && Path::new(&header.cwd).canonicalize().ok()? == cwd.canonicalize().ok()?)
     .then_some(file)
@@ -246,6 +248,21 @@ pub(crate) fn verified_file(home: &Path, id: &str, cwd: &Path) -> Option<PathBuf
 pub(crate) fn transcript_at(file: &Path) -> Result<String, String> {
     let bytes = decompress(file, WHOLE)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub(crate) fn turn_outcome(
+    event: &serde_json::Value,
+) -> Option<crate::session_content::journal::Outcome> {
+    use crate::session_content::journal::Outcome;
+    if event["type"] != "turn/end" {
+        return None;
+    }
+    Some(match event["data"]["reason"]["kind"].as_str()? {
+        "completed" => Outcome::Ended,
+        "error" => Outcome::Failed,
+        "cancelled" | "canceled" | "aborted" => Outcome::Cancelled,
+        _ => Outcome::Unknown,
+    })
 }
 
 /// The adapter owns the DSH write lease before this read starts. Stream
@@ -295,12 +312,17 @@ pub(crate) fn seed_journal(
                 header = true;
             } else if event["type"] == "session" {
                 return Err("Multiple DSH session headers".into());
+            } else if let Some(outcome) = turn_outcome(&event) {
+                journal.replay_end(outcome, event["time"].as_i64())?;
             } else {
                 for update in crate::adaptor::dsh::utterances_of(text)
                     .into_iter()
                     .filter_map(crate::cagent::replayed)
                 {
-                    journal.note(&SessionNotification::new(session.clone(), update))?;
+                    journal.replay_message(
+                        &SessionNotification::new(session.clone(), update),
+                        event["time"].as_i64(),
+                    )?;
                 }
             }
             line.clear();
@@ -322,7 +344,13 @@ fn read_header(file: &Path) -> Option<Header> {
     // half a megabyte per row just to decide whether to show an action.
     let first = decompress(file, 16 * 1024).ok()?;
     let end = first.iter().position(|byte| *byte == b'\n')?;
+    // Older delegated sessions declare their role in the opening event.
     let header: Header = serde_json::from_slice(&first[..end]).ok()?;
+    if header.kind == "session"
+        && String::from_utf8_lossy(&first[end..]).contains("subagent/descriptor")
+    {
+        return scan(&String::from_utf8_lossy(&first), &mut |_| false).header;
+    }
     (header.kind == "session").then_some(header)
 }
 
@@ -330,20 +358,10 @@ fn read_header(file: &Path) -> Option<Header> {
 /// (an import naming a candidate): the same locator, one small read.
 pub(crate) fn session_of(native_id: &str) -> Option<DshSession> {
     let file = file_for(native_id)?;
-    let scan = read_session(&file).ok()?;
-    let header = scan.header.as_ref()?;
-    if header.kind != "session" {
-        return None;
-    }
-    Some(DshSession {
-        id: header.id.clone(),
-        cwd: header.cwd.clone(),
-        created_at_ms: header.created_at,
-        title: scan.name(),
-        parent: header.parent_session.clone(),
-        origin: header.origin.clone(),
-        path: file.display().to_string(),
-    })
+    read_session(&file)
+        .ok()?
+        .into_session(&file)
+        .filter(|row| row.id == native_id)
 }
 
 fn home() -> Option<PathBuf> {
@@ -398,7 +416,7 @@ fn projected_title(file: &Path, header: &Header) -> Option<String> {
         || header.created_at <= 0
         || header.seeded
         || header.parent_session.is_some()
-        || header.origin.as_deref() == Some("subagent")
+        || header.is_subagent()
         || header.id.is_empty()
         || !header
             .id
@@ -504,6 +522,9 @@ fn scan(text: &str, stop: &mut impl FnMut(&Scan) -> bool) -> Scan {
                 }
             }
             Some("subagent/descriptor") => {
+                if let Some(header) = &mut found.header {
+                    header.has_descriptor = true;
+                }
                 if let Some(label) = event.pointer("/data/label").and_then(|l| l.as_str()) {
                     found.label = Some(label.to_owned());
                 }
@@ -575,11 +596,13 @@ mod tests {
                 .to_string()
                 + "\n";
         let event = |kind: &str, text: &str| {
-            serde_json::json!({"type":"user/message","data":{"source":{"kind":kind},"content":[{"type":"text","text":text}]}}).to_string()+"\n"
+            serde_json::json!({"type":"user/message","time":1794729585272_i64,"data":{"source":{"kind":kind},"content":[{"type":"text","text":text}]}}).to_string()+"\n"
         };
         let text = header.clone()
             + &event("runtime-context", "hidden context")
-            + &event("user", "visible marker");
+            + &event("user", "visible marker")
+            + r#"{"type":"turn/end","time":1794729589272,"data":{"reason":{"kind":"completed"}}}"#
+            + "\n";
         let middle = text.len() - 6;
         std::fs::write(
             &file,
@@ -596,6 +619,12 @@ mod tests {
         let mut data = String::new();
         source.open().unwrap().read_to_string(&mut data).unwrap();
         assert_eq!(data.matches("visible marker").count(), 1);
+        assert!(data.contains(r#""at_ms":1794729585272"#));
+        assert!(
+            matches!(&crate::session_content::journal::parse_record(data.lines().last().unwrap())[..],
+            [crate::session_content::ContentEvent::Turn {stop, ..}] if stop=="EndTurn")
+        );
+        assert!(data.contains(r#""at_ms":1794729589272"#));
         assert!(!data.contains("hidden context"));
         for broken in [
             pack(&text[..middle]),
@@ -789,7 +818,7 @@ mod dsh_observation_e2e {
         let sessions = sessions().expect("this machine's DSH store");
         let session = sessions
             .iter()
-            .find(|session| session.title.is_some())
+            .find(|session| !session.is_subagent && session.title.is_some())
             .expect("a named conversation");
         let candidate = format!("{}{}", crate::DSH_CANDIDATE, session.id);
         let row = node.import(&candidate).expect("import the candidate");

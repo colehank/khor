@@ -30,6 +30,15 @@ pub enum SessionImportAction {
     Follow {
         id: String,
     },
+    /// Separate verb: older execution homes must reject, never ignore,
+    /// a user's explicit choice of a replacement working directory.
+    ApplyInDirectory {
+        agent: String,
+        native_id: String,
+        original: String,
+        cwd: String,
+        token: String,
+    },
     Apply {
         agent: String,
         native_id: String,

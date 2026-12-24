@@ -52,6 +52,14 @@ pub struct Capture {
     pub gaps: u64,
 }
 
+/// Both the update and its content block can carry the public message phase.
+/// Keep the snapshot and the indexed journal on the same display boundaries.
+pub(crate) fn message_kind(update: &serde_json::Value) -> Option<&str> {
+    update["_meta"]["io.khor.message"]["kind"]
+        .as_str()
+        .or_else(|| update["content"]["_meta"]["io.khor.message"]["kind"].as_str())
+}
+
 pub enum ContentEvent {
     Native(Utterance),
     /// Display provenance from the validated record kind, never an SDK claim.
@@ -61,6 +69,7 @@ pub enum ContentEvent {
     },
     Turn {
         stop: String,
+        duration_ms: Option<u64>,
     },
     CaptureGap {
         opening: String,
@@ -130,25 +139,67 @@ impl Provider {
     }
     pub(crate) fn content_parser(self) -> fn(&str) -> Vec<ContentEvent> {
         match self {
-            Self::Claude => |text| {
-                adaptor::claude::utterances_of(text)
-                    .into_iter()
-                    .map(ContentEvent::Native)
-                    .collect()
-            },
-            Self::Codex => |text| {
-                adaptor::codex::utterances_of(text)
-                    .into_iter()
-                    .map(ContentEvent::Native)
-                    .collect()
-            },
-            Self::Dsh => |text| {
-                adaptor::dsh::utterances_of(text)
-                    .into_iter()
-                    .map(ContentEvent::Native)
-                    .collect()
-            },
+            Self::Claude => |text| Self::Claude.events(text, adaptor::claude::utterances_of(text)),
+            Self::Codex => |text| Self::Codex.events(text, adaptor::codex::utterances_of(text)),
+            Self::Dsh => |text| Self::Dsh.events(text, adaptor::dsh::utterances_of(text)),
         }
+    }
+
+    // A native completion is a history boundary, never a displayed message or
+    // a receipt for a live request. Let the adaptor's public diagnostics win.
+    fn events(self, text: &str, body: Vec<Utterance>) -> Vec<ContentEvent> {
+        let diagnostic = body
+            .iter()
+            .any(|part| matches!(part, Utterance::Diagnostic { .. }));
+        let mut events: Vec<_> = body.into_iter().map(ContentEvent::Native).collect();
+        if !diagnostic {
+            events.extend(self.turn_end(text));
+        }
+        events
+    }
+
+    fn turn_end(self, text: &str) -> Option<ContentEvent> {
+        let marker = match self {
+            Self::Codex => {
+                text.contains("task_complete")
+                    || text.contains("turn_complete")
+                    || text.contains("turn_aborted")
+                    || text.contains("turn_failed")
+            }
+            Self::Claude => text.contains("turn_duration"),
+            Self::Dsh => text.contains("turn/end"),
+        };
+        if !marker {
+            return None;
+        }
+        let row: serde_json::Value = serde_json::from_str(text).ok()?;
+        let (stop, duration_ms) = match self {
+            Self::Codex if row["type"] == "event_msg" => {
+                let payload = &row["payload"];
+                match payload["type"].as_str()? {
+                    "turn_failed" => ("Failed", None),
+                    "turn_aborted" => ("Cancelled", None),
+                    "task_complete" | "turn_complete" if payload["error"].is_null() => {
+                        ("EndTurn", payload["duration_ms"].as_u64())
+                    }
+                    "task_complete" | "turn_complete" => ("Failed", None),
+                    _ => return None,
+                }
+            }
+            Self::Claude
+                if row["type"] == "system"
+                    && row["subtype"] == "turn_duration"
+                    && row["isSidechain"] != true =>
+            {
+                ("EndTurn", row["durationMs"].as_u64())
+            }
+            Self::Dsh => (crate::dsh_sessions::turn_outcome(&row)?.stop(), None),
+            _ => return None,
+        };
+        Some(ContentEvent::Turn {
+            stop: stop.to_owned(),
+            duration_ms,
+        })
     }
 }
 const METADATA_BYTES: u64 = 16 * 1024;
@@ -496,6 +547,86 @@ mod tests {
         r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claude"}]}}"#;
     const CODEX: &str =
         r#"{"type":"event_msg","payload":{"type":"agent_message","message":"codex"}}"#;
+    #[test]
+    fn native_end_records_seal_only_successful_turns() {
+        let with_reply = Provider::Codex.events(
+            r#"{"type":"event_msg","payload":{"type":"task_complete","duration_ms":1200}}"#,
+            vec![Utterance::Agent("result".into())],
+        );
+        assert!(matches!(
+            &with_reply[..],
+            [
+                ContentEvent::Native(Utterance::Agent(_)),
+                ContentEvent::Turn {
+                    duration_ms: Some(1200),
+                    ..
+                }
+            ]
+        ));
+        for (provider, record, expected) in [
+            (
+                Provider::Codex,
+                r#"{"type":"event_msg","payload":{"type":"task_complete","duration_ms":39000}}"#,
+                "EndTurn",
+            ),
+            (
+                Provider::Codex,
+                r#"{"type":"event_msg","payload":{"type":"turn_complete"}}"#,
+                "EndTurn",
+            ),
+            (
+                Provider::Codex,
+                r#"{"type":"event_msg","payload":{"type":"turn_aborted"}}"#,
+                "Cancelled",
+            ),
+            (
+                Provider::Claude,
+                r#"{"type":"system","subtype":"turn_duration","durationMs":12000}"#,
+                "EndTurn",
+            ),
+            (
+                Provider::Dsh,
+                r#"{"type":"turn/end","time":456,"data":{"reason":{"kind":"completed"}}}"#,
+                "EndTurn",
+            ),
+            (
+                Provider::Dsh,
+                r#"{"type":"turn/end","data":{"reason":{"kind":"error"}}}"#,
+                "Failed",
+            ),
+        ] {
+            let events = provider.content_parser()(record);
+            assert!(
+                matches!(&events[..], [ContentEvent::Turn {stop, ..}] if stop == expected),
+                "{record}"
+            );
+        }
+        let sidechain =
+            r#"{"type":"system","subtype":"turn_duration","isSidechain":true,"durationMs":1000}"#;
+        assert!(Provider::Claude.content_parser()(sidechain).is_empty());
+        let failed = r#"{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"failed"}}}"#;
+        assert!(matches!(
+            &Provider::Codex.content_parser()(failed)[..],
+            [ContentEvent::Native(Utterance::Diagnostic { .. })]
+        ));
+        for (provider, record, elapsed) in [
+            (
+                Provider::Claude,
+                r#"{"type":"system","subtype":"turn_duration","durationMs":12000}"#,
+                12000,
+            ),
+            (
+                Provider::Codex,
+                r#"{"type":"event_msg","payload":{"type":"task_complete","duration_ms":39000}}"#,
+                39000,
+            ),
+        ] {
+            assert!(
+                matches!(&provider.content_parser()(record)[..], [ContentEvent::Turn {duration_ms:Some(ms),..}] if *ms == elapsed)
+            );
+        }
+    }
+
     struct Fixture(PathBuf);
     impl Fixture {
         fn new(name: &str) -> Self {

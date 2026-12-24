@@ -1,9 +1,39 @@
 //! Qualified native history, shared by desktop and CLI installations. Metadata
 //! only: no process, login, writer lock or execution claim is acquired here.
 use khor_acp::{CatalogCapabilities, CatalogSession, SessionCatalog};
+use std::collections::HashSet;
 use std::path::Path;
 
-pub(super) fn catalog(root: &Path, native: &str) -> Result<SessionCatalog, String> {
+/// A missing local record says nothing about an ACP-only session. Keep
+/// explicit child identities so joining an ACP list cannot reintroduce them.
+#[derive(Default)]
+pub(crate) struct NativeSessions {
+    pub roots: Vec<CatalogSession>,
+    pub subagents: HashSet<String>,
+}
+
+impl NativeSessions {
+    pub(super) fn into_catalog(self) -> SessionCatalog {
+        readonly(self.roots)
+    }
+}
+
+pub(super) fn exclude_subagents(catalog: &mut SessionCatalog, ids: &HashSet<String>) {
+    catalog.sessions.retain(|row| !ids.contains(&row.id));
+    catalog.conflicts.retain(|id| !ids.contains(id));
+}
+
+/// Compatibility reads predate role filtering. Consult only this launch's
+/// own native history, preserving any unknown or ACP-only identity.
+pub(crate) fn subagent_ids(root: &Path, spec: &crate::AgentSpec) -> HashSet<String> {
+    match super::native_history_agent(spec) {
+        Some("dsh") => crate::dsh_sessions::subagent_ids(&crate::adaptor::dsh_home(root)),
+        Some(native) => catalog(root, native).unwrap_or_default().subagents,
+        None => Default::default(),
+    }
+}
+
+pub(super) fn catalog(root: &Path, native: &str) -> Result<NativeSessions, String> {
     let home = match native {
         "claude" => crate::adaptor::claude_home(root),
         "codex" => crate::adaptor::codex_home(root),
@@ -18,26 +48,35 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<SessionCatalog, Strin
     match std::fs::read_dir(&directory) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(readonly(Vec::new()));
+            return Ok(NativeSessions::default());
         }
         Err(error) => return Err(format!("Cannot read {}: {error}", directory.display())),
     }
-    let rows = match native {
-        "claude" => crate::adaptor::claude::Claude::at(home).stored_sessions(),
-        "codex" => crate::adaptor::codex::Codex::at(home).stored_sessions(),
-        "dsh" => crate::dsh_sessions::sessions_in(&home)?
-            .into_iter()
-            .map(|row| CatalogSession {
-                id: row.id,
-                cwd: row.cwd.into(),
-                title: row.title,
-                updated_at: crate::adaptor::modified_at(Path::new(&row.path)),
-                archived: None,
-            })
-            .collect(),
+    let mut sessions = NativeSessions::default();
+    match native {
+        "claude" => return Ok(crate::adaptor::claude::Claude::at(home).stored_sessions()),
+        "codex" => return Ok(crate::adaptor::codex::Codex::at(home).stored_sessions()),
+        "dsh" => {
+            for row in crate::dsh_sessions::sessions_in(&home)? {
+                if row.is_subagent {
+                    sessions.subagents.insert(row.id);
+                    continue;
+                }
+                sessions.roots.push(CatalogSession {
+                    id: row.id,
+                    cwd: row.cwd.into(),
+                    title: row.title,
+                    updated_at: crate::adaptor::modified_at(Path::new(&row.path)),
+                    archived: None,
+                });
+            }
+            sessions
+                .roots
+                .retain(|row| !sessions.subagents.contains(&row.id));
+        }
         _ => unreachable!(),
-    };
-    Ok(readonly(rows))
+    }
+    Ok(sessions)
 }
 /// Compare the recorded directory independently of native identity. Equal
 /// absolute spellings may still supply a title after the directory was removed.
@@ -267,7 +306,11 @@ mod tests {
             pack(&text),
         );
         let cold = "32345678-1234-7234-8234-123456789abc";
-        let header = lines(&[json!({"type":"session_meta","payload":{"id":cold,"cwd":root}})]);
+        // A user fork can also point at its origin. Only delegated threads
+        // should disappear, including when the parent is no longer present.
+        let header = lines(&[json!({"type":"session_meta","payload":{
+            "id":cold,"cwd":root,"source":"vscode","forked_from_id":codex_id
+        }})]);
         let message = lines(&[json!({
             "type":"event_msg","payload":{"type":"agent_message","message":"Cold history"}
         })]);
@@ -275,7 +318,133 @@ mod tests {
             &format!(".codex/sessions/2026/12/12/rollout-2026-12-12T09-00-00-{cold}.jsonl.zst"),
             [pack(&header), pack(&message)].concat(),
         );
+        let codex_child = "42345678-1234-7234-8234-123456789abc";
+        let codex_review = "52345678-1234-7234-8234-123456789abc";
+        let delegated = "62345678-1234-7234-8234-123456789abc";
+        let opening = lines(&[json!({"type":"session_meta","payload":{
+            "id":delegated,"cwd":root,"source":"vscode","thread_source":"user","originator":"codex-tui"
+        }})]);
+        let creation = lines(&[
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{
+                "type":"FunctionCallOutput","namespace":"codex_tui","name":"create_thread",
+                "output":format!("<codex_delegation><source_thread_id>{codex_id}</source_thread_id><input>Check</input></codex_delegation>")
+            }}}),
+        ]);
+        write(
+            &format!(
+                ".codex/sessions/2026/12/12/rollout-2026-12-12T08-00-00-{delegated}.jsonl.zst"
+            ),
+            [pack(&opening), pack(&creation)].concat(),
+        );
+        for (id, role, packed) in [
+            (
+                codex_child,
+                json!({"thread_spawn":{"parent_thread_id":codex_id}}),
+                false,
+            ),
+            (codex_review, json!({"other":"review"}), true),
+        ] {
+            let meta = lines(&[json!({"type":"session_meta","payload":{
+                "id":id,"cwd":root,"source":{"subagent":role}
+            }})]);
+            let ext = if packed { ".zst" } else { "" };
+            write(
+                &format!(".codex/sessions/2026/12/12/rollout-2026-12-12T08-00-00-{id}.jsonl{ext}"),
+                if packed {
+                    pack(&meta)
+                } else {
+                    meta.into_bytes()
+                },
+            );
+        }
+        let database = rusqlite::Connection::open(root.join(".codex/state_5.sqlite")).unwrap();
+        database.execute_batch(
+            "CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY, status TEXT)",
+        ).unwrap();
+        database
+            .execute(
+                "INSERT INTO thread_spawn_edges VALUES(?1, ?2, 'completed')",
+                [codex_id, delegated],
+            )
+            .unwrap();
+        let dsh_child = "session-child-12345678";
+        let dsh_nested = "session-nested-12345678";
+        let dsh_worker = "session-worker-12345678";
+        write(
+            &format!(".dsh/sessions/private/{dsh_child}/session.v4.jsonl.zstd"),
+            pack(&lines(&[
+                json!({"type":"session","version":4,"id":dsh_child,"cwd":root,
+                "parentSession":dsh_id,"origin":"subagent"}),
+            ])),
+        );
+        write(
+            &format!(".claude/projects/private/{claude_id}/subagents/agent-worker.jsonl"),
+            lines(&[json!({"type":"user","sessionId":claude_id,"agentId":"worker","isSidechain":true,"cwd":root})])
+                .into_bytes(),
+        );
+        write(
+            ".claude/projects/private/agent-legacy.jsonl",
+            lines(&[json!({"type":"user","sessionId":claude_id,"agentId":"legacy","isSidechain":true,"cwd":root})]).into_bytes(),
+        );
+        write(
+            &format!(".dsh/sessions/private/{dsh_nested}/session.v4.jsonl.zstd"),
+            pack(&lines(&[
+                json!({"type":"session","id":dsh_nested,"cwd":root,"delegationDepth":2}),
+            ])),
+        );
+        write(
+            &format!(".dsh/sessions/private/{dsh_worker}/session.v4.jsonl.zstd"),
+            pack(&lines(&[
+                json!({"type":"session","id":dsh_worker,"cwd":root}),
+                json!({"type":"subagent/descriptor","seq":0,"data":{"label":"worker"}}),
+            ])),
+        );
         let node = Node::open_hosting(root.clone(), "desktop-readonly-test", true).unwrap();
+        // A synced list written before the first local snapshot may contain
+        // child IDs. The same ID on another machine belongs to that machine.
+        for (home, expected) in [(node.device().0, 1), ([42; 32], 2)] {
+            let mut loaded = node.agents_loaded().unwrap();
+            let rows = [codex_id, codex_child].map(|id| crate::AgentSeen {
+                id: id.to_owned(),
+                cwd: root.display().to_string(),
+                title: None,
+                updated_at: None,
+            });
+            loaded
+                .doc
+                .set_seen(
+                    "codex-acp",
+                    &crate::AgentAnswer::Sessions {
+                        home: Some(home),
+                        rows: rows.into(),
+                    },
+                )
+                .unwrap();
+            loaded.store.flush(&loaded.doc).unwrap();
+            drop(loaded);
+            let Some(crate::AgentAnswer::Sessions { rows, .. }) =
+                node.agent_seen("codex-acp").unwrap()
+            else {
+                panic!("missing compatibility list")
+            };
+            assert_eq!(rows.len(), expected);
+            assert_eq!(rows[0].id, codex_id);
+        }
+        assert!(node.import_dsh_candidate(dsh_child).is_err());
+        assert!(node.import_dsh_candidate(dsh_nested).is_err());
+        assert!(node.import_dsh_candidate(dsh_worker).is_err());
+        let dsh_candidates: Vec<_> = node
+            .import_candidates()
+            .unwrap()
+            .into_iter()
+            .filter_map(|candidate| {
+                candidate
+                    .id
+                    .strip_prefix(crate::DSH_CANDIDATE)
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(dsh_candidates, [dsh_id]);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -291,6 +460,30 @@ mod tests {
                 .unwrap()
                 .spec()
                 .unwrap();
+            let codex_spec = crate::agent_registry::builtin("codex-acp").unwrap().spec().unwrap();
+            let upstream = crate::AgentSpec::from_argv(&[
+                "npx".into(), "-y".into(), "@agentclientprotocol/codex-acp@2.2.2".into(),
+            ]).unwrap();
+            let claude_upstream = crate::AgentSpec::from_argv(&[
+                "npx".into(), "-y".into(), "@agentclientprotocol/claude-agent-acp@0.94.0".into(),
+            ]).unwrap();
+            for (spec, name, acp_ids, expected) in [
+                (&codex_spec, "khor-codex", vec![], [codex_id, cold]),
+                (&upstream, "codex-acp", vec![codex_id, codex_child, codex_review, "acp-only"], [codex_id, "acp-only"]),
+                (&dsh_spec, "deepseek-harness-acp", vec![dsh_id, dsh_child, dsh_nested, dsh_worker, "session-acp-only"], [dsh_id, "session-acp-only"]),
+                (&claude_upstream, "claude-agent-acp", vec![claude_id, "agent-worker", "agent-legacy", "acp-only"], [claude_id, "acp-only"]),
+            ] {
+                let sessions = acp_ids.into_iter().map(|id| CatalogSession {
+                    id: id.into(), cwd: root.clone(), title: None, updated_at: None, archived: None,
+                }).collect();
+                let listed = Discovery::from_probe(&node, spec, Ok(CatalogProbe::Available {
+                    catalog: readonly(sessions),
+                    agent_name: Some(name.into()),
+                    agent_version: Some("fixture".into()),
+                })).await.unwrap();
+                let ids: Vec<_> = listed.catalog.sessions.iter().map(|row| row.id.as_str()).collect();
+                assert_eq!(ids, expected);
+            }
             let fallback = Discovery::from_probe(
                 &node,
                 &dsh_spec,
@@ -389,10 +582,10 @@ mod tests {
                 "a successful empty ACP catalog stays authoritative"
             );
 
-            for (agent, native, title, vendor) in [
-                ("codex-acp", codex_id, "Codex desktop title", "codex"),
-                ("claude-acp", claude_id, "Claude native title", "claude"),
-                ("dsh", dsh_id, "DSH desktop title", "dsh"),
+            for (agent, native, title, vendor, child) in [
+                ("codex-acp", codex_id, "Codex desktop title", "codex", delegated),
+                ("claude-acp", claude_id, "Claude native title", "claude", "agent-worker"),
+                ("dsh", dsh_id, "DSH desktop title", "dsh", dsh_worker),
             ] {
                 let SessionImportReply::Catalog { value } = node
                     .session_import_here(SessionImportAction::Refresh {
@@ -409,6 +602,35 @@ mod tests {
                     .find(|source| source.agent == agent)
                     .unwrap_or_else(|| panic!("missing source {agent}"));
                 assert!(source.read && !source.load && !source.resume && !source.fork);
+                assert!(value.rows.iter().all(|row| ![
+                    codex_child, codex_review, delegated, dsh_child, dsh_nested, dsh_worker, "agent-worker", "agent-legacy"
+                ].contains(&row.native_id.as_str())));
+                {
+                    // An old cached child must not flash back into the list
+                    // before refresh or become addressable via preview.
+                    let path = super::super::snapshot_path(&root, agent);
+                    let mut old: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    old["catalog"]["sessions"].as_array_mut().unwrap().push(json!({
+                        "sessionId":child,"cwd":root
+                    }));
+                    for (filtered, version) in [
+                        (true, None),
+                        (true, Some(1)),
+                        (false, Some(super::super::SUBAGENT_FILTER_VERSION)),
+                    ] {
+                        old["subagents_filtered"] = json!(filtered);
+                        old.as_object_mut().unwrap().remove("subagents_filter_version");
+                        if let Some(version) = version {
+                            old["subagents_filter_version"] = json!(version);
+                        }
+                        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+                        let cached = node.import_catalog_here().unwrap();
+                        assert!(cached.rows.iter().any(|row| row.native_id == native));
+                        assert!(cached.rows.iter().all(|row| row.native_id != child));
+                        assert!(node.observation_candidate(agent, child).is_err());
+                    }
+                }
                 let row = value
                     .rows
                     .iter()

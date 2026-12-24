@@ -6,6 +6,7 @@ const {importAction,canPreviewImport}=new Function(stripTypeScriptTypes(code,{mo
 const agent={read:true},base={intent:null,execution:'unknown',existing_id:null};
 for(const [row,expected]of [[base,'preview'],[{...base,intent:'import'},'preview'],[{...base,intent:'import',takeover:false},'preview'],[{...base,intent:'import',takeover:true},'import'],[{...base,intent:'import',takeover:true,execution:'live'},'preview'],[{...base,existing_id:'gui/owned'},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true,intent:'import',takeover:true},'import'],[{...base,preview:false},'unavailable']])assert.equal(importAction(row,agent),expected);
 assert.equal(canPreviewImport({...base,preview:false},agent),false);
+assert.equal(canPreviewImport({...base,preview:false,reason:'stale'},agent),true);
 assert.equal(canPreviewImport({...base,preview:true},{read:false}),true);
 console.log('PASS import verdict: explicit takeover, preview, legacy upgrade and managed-open capabilities remain independent');
 // Run the actual component's serial commit handler with a per-row failure.
@@ -15,8 +16,11 @@ const rows=[{...base,agent:'fixture',native_id:'first',title:'First',intent:'imp
 const importRowKey=(home,row)=>JSON.stringify([home,row.agent,row.native_id]);
 let picked=new Map(rows.map(row=>[importRowKey('home',row),{home:'home',row}])),failures={};
 const imported=[],calls=[];
-const ctx={markImportApplying(){},canImport:true,eligible:[...picked.values()],applying:{current:false},previewEpoch:{current:0},setBatch(){},setError(){},setImported(){},setFailures(next){failures=next(failures)},sources:{home:{catalog:{rows,agents:[]}}},deliveries:{current:new Map()},claimImportIntent:async()=>String(calls.length),sessionImport:async(home,action)=>{calls.push(action);if(action.native_id==='first')throw Error('ownership changed');return{kind:'imported',home,id:'gui/second',intent:'import'}},gui:{import_source_changed:'source changed'},settleImportIntent:async()=>{},live:{current:true},admitted:{current:new Map()},setPicked(next){picked=next(picked)},setSources(){},onImported(choice,id){imported.push(id)},why:error=>error.message,importAction,importRowKey};
+const previewFailures=[];
+const ctx={isImportApplying:()=>false,markImportApplying(){},canImport:true,eligible:[...picked.values()],applying:{current:false},previewEpoch:{current:0},setBatch(){},setError(){},setImported(){},setFailures(next){failures=next(failures)},sources:{home:{catalog:{rows,agents:[]}}},deliveries:{current:new Map()},claimImportIntent:async()=>String(calls.length),sessionImport:async(home,action)=>{calls.push(action);if(action.native_id==='first')throw Error('ownership changed');return{kind:'imported',home,id:'gui/second',intent:'import'}},gui:{import_source_changed:'source changed'},settleImportIntent:async()=>{},live:{current:true},admitted:{current:new Map()},setPicked(next){picked=next(picked)},setSources(){},onImported(choice,id){imported.push(id)},onFailure:(key,issue)=>previewFailures.push([key,issue]),importFailure:error=>error.message,importAction,importRowKey};
 const apply=new Function('ctx','with(ctx){'+stripTypeScriptTypes(applyBody,{mode:'strip'}).replace('const apply=','return ')+'}') (ctx);
-await apply();assert.equal(calls.length,2,'one failed row cannot block unrelated selected sources');
+await apply();
+assert.deepEqual(previewFailures,[[importRowKey("home",rows[0]),"ownership changed"]]);
+assert.equal(calls.length,2,'one failed row cannot block unrelated selected sources');
 assert.deepEqual(imported,['gui/second']);assert.equal(picked.size,1);assert.equal([...picked.values()][0].row.native_id,'first');assert.match(Object.values(failures)[0],/ownership changed/);
 console.log('PASS import batch: per-row failure remains selected and successful later rows complete without readonly substitution');

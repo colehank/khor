@@ -40,6 +40,7 @@ impl Node {
                 session.to_owned(),
                 ImportIntent::Import,
                 crate::link::fresh_hex()?,
+                None,
             ))?;
         match result {
             SessionImportReply::Imported { id, .. } => Ok(SessionId(id)),
@@ -53,6 +54,7 @@ impl Node {
         native_id: String,
         requested: ImportIntent,
         token: String,
+        change: Option<(String, String)>,
     ) -> Result<SessionImportReply, String> {
         self.refuse_unless_hosting()?;
         if !crate::once::valid(&token)
@@ -67,9 +69,20 @@ impl Node {
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let spec = self.agent_or_refuse(&agent)?;
         let domain = binding::fingerprint(self.root(), &spec)?;
-        let fingerprint =
-            serde_json::to_vec(&(self.device_str(), &agent, &native_id, requested, &domain))
-                .map_err(|error| error.to_string())?;
+        let fingerprint = match &change {
+            None => {
+                serde_json::to_vec(&(self.device_str(), &agent, &native_id, requested, &domain))
+            }
+            Some(paths) => serde_json::to_vec(&(
+                self.device_str(),
+                &agent,
+                &native_id,
+                requested,
+                &domain,
+                paths,
+            )),
+        }
+        .map_err(|error| error.to_string())?;
         // The cross-process action gate is held through publication.
         // A crash after a fork started is uncertain, never a new fork.
         let lock = std::fs::OpenOptions::new()
@@ -151,15 +164,39 @@ impl Node {
             .iter()
             .find(|row| row.id == native_id)
             .ok_or("Refresh this source before importing a session")?;
-        let workspace = previous_catalog
-            .workspaces
-            .get(&selected.cwd)
-            .ok_or("Refresh the source after restoring its working directory")?;
-        if binding::directory_key(&selected.cwd).as_ref() != Some(workspace) {
-            return Err("Session import is unavailable: identity_conflict".into());
-        }
+        let workspace = if let Some((original, cwd)) = &change {
+            if selected.cwd != Path::new(original)
+                || !missing_directory(&selected.cwd)
+                || !matches!(
+                    exclusive::provider(&previous_catalog),
+                    Some("claude" | "codex")
+                )
+                || requested != ImportIntent::Import
+            {
+                return Err("Session import is unavailable: identity_conflict".into());
+            }
+            binding::directory_key(Path::new(cwd))
+                .ok_or("Session import is unavailable: directory_unavailable")?
+        } else {
+            let key = previous_catalog
+                .workspaces
+                .get(&selected.cwd)
+                .ok_or("Session import is unavailable: directory_unavailable")?;
+            if binding::directory_key(&selected.cwd).as_ref() != Some(key) {
+                return Err("Session import is unavailable: identity_conflict".into());
+            }
+            key.clone()
+        };
         self.refresh_import_here(&agent).await?;
-        let catalog = self.import_catalog_here()?;
+        let catalog = self.catalog_for_admission(change.as_ref().map(|(original, cwd)| {
+            (
+                agent.as_str(),
+                native_id.as_str(),
+                Path::new(original),
+                Path::new(cwd),
+                workspace.as_str(),
+            )
+        }))?;
         let row = catalog
             .rows
             .into_iter()
@@ -174,7 +211,7 @@ impl Node {
         if !Path::new(&row.cwd).is_dir() {
             return Err("The recorded session directory is unavailable".into());
         }
-        if binding::directory_key(Path::new(&row.cwd)).as_ref() != Some(workspace)
+        if binding::directory_key(Path::new(&row.cwd)).as_ref() != Some(&workspace)
             || self.agent_or_refuse(&agent)? != spec
             || binding::fingerprint(self.root(), &spec)? != domain
         {
@@ -208,14 +245,22 @@ impl Node {
                 if old
                     .cwd
                     .as_deref()
-                    .is_none_or(|cwd| !stored::same_directory(Path::new(cwd), Path::new(&row.cwd)))
+                    .is_none_or(|cwd| !stored::same_directory(Path::new(cwd), &selected.cwd))
                     || old.import_spec.as_ref().is_some_and(|old| old != &spec)
                 {
                     return Err("Session import is unavailable: identity_conflict".into());
                 }
                 record = old;
+                record.cwd = Some(row.cwd.clone());
             }
-            binding::bind(self.root(), &record.id, &agent, &spec, workspace)?;
+            binding::bind(
+                self.root(),
+                &record.id,
+                &agent,
+                &spec,
+                &workspace,
+                change.as_ref().map(|(source, _)| source.as_str()),
+            )?;
             record.adopt_on_open = true;
             record.import_spec = Some(spec);
             crate::live::write_whole(&request_path, &fingerprint)?;

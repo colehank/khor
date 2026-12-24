@@ -12,11 +12,11 @@ const evidence=process.env.HISTORY_SCROLL_UI_EVIDENCE??process.env.FILE_HANDOFF_
 assert(evidence,'Provide a private evidence directory');mkdirSync(evidence,{recursive:true});
 const engines=(process.env.HISTORY_SCROLL_ENGINES??'chromium,webkit').split(',');
 const widths=(process.env.HISTORY_SCROLL_WIDTHS??'1100,390').split(',');
-const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups,touch-progress,touch-gap,media').split(',');
+const scenes=(process.env.HISTORY_SCROLL_SCENES??'long,paragraph,complete,latency,scrollbar,deferred,continuity,touch,touch-groups,touch-progress,touch-gap,media,measure').split(',');
 const port=Number(process.env.HISTORY_SCROLL_PORT??24916);
 assert(engines.every(engine=>['chromium','webkit'].includes(engine)),'Unknown engine');
 assert(widths.every(width=>['1100','390'].includes(width)),'Unknown viewport');
-assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media','checkpoint','checkpoint-records'].includes(scene)),'Unknown history scene');
+assert(scenes.every(scene=>['long','paragraph','complete','latency','scrollbar','deferred','continuity','touch','touch-groups','touch-progress','touch-gap','media','checkpoint','checkpoint-records','measure'].includes(scene)),'Unknown history scene');
 const fixture=mkdtempSync(join(gui,'.history-search-check-scroll-'));
 const files=directory=>readdirSync(directory).flatMap(name=>{const file=join(directory,name);return statSync(file).isDirectory()?files(file):[file];});
 const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPath(import.meta.url)].map(file=>[file.slice(gui.length+1),createHash('sha256').update(readFileSync(file)).digest('hex')]));
@@ -24,15 +24,31 @@ const before=fingerprint();
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
 writeFileSync(join(fixture,'probe.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
+import {VirtualRows,useVirtualRows} from '/src/components/VirtualRows';import {ResourceContent} from '/src/components/ai-elements/resource';
 import {ChatView} from '/src/views/ChatView';import {TooltipProvider} from '/src/components/ui/tooltip';
 import {gui} from '/src/gen/catalog';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';
 import {band,followScrollEdge} from '/src/lib/scroll-edge';followScrollEdge();
+const measuredItems=Array.from({length:128},(_,index)=>({key:String(index)}));
+const measuredResource={who:'resource' as const,kind:'resource',name:'attachment.pdf',mime:'application/pdf',data:'AAAA'.repeat(262144)};
+const measuredImage={...measuredResource,name:'attachment.png',mime:'image/png'};
+function MeasureProbe(){
+ const [,redraw]=useState(0);window.__redraw=()=>redraw(value=>value+1);window.__virtualRenderCount=(window.__virtualRenderCount??0)+1;
+ const rows=useVirtualRows(measuredItems,item=>item.key,50,{positioned:true,scrollSelector:'[data-measure-scroll]'});
+ window.__measuredSize=key=>rows.virtualizer.itemSizeCache.get(key);
+ return <><div style={{display:'none'}}>
+  <ResourceContent item={measuredResource} onOpenFile={()=>{}}/>
+  <ResourceContent item={measuredImage} onOpenFile={()=>{}}/>
+ </div>
+ <div data-chat-scroll data-measure-scroll style={{height:'100vh',overflow:'auto'}}><VirtualRows items={measuredItems} rows={rows}>
+ {item=><div data-measure-item={item.key} style={{height:item.key==='95'?420:50}}>Row {item.key}</div>}
+ </VirtualRows></div></>;
+}
 function Probe(){const [height,resize]=useState('100vh'),[shown,mount]=useState(true);window.__resize=resize;window.__mountChat=mount;window.__labels=gui;
 return <TooltipProvider><main style={{height,display:'flex',flexDirection:'column',minHeight:0}}>
 {['touch','touch-groups','touch-progress','touch-gap','continuity'].includes(new URLSearchParams(location.search).get('scene')||'')&&<div ref={band} data-band className="flex h-14 shrink-0 items-center px-row">会话</div>}
 <>{shown&&<ChatView id="observe/scroll" still binding={new URLSearchParams(location.search).get('scene')||'long'}/>}</>
 </main></TooltipProvider>;}
-createRoot(document.getElementById('root')).render(<Probe/>);
+createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).get('scene')==='measure'?<MeasureProbe/>:<Probe/>);
 `);
 function transport(){
  const encoder=new TextEncoder(),wire=window.__scrollWire={count:2048,calls:[],seeks:[],leases:{},hold:false,held:null,unknown:[],pageFailures:[]};let serial=0;
@@ -67,6 +83,11 @@ function transport(){
     const entries = args.binding.startsWith('deferred-visible') && args.scaffold ? [{key:'projection:0',record,frame:{kind:'note',update:{update:{
      sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Resolved body '+('Actual public content. '.repeat(270))}
     }}}}] : [];
+    if(args.binding==='deferred-image'&&args.scaffold){
+     const canvas=document.createElement('canvas');
+     const content={type:'image',mimeType:'image/png',data:canvas.toDataURL().split(',')[1]};
+     entries.push({key:'projection:0',record,frame:{kind:'note',update:{update:{sessionUpdate:'user_message_chunk',content}}}});
+    }
     return {record,transforms:[],complete:!!args.scaffold,entries};
    }
    if(!wire.rawReleased)await new Promise(resolve=>{wire.releaseRaw=()=>{wire.rawReleased=true;resolve();};});
@@ -257,6 +278,85 @@ try{
    const name=engine+'-'+viewport.width+'-'+scene;
    console.log('HISTORY_CASE_BEGIN',JSON.stringify({name,at:Date.now()}));
    try{
+    if(scene==='measure'){
+     await page.addInitScript(()=>{
+      window.__resizeErrors=[];
+      addEventListener('error',event=>{
+       if(event.message?.includes('ResizeObserver'))window.__resizeErrors.push(event.message);
+      });
+      const test=RegExp.prototype.test;window.__mediaValidationBytes=0;
+      RegExp.prototype.test=function(value){if(this.source==='^[A-Za-z0-9+/]*={0,2}$'&&typeof value==='string'&&value.length>=1024*1024)window.__mediaValidationBytes+=value.length;return test.call(this,value)};
+     });
+     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=measure');
+     const view=page.locator('[data-measure-scroll]');await view.locator('[data-index]').first().waitFor();await frame(page);
+     for(let i=0;i<12;i++){await page.evaluate(()=>window.__redraw());await frame(page);}
+     const bytes=await page.evaluate(()=>window.__mediaValidationBytes);
+     assert.equal(bytes,2*1024*1024,'An unchanged document and inline image are each validated once across parent renders');
+     await view.evaluate(el=>{el.scrollTop=2500});await frame(page);await page.waitForTimeout(250);
+     const before=await page.evaluate(()=>window.__virtualRenderCount);
+     const initial=await view.evaluate(el=>({top:el.scrollTop,height:el.scrollHeight}));
+     const target=view.locator('[data-measure-item="68"]');await target.waitFor({state:'attached'});
+     for(let i=0;i<12;i++){await target.evaluate((el,i)=>{el.style.height=(50+(i+1)*2)+'px'},i);await frame(page);}
+     const after=await page.evaluate(()=>window.__virtualRenderCount);
+     const geometry=await view.evaluate(el=>({top:el.scrollTop,height:el.scrollHeight}));
+     writeFileSync(join(evidence,name+'-measurement.json'),JSON.stringify({bytes,before,after,initial,geometry},null,2));
+     assert(after-before<=1,'Measuring an overscan row with a stable visible range must avoid rerendering the conversation, got '+(after-before));
+     assert.equal(geometry.top,initial.top,'Below-viewport measurements preserve the reading position');
+     assert.equal(geometry.height-initial.height,24,'The sizer tracks measured heights without a React render');
+     const row=view.locator('[data-index="69"]');
+     const position=await row.evaluate(el=>({top:el.getBoundingClientRect().top-el.parentElement.getBoundingClientRect().top,expected:69*50+24}));
+     assert(Math.abs(position.top-position.expected)<=1,'The next row follows measured geometry');
+     // Sample the first layout after a record grows or shrinks. Waiting for
+     // settled geometry would miss a one-frame overlap or blank band.
+     const samples=await view.evaluate(async el=>{
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      const item=index=>el.querySelector('[data-measure-item="'+index+'"]');
+      const top=index=>item(index).getBoundingClientRect().top;
+      const anchor=top(50);
+      const results=[];
+      for(const height of [110,50]){
+       await frame();
+       item(49).style.height=height+'px';
+       item(52).style.height=height+'px';
+       await frame();
+       results.push({drift:top(50)-anchor,gap:top(53)-item(52).getBoundingClientRect().bottom});
+      }
+      return results;
+     });
+     assert(samples.every(({drift,gap})=>Math.abs(drift)<=1&&Math.abs(gap)<=1),
+       'A resize must keep the reading line fixed and adjacent rows together on the first frame: '+JSON.stringify(samples));
+     const hidden=await view.evaluate(async el=>{
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      const item=el.querySelector('[data-measure-item="52"]');
+      item.style.height='120px';
+      await frame();await frame();
+      const before=window.__measuredSize('52');
+      el.style.display='none';
+      item.textContent='Updated while inactive';
+      await frame();await frame();await frame();
+      const during=window.__measuredSize('52');
+      el.style.display='';
+      await frame();await frame();
+      return {before,during};
+     });
+     assert.deepEqual(hidden,{before:120,during:120},'Hidden tabs retain measured heights even when their text changes');
+     // During a pan the virtualizer skips synchronous ref measurements.
+     // Capture the first frame in which a tall row joins the mounted range.
+     const mountGap=await view.evaluate(async el=>{
+      const row=index=>el.querySelector('[data-measure-item="'+index+'"]');
+      if(row(95))throw Error('Tall row must start outside the mounted range');
+      el.scrollTop=4600;
+      for(let frame=0;frame<60;frame++){
+       await new Promise(resolve=>requestAnimationFrame(resolve));
+       if(row(95)&&row(96))return row(96).getBoundingClientRect().top-row(95).getBoundingClientRect().bottom;
+      }
+      throw Error('Scrolled rows never mounted');
+     });
+     writeFileSync(join(evidence,name+'-first-frame.json'),JSON.stringify({samples,hidden,mountGap},null,2));
+     assert(Math.abs(mountGap)<=1,'Newly mounted rows must not overlap during a pan, gap='+mountGap);
+     assert.deepEqual(await page.evaluate(()=>window.__resizeErrors),[],'Row measurements must not produce resize loops');
+     assert.deepEqual(errors,[]);results.push(name+' stable-range measurements avoid parent renders and unchanged media validates once');continue;
+    }
     if(scene.startsWith('checkpoint')){
      await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene='+scene);
      const view=page.locator('[data-chat-scroll]');await view.locator('[data-history-key]').first().waitFor();await emptyTurnIndex(page);await settledTranscript(page);
@@ -299,13 +399,32 @@ try{
       window.__point=(0,eval)('('+source+')');
       const pane=document.querySelector('[data-chat-scroll]');let proto=pane;while(proto&&!Object.getOwnPropertyDescriptor(proto,'scrollTop'))proto=Object.getPrototypeOf(proto);
       const native=Object.getOwnPropertyDescriptor(proto,'scrollTop');window.__touchProbe={held:false,blocked:[],y:400};
+      let inspectingTouch=false,touchScans=0;
+      const querySelectorAll=pane.querySelectorAll.bind(pane);
+      pane.querySelectorAll=(selector)=>{if(inspectingTouch)touchScans++;return querySelectorAll(selector)};
       Object.defineProperty(pane,'scrollTop',{get(){return native.get.call(this)},set(value){if(window.__touchProbe.held)window.__touchProbe.blocked.push(value);else native.set.call(this,value)}});
       const scrollTo=pane.scrollTo.bind(pane);
       pane.scrollTo=(...args)=>{if(window.__touchProbe.held)window.__touchProbe.blocked.push(args);else scrollTo(...args)};
-      window.__touchProbe.move=async()=>{
-       const fire=(type,y)=>{const event=new Event(type,{bubbles:true});Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientY:y}]});pane.dispatchEvent(event)};
+      window.__touchProbe.move=async(partialTool=false)=>{
+       const fire=(type,y)=>{const event=new Event(type,{bubbles:true});Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientY:y}]});inspectingTouch=type==='touchmove';pane.dispatchEvent(event);inspectingTouch=false;if(type==='touchmove'&&touchScans)throw Error('A touchmove recursively scanned history descendants');};
        if(!window.__touchProbe.held){window.__touchProbe.held=true;fire('touchstart',400)}
        native.set.call(pane,80);
+       let paragraph;
+       if(partialTool){
+        // Keep the leading tool header partially visible regardless of the
+        // platform's font metrics. Its label is not the reading paragraph.
+        const header=pane.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]');
+        const fold=pane.getBoundingClientRect().top+parseFloat(getComputedStyle(header).height);
+        for(const tool of pane.querySelectorAll('[data-history-body] > [data-virtual-list] > [data-index] > [data-chat-activity]')){
+         const rect=tool.getBoundingClientRect(),target=pane.scrollTop+rect.top+rect.height/2-fold;
+         if(target<0)continue;
+         const body=tool.parentElement.nextElementSibling.querySelector('[data-history-key]');
+         paragraph={key:body.dataset.historyKey,text:body.querySelector('p').textContent};
+         native.set.call(pane,target);
+         break;
+        }
+        if(!paragraph)throw Error('Missing tool above the reading line');
+       }
        // The setup jumps from the tail to the local head. Observe the new
        // rendered frame before choosing a reading paragraph, as a user would.
        let previous='',quiet=0;
@@ -314,7 +433,7 @@ try{
         const shape=[pane.scrollTop,pane.scrollHeight,...[...pane.querySelectorAll('[data-index]')].map(row=>row.style.transform)].join('/');
         quiet=shape===previous?quiet+1:0;previous=shape;
        }
-       window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point();
+       window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point(paragraph);
       };
       window.__touchProbe.end=()=>{window.__touchProbe.held=false;const event=new Event('touchend',{bubbles:true});Object.defineProperty(event,'touches',{value:[]});pane.dispatchEvent(event)};
       window.__touchProbe.step=(distance=20)=>{
@@ -400,7 +519,7 @@ try{
      await settleWheel(view);
      let retained;
      for(let pageNumber=0;pageNumber<2;pageNumber++){
-      const before=await page.evaluate(()=>window.__touchProbe.move());
+      const before=await page.evaluate(second=>window.__touchProbe.move(second),pageNumber===1);
       await until(()=>heldPageWanted(page),'The touch joins the held adjacent read');
       if(pageNumber===1){
        await page.evaluate(saved=>{
@@ -490,9 +609,20 @@ try{
      await settleWheel(view);
      assert.equal(await page.locator('[data-history-edge-loading]').count(),0,'Background IO stays quiet while readable content remains');
      const quiet=await boundaryGeometry();
+     // A wheel can stop short of numeric zero with the reserved feedback
+     // slot already fully visible below the heading.
+     await view.evaluate(node=>{
+      const slot=node.querySelector('[data-history-boundary=older]');
+      const header=document.querySelector('[data-band]').getBoundingClientRect();
+      node.scrollTop+=slot.getBoundingClientRect().top-header.bottom;
+     });
+     await settleWheel(view);
+     const loading=page.locator('[data-history-edge-loading="older"]');
+     await loading.waitFor();
+     const near=await boundaryGeometry();fixedSlot(near,quiet);assert(near.status&&near.scrollTop>1);
      await page.mouse.wheel(0,-100000);await settleWheel(view);
      const before=await page.evaluate(point),height=await view.evaluate(node=>node.scrollHeight);
-     const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
+     await loading.waitFor();
      const waiting=await boundaryGeometry();fixedSlot(waiting,quiet);assert(waiting.status);
      const edge=await view.evaluate(node=>parseFloat(getComputedStyle(node.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]')).height));
      assert(edge>=(await page.locator('[data-band]').boundingBox()).height,'The SDK edge continues to cover the complete header while an unloaded page waits');
@@ -519,7 +649,7 @@ try{
      continue;
     }
     if(scene==='deferred'){
-     for(const kind of ['empty','visible','empty-flow','visible-flow','proven','proven-flow']){
+     for(const kind of ['empty','visible','empty-flow','visible-flow','proven','proven-flow','image']){
       await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?scene=deferred-'+kind);
       const view=page.locator('[data-chat-scroll]');await view.getByText(kind.endsWith('-flow')?/Message 2033/:/Message 2063/).waitFor();
       const box=await view.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
@@ -562,6 +692,38 @@ try{
       assert(await view.evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight>30),'The reader is parked in history');
       const top=await anchor.evaluate(n=>n.getBoundingClientRect().top);
       await page.evaluate(()=>window.__scrollWire.releaseRaw());
+      if(kind==='image'){
+       const image=host.locator('[data-chat-media-preview] img');
+       await image.waitFor({state:'attached'});
+       await image.evaluate(node=>node.decode());
+       await settleWheel(view);
+       const height=await host.evaluate(node=>node.offsetHeight);
+       const reads=await page.evaluate(()=>window.__scrollWire.detailCalls);
+       const offset=await view.evaluate(node=>node.scrollHeight-node.scrollTop);
+       await page.mouse.wheel(0,100000);
+       await host.waitFor({state:'detached'});
+       await settleWheel(view);
+       // A programmatic scroll while following the tail is layout feedback.
+       // Return with a real reader gesture and sample the very first mount.
+       await view.evaluate(node=>{
+        const observer=new MutationObserver(()=>{
+         const row=node.querySelector('[data-history-record-content]');
+         if(!row)return;
+         window.__imageOnMount=!!row.querySelector('[data-chat-media-preview] img');
+         observer.disconnect();
+        });
+        observer.observe(node,{childList:true,subtree:true});
+       });
+       await page.mouse.wheel(0,await view.evaluate((node,offset)=>node.scrollHeight-node.scrollTop-offset,offset));
+       await host.waitFor({state:'attached'});
+       assert(await page.evaluate(()=>window.__imageOnMount),'Returning to a measured image mounts its preview immediately');
+       await image.evaluate(node=>node.decode());
+       assert.equal(await image.evaluate(node=>getComputedStyle(node).opacity),'1','A decoded image does not repeat its fade on remount');
+       assert.equal(await host.evaluate(node=>node.offsetHeight),height,'Image remount retains its height');
+       assert.equal(await page.evaluate(()=>window.__scrollWire.detailCalls),reads,'A virtualized attachment must not restart source reads');
+       results.push(name+' standalone image survives virtual row retirement');
+       continue;
+      }
       if(kind.startsWith('empty'))await until(()=>host.count().then(n=>!n),'Empty source record disappears');
       else await host.getByText(/^Resolved body/).waitFor({state:'attached'});
       await frame(page);await page.waitForTimeout(200);

@@ -29,7 +29,9 @@ pub async fn session_import(
             reader.check_async().await?;
             result
         }
-        SessionImportAction::Apply { .. } | SessionImportAction::Follow { .. } => {
+        SessionImportAction::ApplyInDirectory { .. }
+        | SessionImportAction::Apply { .. }
+        | SessionImportAction::Follow { .. } => {
             // Each request keeps its own token and write admission. Do not
             // share, replay or turn a lost reply into another Apply.
             let node = Node::open_foreground_async(root.to_path_buf()).await?;

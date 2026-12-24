@@ -906,8 +906,8 @@ async fn paired_acp_message_history_uses_only_the_canonical_homes_index() {
     assert!(indexed.events.iter().any(|event| matches!(&event.payload,
         ContentEvent::Update {update, ..}
             if update["update"]["content"]["text"] == "wire-captured-acpwire-captured-acp")));
-    assert!(root_b.join(".khor/cache/acp-messages-v2").is_dir());
-    assert!(!root_a.join(".khor/cache/acp-messages-v2").exists());
+    assert!(root_b.join(".khor/cache/acp-messages-v3").is_dir());
+    assert!(!root_a.join(".khor/cache/acp-messages-v3").exists());
     drop(request);
 
     // The same authenticated resident/QUIC route may serve a native Codex source.

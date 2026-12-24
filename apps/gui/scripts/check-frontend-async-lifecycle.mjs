@@ -30,6 +30,7 @@ export const useLayoutEffect=(run,deps)=>globalThis.__asyncHooks.effect(run,deps
 export const useEffect=(...a)=>globalThis.__asyncHooks.effect(...a);
 export const useCallback=(...a)=>globalThis.__asyncHooks.memo(...a);
 export const useMemo=(run,deps)=>globalThis.__asyncHooks.memoValue(run,deps);
+export const createContext=()=>({Provider:"ContextProvider"});
 export const useContext=()=>null;export const useId=()=>"synthetic-id";`;
 // Only expand memoized presentational functions so controls such as Refresh
 // still exercise the production callback. Real React memoization is checked
@@ -62,9 +63,9 @@ const stubs={
   '@/components/icons':exportsFor('IconBack IconCheck IconClose IconFiles IconHistory IconSearch IconReload IconChevronDown'),
   '@/hooks/use-list-reading':'export const ListReadingContext={};',
   '@/lib/acp-session':'export const agentPresentation=id=>({name:id});',
-  '@/lib/session-import-preview':'export const openImportPreview=async()=>{throw Error("Unexpected preview");};export const readImportMessage=async()=>{throw Error("Unexpected excerpt");};',
+  '@/lib/session-import-preview':'export const openImportPreview=(...args)=>globalThis.__asyncTransport.preview(...args);export const readImportMessage=async()=>{throw Error("Unexpected excerpt");};',
   '@/lib/session-import-intent':'export const claimImportIntent=async()=>{throw Error("Unexpected admission");};export const settleImportIntent=async()=>{};',
-  '@/words':'export const ago=value=>String(value);',
+  '@/words':'export const ago=value=>String(value);export const agoOf=ago;',
 };
 async function bundle(entry,boundaries=stubs){
   const output=await build({absWorkingDir:root,entryPoints:[entry],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',alias:{'@':root+'/src'},external:['@tauri-apps/*'],plugins:[{name:'async-lifecycle-boundaries',setup(builder){
@@ -228,24 +229,101 @@ try{
       state.home=null;f.render();assert.equal(timers.size,0);
     }finally{f.unmount();}
   });
-  async function catalogFixture({installed=true}={}){
-    const window=environment(),requests=[];
+  async function catalogFixture({installed=true,initial=catalog(0,[])}={}){
+    const window=environment(),requests=[],reads=[];
     put('__asyncTransport',{
+      preview:(home,row)=>{
+        const request={home,row,...deferred()};reads.push(request);return request.promise;
+      },
       agentFleet:async()=>({agents:installed?['a','b'].map(id=>({id,program:'/synthetic',road:'registry-acp'})):[]}),
       sessionImport:(home,action)=>{
-        if(action.kind==='read'&&!requests.length){requests.push({home,action,initial:true});return Promise.resolve({kind:'catalog',value:catalog(0,[])});}
+        if(action.kind==='read'&&!requests.length){requests.push({home,action,initial:true});return Promise.resolve({kind:'catalog',value:initial});}
         const request={home,action,...deferred()};requests.push(request);return request.promise;
       },
     });
     const {SessionImportSidebar}=await sidebar();
-    const f=hooks(SessionImportSidebar,{devices,pane:null,narrow:false,previewKey:null,onCancel:()=>{},onPreview:()=>{},onImported:()=>{}});await f.flush();
+    const previews=[];
+    const state={devices,pane:null,narrow:false,preview:null,onCancel:()=>{},onImported:()=>{},
+      onPreview:value=>{previews.push(value);state.preview=value;},
+      onSyncPreview:(previous,next)=>{if(previous===state.preview)state.preview=next;}};
+    const f=hooks(SessionImportSidebar,state);await f.flush();
+    const open=async name=>{
+      const item=f.find(value=>value.type==='SideList').props.rows.find(item=>item.title===name);
+      assert(item,'missing source row '+name);item.onOpen();f.render();await f.flush();
+    };
+    const deliver=async(request,locator)=>{
+      request.resolve({home:request.home,row:request.row,id:request.row.native_id,locator});
+      await f.flush();f.render();await f.flush();
+    };
     const titles=()=>{const list=f.find(value=>value.type==='SideList');assert(list,'Missing production import list');return list.props.rows.map(value=>value.title).sort();};
     const emit=value=>window.dispatchEvent(new CustomEvent('agent-catalog:updated',{detail:value}));
     const reply=(request,value)=>request.resolve({kind:'catalog',value});
     const cleanup=async()=>{f.unmount();for(const request of requests)request.resolve?.({kind:'catalog',value:catalog(0,[])});await f.flush();};
-    return {...f,requests,titles,emit,reply,cleanup};
+    return {...f,requests,previews,reads,state,open,deliver,titles,emit,reply,cleanup};
   }
-  await check('catalog','a listed Khor terminal stays previewable and a list-only source offers no preview',async()=>{
+  await check('catalog','a history-only result stays readable while its adapter is being checked',async()=>{
+    const initial=catalog(10,['a']);
+    initial.agents=[{...agent('a'),at_ms:10,create:false,cli:true}];
+    initial.rows=[{...row('a'),takeover:false,intent:null,reason:'restore_unsupported'}];
+    const f=await catalogFixture({initial});
+    try{
+      await f.open('a');assert.equal(f.reads.length,1);
+      await f.deliver(f.reads[0],'native');
+      assert.equal(f.state.preview.locator,'native');assert(f.state.preview.pending);
+      assert.equal(f.state.preview.row.reason,'adapter_unavailable');
+      assert.equal(f.state.preview.source.create,false);
+      f.reply(f.requests[1],{...catalog(11,['a']),agents:[{...agent('a'),create:true,at_ms:11}]});
+      await f.flush();
+      assert.equal(f.state.preview.locator,'native','the old transcript remains visible during route resolution');
+      await f.deliver(f.reads[1],'verified');
+      assert.equal(f.state.preview.locator,'verified');assert(!f.state.preview.pending);
+      assert.equal(f.state.preview.row.takeover,true);
+      assert.equal(f.state.preview.source.create,true,'preview actions use the same refreshed source as the sidebar');
+      assert.equal(f.state.preview.source.at_ms,11);
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','a failed check keeps readable rows without granting a stale takeover',async()=>{
+    const f=await catalogFixture({installed:false});
+    try{
+      const failed=catalog(12);
+      failed.agents[0]={...agent('a'),status:'failed'};
+      f.emit(failed);await f.flush();assert.deepEqual(f.titles(),['a','b']);
+      assert.equal(f.find(node=>node.type==='details'),undefined,'source diagnostics do not occupy the import sidebar');
+      assert.equal(f.node('data-import-refresh').props.disabled,false);
+      await f.open('a');await f.deliver(f.reads[0],'history');
+      assert.equal(f.state.preview.locator,'history');assert(!f.state.preview.row.takeover);
+      assert.equal(f.state.preview.row.reason,'stale');
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','shell polls reuse import rows while the open handler follows the committed tab',async()=>{
+    const f=await catalogFixture({installed:false,initial:catalog(1)});
+    try{
+      const list=()=>f.find(value=>value.type==='SideList');
+      const before=list();
+      let opened;
+      f.state.onPreview=value=>{opened=value;};
+      f.render();
+      assert.equal(list(),before,'unrelated shell polls must leave the sidebar list mounted without rebuilding its rows');
+      before.props.rows[0].onOpen();
+      assert.equal(opened.row.title,before.props.rows[0].title);
+      f.emit(catalog(2,['b']));await f.flush();
+      assert.deepEqual(f.titles(),['b']);
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','late previews cannot navigate back or replace a reopened selection',async()=>{
+    const f=await catalogFixture({installed:false,initial:catalog(1)});
+    try{
+      await f.open('a');await f.open('b');await f.deliver(f.reads[0],'obsolete-a');
+      assert.equal(f.state.preview.row.agent,'b');
+      f.state.preview=null;f.render();
+      const updated=catalog(2);updated.agents[1].at_ms=2;f.emit(updated);await f.flush();
+      await f.open('b');await f.deliver(f.reads[2],'new-b');await f.deliver(f.reads[1],'obsolete-b');
+      assert.equal(f.state.preview.locator,'new-b');assert.equal(f.previews.length,3);
+      f.emit({...updated,at_ms:3,agents:[{...agent('a'),at_ms:3},updated.agents[1]]});
+      await f.flush();assert.equal(f.reads.length,3,'unrelated updates leave the open reader alone');
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','a listed Khor terminal stays accessible and a list-only source explains the missing preview without requesting history',async()=>{
     const f=await catalogFixture({installed:false});
     try{
       f.emit({home:'source',at_ms:200,agents:[agent('a'),{...agent('b'),read:false}],rows:[
@@ -259,13 +337,39 @@ try{
       assert.equal(typeof hosted.onOpen,'function');
       assert.equal(hosted.sub,undefined,'scrolling must not unpack an archived transcript');
       assert.equal(hosted.after.props.disabled,true);
-      assert.equal(limited.sub,'import_read_unsupported');
-      assert.equal(limited.onOpen,undefined);
+      assert.equal(limited.sub,undefined,'the list reserves excerpts for messages');
+      limited.onOpen();
+      await f.flush();
+      assert.equal(f.previews.length,1);
+      assert.equal(f.previews[0].issue,'import_read_unsupported');
+      assert.equal(f.previews[0].row.native_id,'b');
+      assert.equal(f.previews[0].locator,'');
+      assert(!f.requests.some(request=>request.action.kind==='preview'));
       assert.equal(limited.after.props.disabled,false,'a separate import offer remains available');
       f.emit({home:'source',at_ms:201,agents:[{...agent('b'),read:false}],rows:[{...row('b'),takeover:undefined}]});
       await f.flush();
       const legacyOffer=f.find(value=>value.type==='SideList').props.rows.find(item=>item.title==='b');
       assert.equal(legacyOffer.after.props.disabled,true,'an older executor without a takeover verdict cannot authorize import');
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','a recent history-only fallback is rechecked, and each source becomes usable independently',async()=>{
+    const now=Date.now(),initial=catalog(now);
+    initial.agents=initial.agents.map(item=>({...item,at_ms:now,cli:true,create:false,load:false,resume:false}));
+    initial.rows=initial.rows.map(item=>({...item,intent:null,takeover:false,reason:'restore_unsupported'}));
+    const f=await catalogFixture({initial});
+    try{
+      const [a,b]=f.requests.filter(request=>request.action.kind==='refresh');
+      assert(a&&b,'a local history scan is not a completed capability check');
+      const item=name=>f.find(node=>node.type==='SideList').props.rows.find(row=>row.title===name);
+      assert.equal(item('a').corners.top,'import_refreshing');
+      assert.equal(item('a').sub,undefined);
+      assert(item('a').after.props.disabled);
+      f.reply(a,{...initial,at_ms:now+1,rows:[row('a'),initial.rows[1]]});
+      await f.flush();
+      assert.equal(item('a').corners.top,'import_ready');
+      assert.equal(item('b').corners.top,'import_refreshing');
+      f.reply(b,catalog(now+2));await f.flush();
+      assert.equal(item('b').corners.top,'import_ready');
     }finally{await f.cleanup();}
   });
   await check('catalog','parallel refresh 200 then 100 keeps the newest full catalog',async()=>{

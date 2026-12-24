@@ -7,20 +7,27 @@ const SCROLL_IDLE_MS = 200;
 // scrollTop is fractional; scrollHeight and clientHeight are rounded. WebKit
 // can also report offsets outside the actual scroll range during a bounce.
 const BOTTOM_TOLERANCE = 1;
-const bottomOf = (el: HTMLDivElement) => Math.max(0, el.scrollHeight - el.clientHeight);
-const scrollOffset = (el: HTMLDivElement) => Math.max(0, Math.min(el.scrollTop, bottomOf(el)));
-const atBottom = (el: HTMLDivElement) => bottomOf(el) - scrollOffset(el) <= BOTTOM_TOLERANCE;
+// Share geometry within one event. A later event or a scroll write always
+// gets a fresh reading, including during native bounce and momentum.
+function measureScroll(el: HTMLDivElement) {
+  const viewport = el.clientHeight, height = el.scrollHeight;
+  const bottom = Math.max(0, height - viewport);
+  const top = Math.max(0, Math.min(el.scrollTop, bottom));
+  return {top, height, viewport, bottom};
+}
+type ScrollPosition = ReturnType<typeof measureScroll>;
+const atBottom = ({top, bottom}: ScrollPosition) => bottom - top <= BOTTOM_TOLERANCE;
 /** A nested code/output scroller consumes its own wheel, including a contained
  * boundary. Only a wheel that can move this transcript grants its next scroll. */
-function wheelMovesTranscript(el: HTMLDivElement, target: Element | null, delta: number) {
-  if (!delta) return false;
+function wheelOrigin(el: HTMLDivElement, target: Element | null, delta: number) {
   for (let node = target; node && node !== el; node = node.parentElement) {
     const style = getComputedStyle(node);
     if (!/^(auto|scroll)$/.test(style.overflowY)) continue;
     if (/^(contain|none)$/.test(style.overscrollBehaviorY)
-      || (delta < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1)) return false;
+      || (delta < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1)) return null;
   }
-  return delta < 0 ? scrollOffset(el) > 0 : scrollOffset(el) < bottomOf(el);
+  const {top, bottom} = measureScroll(el);
+  return (delta < 0 ? top > 0 : top < bottom) ? top : null;
 }
 
 /** Reader intent, end-follow policy, disclosures and viewport changes.
@@ -42,11 +49,13 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   const position = useRef({ top: 0, height: 0, viewport: 0 });
   const [away, setAway] = useState(false), [fresh, setFresh] = useState(false);
   const [showReturn, setShowReturn] = useState(false);
-  const updateReturnControl = useCallback((el: HTMLDivElement) => {
-    const gap = bottomOf(el) - scrollOffset(el);
+  const updateReturnControl = useCallback((el: HTMLDivElement, {top, bottom, viewport}: ScrollPosition) => {
+    const gap = bottom - top;
+    const readingHeight = Math.max(1, viewport - historyComposerRoom(el));
+    const latest = latestNow.current;
     // Reader intent pauses immediately; the control waits for a meaningful
     // distance. Separate show/hide thresholds avoid flicker around one edge.
-    setShowReturn(shown => !latestNow.current || gap > Math.max(BOTTOM_TOLERANCE, Math.max(1,el.clientHeight-historyComposerRoom(el)) * (shown ? 0.2 : 0.6)));
+    setShowReturn(shown => !latest || gap > Math.max(BOTTOM_TOLERANCE, readingHeight * (shown ? 0.2 : 0.6)));
   }, []);
   const [replyComplete, setReplyComplete] = useState(false);
   const remember = useCallback(() => {
@@ -75,30 +84,25 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     deferredLayout.current = false;
     pointerHeld.current = false;
   }, []);
-  const readPosition = useCallback(() => {
-    const el = scroller.current;
-    if (!el) return;
+  const readPosition = useCallback((el: HTMLDivElement, view: ScrollPosition) => {
     positionRevision.current++;
-    const top = scrollOffset(el);
     deferredLayout.current = false;
     // A real upward gesture can start with a single pixel before the rest of
     // the scroll arrives. Clamping the offset preserves that direction while
     // making a bounce beyond the bottom read as no movement.
     // The end of a retained historical page is not the conversation's end.
     // Loading the next page must preserve reading, not follow its last row.
-    const near = latestNow.current && top >= position.current.top && atBottom(el);
+    const near = latestNow.current && view.top >= position.current.top && atBottom(view);
     following.current = near;
     readingLatest.current = near;
     setAway(!near);
-    updateReturnControl(el);
+    updateReturnControl(el, view);
     if (near) { anchor.current = null; setFresh(false); setReplyComplete(false); }
     else remember();
-    position.current = { top, height: el.scrollHeight, viewport: el.clientHeight };
+    position.current = view;
   }, [remember, updateReturnControl]);
-  const acceptReaderScroll = useCallback(() => {
-    const el = scroller.current;
-    if (!el) return false;
-    const top = scrollOffset(el), wheel = pendingWheel.current;
+  const acceptReaderScroll = useCallback((el: HTMLDivElement, view: ScrollPosition) => {
+    const top = view.top, wheel = pendingWheel.current;
     const wheelMoved = wheel && (top - wheel.top) * wheel.direction > 0.5;
     if ((pendingWheel.current && !wheelMoved)
       || (!wheelMoved && !nativeReading.current && !pointerHeld.current && !readerFrame.current && performance.now() > readerUntil.current)
@@ -110,19 +114,20 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     readerFrame.current = 0;
     readerUntil.current = performance.now() + SCROLL_IDLE_MS;
     releaseLayout();
-    readPosition();
+    readPosition(el, view);
     return true;
   }, [readPosition, releaseLayout]);
-  const sync = useCallback(function sync() {
+  const sync = useCallback(function sync(sample?: ScrollPosition) {
     const el = scroller.current;
-    if (!el || el.clientHeight === 0) return;
-    if (acceptReaderScroll()) return;
+    if (!el) return;
+    const view = sample ?? measureScroll(el);
+    if (view.viewport === 0 || acceptReaderScroll(el, view)) return;
     if (nativeReading.current) deferredLayout.current = true;
     // Input owns the interval before the compositor moves, as well as its
     // momentum. A layout write in either interval cancels native WebKit wheel
     // scrolling. scrollend retires that ownership; old engines use idle time.
     if (pendingWheel.current || nativeReading.current || pointerHeld.current) return;
-    const resized = el.scrollHeight !== position.current.height || el.clientHeight !== position.current.viewport;
+    const resized = view.height !== position.current.height || view.viewport !== position.current.viewport;
     // Native offset restoration may arrive after the observer's follow-up
     // frame. Keep that layout ownership until it settles; real input above
     // always wins immediately and clears this lease.
@@ -134,27 +139,29 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
         sync();
       });
     }
-    if (following.current) {
-      const bottom = bottomOf(el);
-      if (bottom - scrollOffset(el) > 0.5) el.scrollTop = bottom;
-    }
+    let target = view.top;
+    if (following.current) target = view.bottom;
     else if (viewportReading.current && performance.now() <= viewportReading.current.until) {
-      const target = Math.min(viewportReading.current.top, bottomOf(el));
-      if (Math.abs(scrollOffset(el) - target) > 0.5) el.scrollTop = target;
+      target = Math.min(viewportReading.current.top, view.bottom);
     }
     else if (anchor.current?.node.isConnected) {
       const { node, top } = anchor.current;
       const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - top;
-      if (Math.abs(delta) > 0.5) el.scrollTop += delta;
+      if (Math.abs(delta) > 0.5) target = el.scrollTop + delta;
     }
-    if (!following.current) setAway(!latestNow.current || !atBottom(el));
-    updateReturnControl(el);
-    position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
+    let settled = view;
+    if (Math.abs(target - view.top) > 0.5) {
+      el.scrollTop = target;
+      settled = measureScroll(el);
+    }
+    if (!following.current) setAway(!latestNow.current || !atBottom(settled));
+    updateReturnControl(el, settled);
+    position.current = settled;
   }, [acceptReaderScroll, updateReturnControl]);
   useLayoutEffect(() => {
     const el = scroller.current, body = column.current;
     if (!el || !body) return;
-    const observer = new ResizeObserver(sync);
+    const observer = new ResizeObserver(() => sync());
     observer.observe(el); observer.observe(body);
     let touchY: number | null = null;
     const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? null; };
@@ -201,8 +208,9 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
       // Keep one directional movement grant, rather than extending a timer.
       // A wheel past the end or consumed by a nested scroller gets no grant.
       if (delta) {
-        if (!wheelMovesTranscript(el, target, delta)) return;
-        pendingWheel.current = {top: scrollOffset(el), direction: Math.sign(delta)};
+        const top = wheelOrigin(el, target, delta);
+        if (top === null) return;
+        pendingWheel.current = {top, direction: Math.sign(delta)};
         // Pause before default scrolling, including when a resize is delivered
         // first. Do not retain a DOM anchor from before the new gesture.
         following.current = false;
@@ -294,7 +302,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     releaseReader();
     releaseLayout();
     viewportReading.current = null;
-    if (el) position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
+    if (el) position.current = measureScroll(el);
     return positionRevision.current;
   }, [releaseReader, releaseLayout]);
   /** A late page may restore only the position it captured. The guard runs
@@ -307,35 +315,39 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     viewportReading.current = null;
     restore();
     remember();
-    position.current = { top: scrollOffset(el), height: el.scrollHeight, viewport: el.clientHeight };
+    const view = measureScroll(el);
+    position.current = view;
+    if (view.viewport > 0) updateReturnControl(el, view);
     return true;
-  }, [releaseLayout, releaseReader, remember]);
+  }, [releaseLayout, releaseReader, remember, updateReturnControl]);
   const onScroll = () => {
     const el = scroller.current;
-    if (!el || el.clientHeight === 0 || acceptReaderScroll()) return;
+    if (!el) return;
+    const view = measureScroll(el);
+    if (view.viewport === 0 || acceptReaderScroll(el, view)) return;
     if (pendingWheel.current || nativeReading.current || pointerHeld.current) return;
     // An inspected disclosure keeps geometry ownership until reader input
     // retires it. A delayed native/virtualizer write is layout, even when it
     // reaches the bottom after the ordinary resize lease has expired.
-    if (anchor.current?.kind === 'disclosure' && anchor.current.node.isConnected) { sync(); return; }
+    if (anchor.current?.kind === 'disclosure' && anchor.current.node.isConnected) { sync(view); return; }
     const focus = document.activeElement;
     const composerOwnsLayout = focus?.matches("[data-composer-text]")
       || (composerHadFocus.current && (focus === document.body || !document.hasFocus()));
-    const resized = el.scrollHeight !== position.current.height || el.clientHeight !== position.current.viewport;
+    const resized = view.height !== position.current.height || view.viewport !== position.current.viewport;
     // A virtual layout can compensate to the current bottom while a seek is
     // filling its destination. That write must not retire the seek's ticket.
     if (virtual && !resized && !following.current && !composerOwnsLayout && !layoutFrame.current
-      && performance.now() >= layoutUntil.current && atBottom(el) && scrollOffset(el) > position.current.top) {
+      && performance.now() >= layoutUntil.current && atBottom(view) && view.top > position.current.top) {
       releaseLayout();
-      readPosition();
+      readPosition(el, view);
       return;
     }
     // Native caret restoration can outlive composer focus; BODY is not a reader action.
     if (following.current || composerOwnsLayout || layoutFrame.current || (virtual && performance.now() < layoutUntil.current) || resized) {
-      sync();
+      sync(view);
       return;
     }
-    if (Math.abs(scrollOffset(el) - position.current.top) >= 0.5) readPosition();
+    if (Math.abs(view.top - position.current.top) >= 0.5) readPosition(el, view);
   };
   const captureDisclosure = (event: MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return;
@@ -352,8 +364,9 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     // Inspecting a disclosure pins its geometry. It does not say the reader
     // left latest; only a real reader scroll or explicit history navigation does.
     following.current = false;
-    setAway(!latestNow.current || el.scrollHeight > el.clientHeight);
-    updateReturnControl(el);
+    const view = measureScroll(el);
+    setAway(!latestNow.current || view.bottom > 0);
+    updateReturnControl(el, view);
   };
   const toBottom = () => {
     positionRevision.current++;
@@ -365,7 +378,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   };
   const markReplyComplete = useCallback(() => {
     const el = scroller.current;
-    if (!readingLatest.current || (el && !atBottom(el))) setReplyComplete(true);
+    if (!readingLatest.current || (el && !atBottom(measureScroll(el)))) setReplyComplete(true);
   }, []);
   return { scroller, column, following, readingLatest, onScroll, captureDisclosure, toBottom,
     capturePositionTicket, beginPageLayout, acceptRestoredPosition, away, showReturn, fresh, replyComplete, markReplyComplete };

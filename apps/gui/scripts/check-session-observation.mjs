@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import {historyReadAuthorityChanged} from '../src/lib/history-read-retry.ts';
+import {historyReadAuthorityChanged, readHistoryWithRetry} from '../src/lib/history-read-retry.ts';
 const path = new URL('../src/views/DetailPane.tsx', import.meta.url);
 const source = readFileSync(path, 'utf8');
 const file = ts.createSourceFile(path.pathname, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -71,6 +71,7 @@ function fixture(row = {}, preview = false) {
   let currentRow = {id: 'tui/session', home: 'local', content_locator: 'locator:local', word: 'idle', category: 'custom-acp-agent', ...row};
   const bindings = {
     window: new EventTarget(), historyReadAuthorityChanged,
+    readHistoryWithRetry: (read, signal) => readHistoryWithRetry(read, signal, async () => {}),
     isImportApplying:()=>false,
     sessionImport:async(home,action)=>{
       previews.push([home,action]);
@@ -318,7 +319,13 @@ const cases = [
     const f=fixture({can_control:false});f.render();
     f.requests[0].resolve({kind:'available',binding:'native',following:true,configuration:{settings:{model:'recorded'},sources:{model:'recorded'}}});await flush();f.render();
     const tick=f.tick();await flush();assert.equal(f.follows(),0);assert.equal(f.requests.length,2);
-    f.requests[1].reject(Error('temporary metadata error'));await tick;
+    f.requests[1].reject(Error('temporary metadata error'));
+    await flush();
+    assert.equal(f.requests.length, 3, 'transient metadata failure retries the same read once');
+    assert.deepEqual(f.calls[2], f.calls[1]);
+    f.requests[2].reject(Error('temporary metadata error'));
+    await tick;
+    assert.equal(f.requests.length, 3);
     assert.equal(findReader(f.render()).props.reportedConfiguration.settings.model,'recorded','last good configuration survives a failed refresh');f.dispose();
   }],
   ['a revoked observation cannot publish its late answer and needs fresh authority', async () => {

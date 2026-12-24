@@ -5,12 +5,11 @@ import { gui } from "@/gen/catalog";
 import { Button } from "@/components/ui/button";
 import { ChoiceField } from "@/components/ui/choice-field";
 import { PiAccountDialog, PiModelField } from "@/views/PiAccount";
-import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle, DialogDescription, DialogBody } from "@/components/ui/dialog";
+import { Dialog, TaskOverlay, TaskActions, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {UserChatMessage} from "@/views/UserChatMessage";
 import { AgentConfirmation } from "@/components/ai-elements/agent";
 import { AgentTranscript } from "@/components/ai-elements/content";
 import { FilePreview } from "@/views/chat-files";
-import {ChatView} from "@/views/ChatView";
 import { StatusWord } from "@/components/StatusWord";
 
 export function KhorAgentSettings({ view, onChanged, disabled: running, openRequest=0, hideTrigger=false, session="wide/all" }: { session?:string;view: KhorAgentView | null; onChanged: (view: KhorAgentView) => void; disabled: boolean; openRequest?:number; hideTrigger?:boolean }) {
@@ -63,43 +62,20 @@ export function KhorAgentSettings({ view, onChanged, disabled: running, openRequ
 }
 
 export function KhorAgentResult({ record: c, latestReply, session="wide/all" }: { session?:string;record: CommandRecord;latestReply?:boolean }) {
-  const [error, setError] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
-  const [full,setFull]=useState<{id:string;binding:string}|null>(null),[fullBusy,setFullBusy]=useState(false);
-  const mounted=useRef(true);
-  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  const readFull=async()=>{
-    if(fullBusy)return;setFullBusy(true);setError(null);
-    try{const answer=await khorAgent('history',c.owner,{run:c.id,session});
-      const source=answer.data as {id?:unknown;binding?:unknown}|null;
-      if(!source||typeof source.id!=='string'||typeof source.binding!=='string')throw new Error('完整记录不可用');
-      if(mounted.current)setFull({id:source.id,binding:source.binding});
-    }catch(failure){if(mounted.current)setError(said(failure));}finally{if(mounted.current)setFullBusy(false);}
-  };
   const busy = c.status === "running" || c.status === "blocked", ask = c.agent?.approval;
   const outcome = ({ failed: "failed", interrupted: "errored", cancelled: "idle" } as Record<string, string>)[c.status];
-  const runDetails = [
-    c.agent?.model && `${gui.agent_model} ${c.agent.model}`,
-    c.owner_name && gui.console_owner(c.owner_name),
-  ].filter(Boolean).join(" · ");
-  return <article data-khor-agent-turn={c.id} data-khor-agent-status={c.status} aria-busy={busy} className="min-w-0 space-y-row text-read">
+  return <article data-khor-agent-turn={c.id} data-khor-agent-status={c.status} aria-busy={busy} className="min-w-0 space-y-xxs text-read">
     <UserChatMessage text={c.line} machine={c.owner} shown={c.owner_name??''} atMs={c.started_at_ms} onOpenFile={setFile}/>
     {outcome && <div className="flex justify-end text-caption"><StatusWord word={outcome} /></div>}
     <AgentTranscript latestReply={latestReply} updates={c.agent?.updates ?? []} busy={busy} fallback={c.stdout} completed={c.status === "done" && !c.agent?.updates_truncated}
       startedAt={c.started_at_ms} completedAt={c.ended_at_ms} onOpenFile={setFile} />
-    <div className="flex items-center gap-in text-caption">{c.agent?.updates_truncated&&<span className="text-muted-foreground">{gui.agent_detail_cut}</span>}<Button size="sm" variant="ghost" disabled={fullBusy} onClick={()=>void readFull()}>查看完整内容</Button></div>
-    <Dialog open={full!==null} onOpenChange={open=>{if(!open)setFull(null);}}><TaskOverlay purpose="preview" scrollable>
-      <DialogHeader>
-        <DialogTitle>完整内容</DialogTitle>
-        {runDetails && <DialogDescription data-khor-run-details>{runDetails}</DialogDescription>}
-      </DialogHeader>
-      <DialogBody className="flex min-h-0 flex-col">{full&&<ChatView id={full.id} still binding={full.binding} home={c.owner} machine={c.owner_name} category="khor" watch={busy}/>}</DialogBody>
-    </TaskOverlay></Dialog>
+    {c.agent?.updates_truncated && <p className="text-caption text-muted-foreground">{gui.agent_detail_cut}</p>}
     {c.stderr && <p className="text-callout text-secondary-foreground">{c.stderr}</p>}
     {ask && <div data-khor-agent-approval><AgentConfirmation key={ask.id} title={`${gui.agent_approve_hint}\n${ask.tool}\n${ask.arguments}`}
       options={[["allow", gui.approve], ["deny", gui.agent_deny]]} answer={null} canAnswer={c.status === "blocked"}
       onAnswer={(option) => khorAgent("answer", c.owner, { run: c.id, ask: ask.id, allow: option === "allow", session })} /></div>}
-    {(c.error || error) && <p role="alert" className="whitespace-pre-wrap break-all text-callout text-state-failed">{error || c.error}</p>}
+    {c.error && <p role="alert" className="whitespace-pre-wrap break-all text-callout text-state-failed">{c.error}</p>}
     {file !== null && <FilePreview machine={c.owner} shown={c.owner_name} here={false} path={file} onClose={() => setFile(null)} />}
   </article>;
 }

@@ -18,7 +18,7 @@ export type ImageViewerActions={close:()=>void;extra?:ReactNode};
 function ImageTool({grouped,...props}:ButtonProps&{grouped:boolean}){
  return grouped?<GlassItem tip={false} {...props}/>:<Button size="icon" variant="ghost" {...props}/>;
 }
-export function ImagePreview({source,name,kind='image',onStaged,toolbarSeat,viewerActions,fit=false}:{source:string;name:string;kind?:string;onStaged?:()=>void;toolbarSeat?:HTMLElement|null;viewerActions?:ImageViewerActions;fit?:boolean}){
+export function ImagePreview({source,name,kind='image',onStaged,toolbarSeat,viewerActions,fit=false,validatedBytes}:{source:string;name:string;kind?:string;onStaged?:()=>void;toolbarSeat?:HTMLElement|null;viewerActions?:ImageViewerActions;fit?:boolean;validatedBytes?:{mime:string;data:string}}){
  const coarse=useCoarse();
  const [viewerTools,setViewerTools]=useState<HTMLDivElement|null>(null);
  const toolSeat=viewerActions?viewerTools:toolbarSeat;
@@ -29,7 +29,7 @@ export function ImagePreview({source,name,kind='image',onStaged,toolbarSeat,view
  const [ratio,setRatio]=useState(1),[saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
  const writer=useRef<AbortController|null>(null);
  const shown=record?(original?record.source:record.rendered):source;
- const bytes=useMemo(()=>{const match=/^data:([^;,]+);base64,([\s\S]*)$/.exec(shown);return match&&downloadableResource(match[2])?{mime:match[1],data:match[2]}:null;},[shown]);
+ const bytes=useMemo(()=>{if(shown===source&&validatedBytes)return validatedBytes;const match=/^data:([^;,]+);base64,([\s\S]*)$/.exec(shown);return match&&downloadableResource(match[2])?{mime:match[1],data:match[2]}:null;},[shown,source,validatedBytes]);
  useEffect(()=>{setSaveError('');setSaving(false);return()=>{writer.current?.abort();writer.current=null;};},[shown]);
  const save=async()=>{
   if(!bytes||writer.current)return;const controller=new AbortController();writer.current=controller;setSaving(true);setSaveError('');

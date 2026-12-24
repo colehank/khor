@@ -9,7 +9,7 @@ import time
 home = Path(os.environ["HOME"])
 codex = Path(os.environ["CODEX_HOME"])
 if "--version" in sys.argv:
-    print("codex-cli 0.178.0")
+    print("codex-cli 0.179.0")
     raise SystemExit
 if sys.argv[1:] != ["app-server"]:
     raise SystemExit("unexpected isolated Codex operation")

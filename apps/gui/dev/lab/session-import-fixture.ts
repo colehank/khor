@@ -54,16 +54,25 @@ export function sessionImportFixture(homes:readonly string[]){
         if(!value.agents.some(agent=>agent.agent===action.agent))throw new Error('Unknown import agent');
         value.at_ms=Date.now();return {kind:'catalog',value:structuredClone(value)};
       }
-      const fingerprint=JSON.stringify([home,action.agent,action.native_id,action.intent]);
+      const move=action.kind==='apply_in_directory'?action:null;
+      const intent=action.kind==='apply'?action.intent:'import';
+      const fingerprint=JSON.stringify([home,action.agent,action.native_id,intent,move?.original,move?.cwd]);
       const previous=receipts.get(action.token);
       if(previous){if(previous.fingerprint!==fingerprint)throw new Error('Token belongs to another import');return structuredClone(previous.value);}
       const row=value.rows.find(row=>row.agent===action.agent&&row.native_id===action.native_id);
-      if(!row||row.takeover!==true||row.intent!==action.intent)throw new Error('Session is no longer importable');
+      if(!row||row.execution==='live')throw new Error('Session is no longer importable');
+      if(move){
+        if(row.reason!=='directory_missing'||row.cwd!==move.original||!move.cwd.startsWith('/')||move.cwd===move.original)
+          throw new Error('Session import is unavailable: directory_unavailable');
+        row.cwd=move.cwd;
+        row.reason=null;
+        row.intent='import';
+      }else if(!row.takeover||row.intent!==intent)throw new Error('Session is no longer importable');
       const sourceKey=JSON.stringify([home,row.agent,row.native_id]);
-      const id=(action.intent==='import'?managed.get(sourceKey)?.id:undefined)??'gui/lab-import-'+managed.size;
-      managed.set(action.intent==='fork'?fingerprint:sourceKey,{home,id,agent:row.agent,intent:action.intent,title:row.title+(action.intent==='fork'?' · 分支':'')});
-      if(action.intent==='import'){row.existing_id=id;row.legacy_readonly=false;row.takeover=false;}
-      const result:SessionImportReply={kind:'imported',home,id,intent:action.intent as ImportIntent};
+      const id=(intent==='import'?managed.get(sourceKey)?.id:undefined)??'gui/lab-import-'+managed.size;
+      managed.set(intent==='fork'?fingerprint:sourceKey,{home,id,agent:row.agent,intent,title:row.title+(intent==='fork'?' · 分支':'')});
+      if(intent==='import'){row.existing_id=id;row.legacy_readonly=false;row.takeover=false;}
+      const result:SessionImportReply={kind:'imported',home,id,intent};
       receipts.set(action.token,{fingerprint,value:result});return result;
     }
   };

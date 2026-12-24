@@ -11,8 +11,8 @@
 //! A writer lock establishes a loaded thread, NOT an attached terminal.
 //! Codex can retain idle threads after a frontend disconnects. The lock
 //! contains no frontend PID. Birth time and cwd cannot prove selection.
-//! Subagent sources can inherit the same TUI originator and cwd; they
-//! remain discoverable but never participate in terminal ownership.
+//! Subagent sources inherit the TUI originator and cwd. Their writers
+//! belong to the parent task and do not create independent session rows.
 //! Native terminal thread-id metadata identifies the selected thread, including
 //! resumes and switches. Without that signal ambiguous/resumed threads stay PID-less. Homes
 //! without the lock directory retain the older process/start-time join, whose
@@ -136,6 +136,8 @@ pub struct Codex {
     root: PathBuf,
 }
 
+const EXTERNAL_SESSION_IMPORTED: &str = "<EXTERNAL SESSION IMPORTED>";
+
 impl Codex {
     pub fn at(root: PathBuf) -> Codex {
         Codex { root }
@@ -194,24 +196,117 @@ impl Codex {
 
     /// Desktop and CLI share rollouts even when no standalone CLI is installed.
     /// Read metadata through the same resolver used by native transcript reads.
-    pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
+    pub(crate) fn stored_sessions(&self) -> crate::session_import::NativeSessions {
         let titles = self.stored_titles();
-        self.rollout_index(true)
+        let database_titles = self.database_titles();
+        let mut sessions = crate::session_import::NativeSessions {
+            subagents: self.delegated_thread_ids(),
+            ..Default::default()
+        };
+        for (named, rollout) in self.rollout_index(true) {
+            let Some(meta) = read_meta(&rollout.path).filter(|meta| meta.session_id == named)
+            else {
+                continue;
+            };
+            if meta.is_subagent || sessions.subagents.contains(&named) {
+                sessions.subagents.insert(named);
+                continue;
+            }
+            let title = titles.get(&meta.session_id).cloned().or_else(|| {
+                let (cwd, title) = database_titles.get(&meta.session_id)?;
+                (meta.cwd.as_deref().map(Path::new) == Some(cwd.as_path())).then(|| title.clone())
+            });
+            sessions.roots.push(khor_acp::CatalogSession {
+                id: named,
+                cwd: meta.cwd.map(PathBuf::from).unwrap_or_default(),
+                title,
+                updated_at: super::modified_at(&rollout.path),
+                archived: None,
+            });
+        }
+        sessions
+    }
+
+    /// Codex records delegated threads in its own state database. The rollout
+    /// header can lag this relation or use the parent's originator, so the
+    /// database edge is the authoritative child marker when it is available.
+    /// Discovery is read-only and deliberately tolerant of older databases
+    /// that predate `thread_spawn_edges`.
+    fn delegated_thread_ids(&self) -> std::collections::HashSet<String> {
+        let mut ids = std::collections::HashSet::new();
+        for connection in self.state_databases() {
+            let Ok(mut statement) = connection.prepare(
+                "SELECT child_thread_id FROM thread_spawn_edges
+                 WHERE child_thread_id IS NOT NULL AND trim(child_thread_id) <> ''",
+            ) else {
+                continue;
+            };
+            let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) else {
+                continue;
+            };
+            ids.extend(rows.filter_map(Result::ok));
+        }
+        ids
+    }
+
+    /// Prefer the newest state schema. Older or absent tables are optional.
+    fn state_databases(&self) -> impl Iterator<Item = rusqlite::Connection> {
+        let mut paths: Vec<_> = std::fs::read_dir(&self.root)
             .into_iter()
-            .filter_map(|(named, rollout)| {
-                let meta = read_meta(&rollout.path)?;
-                if named != meta.session_id {
-                    return None;
-                }
-                Some(khor_acp::CatalogSession {
-                    id: meta.session_id.clone(),
-                    cwd: meta.cwd.map(PathBuf::from).unwrap_or_default(),
-                    title: titles.get(&meta.session_id).cloned(),
-                    updated_at: super::modified_at(&rollout.path),
-                    archived: None,
-                })
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let path = entry.path();
+                let version = path
+                    .file_name()?
+                    .to_str()?
+                    .strip_prefix("state_")?
+                    .strip_suffix(".sqlite")?
+                    .parse::<u32>()
+                    .ok()?;
+                Some((version, path))
             })
-            .collect()
+            .collect();
+        paths.sort_unstable_by_key(|(version, _)| std::cmp::Reverse(*version));
+        paths.into_iter().filter_map(|(_, path)| {
+            let connection = rusqlite::Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .ok()?;
+            connection.busy_timeout(std::time::Duration::ZERO).ok()?;
+            Some(connection)
+        })
+    }
+
+    /// Desktop titles can exist only in the state database. Bind each name
+    /// to its native thread and recorded workspace before using it. Codex can
+    /// use a whole prompt as the title, so keep that metadata field bounded.
+    fn database_titles(&self) -> std::collections::HashMap<String, (PathBuf, String)> {
+        let mut titles = std::collections::HashMap::new();
+        for connection in self.state_databases() {
+            let statement = connection.prepare(
+                "SELECT id, cwd, substr(coalesce(nullif(trim(name), ''), title), 1, 256) FROM threads",
+            ).or_else(|_| connection.prepare("SELECT id, cwd, substr(title, 1, 256) FROM threads"));
+            let Ok(mut statement) = statement else {
+                continue;
+            };
+            let Ok(rows) = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            }) else {
+                continue;
+            };
+            for (id, cwd, title) in rows.filter_map(Result::ok) {
+                if !title.trim().is_empty() {
+                    titles.entry(id).or_insert((PathBuf::from(cwd), title));
+                }
+            }
+        }
+        titles
     }
 
     /// Official append-only name index: the newest complete update wins.
@@ -250,7 +345,13 @@ impl Codex {
 
     /// The rollout a process is writing: nearest start inside the
     /// window, confirmed by working directory when both are known.
-    fn rollout_of<'a>(&self, proc: &Proc, rollouts: &'a [Rollout], taken: &[&'a Path]) -> Join<'a> {
+    fn rollout_of<'a>(
+        &self,
+        proc: &Proc,
+        rollouts: &'a [Rollout],
+        taken: &[&'a Path],
+        delegated: &std::collections::HashSet<String>,
+    ) -> Join<'a> {
         let mut candidates: Vec<&Rollout> = rollouts
             .iter()
             .filter(|r| !taken.contains(&r.path.as_path()))
@@ -269,7 +370,7 @@ impl Codex {
                 unreadable = true;
                 continue;
             };
-            if meta.is_subagent {
+            if meta.is_subagent || delegated.contains(&meta.session_id) {
                 continue;
             }
             // The clock put them together; the directory confirms it.
@@ -450,14 +551,17 @@ impl Codex {
     /// workspace. Check the current header before asking App Server to write.
     /// App Server itself can unpack cold histories during thread/resume.
     pub(crate) fn import_matches(&self, uuid: &str, cwd: &Path) -> bool {
+        let delegated = self.delegated_thread_ids();
         self.rollout_index(true)
             .get(uuid)
             .filter(|row| row.path.symlink_metadata().is_ok_and(|m| m.is_file()))
             .and_then(|row| read_meta(&row.path))
             .is_some_and(|meta| {
                 meta.session_id == uuid
+                    && !meta.is_subagent
+                    && !delegated.contains(uuid)
                     && meta.cwd.as_deref().is_some_and(|recorded| {
-                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                        crate::session_import::matches_launch(cwd, Path::new(recorded))
                     })
             })
     }
@@ -484,6 +588,9 @@ impl Codex {
         {
             return Err(CONFLICT.into());
         }
+        if !self.import_matches(uuid, cwd) {
+            return Err(CONFLICT.into());
+        }
         let mut input = BufReader::new(std::fs::File::open(path).map_err(|_| INVALID)?);
         let mut line = String::new();
         let mut out = Vec::new();
@@ -505,8 +612,10 @@ impl Codex {
             if !header {
                 let meta = parse_meta(&line).ok_or(INVALID)?;
                 if meta.session_id != uuid
+                    || meta.is_subagent
+                    || self.delegated_thread_ids().contains(uuid)
                     || !meta.cwd.as_deref().is_some_and(|recorded| {
-                        crate::session_import::same_directory(cwd, Path::new(recorded))
+                        crate::session_import::matches_launch(cwd, Path::new(recorded))
                     })
                 {
                     return Err(CONFLICT.into());
@@ -630,6 +739,25 @@ impl Codex {
     }
 }
 
+/// A compaction can exceed the directory's entire JSON structure budget.
+/// Read the envelope and verify the replacement array without reconstructing
+/// nested messages, images, or tool results. IgnoredAny is zero-sized.
+pub(crate) fn is_compaction_snapshot(reader: impl std::io::Read) -> serde_json::Result<bool> {
+    #[derive(serde::Deserialize)]
+    struct Snapshot {
+        #[serde(rename = "type")]
+        kind: String,
+        #[serde(rename = "payload")]
+        _payload: Replacement,
+    }
+    #[derive(serde::Deserialize)]
+    struct Replacement {
+        #[serde(rename = "replacement_history")]
+        _history: Vec<serde::de::IgnoredAny>,
+    }
+    serde_json::from_reader::<_, Snapshot>(reader).map(|record| record.kind == "compacted")
+}
+
 /// These Codex records have no replay utterance. Compaction snapshots hold
 /// model context. Completed tool summaries mirror tools whose calls and
 /// outputs the replay parser reads from response_item.
@@ -647,6 +775,11 @@ pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
             }) && payload["sandbox_policy"].is_object()
         }
         Some("world_state") => payload["full"].is_boolean() && payload["state"].is_object(),
+        Some("token_usage_record") => {
+            payload["thread_id"].is_string()
+                && payload["turn_id"].is_string()
+                && payload["usage"].is_object()
+        }
         Some("compacted") => {
             payload["message"].is_string() || payload["replacement_history"].is_array()
         }
@@ -654,15 +787,111 @@ pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
             payload["encrypted_content"].is_string()
                 && payload["summary"].as_array().is_some_and(Vec::is_empty)
         }
+        Some("event_msg") if payload["type"] == "agent_message" => {
+            payload["message"] == EXTERNAL_SESSION_IMPORTED
+        }
+        Some("event_msg") if payload["type"] == "token_count" => payload["info"].is_object(),
         Some("event_msg") if payload["type"] == "item_completed" => {
-            let item = &payload["item"];
-            item["id"].is_string()
-                && matches!(
-                    item["type"].as_str(),
-                    Some("CommandExecution" | "McpToolCall" | "FileChange")
-                )
+            is_replay_receipt(&payload["item"])
         }
         _ => false,
+    }
+}
+
+// A page boundary may split a short event too. Use the same positive
+// identification for its reassembled form as for large deferred records.
+fn is_replay_receipt(item: &serde_json::Value) -> bool {
+    if !item["id"].as_str().is_some_and(|id| !id.is_empty()) {
+        return false;
+    }
+    match item["type"].as_str() {
+        Some("CommandExecution" | "McpToolCall" | "FileChange") => true,
+        Some("ImageView") => item["path"].is_string(),
+        Some("WebSearch") => item["query"].is_string() || item["action"].is_object(),
+        Some("FunctionCallOutput") => item["name"].is_string() && item["output"].is_string(),
+        Some("Extension") => match item["kind"].as_str() {
+            Some("web.search") => item["action"].is_object() && item["results"].is_array(),
+            Some("clock.sleep") => item["durationMs"].is_u64(),
+            _ => false,
+        },
+        Some("Reasoning") => {
+            item["summary_text"].as_array().is_some_and(Vec::is_empty)
+                && item["raw_content"].is_array()
+        }
+        Some("AgentMessage") => item["content"].as_array().is_some_and(|content| {
+            matches!(content.as_slice(), [text]
+                if matches!(text["type"].as_str(), Some("text" | "Text"))
+                    && text["text"] == EXTERNAL_SESSION_IMPORTED)
+        }),
+        _ => false,
+    }
+}
+
+fn generated_image(item: &serde_json::Value) -> Option<super::claude::Utterance> {
+    if item["kind"] != "image_gen.generation" || item["status"] != "completed" {
+        return None;
+    }
+    let data = item["result"].as_str()?;
+    let mime = if data.starts_with("iVBORw0KGgo") {
+        "image/png"
+    } else if data.starts_with("/9j/") {
+        "image/jpeg"
+    } else if data.starts_with("UklGR") {
+        "image/webp"
+    } else {
+        return None;
+    };
+    Some(super::claude::Utterance::Content {
+        user: false,
+        block: serde_json::json!({"type":"image","mimeType":mime,"data":data}),
+    })
+}
+
+// A native web action has both its call and its outcome in one record.
+// The matching WebSearch completion is a receipt, not a second invocation.
+fn web_action(payload: &serde_json::Value, out: &mut Vec<super::claude::Utterance>) {
+    use super::claude::Utterance;
+    let Some(id) = payload["id"].as_str().filter(|id| !id.is_empty()) else {
+        return;
+    };
+    let action = &payload["action"];
+    let name = match action["type"].as_str() {
+        Some("open_page" | "find_in_page") => "WebFetch",
+        Some("search") | None => "WebSearch",
+        _ => return,
+    };
+    out.push(Utterance::Tool(serde_json::json!({
+        "type":"tool_use","id":id,"name":name,"input":action
+    })));
+    if matches!(payload["status"].as_str(), Some("completed" | "failed")) {
+        out.push(Utterance::ToolDone(serde_json::json!({
+            "type":"tool_result","tool_use_id":id,"is_error":payload["status"]=="failed"
+        })));
+    }
+}
+
+fn tool_output(content: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match content {
+        Value::String(_) => content.clone(),
+        Value::Array(parts) => Value::Array(
+            parts
+                .iter()
+                .map(|part| {
+                    if part["type"] == "input_image"
+                        && let Some(mut image) =
+                            part["image_url"].as_str().and_then(super::media::image)
+                    {
+                        // Model inputs belong in tool details. Only the generation
+                        // event above publishes a standalone image in the transcript.
+                        image["annotations"] = serde_json::json!({"audience":["assistant"]});
+                        return image;
+                    }
+                    part.clone()
+                })
+                .collect(),
+        ),
+        _ => Value::String(content.to_string()),
     }
 }
 
@@ -731,14 +960,18 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                     }
                     match (p["type"].as_str(), p["message"].as_str()) {
                         (Some("user_message"), Some(m)) => out.push(Utterance::User(m.to_owned())),
-                        (Some("agent_message"), Some(m)) => out.push(public_message(
-                            m.to_owned(),
-                            p["phase"].as_str(),
-                            p["id"].as_str(),
-                        )),
+                        (Some("agent_message"), Some(m)) if m != EXTERNAL_SESSION_IMPORTED => out
+                            .push(public_message(
+                                m.to_owned(),
+                                p["phase"].as_str(),
+                                p["id"].as_str(),
+                            )),
                         (Some("item_completed"), _) => {
                             let item = &p["item"];
                             let kind = item["type"].as_str();
+                            if kind == Some("Extension") {
+                                out.extend(generated_image(item));
+                            }
                             if kind == Some("ContextCompaction")
                                 && let Some(id) = item["id"].as_str().filter(|id| !id.is_empty())
                             {
@@ -753,7 +986,10 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                     .filter_map(|c| c["text"].as_str())
                                     .collect::<Vec<_>>()
                                     .join("\n");
-                                if !text.is_empty() {
+                                if !text.is_empty()
+                                    && !(kind == Some("AgentMessage")
+                                        && text == EXTERNAL_SESSION_IMPORTED)
+                                {
                                     out.push(if kind == Some("UserMessage") {
                                         Utterance::User(text)
                                     } else {
@@ -784,7 +1020,9 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                 }
                 Some("response_item") => {
                     let p = &v["payload"];
-                    if let Some(name) = tool_call_name(p) {
+                    if p["type"] == "web_search_call" {
+                        web_action(p, &mut out);
+                    } else if let Some(name) = tool_call_name(p) {
                         let input = decoded_tool_input(p);
                         // Shaped as claude's `tool_use` block so
                         // that both vendors' pasts go through the
@@ -824,7 +1062,7 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                     .is_some_and(|code| code != 0);
                             out.push(Utterance::ToolDone(serde_json::json!({
                                 "type":"tool_result","tool_use_id":id,"is_error":failed,
-                                "content":if content.is_string() || content.is_array() { content.clone() } else { serde_json::Value::String(content.to_string()) }
+                                "content":tool_output(content)
                             })));
                         }
                     } else if p["type"] == "reasoning" {
@@ -956,9 +1194,10 @@ impl Adaptor for Codex {
             return sweep;
         }
         let rollouts = self.rollouts();
+        let delegated = self.delegated_thread_ids();
         let mut taken: Vec<&Path> = Vec::new();
         for (pid, proc) in live {
-            let (rollout, meta) = match self.rollout_of(proc, &rollouts, &taken) {
+            let (rollout, meta) = match self.rollout_of(proc, &rollouts, &taken, &delegated) {
                 Join::Session(r, m) => (r, m),
                 // A host, not a session (`Join::NoSession`).
                 Join::NoSession => continue,
@@ -999,6 +1238,7 @@ impl Codex {
             return sweep;
         }
         let mut rollout_ids = std::collections::BTreeSet::new();
+        let delegated = self.delegated_thread_ids();
         for rollout in self.rollouts() {
             let Some(id) = rollout
                 .path
@@ -1021,11 +1261,14 @@ impl Codex {
                 sweep.unmapped += 1;
                 continue;
             };
+            // Keep the ID in rollout_ids so the lock-only pass cannot
+            // reintroduce a child as a pending terminal selection.
+            if meta.is_subagent || delegated.contains(id) {
+                continue;
+            }
             let reading = discovered_state(&rollout.path, rollout.started_ms);
             let (word, at_ms) = reading.unwrap_or((State::Idle, rollout.started_ms));
-            if !meta.is_subagent {
-                sweep.terminal_threads.push(meta.session_id.clone());
-            }
+            sweep.terminal_threads.push(meta.session_id.clone());
             sweep.rows.push(Sighting {
                 state_pending: reading.is_none(),
                 vendor_session_id: meta.session_id.clone(),
@@ -1050,6 +1293,7 @@ impl Codex {
                 };
                 if path.extension().and_then(|s| s.to_str()) != Some("lock")
                     || rollout_ids.contains(id)
+                    || delegated.contains(id)
                 {
                     continue;
                 }
@@ -1115,28 +1359,128 @@ pub(crate) fn is_compressed(path: &Path) -> bool {
 fn read_meta(path: &Path) -> Option<Meta> {
     use std::io::{BufRead, BufReader, Read};
     let file = std::fs::File::open(path).ok()?;
-    let mut first = String::new();
-    if is_compressed(path) {
+    let mut reader: Box<dyn BufRead> = if is_compressed(path) {
         let decoder = ruzstd::decoding::StreamingDecoder::new(BufReader::new(file)).ok()?;
-        BufReader::new(decoder.take(1024 * 1024))
-            .read_line(&mut first)
-            .ok()?;
-    } else if path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(uuid_in_name)
-        .is_some_and(history_v4)
-    {
-        BufReader::new(file.take(1024 * 1024))
+        Box::new(BufReader::new(decoder))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+    let mut first = String::new();
+    let bounded = is_compressed(path)
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(uuid_in_name)
+            .is_some_and(history_v4);
+    if bounded {
+        reader
+            .by_ref()
+            .take(1024 * 1024)
             .read_line(&mut first)
             .ok()?;
         if !first.ends_with('\n') {
             return None;
         }
     } else {
-        BufReader::new(file).read_line(&mut first).ok()?;
+        reader.read_line(&mut first).ok()?;
     }
-    parse_meta(&first)
+    let mut meta = parse_meta(&first)?;
+    if !meta.is_subagent {
+        meta.is_subagent = delegated_bootstrap(reader, &meta.session_id);
+    }
+    Some(meta)
+}
+
+/// Some Codex TUI versions inherit a user header and omit the SQLite spawn
+/// edge. Their initial create_thread receipt still identifies the parent.
+/// Stop at real activity so a parent's later receipt cannot hide that parent.
+fn delegated_bootstrap(reader: impl std::io::BufRead, native: &str) -> bool {
+    use std::io::{BufRead, Read};
+    let mut reader = std::io::BufReader::new(reader.take(512 * 1024));
+    let mut line = String::new();
+    for _ in 0..64 {
+        line.clear();
+        if reader.read_line(&mut line).ok().is_none_or(|n| n == 0) || !line.ends_with('\n') {
+            return false;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            return false;
+        };
+        let p = &value["payload"];
+        if value["type"] == "response_item" && p["type"] == "function_call_output" {
+            if p["namespace"] != "codex_tui" || p["name"] != "create_thread" {
+                return false;
+            }
+            let Some(output) = p["output"].as_str() else {
+                return false;
+            };
+            let Some(body) = output
+                .trim()
+                .strip_prefix("<codex_delegation>")
+                .and_then(|s| s.strip_suffix("</codex_delegation>"))
+            else {
+                return false;
+            };
+            let Some((parent, input)) = body
+                .trim()
+                .strip_prefix("<source_thread_id>")
+                .and_then(|s| s.split_once("</source_thread_id>"))
+            else {
+                return false;
+            };
+            return parent != native
+                && parent.len() == 36
+                && parent.bytes().enumerate().all(|(index, byte)| match index {
+                    8 | 13 | 18 | 23 => byte == b'-',
+                    _ => byte.is_ascii_hexdigit(),
+                })
+                && (uuid_v7_ms(parent).is_some() || history_v4(parent))
+                && input
+                    .trim()
+                    .strip_prefix("<input>")
+                    .and_then(|s| s.strip_suffix("</input>"))
+                    .is_some();
+        }
+        if value["type"] == "response_item" && p["type"] == "message" && p["role"] == "user" {
+            let context = p["content"].as_array().is_some_and(|parts| {
+                !parts.is_empty()
+                    && parts.iter().all(|part| {
+                        let text = part["text"].as_str().unwrap_or("").trim_start();
+                        part["type"] == "input_text"
+                            && (text.starts_with("# AGENTS.md instructions for ")
+                                || text.starts_with("<environment_context"))
+                    })
+            });
+            if !context {
+                return false;
+            }
+        }
+        let activity = if value["type"] == "event_msg" {
+            matches!(p["type"].as_str(), Some("user_message" | "agent_message"))
+                || p["type"] == "item_completed"
+                    && matches!(
+                        p["item"]["type"].as_str(),
+                        Some(
+                            "UserMessage"
+                                | "AgentMessage"
+                                | "Reasoning"
+                                | "CommandExecution"
+                                | "McpToolCall"
+                        )
+                    )
+        } else if value["type"] == "response_item" {
+            matches!(
+                p["type"].as_str(),
+                Some("function_call" | "custom_tool_call" | "local_shell_call" | "reasoning")
+            ) || p["type"] == "message" && p["role"] == "assistant"
+        } else {
+            false
+        };
+        if activity {
+            return false;
+        }
+    }
+    false
 }
 
 pub(crate) fn matches_header(first: &str, native: &str) -> bool {
@@ -1165,7 +1509,12 @@ fn parse_meta(first: &str) -> Option<Meta> {
         cwd: p["cwd"].as_str().map(str::to_owned),
         // originator is inherited by spawned threads. The source records
         // that role explicitly, independently of the shared session_id.
-        is_subagent: p["source"].get("subagent").is_some(),
+        is_subagent: !p["source"]["subagent"].is_null()
+            || p["source"] == "subagent"
+            || matches!(
+                p["thread_source"].as_str(),
+                Some("subagent" | "guardian_review")
+            ),
     })
 }
 
@@ -1772,7 +2121,7 @@ mod tests {
         assert!(codex.rollouts().is_empty());
         assert!(codex.full_session_id(&leaf).is_none());
         assert!(codex.unique_history(&leaf, None).unwrap().is_none());
-        assert_eq!(codex.stored_sessions()[0].id, id);
+        assert_eq!(codex.stored_sessions().roots[0].id, id);
         assert_eq!(
             codex.unique_history(&leaf, Some(id)).unwrap(),
             Some((id.to_owned(), path.clone()))
@@ -1795,7 +2144,7 @@ mod tests {
             format!("{}{}", " ".repeat(1024 * 1024), history),
         ] {
             std::fs::write(&path, invalid).unwrap();
-            assert!(codex.stored_sessions().is_empty());
+            assert!(codex.stored_sessions().roots.is_empty());
             assert!(codex.unique_history(&leaf, Some(id)).unwrap().is_none());
             assert!(!codex.import_matches(id, root.path()));
             assert!(codex.rollout_path(id).is_none());
@@ -2055,11 +2404,12 @@ mod tests {
 mod current {
     use super::*;
     use crate::adaptor::claude::Utterance;
-    use std::fs::{File, OpenOptions};
+    use std::fs::OpenOptions;
     use std::io::Write;
 
     const THREAD: &str = "019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa";
     const OTHER: &str = "019fd755-e465-7aaa-8aaa-bbbbbbbbbbbb";
+    const ORDINARY: &str = "019fd755-e466-7aaa-8aaa-cccccccccccc";
 
     struct Home(PathBuf);
 
@@ -2086,7 +2436,7 @@ mod current {
             path
         }
 
-        fn writer(&self, id: &str) -> File {
+        fn writer(&self, id: &str) -> FileLease {
             let dir = self.0.join("thread-writer-locks");
             std::fs::create_dir_all(&dir).unwrap();
             OpenOptions::new()
@@ -2103,7 +2453,7 @@ mod current {
                 .open(dir.join(format!("{id}.lock")))
                 .unwrap();
             file.try_lock().unwrap();
-            file
+            FileLease::from_locked(file)
         }
     }
 
@@ -2160,7 +2510,234 @@ mod current {
     }
 
     #[test]
-    fn subagents_do_not_take_away_the_parent_terminal_identity() {
+    fn thread_roles_come_from_explicit_metadata_not_parentage() {
+        for (mut payload, child) in [
+            (serde_json::json!({"source":"subagent"}), true),
+            (serde_json::json!({"thread_source":"subagent"}), true),
+            (serde_json::json!({"thread_source":"guardian_review"}), true),
+            (
+                serde_json::json!({"source":"vscode","forked_from_id":OTHER}),
+                false,
+            ),
+            (serde_json::json!({"source":{"subagent":null}}), false),
+        ] {
+            payload["id"] = serde_json::json!(THREAD);
+            let row = serde_json::json!({"type":"session_meta","payload":payload});
+            assert_eq!(parse_meta(&row.to_string()).unwrap().is_subagent, child);
+        }
+    }
+
+    #[test]
+    fn delegated_bootstrap_requires_an_initial_complete_parent_receipt() {
+        let receipt = |parent: &str| {
+            serde_json::json!({"type":"response_item","payload":{
+            "type":"function_call_output","namespace":"codex_tui","name":"create_thread",
+            "output":format!("<codex_delegation>\n<source_thread_id>{parent}</source_thread_id>\n<input>Review</input>\n</codex_delegation>")
+        }}).to_string() + "\n"
+        };
+        let read = |text: &str| delegated_bootstrap(std::io::Cursor::new(text), OTHER);
+        let valid = receipt(THREAD);
+        assert!(read(&valid));
+        assert!(!read(&receipt(OTHER)));
+        assert!(!read(&receipt("not-a-thread")));
+        assert!(!read(valid.trim_end()));
+        assert!(!read(&format!(
+            "{}\n{valid}",
+            item("UserMessage", "question")
+        )));
+        assert!(!read(&format!(
+            "{}\n{valid}",
+            serde_json::json!({"type":"response_item","payload":{
+                "type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}]
+            }})
+        )));
+        let meta = "{\"type\":\"turn_context\",\"payload\":{}}\n";
+        assert!(!read(&format!("{}{valid}", meta.repeat(64))));
+        assert!(!read(&format!("{}{valid}", " ".repeat(512 * 1024))));
+        let home = Home::new("compressed-bootstrap");
+        let path = home.rollout(OTHER, "", &valid);
+        let compressed = path.with_extension("jsonl.zst");
+        let data = std::fs::read(&path).unwrap();
+        let packed = ruzstd::encoding::compress_to_vec(
+            data.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        std::fs::write(&compressed, packed).unwrap();
+        assert!(read_meta(&compressed).unwrap().is_subagent);
+    }
+
+    #[test]
+    fn codex_delegation_uses_relationships_and_preserves_ordinary_exec() {
+        let home = Home::new("tui-delegation");
+        let codex = Codex::at(home.0.clone());
+        let db = rusqlite::Connection::open(home.0.join("state_5.sqlite")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE thread_spawn_edges(
+                parent_thread_id TEXT NOT NULL,
+                child_thread_id TEXT NOT NULL PRIMARY KEY,
+                status TEXT NOT NULL
+            )",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO thread_spawn_edges VALUES(?1, ?2, 'completed')",
+            [THREAD, OTHER],
+        )
+        .unwrap();
+        let marker = format!(
+            "<codex_delegation>\n  <source_thread_id>{THREAD}</source_thread_id>\n  <input>Review</input>\n</codex_delegation>"
+        );
+        let output = serde_json::json!({"type":"response_item","payload":{
+            "type":"function_call_output","namespace":"codex_tui","name":"create_thread","output":marker
+        }});
+        // The parent can quote the whole envelope or run the same tool later.
+        let question = item("UserMessage", &marker);
+        home.rollout(THREAD, "", &format!("{question}\n{output}\n"));
+        let context = serde_json::json!({"type":"response_item","payload":{
+            "type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context/>"}]
+        }});
+        let path = home.rollout(OTHER, "", &format!("{context}\n{output}\n"));
+        db.execute("DELETE FROM thread_spawn_edges", []).unwrap();
+        let _writer = home.writer(OTHER);
+        let catalog = codex.stored_sessions();
+        assert_eq!(catalog.roots.len(), 1);
+        assert_eq!(catalog.roots[0].id, THREAD);
+        assert!(catalog.subagents.contains(OTHER));
+        assert!(codex.sweep(&Procs::of([])).rows.is_empty());
+        assert!(!codex.import_matches(OTHER, Path::new("/project")));
+        assert!(
+            codex
+                .import_transcript(OTHER, Path::new("/project"), &path)
+                .is_err()
+        );
+        for (field, value) in [
+            ("namespace", "other"),
+            ("name", "read"),
+            ("output", "created"),
+        ] {
+            let mut ordinary = output.clone();
+            ordinary["payload"][field] = value.into();
+            let path = home.rollout(ORDINARY, "", &format!("{ordinary}\n"));
+            let body = std::fs::read_to_string(&path).unwrap();
+            let (first, rest) = body.split_once('\n').unwrap();
+            let mut meta: serde_json::Value = serde_json::from_str(first).unwrap();
+            meta["payload"]["source"] = "exec".into();
+            meta["payload"]["originator"] = "codex_exec".into();
+            std::fs::write(path, format!("{meta}\n{rest}")).unwrap();
+            assert_eq!(codex.stored_sessions().roots.len(), 2);
+            assert!(
+                codex
+                    .stored_sessions()
+                    .roots
+                    .iter()
+                    .any(|row| row.id == ORDINARY)
+            );
+        }
+    }
+
+    #[test]
+    fn codex_desktop_titles_and_import_markers_preserve_real_messages() {
+        let home = Home::new("desktop-titles");
+        let codex = Codex::at(home.0.clone());
+        let db = rusqlite::Connection::open(home.0.join("state_5.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE threads(id TEXT PRIMARY KEY,cwd TEXT,name TEXT,title TEXT)")
+            .unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES(?1, '/project', NULL, 'Desktop title')",
+            [THREAD],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES(?1, '/elsewhere', NULL, 'Foreign title')",
+            [OTHER],
+        )
+        .unwrap();
+        let marker = "<EXTERNAL SESSION IMPORTED>";
+        let answer = item("AgentMessage", "real reply");
+        let legacy = serde_json::json!({"type":"event_msg","payload":{"type":"agent_message","message":marker}});
+        home.rollout(THREAD, "", &format!("{answer}\n{legacy}\n"));
+        home.rollout(OTHER, "", &(item("UserMessage", "actual question") + "\n"));
+        let catalog = codex.stored_sessions();
+        assert_eq!(catalog.roots[0].title.as_deref(), Some("Desktop title"));
+        assert_eq!(
+            catalog.roots[1].title, None,
+            "a different workspace cannot supply the title"
+        );
+        assert_eq!(
+            codex.last_said(&crate::live::clean_leaf(THREAD)).as_deref(),
+            Some("real reply")
+        );
+        assert!(utterances_of(&item("AgentMessage", marker)).is_empty());
+        assert!(
+            matches!(&utterances_of(&item("UserMessage", marker))[0], Utterance::User(t) if t == marker)
+        );
+        assert!(!utterances_of(&item("AgentMessage", &format!("Quoted {marker}"))).is_empty());
+    }
+
+    #[test]
+    fn codex_database_metadata_is_optional_and_read_only() {
+        let home = Home::new("database-metadata");
+        let codex = Codex::at(home.0.clone());
+        home.rollout(THREAD, "", "");
+        let file = home.0.join("state_5.sqlite");
+        assert_eq!(codex.stored_sessions().roots.len(), 1);
+        assert!(!file.exists());
+        let db = rusqlite::Connection::open(&file).unwrap();
+        db.execute_batch("CREATE TABLE threads(id TEXT, cwd TEXT, title TEXT)")
+            .unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES(?1, '/project', 'Legacy title')",
+            [THREAD],
+        )
+        .unwrap();
+        std::fs::write(home.0.join("state_99.sqlite"), "invalid SQLite").unwrap();
+        assert_eq!(
+            codex.stored_sessions().roots[0].title.as_deref(),
+            Some("Legacy title")
+        );
+        let newer = rusqlite::Connection::open(home.0.join("state_10.sqlite")).unwrap();
+        newer
+            .execute_batch("CREATE TABLE threads(id TEXT, cwd TEXT, name TEXT, title TEXT)")
+            .unwrap();
+        newer
+            .execute(
+                "INSERT INTO threads VALUES(?1, '/project', 'Renamed session', 'First prompt')",
+                [THREAD],
+            )
+            .unwrap();
+        assert_eq!(
+            codex.stored_sessions().roots[0].title.as_deref(),
+            Some("Renamed session")
+        );
+        newer
+            .execute(
+                "UPDATE threads SET name = '', title = ?1",
+                ["长".repeat(1000)],
+            )
+            .unwrap();
+        assert_eq!(
+            codex.stored_sessions().roots[0]
+                .title
+                .as_ref()
+                .unwrap()
+                .chars()
+                .count(),
+            256
+        );
+        newer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let began = std::time::Instant::now();
+        assert_eq!(codex.stored_sessions().roots.len(), 1);
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
+        newer.execute_batch("ROLLBACK").unwrap();
+        assert!(codex.state_databases().all(|connection| {
+            connection
+                .execute_batch("CREATE TABLE must_not_be_created(value TEXT)")
+                .is_err()
+        }));
+    }
+
+    #[test]
+    fn subagent_writers_never_become_session_rows_or_terminal_candidates() {
         let home = Home::new("tui-subagents");
         let parent = home.rollout(THREAD, "", &(item("AgentMessage", "parent answer") + "\n"));
         let child = home.rollout(OTHER, "", &(item("AgentMessage", "child answer") + "\n"));
@@ -2195,22 +2772,13 @@ mod current {
                 },
             )])
             .with_commands([(700, vec![name.into()])]);
-            let rows = codex.sweep(&procs).rows;
-            assert_eq!(rows.len(), 2, "subagents remain discoverable");
-            assert!(
-                rows.iter()
-                    .find(|r| r.vendor_session_id == THREAD)
-                    .unwrap()
-                    .pids
-                    .is_empty()
-            );
-            assert!(
-                rows.iter()
-                    .find(|r| r.vendor_session_id == OTHER)
-                    .unwrap()
-                    .pids
-                    .is_empty()
-            );
+            let sweep = codex.sweep(&procs);
+            assert_eq!(sweep.rows.len(), 1);
+            assert_eq!(sweep.rows[0].vendor_session_id, THREAD);
+            assert!(sweep.rows[0].pids.is_empty());
+            assert_eq!(sweep.terminal_threads, [THREAD]);
+            assert!(sweep.pending_threads.is_empty());
+            assert_eq!(sweep.unmapped, 0);
             assert_eq!(
                 codex.last_said(&crate::live::clean_leaf(THREAD)).as_deref(),
                 Some("parent answer")
@@ -2227,12 +2795,12 @@ mod current {
             },
         )])
         .with_commands([(700, vec!["codex".into()])]);
-        let rows = codex.sweep(&procs).rows;
-        assert_eq!(rows.len(), 1);
-        assert!(
-            rows[0].pids.is_empty(),
-            "a lone child is still not a terminal frontend"
-        );
+        let sweep = codex.sweep(&procs);
+        assert!(sweep.rows.is_empty());
+        assert!(sweep.terminal_threads.is_empty());
+        assert!(sweep.pending_threads.is_empty());
+        assert!(codex.has_writer(OTHER).unwrap());
+        assert!(codex.rollout_path(OTHER).is_some());
     }
 
     #[test]

@@ -54,9 +54,12 @@ if (runtime.mode === 'frontend') {
     for (const key of Object.keys(localStorage)) if (key.startsWith('khor.')) localStorage.removeItem(key);
     localStorage.setItem('khor.lab.identity', identity);
     localStorage.setItem('khor.lang', 'zh');
-    const active = scene.session ?? sessionIds[0];
+    // A real-data Lab must open on the landing itself. Restoring one of the
+    // synthetic tabs here makes the first frame look like a production read
+    // failure before the user has even opened the local import flow.
+    const active = realData ? null : (scene.session ?? sessionIds[0]);
     const available = sessionIds.map(id=>id==='wide/all'&&khorSession?khorSession:runtime.scene==='dsh'&&id==='gui/codex-review'?'gui/dsh-review':id);
-    const tabs = [active,...available.filter(id => id !== active)].slice(0,items);
+    const tabs = active === null ? [] : [active,...available.filter(id => id !== active)].slice(0,items);
     localStorage.setItem('khor.sessions.tabs', JSON.stringify({tabs,active}));
     const landing = ['workspace','workspaces'].includes(runtime.scene) ? 'workspaces' : ['devices', 'pairing'].includes(runtime.scene) ? 'devices' : runtime.scene === 'browser' ? 'browser' : runtime.scene === 'quota' ? 'quota' : 'sessions';
     localStorage.setItem('khor.place', JSON.stringify({landing, screen: 'list'}));
@@ -95,7 +98,7 @@ if (runtime.mode === 'frontend') {
         return Response.json(path);
       }else body=await request.json();
       if(realData&&isLocalRead(command,body))return original('/__real_data/'+command,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:request.signal});
-      if(realData&&(localReadBlocked.includes(command)||(command==='khor_agent'&&body.action!=='read')))return Response.json(localReadOnlyMessage,{status:409});
+      if(realData&&(command==='session_import'||localReadBlocked.includes(command)||(command==='khor_agent'&&body.action!=='read')))return Response.json(localReadOnlyMessage,{status:409});
       if(['chat_poll','chat_wait'].includes(command)&&fixture.request('__ai_preview/poll-state')==='fail')return Response.json('读取暂时中断',{status:503});
       if(command==='app_update_check')await new Promise(resolve=>setTimeout(resolve,900));
       if(command==='history_page'){

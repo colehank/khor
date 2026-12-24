@@ -245,12 +245,20 @@ impl AgentDoc {
             return None;
         };
         let spec: Spec = serde_json::from_str(&json).ok()?;
-        if let Some(Origin::Builtin { id }) = &spec.origin {
+        let resolved = match &spec.origin {
+            Some(Origin::Builtin { id }) => registry::builtin(id),
+            None => registry::legacy_builtin_id(&spec)
+                .filter(|id| *id == name)
+                .and_then(registry::builtin),
+            Some(_) => None,
+        };
+        if let Some(current) = resolved.and_then(|entry| entry.spec()) {
             // A release changes the local resolution only, never the synced
-            // document. Unknown future IDs keep their compatibility argv.
-            if let Some(current) = registry::builtin(id).and_then(|entry| entry.spec()) {
-                return Some(current);
-            }
+            // document. Untagged migration is limited to standard ids with
+            // exact historical argv; Custom/Registry, aliases and edited
+            // commands keep their stored spelling. Unknown future Builtin IDs
+            // keep their compatibility argv.
+            return Some(current);
         }
         Some(spec)
     }
@@ -394,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn only_proven_builtin_registration_tracks_the_execution_release() {
+    fn builtin_and_legacy_defaults_resolve_after_sync_without_rewriting() {
         let old = spec("npx", &["-y", "@agentclientprotocol/codex-acp@2.2.2"]);
         let mut tagged = old.clone();
         tagged.origin = Some(Origin::Builtin {
@@ -413,24 +421,79 @@ mod tests {
         let before = second.version();
         let builtin = registry::builtin("codex-acp").unwrap().spec().unwrap();
         assert_eq!(second.get("auto"), Some(builtin.clone()));
-        assert_eq!(second.get("codex-acp"), Some(old.clone()));
+        assert_eq!(second.get("codex-acp"), Some(builtin.clone()));
         assert_eq!(second.get("manual"), Some(manual.clone()));
         assert_eq!(manual.launch(), old.launch());
         assert_eq!(tagged.launch(), old.launch());
         second.set("auto", &builtin).unwrap();
+        second.set("codex-acp", &builtin).unwrap();
         assert_eq!(second.version(), before);
-        let raw = second
-            .inner
-            .get_map(AGENTS)
-            .get("auto")
-            .unwrap()
-            .into_value()
-            .unwrap();
-        let LoroValue::String(json) = raw else {
-            panic!("missing old spelling")
-        };
-        let stored: Spec = serde_json::from_str(&json).unwrap();
-        assert_eq!(stored, tagged);
+        for (name, expected) in [("auto", tagged), ("codex-acp", old)] {
+            let raw = second
+                .inner
+                .get_map(AGENTS)
+                .get(name)
+                .unwrap()
+                .into_value()
+                .unwrap();
+            let LoroValue::String(json) = raw else {
+                panic!("missing old spelling")
+            };
+            assert_eq!(serde_json::from_str::<Spec>(&json).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn all_six_legacy_defaults_resolve_in_the_inventory() {
+        for (name, package) in [
+            ("codex-acp", "@agentclientprotocol/codex-acp@1.7.0"),
+            ("codex-acp", "@agentclientprotocol/codex-acp@2.2.2"),
+            ("codex-acp", "@agentclientprotocol/codex-acp@2.13.0"),
+            ("claude-acp", "@agentclientprotocol/claude-agent-acp@0.70.0"),
+            ("claude-acp", "@agentclientprotocol/claude-agent-acp@0.94.0"),
+            (
+                "claude-acp",
+                "@agentclientprotocol/claude-agent-acp@0.115.0",
+            ),
+        ] {
+            let doc = AgentDoc::new(1).unwrap();
+            let stored = spec("npx", &["-y", package]);
+            doc.set(name, &stored).unwrap();
+            let builtin = registry::builtin(name).unwrap().spec().unwrap();
+            assert_eq!(doc.all(), vec![(name.to_owned(), builtin)], "{package}");
+        }
+    }
+
+    #[test]
+    fn untagged_builtin_migration_preserves_provenance_aliases_and_edits() {
+        let pin = "@agentclientprotocol/codex-acp@2.2.2";
+        let legacy = spec("npx", &["-y", pin]);
+        let doc = AgentDoc::new(1).unwrap();
+        for name in ["my-codex", "claude-acp"] {
+            doc.set(name, &legacy).unwrap();
+            assert_eq!(doc.get(name), Some(legacy.clone()));
+        }
+
+        let name = "codex-acp";
+        doc.set(name, &legacy).unwrap();
+        let mut custom = legacy.clone();
+        custom.origin = Some(Origin::Custom);
+        let mut registry = legacy;
+        registry.origin = Some(Origin::Registry {
+            id: name.into(),
+            revision: "old".into(),
+        });
+        for stored in [
+            custom,
+            registry,
+            spec("npx", &["-y", pin, "--profile=other"]),
+            spec("npx", &["--yes", pin]),
+            spec("npx", &["-y", "@agentclientprotocol/codex-acp@2.2.20"]),
+            spec("/usr/local/bin/npx", &["-y", pin]),
+        ] {
+            doc.set(name, &stored).unwrap();
+            assert_eq!(doc.get(name), Some(stored));
+        }
     }
 
     #[test]

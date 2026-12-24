@@ -504,7 +504,27 @@ ${serverLog}`);
     },
   ];
   await page.route("**/launch_presets", r=>r.fulfill({contentType:"application/json",body:"[]"}));
-  if(pairingGate)await page.route('**/session_drafts',r=>r.fulfill({json:[]}));
+  if (pairingGate) {
+    // Scan runs against a static bundle. Keep the background reads of the
+    // Machines page on the fixture bridge even while WebKit replaces a page.
+    const scanHost = {
+      session_drafts: [],
+      pending_list: { holds: false, rows: [] },
+      day_strips: {},
+      page_icons: {},
+      ssh_config_hosts: [],
+      traffic_room: 0,
+      face_here: null,
+      menu_state: null,
+      app_update_ui_ready: null,
+      set_window_theme: null,
+      scan_ui_begin: null,
+      scan_ui_end: null,
+    };
+    for (const [command, json] of Object.entries(scanHost)) {
+      await page.route(`**/${command}`, route => route.fulfill({ json }));
+    }
+  }
   await page.route("**/sessions", (r) =>
     r.fulfill({ contentType: "application/json", body: JSON.stringify(rows) }),
   );

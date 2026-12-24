@@ -3,6 +3,24 @@ import type {AcpItem,AcpTool} from '@/lib/acp-view';
 import type {HistoryRecordRef} from '@/gen/bindings/HistoryRecordRef';
 export const recordToolKey=(reference:HistoryRecordRef)=>`${reference.start}:${reference.end}:${reference.item??'record'}`;
 type Patch=Partial<AcpTool>&{id:string};
+
+// A projection has record-local keys and offsets, even when TypeScript sees
+// only AcpTool. Passing those fields into the timeline moves the very row
+// that owns this read. Only transfer tool data across that boundary.
+function toolPatch(tool:AcpTool, full:boolean):Patch {
+ const {id,status}=tool;
+ if(!full)return {id,status};
+ const patch:Patch={id,status};
+ for(const field of toolFields){
+  if(tool[field]!==undefined)Object.assign(patch,{[field]:tool[field]});
+ }
+ return patch;
+}
+const toolFields = [
+ 'title','kind','raw','where','locationLines','diff','diffs','patches','media','out',
+ 'commandAction','presentation','name','sourceTool','sourceRecords','deferred','toolChange',
+] as const satisfies readonly (keyof AcpTool)[];
+
 /** Large result records settle the original tool widget. Only small status
  * facts remain when the media/body owner goes offscreen; no second body cache. */
 export function useRecordTools(owner:string,references:HistoryRecordRef[],opened:ReadonlySet<string>){
@@ -15,7 +33,7 @@ export function useRecordTools(owner:string,references:HistoryRecordRef[],opened
  const offer=(source:string,reference:HistoryRecordRef,items:AcpItem[],full:boolean)=>{
   const key=recordToolKey(reference);
   if(current.current.owner!==source||!current.current.keys.has(key))return;
-  const tools=items.filter((item):item is AcpTool&{who:'tool'}=>item.who==='tool').map(item=>full?item:{id:item.id,status:item.status});
+  const tools=items.flatMap(item=>item.who==='tool'?[toolPatch(item,full)]:[]);
   if(!tools.length)return;
   setState(previous=>{
    if(current.current.owner!==source||!current.current.keys.has(key))return previous;

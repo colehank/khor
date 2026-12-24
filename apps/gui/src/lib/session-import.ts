@@ -4,9 +4,72 @@ import {pathKey} from '@/lib/session-cwd';
 
 export const importRowKey=(home:string,row:ImportRow)=>JSON.stringify([home,row.agent,row.native_id]);
 
+// A discovery can replace the history route or the takeover verdict without
+// changing the last message. Ignore refreshes of unrelated providers.
+export function importPreviewRevision(home:string,row:ImportRow,source:ImportAgent|undefined){
+  return JSON.stringify([importRowKey(home,row),source?.at_ms,source?.version,source?.read,
+    row.updated_at,row.cwd,row.preview,row.intent,row.reason,row.execution,row.takeover,row.existing_id,row.legacy_readonly]);
+}
+
+// Match the execution host's FRESH_MS. Wall clocks on different devices can
+// disagree, so only add time spent browsing locally to the host's age.
+export const importFreshMs=60_000;
+export function importSourceExpired(catalog:ImportCatalog,source:ImportAgent,elapsed=0){
+  return source.at_ms===null||catalog.at_ms<source.at_ms||
+    catalog.at_ms-source.at_ms+elapsed>importFreshMs;
+}
+
+/** A negative restore verdict from a legacy snapshot is provisional until the
+ * selected agent has answered a fresh capability handshake. Older snapshots
+ * may carry a null timestamp, so the caller must not use null as evidence that
+ * the verdict is current. */
+export function importPreviewRefreshRequired(catalog:ImportCatalog,source:ImportAgent|undefined,row:ImportRow,elapsed=0){
+  if(row.reason==='adapter_unavailable'||row.reason==='stale')return true;
+  // A current source that explicitly advertises no read capability is a
+  // completed negative handshake. Explain it immediately instead of
+  // refreshing once for every row click.
+  if(source?.read===false&&source.status!=='unasked'&&source.status!=='failed')return false;
+  // A restore-negative result from an old catalog is provisional. Once the
+  // selected source has completed a current handshake, keep that negative
+  // capability instead of refreshing on every row click.
+  if(row.reason==='restore_unsupported'){
+    if(!source||source.at_ms===null||source.status==='unasked'||source.status==='failed')return true;
+    // A local history scan has no negotiated create/load/resume/fork facts.
+    // Re-run the handshake before presenting it as a permanent limitation.
+    if(source.create===false&&!source.load&&!source.resume&&!source.fork)return true;
+    return false;
+  }
+  return !!source&&importSourceExpired(catalog,source,elapsed);
+}
+
+export function importRefreshChoices(catalog:ImportCatalog,fleet:AgentFleet|null,force:boolean){
+  const choices=importAgentChoices(catalog,fleet);
+  if(force)return choices;
+  if(!fleet)return [];
+  const installed=discoveredImportAgents(fleet);
+  // A native store may answer before an installed adapter initializes.
+  // Recheck that fallback even when the directory listing itself is recent.
+  const unconfirmed=new Set(catalog.rows.filter(row=>row.reason==='adapter_unavailable'||row.reason==='stale'||
+    (row.reason==='restore_unsupported'&&catalog.agents.some(agent=>agent.agent===row.agent&&
+      agent.create===false&&!agent.load&&!agent.resume&&!agent.fork)))
+    .map(row=>row.agent));
+  return choices.filter(item=>installed.has(item.agent)&&(
+    importSourceExpired(catalog,item)||
+    unconfirmed.has(item.agent)
+  ));
+}
+
 /** Only the execution machine's positive takeover verdict grants a write.
- * Preview capability and legacy saved observations never imply admission. */
-export const canPreviewImport=(row:ImportRow,agent:ImportAgent|undefined)=>row.preview??agent?.read??false;
+ * Preview capability and legacy saved observations never imply admission.
+ * A current adapter handshake is authoritative for reading. Older catalogs
+ * often persisted `preview: false` while the adapter was unavailable, which
+ * must not downgrade a session after the adapter reports read support again. */
+export const canPreviewImport=(row:ImportRow,agent:ImportAgent|undefined)=>{
+  const provisional=row.reason==='stale'||row.reason==='restore_unsupported'||row.reason==='adapter_unavailable';
+  if(row.preview===true||agent?.read===true&& (row.preview!==false||provisional))return true;
+  if(row.preview===false)return false;
+  return !!agent?.read;
+};
 export function importAction(row:ImportRow,agent:ImportAgent|undefined){
   if(row.existing_id&&!row.legacy_readonly)return 'open';
   if(row.takeover===true&&row.intent==='import'&&row.execution!=='live')return 'import';

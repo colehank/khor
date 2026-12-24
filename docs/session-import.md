@@ -29,7 +29,8 @@ can share a profile. To use the bundled command, enable the vendor's terminal
 integration and make sure the Khor host can find `dsh`. Khor does not change
 your PATH when inspecting installation metadata.
 
-Preview opens temporary history without an input box or a saved session.
+Preview opens temporary history. The message area at the bottom shows the
+session status, recovery instructions and actions. Opening it saves nothing.
 The CLI prints the most recent page of public user and agent text. Add
 `--json` for structured output. Khor can cache pages and decompress snapshots
 locally. Discovery and preview never call `session/new`, `session/load` or
@@ -39,17 +40,24 @@ local transcript. An agent with no list method can still support new chats.
 
 | Catalog state | What you can do |
 | --- | --- |
-| Already managed by Khor | Open the existing session. |
+| Imported | Open the existing Khor session. |
+| Running in another host | Preview if available. End the other host's session, then choose **Check again**. |
 | Archived by its source | Hidden from the default catalog. |
-| Eligible for takeover | Select the original for import. |
+| Ready to import | Import the original from the preview or select it for batch import. |
 | Saved read-only by an earlier version | Read the saved row. Select it for in-place takeover when eligible. |
-| Readable but busy, unavailable or unverified | Preview. Release any external writer and refresh before trying again. |
+| View details | Open the row for recovery steps on the execution machine. |
 | No safe reader | Check the reason shown. Takeover eligibility is evaluated separately. |
 
 A missing archive flag is common in ACP. Eligibility also depends on a fresh
 catalog, a valid working directory, the execution machine, registered provider,
 profile, full native ID, recovery support and evidence of writer ownership.
 The title and a matching directory alone cannot identify a session.
+
+If the original directory was deleted, open the Codex or Claude Code row
+and choose **Change working directory**. Select an existing directory on
+the execution machine and confirm the import. Khor checks the original
+history, the selected directory's identity and writer status again. The
+original session ID is retained. This operation does not restore deleted files.
 
 ## Take over the original
 
@@ -68,8 +76,8 @@ A bare number that could select a different conversation by ID is refused.
 
 The execution machine rechecks the source, serializes competing admissions,
 and starts recovery under an execution reservation. It publishes the session
-only after the original ID, history, writable connection and required provider
-lock have been checked. No saved messages are resent as a prompt. If another
+only after checking the original ID, history, writable connection and provider
+writer state. No saved messages are resent as a prompt. If another
 writer wins, the login fails, the directory changes or recovery times out,
 the row stays unimported. A failed upgrade leaves the old read-only record
 in place. A successful upgrade keeps its Khor ID, title and associations.
@@ -85,16 +93,17 @@ falls back to a branch.
 | Provider | Recovery and limits |
 | --- | --- |
 | Codex | The built-in adapter calls the installed CLI's App Server. Recovery loads the original thread, checks the returned ID and requires its writer lock. |
-| Claude Code | Read local project history and start new chats with the installed CLI. Tested CLI and ACP versions allow two writers to resume the same ID, so external takeover is unavailable. |
+| Claude Code | The built-in adapter negotiates `sessionWriterGuard`, resumes the verified transcript and waits for CLI initialization and the original session's process registration. |
 | DeepSeek Harness | Khor runs `dsh --profile acp`. When the provider can resume without replay, Khor reads the matching local v4 history first. A missing or incomplete base prevents publication. The standalone desktop application needs separate verification. |
 | Other ACP agents | Listing, read-only history, creation, load, resume, close and fork are separate capabilities. An ACP handshake alone cannot establish exclusive ownership. |
 
-Cold takeover requires a tested provider and lock protocol. The current CLI
-checks cover Codex 0.175.0, 0.177.4 and 0.178.0. For DSH they cover
-0.2.1-rc.5, 0.2.2-rc.5 and 0.3.0-rc.2. If a CLI version is unverified,
-Khor disables writable takeover. A matching version alone is
-insufficient. If Khor cannot verify ownership, close the external session
-and refresh. Finding no owner in a process scan cannot establish release.
+CLI version strings are diagnostic. Takeover depends on the active adapter,
+its negotiated recovery capabilities and the provider's writer checks.
+Claude's guard uses the live process registry under the selected Claude
+profile. It checks before loading, after replay and before each prompt.
+If another registered process takes over during a turn, the next prompt
+is blocked. A process that never registers is invisible to this check.
+Khor requires its own registration before publishing the import.
 
 If Codex returns `auth_required`, sign in with Codex on the execution machine
 or restore the credentials for its configured model provider. Then refresh
@@ -137,9 +146,28 @@ local history preview.
 Built-ins resolve against the release installed on the execution machine.
 Registry registrations retain their recorded command and revision until
 explicitly replaced. Khor preserves custom commands and arguments and masks
-private arguments in the inventory. Older untagged registrations may be
-deliberate pins. They stay unchanged until you choose a replacement. Discovery
-and preview of recognized registry npm adapters use offline, no-install mode.
+private arguments in the inventory.
+
+For an older registration without an origin tag, Khor uses its built-in
+adapter only when both the registration name and the entire command match
+a historical default.
+
+| Registration | Exact command prefix | Recognized versions |
+| --- | --- | --- |
+| `codex-acp` | `npx -y @agentclientprotocol/codex-acp@` | 1.7.0, 2.2.2, 2.13.0 |
+| `claude-acp` | `npx -y @agentclientprotocol/claude-agent-acp@` | 0.70.0, 0.94.0, 0.115.0 |
+
+Resolution happens on each execution machine without rewriting the shared
+registration. Aliases, extra arguments, alternate executables and explicitly
+custom or registry launches keep their commands. If you originally entered an
+identical command by hand and want to keep it pinned, register it explicitly
+with `khor agents add codex-acp -- npx -y @agentclientprotocol/codex-acp@2.2.2`
+or the corresponding Claude command.
+
+Refresh after upgrading. Khor ignores catalog results from the previous
+launch and still verifies ownership before allowing a writable import.
+Discovery and preview of recognized registry npm adapters run offline and
+never install packages.
 Changing a configuration domain can invalidate an old import binding.
 
 ## Retry and verification

@@ -2,12 +2,34 @@ import {defineConfig, mergeConfig} from 'vite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {sharedConfig} from '../../vite.config';
+import {localReadSource} from './local-read-source.mjs';
 
 const previewFiles = fileURLToPath(new URL('./data/workspace/', import.meta.url));
 const previewPrefix = '/assets/preview-fixtures/';
 const previewFolders = ['media', 'office'];
 const previewTypes:Record<string,string>={html:'text/html',css:'text/css',js:'text/javascript',json:'application/json',mp4:'video/mp4',wav:'audio/wav',pdf:'application/pdf',png:'image/png'};
 const port = Number(process.env.KHOR_LAB_VITE_PORT || 23911);
+
+function localReadPlugin(){
+  const sourcePath=process.env.KHOR_LAB_LOCAL_SOURCE;
+  if(!sourcePath)return null;
+  const token=()=>{
+    const source=JSON.parse(readFileSync(sourcePath,'utf8')) as {url?:string};
+    return new URL(source.url??'').searchParams.get('k');
+  };
+  // The URL receipt may point at a LAN address. The local Lab always talks to
+  // the Khor service on this Mac, while the key remains server-side.
+  return localReadSource({origin:process.env.KHOR_LAB_LOCAL_ORIGIN??'http://127.0.0.1:5467',token});
+}
+
+function runtimeResponse(runtimePath: string, realData: boolean){
+  const value=JSON.parse(readFileSync(runtimePath,'utf8')) as Record<string,unknown>;
+  // The real-data proxy is deliberately enabled by the local process, rather
+  // than by a URL flag. This keeps the credential server-side while making the
+  // bootstrap choose the real session import/history path.
+  value.realData=realData;
+  return JSON.stringify(value);
+}
 
 // Lab serves over HTTP and can load later chunks on demand. Tauri's
 // absolute preload URLs would instead hit unserved paths on the Lab origin.
@@ -18,7 +40,7 @@ export default mergeConfig(sharedConfig, defineConfig({
     {find: '@/lib/join-network-lab', replacement: fileURLToPath(new URL('./join-network-sample.ts', import.meta.url))},
   ]},
   optimizeDeps: {entries: ['index.html']},
-  plugins: [{
+  plugins: [localReadPlugin(), {
     name: 'complete-app-lab-entry',
     transformIndexHtml: {order: 'pre', handler: html => html.replace('src="/src/main.tsx"', 'src="/dev/lab/bootstrap.ts"')},
     generateBundle() {
@@ -45,13 +67,13 @@ export default mergeConfig(sharedConfig, defineConfig({
       server.middlewares.use('/lab/runtime', (_request, response) => {
         response.setHeader('Content-Type', 'application/json');
         response.setHeader('Cache-Control', 'no-store');
-        response.end(readFileSync(runtime));
+        response.end(runtimeResponse(runtime, Boolean(process.env.KHOR_LAB_LOCAL_SOURCE)));
       });
       server.middlewares.use('/lab/example', (_request, response) => {
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Khor Lab page</title><p>Khor browser fixture page.</p>');
       });
     },
-  }],
+  }].filter(Boolean),
   server: {port, strictPort: true, host: '127.0.0.1', hmr: {protocol: 'ws', host: '127.0.0.1', clientPort: port}},
 }));

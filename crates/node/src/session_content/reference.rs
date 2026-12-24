@@ -34,6 +34,8 @@ impl ContentReference {
             };
             let codex_rollout = self.namespace == ObservationNamespace::Native
                 && super::Provider::of(Some(&self.agent)) == Some(super::Provider::Codex);
+            let claude_native = self.namespace == ObservationNamespace::Native
+                && super::Provider::of(Some(&self.agent)) == Some(super::Provider::Claude);
             if codex_rollout
                 && let Some((pointer, parsed)) = crate::adaptor::codex::scaffold_json_input(&value)
             {
@@ -41,7 +43,8 @@ impl ContentReference {
             }
             (
                 serde_json::to_string(&value).map_err(|error| error.to_string())?,
-                codex_rollout && crate::adaptor::codex::is_replay_metadata(&value),
+                codex_rollout && crate::adaptor::codex::is_replay_metadata(&value)
+                    || claude_native && crate::adaptor::claude::is_replay_metadata(&value),
             )
         };
         let events = parser(&compact);
@@ -657,6 +660,11 @@ mod tests {
         for record in [
             serde_json::json!({"type":"session_meta","payload":{"id":"s","dynamic_tools":[]}}),
             serde_json::json!({"type":"compacted","payload":{"replacement_history":[]}}),
+            serde_json::json!({"type":"token_usage_record","payload":{"thread_id":"t","turn_id":"u","usage":{"total_tokens":42}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"ImageView","id":"i","path":"/tmp/view.png"}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"WebSearch","id":"w","query":"sample"}}}),
             serde_json::json!({"type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"opaque"}}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
                 "item":{"type":"CommandExecution","id":"call-1","aggregated_output":"tool output"}}}),
@@ -664,6 +672,11 @@ mod tests {
                 "item":{"type":"McpToolCall","id":"call-2"}}}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
                 "item":{"type":"FileChange","id":"call-3"}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"Reasoning","id":"reasoning","summary_text":[],"raw_content":["private"]}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"agent_message","message":"<EXTERNAL SESSION IMPORTED>"}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"AgentMessage","id":"import-marker","content":[{"type":"Text","text":"<EXTERNAL SESSION IMPORTED>"}]}}}),
         ] {
             let result = reference.body_projection(&record.to_string()).unwrap();
             assert!(result.complete && result.entries.is_empty());
@@ -672,6 +685,15 @@ mod tests {
             serde_json::json!({"type":"new_format","payload":{}}),
             serde_json::json!({"type":"session_meta","payload":{}}),
             serde_json::json!({"type":"compacted"}),
+            serde_json::json!({"type":"token_usage_record","payload":{"usage":{}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"ImageView","id":"i"}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"Extension","kind":"future","id":"i","result":"other"}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"Reasoning","id":"public","summary_text":["public summary"],"raw_content":[]}}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
+                "item":{"type":"Reasoning","id":"unknown","summary_text":[]}}}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage"}}}),
         ] {
             assert!(
@@ -682,6 +704,58 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn codex_tool_images_and_native_web_calls_keep_their_public_roles() {
+        use serde_json::json;
+        let reference = ContentReference {
+            namespace: ObservationNamespace::Native,
+            agent: "codex".into(),
+            ..ContentReference::observed(&observed(9))
+        };
+        let image = json!({"type":"event_msg","payload":{"type":"item_completed",
+            "item":{"type":"Extension","kind":"image_gen.generation","id":"i","status":"completed",
+                "result":"iVBORw0KGgo=","revisedPrompt":"internal"}}});
+        let result = reference.body_projection(&image.to_string()).unwrap();
+        assert!(result.complete);
+        let update = &note(&result)["update"];
+        assert_eq!(update["sessionUpdate"], "agent_message_chunk");
+        assert_eq!(update["content"]["data"], "iVBORw0KGgo=");
+        assert!(!update.to_string().contains("internal"));
+        let tool = json!({"type":"response_item","payload":{"type":"custom_tool_call_output",
+            "call_id":"c","output":[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}});
+        let result = reference.body_projection(&tool.to_string()).unwrap();
+        let media = note(&result)["update"]["content"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(
+            media["content"]["annotations"]["audience"],
+            json!(["assistant"])
+        );
+        for (action, expected) in [
+            (json!({"type":"search","query":"sample"}), "search"),
+            (
+                json!({"type":"open_page","url":"https://example.org"}),
+                "fetch",
+            ),
+            (json!({"type":"find_in_page","pattern":"text"}), "fetch"),
+        ] {
+            let call = json!({"type":"response_item","payload":{"type":"web_search_call",
+                "id":"lookup","status":"completed","action":action,"internal_chat_message_metadata_passthrough":"internal"}});
+            let result = reference.body_projection(&call.to_string()).unwrap();
+            assert!(result.complete);
+            assert_eq!(result.entries.len(), 2);
+            assert_eq!(note(&result)["update"]["kind"], expected);
+            assert!(!note(&result).to_string().contains("internal"));
+            let super::super::ProjectedBody::Note(done) = &result.entries[1].1 else {
+                panic!()
+            };
+            assert_eq!(done["update"]["toolCallId"], "lookup");
+            assert_eq!(done["update"]["status"], "completed");
+        }
+    }
+
     #[test]
     fn codex_compaction_exposes_only_the_completed_item_in_record_order() {
         let mut reference = ContentReference::observed(&observed(9));

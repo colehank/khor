@@ -55,19 +55,20 @@ const exportBuilt = await build({ entryPoints: [resolve('src/lib/history-export.
 const exportModule = { exports: {} };
 Function('module', 'exports', exportBuilt.outputFiles[0].text)(exportModule, exportModule.exports);
 const { exportHistoryRecord, exportHistoryToApp, completeHistoryRecord } = exportModule.exports;
-const presentationBuilt=await build({entryPoints:[resolve('src/lib/history-record-presentation.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
+const presentationBuilt=await build({
+  stdin: { contents: "export * from './history-record-presentation'; export * from './history-record-budget';", resolveDir: resolve('src/lib') },
+  bundle:true,write:false,format:'cjs',platform:'node'
+});
 const presentationModule={exports:{}};
 Function('module','exports',presentationBuilt.outputFiles[0].text)(presentationModule,presentationModule.exports);
 const {presentHistoryRecord,historyRecordSlots,historyRecordFailure,emptyHistoryRecords}=presentationModule.exports;
 const writerBuilt=await build({entryPoints:[resolve('src/lib/native-file-writer.ts')],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'native-writer-io',setup(build){build.onLoad({filter:/[\\/]src[\\/]api\.ts$/},()=>({contents:['fileExportBegin','fileExportAppend','fileExportFinish','fileHandoffCancel','fileHandoffSave'].map(name=>`export const ${name}=(...args)=>globalThis.__nativeWriterIO.${name}(...args);`).join('\n'),loader:'ts'}));}}]});
 const writerModule={exports:{}};Function('module','exports',writerBuilt.outputFiles[0].text)(writerModule,writerModule.exports);
 const {nativeFileWriter}=writerModule.exports;
-const budgetBuilt=await build({entryPoints:[resolve('src/lib/history-record-budget.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
-const budgetModule={exports:{}};Function('module','exports',budgetBuilt.outputFiles[0].text)(budgetModule,budgetModule.exports);
-const {admitHistoryRecord,retainHistoryRecord}=budgetModule.exports;
+const {admitHistoryRecord,retainHistoryRecord,reserveHistoryRecordBytes}=presentationModule.exports;
 const mediaBuilt=await build({entryPoints:[resolve('src/lib/history-media.ts')],bundle:true,write:false,format:'cjs',platform:'node'});
 const mediaModule={exports:{}};Function('module','exports',mediaBuilt.outputFiles[0].text)(mediaModule,mediaModule.exports);
-const {acquireHistoryMedia}=mediaModule.exports;
+const {acquireHistoryMedia,cachedHistoryMedia,acquireHistoryRecordMedia,cachedHistoryRecordMedia}=mediaModule.exports;
 const query = (text, caseSensitive = false) => ({ text, caseSensitive });
 const note = (key, update) => ({ key, starts_message: true, record: null, frame: { kind: 'note', update: { update } } });
 const text = (key, value) => note(key, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
@@ -102,6 +103,13 @@ test('a confirmed private source record does not split search or copying of norm
   assert.equal(result.hits.length,1);
   assert.deepEqual(await historyFindAction('copy',result.hits[0],{page:async()=>wire}),
     {text:'hello',from:0,complete:true});
+});
+test('composer-only summaries are absent from search while matching user text remains', () => {
+  const content={type:'text',text:'Checking career fields'};
+  const entries=['agent_message_chunk','agent_thought_chunk'].map((sessionUpdate,index)=>
+    note(String(index)+':0',{sessionUpdate,content,_meta:{'io.khor.message':{kind:'reasoning_summary'}}}));
+  entries.push(note('2:0',{sessionUpdate:'user_message_chunk',content}));
+  assert.deepEqual(historyFindBatch(query(content.text)).page(page(entries)).hits.map(hit=>hit.entry),['2:0']);
 });
 test('uses the actual rendered projection, not fields or encoded attachment bytes', () => {
   const entries = [text('1:0', 'visible'), note('2:0', { sessionUpdate: 'agent_message_chunk',
@@ -446,6 +454,27 @@ test('pure projection releases the unused home admission once, including failed 
   assert.equal(await earlyJob, null);
   await earlyDisposed;
   assert.equal(earlyCancels, 1, 'a completed early release must not be repeated when work answers');
+});
+test('DeepSeek replay uses the canonical message even when stream timing exceeds the scaffold budget', () => {
+  const thought = '思考'.repeat(6000), reply = '最后一行'.repeat(700);
+  const message = {content: [{type: 'reasoning', text: thought}, {type: 'text', text: reply}]};
+  const stream = [{dt: Array(9000).fill(123), texts: Array(9000).fill('字')}, {chunk: {block: {text: thought}}}];
+  const parse = raw => {
+    const bytes = new TextEncoder().encode(raw);
+    const parser = recordScaffold(0, 'dsh');
+    for (let at = 0; at < bytes.length; at += 4093) parser.push(bytes.subarray(at, at + 4093), at);
+    const prepared = parser.finish(bytes.length);
+    return {json: JSON.parse(prepared.json), originals: prepared.strings.map(range =>
+      JSON.parse(new TextDecoder().decode(bytes.subarray(range.start, range.end))))};
+  };
+  for (const data of [{stream, message}, {message, stream}]) {
+    const {json, originals} = parse(JSON.stringify({type:'assistant/message', data}));
+    assert.equal(json.data.message.content.length, 2);
+    assert.deepEqual(originals, [thought, reply]);
+  }
+  const other = {type:'tool/result', data:{stream:[1,2,3], message:{stream:[4]}}};
+  assert.deepEqual(parse(JSON.stringify(other)).json, other);
+  assert.throws(() => parse('{"type":"assistant/message","data":{"stream":[0,],"message":{"content":[]}}}'));
 });
 test('giant record preparation streams prefixes and exact raw ranges despite field order and split Unicode', () => {
   const body = '<system-reminder>' + '中😀'.repeat(25000) + 'NEEDLE';
@@ -829,6 +858,32 @@ test('confirmed bookkeeping records are silent and unsupported projections diffe
  known=false;
  await assert.rejects(presentHistoryRecord(source,ref,new AbortController().signal),error=>historyRecordFailure(error)==='unsupported');
 });
+test('record IO retries only a transient failed read and preserves completed chunks',async()=>{
+ const bytes=Buffer.from(JSON.stringify({body:'source text'.repeat(14000)}));
+ const ref={cursor:'retry-record',start:0,end:bytes.length,item:null,missing_start:false,missing_end:false};
+ const calls=new Map();let failed=false;
+ const source={
+  page:async()=>{throw Error('unexpected page');},
+  record:async(_cursor,from)=>{
+   calls.set(from,(calls.get(from)??0)+1);
+   if(from===65536&&!failed){failed=true;throw Error('document transfer state busy');}
+   const end=Math.min(from+65536,bytes.length);
+   return {offset:from,data:bytes.subarray(from,end).toString('base64'),next:end<bytes.length?end:null};
+  },
+  project:async(_cursor,_start,_end,scaffold)=>({record:ref,transforms:[],complete:!!scaffold,entries:scaffold?[text('projection:0',JSON.parse(scaffold).body)]:[]}),
+ };
+ const [item]=await presentHistoryRecord(source,ref,new AbortController().signal);
+ assert.equal(item.text,'source text'.repeat(14000));
+ assert(failed);
+ const recoveredCalls=new Map(calls);calls.clear();
+ await presentHistoryRecord(source,ref,new AbortController().signal);
+ for(const [offset,count] of recoveredCalls)assert.equal(count,(calls.get(offset)??0)+(offset===65536?1:0),'only the failed chunk has an extra read');
+ for(const failure of [Object.assign(Error('temporary denial'),{status:403}),Object.assign(Error('temporary changed source'),{name:'BackendReadChanged'})]){
+  let calls=0;
+  await assert.rejects(presentHistoryRecord({...source,record:async()=>{calls++;throw failure;}},ref,new AbortController().signal),error=>error.cause===failure);
+  assert.equal(calls,1,'authority failures do not retry');
+ }
+});
 test('semantic original records restore projected image data and text without raw JSON', async()=>{
  const image='abcd'.repeat(20000),message='中文🪷'.repeat(12000);
  const bytes=new TextEncoder().encode(JSON.stringify({image,message}));
@@ -866,7 +921,8 @@ test('semantic record admission cancels queued reads and releases its retained b
  let entered=false;const next=admitHistoryRecord(new AbortController().signal).then(release=>{entered=true;return release;});
  await Promise.resolve();assert.equal(entered,false);first();first();const third=await next;
  const retained=retainHistoryRecord('x'.repeat(24*1024*1024));
- assert.throws(()=>retainHistoryRecord('x'.repeat(16*1024*1024)),/附件较多/);
+ assert.throws(()=>reserveHistoryRecordBytes(64*1024*1024+1),error=>historyRecordFailure(error)==='limit');
+ assert.throws(()=>retainHistoryRecord('x'.repeat(16*1024*1024)),error=>historyRecordFailure(error)==='budget');
  retained();retained();const restored=retainHistoryRecord('x'.repeat(24*1024*1024));restored();
  second();third();
 });
@@ -950,9 +1006,40 @@ test('media survives viewport retirement and revisits without restarting source 
  const next=acquireHistoryMedia('media-viewport-revisit',load);assert.equal(loads,1);assert.equal(signal.aborted,false);
  const body={id:'image',title:'Image',kind:'other',status:'completed',media:[{kind:'image',data:'QUJD',mime:'image/png'}]};finish(body);
  assert.equal(await next.promise,body);next.release();const revisit=acquireHistoryMedia('media-viewport-revisit',load);
+ assert.equal(cachedHistoryMedia('media-viewport-revisit'),body,'A remounted tool result paints cached media before its first effect');
+ assert.equal(cachedHistoryMedia('media-viewport-revisit:new-source'),null,'Different source bindings cannot reuse cached results');
  assert.equal(await revisit.promise,body);assert.equal(loads,1);revisit.release();
  let tries=0;const failure=acquireHistoryMedia('media-retry',async()=>{tries++;throw Error('offline')});await assert.rejects(failure.promise,/offline/);failure.release();
  const retry=acquireHistoryMedia('media-retry',async()=>{tries++;return body});assert.equal(await retry.promise,body);assert.equal(tries,2);retry.release();
+});
+test('standalone image records revisit synchronously inside the shared media cache',async()=>{
+ const key=JSON.stringify(['session','binding',1,'cursor',0,100,null]);
+ const body=[{who:'resource',kind:'image',data:'QUJD',mime:'image/png',historyKey:'image',historyEntries:[],historyRecords:[]}];
+ let loads=0;
+ const load=async()=>{loads++;return body};
+ assert.equal(cachedHistoryRecordMedia(key),null);
+ const first=acquireHistoryRecordMedia(key,load);assert.equal(await first.promise,body);first.release();
+ assert.equal(cachedHistoryRecordMedia(key),body,'A remount can display the decoded image before its first effect');
+ const revisit=acquireHistoryRecordMedia(key,load);assert.equal(await revisit.promise,body);assert.equal(loads,1);revisit.release();
+ assert.equal(cachedHistoryRecordMedia(key+'new-authority'),null,'A different source generation cannot reuse the old image');
+ const tools=acquireHistoryMedia(key,async()=>({id:'separate-tool'}));
+ assert.equal((await tools.promise).id,'separate-tool','Tool and standalone-media cache keys cannot alias');tools.release();
+ const text=[{who:'agent',text:'ordinary source',historyKey:'text',historyEntries:[],historyRecords:[]}];
+ const ordinary=acquireHistoryRecordMedia('ordinary-record',async()=>text);await ordinary.promise;
+ assert.equal(cachedHistoryRecordMedia('ordinary-record'),null,'A mounted ordinary record cannot hold its own media lease');
+ ordinary.release();
+ assert.equal(cachedHistoryRecordMedia('ordinary-record'),null,'Unmounted ordinary text does not enter the media cache');
+});
+test('unclassified rows retire outstanding work when the last reader leaves',async()=>{
+ let signal;
+ const load=async stop=>{signal=stop;return new Promise(()=>{});};
+ const first=acquireHistoryRecordMedia('unknown',load);
+ const second=acquireHistoryRecordMedia('unknown',load);
+ await Promise.resolve();
+ const rejected=assert.rejects(first.promise,error=>error.constructor.name==='HistoryReadError');
+ first.release();assert.equal(signal.aborted,false);
+ second.release();assert.equal(signal.aborted,true);
+ await rejected;
 });
 test('unused media work and stalled media reads retire with a retryable error',async()=>{
  const timeout=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=new Map();let serial=0;
@@ -968,6 +1055,16 @@ test('decoded media revisits obey their separate bounded cache',async()=>{
  const load=async()=>{firstLoads++;return body};let first=acquireHistoryMedia('media-cache-first',load);await first.promise;first.release();
  for(let i=0;i<7;i++){const lease=acquireHistoryMedia('media-cache-'+i,async()=>body);await lease.promise;lease.release()}
  first=acquireHistoryMedia('media-cache-first',load);await first.promise;assert.equal(firstLoads,2,'The oldest unmounted large image is evicted');first.release();
+});
+test('idle image retention yields its budget before a new large result is admitted',async()=>{
+ const previous=acquireHistoryMedia('budget-idle-image',async()=>({id:'previous',media:[{data:'x'.repeat(11*1024*1024)}]}));
+ await previous.promise;previous.release();
+ assert(cachedHistoryMedia('budget-idle-image'));
+ const current=acquireHistoryMedia('budget-visible-image',async()=>({id:'current',media:[{data:'y'.repeat(23*1024*1024)}]}));
+ try{
+  assert.equal((await current.promise).id,'current','An idle cached image cannot block a supported visible result');
+  assert.equal(cachedHistoryMedia('budget-idle-image'),null);
+ }finally{current.release();}
 });
 test('media previews read each original chunk once with bounded lookahead', async () => {
   const data='QUJD'.repeat(300000),raw={notification:{update:{sessionUpdate:'tool_call',toolCallId:'image',title:'Image',kind:'other',status:'completed',content:[{type:'content',content:{type:'image',mimeType:'image/png',data}}]}}};

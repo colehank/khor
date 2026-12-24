@@ -488,6 +488,17 @@ export function lasting(ms: number): string {
   return span(ms);
 }
 
+/** Show elapsed units as they become relevant, keeping the lower digits aligned. */
+export function runtimeClock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const remaining = `${pad(seconds % 60)} s`;
+  if (minutes < 60) return `${minutes} m ${remaining}`;
+  return `${Math.floor(minutes / 60)} h ${pad(minutes % 60)} m ${remaining}`;
+}
+
 /**
  * How long a stretch of the day strip lasted, to the minute: hours
  * *and* minutes, in the same words `lasting` uses.

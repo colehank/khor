@@ -107,12 +107,84 @@ test('only a complete turn folds its tools and intermediate text before the fina
  const turn = {...entry('turn'), at_ms: 39000, frame:{kind:'turn', stop:'EndTurn'}};
  const feed = [prompt, progress, tool, final, turn];
  const work = list => module.exports.completedHistoryWork(projectHistory(list).steps);
- assert.deepEqual(work(feed), [{keys:['progress:0','tool:0'],elapsed:38000}]);
+ assert.deepEqual(work(feed), [{keys:['progress:0','tool:0'],elapsed:38000,finalKey:'answer:0'}]);
+ const image = {...entry('image'),frame:note('agent_message_chunk',{content:{type:'image',mimeType:'image/png',data:'aW1hZ2U='}})};
+ assert.deepEqual(work([prompt,progress,tool,image,turn]),[{keys:['progress:0','tool:0'],elapsed:38000,finalKey:'image:0'}]);
+ assert.deepEqual(work([prompt,progress,tool,image]),[]);
+ assert.deepEqual(work([prompt,progress,tool,image,final,turn]),work(feed),'a result image stays visible ahead of the answer');
+ const caption = {...entry('caption','Second block'),frame:note('agent_message_chunk',{messageId:'result',content:{type:'text',text:'Second block'}})};
+ const first = {...final,frame:note('agent_message_chunk',{messageId:'result',content:{type:'text',text:'First block'}})};
+ assert.deepEqual(work([prompt,progress,tool,first,image,caption,turn]),work(feed),'both blocks of the final message stay outside the disclosure');
  assert.deepEqual(work(feed.slice(0,-1)), []);
  assert.deepEqual(work(feed.slice(1)), []);
  assert.deepEqual(work([prompt, progress, tool, final, {...turn, frame:{kind:'turn',stop:'Cancelled'}}]), []);
  assert.deepEqual(work([prompt, progress, final, tool, turn]), []);
- assert.deepEqual(work([prompt, progress, tool, final, {...turn, at_ms:undefined}]), [{keys:['progress:0','tool:0'],elapsed:undefined}]);
+ assert.deepEqual(work([prompt, progress, tool, final, {...turn, at_ms:undefined}]), [{keys:['progress:0','tool:0'],elapsed:undefined,finalKey:'answer:0'}]);
+});
+test('browser activities retain their history identity and fold into the completed process', () => {
+ const prompt={...entry('q'),at_ms:1000,frame:note('user_message_chunk',{content:{type:'text',text:'Question'}})};
+ const mark='::browser-complete{title="Prepared OpenReview sign in"}';
+ const block=(key,text,kind,starts_message=true)=>({key,starts_message,record:null,frame:note('agent_message_chunk',{
+  _meta:{'io.khor.message':{source:'codex-rollout',kind}},content:{type:'text',text},
+ })});
+ const before=block('before','Checking the page','commentary');
+ const receipt=block('browser',mark,'commentary');
+ const answer={...block('answer','Ready','final_answer'),at_ms:5000};
+ const fold=entries=>module.exports.completedHistoryWork(projectHistory(entries).steps,{latest:true});
+ const expected=[{keys:['before:0','browser:0'],finalKey:'answer:0',elapsed:4000}];
+ assert.deepEqual(fold([prompt,before,receipt,answer]),expected);
+ assert.deepEqual(fold([prompt,before,answer,receipt]),expected);
+ const split=[prompt,before,block('browser',mark.slice(0,13),'commentary'),block('rest',mark.slice(13),'commentary',false),answer];
+ assert.deepEqual(fold(split),expected);
+ assert.deepEqual(paintHistory(split)[2].historyEntries,['browser','rest']);
+ assert.deepEqual(fold([prompt,before,receipt]),[]);
+});
+test('native history and sealed streams fold by reply, never by page or by the next prompt time', () => {
+ const prompt = {...entry('q'),at_ms:1000,frame:note('user_message_chunk',{content:{type:'text',text:'question'}})};
+ const thought = {...entry('s'),frame:note('agent_thought_chunk',{content:{type:'text',text:'Public summary'}})};
+ const partial = entry('p','First passage');
+ const answer = {...entry('a','Answer'),at_ms:4800};
+ const next = {...prompt,key:'next',at_ms:500000};
+ const turn = {key:'t',at_ms:5000,frame:{kind:'turn',stop:'end_turn'}};
+ const fold=(list,options)=>module.exports.completedHistoryWork(projectHistory(list).steps,options);
+ const native=[prompt,thought,partial,answer];
+ const archived={keys:['s:0','p:0'],elapsed:3800,finalKey:'a:0'};
+ assert.deepEqual(fold(native,{latest:true}),[archived]);
+ const refs=[{start:20,end:30,item:null},{start:30,end:40,item:null}];
+ const call={key:'call',record:{start:10,end:20,item:0},frame:note('tool_call',{toolCallId:'read',kind:'read',status:'completed'})};
+ const steps=projectHistory([prompt,call,{...answer,record:{start:40,end:50,item:0}}],refs).steps;
+ const foldGap=(covered=new Set())=>module.exports.completedHistoryWork(module.exports.resolvedHistorySteps(steps,covered),{latest:true});
+ assert.equal(module.exports.agentReplies(module.exports.resolvedHistorySteps(steps,new Set(refs)),true).startedAt,1000,'a tool result cannot restart the runtime clock');
+ assert.deepEqual(foldGap(),[]);
+ assert.deepEqual(foldGap(new Set([refs[0]])),[],'unknown record still blocks folding');
+ assert.deepEqual(foldGap(new Set(refs)),[{...archived,keys:['call:0']}],'verified tool results stay with the call');
+ assert.deepEqual(fold(native,{latest:false}),[]);
+ assert.deepEqual(fold([...native,next,thought]),[archived]);
+ assert.deepEqual(fold([...native,turn]),[{...archived,elapsed:4000}]);
+ assert.deepEqual(fold([...native,{...turn,duration_ms:2300}]),[{...archived,elapsed:2300}]);
+ assert.deepEqual(fold([...native.slice(1),{...turn,duration_ms:2300}]),[{...archived,elapsed:2300}]);
+ assert.deepEqual(fold([...native,{...turn,duration_ms:-1}]),[{...archived,elapsed:4000}]);
+ assert.deepEqual(fold([...native,{...turn,frame:{kind:'turn',stop:'cancelled'}},next]),[]);
+ assert.deepEqual(fold([...native,{...turn,frame:{kind:'turn',stop:'Failed'}}],{latest:true}),[]);
+ assert.deepEqual(fold([prompt,thought,{...answer,starts_message:false}],{latest:true}),[],'unfinished ACP stream');
+ assert.deepEqual(fold([prompt,thought,{...answer,at_ms:900}],{latest:true}),[{keys:['s:0'],elapsed:undefined,finalKey:'a:0'}]);
+ assert.deepEqual(fold(native.slice(1),{latest:true,older:true}),[{...archived,elapsed:undefined}]);
+ const clipped=[call,partial,answer];
+ assert.deepEqual(fold(clipped,{latest:true,older:true}),[],
+  'an older cursor and an unlabelled tool do not prove that all visible paragraphs belong to one finished turn');
+ assert.equal(fold([prompt,...clipped],{latest:true}).length,1,'the prompt establishes the turn');
+ assert.equal(fold([...clipped,turn],{older:true}).length,1,'an explicit turn end closes a clipped turn');
+ assert.deepEqual(fold([prompt,thought,{...turn,frame:{kind:'capture_gap'}},partial,answer],{latest:true}),[]);
+ const both=fold([...native,next,{...thought,key:'s2'},{...answer,key:'a2',at_ms:504000}],{latest:true});
+ assert.deepEqual(both,[archived,{keys:['s2:0'],elapsed:4000,finalKey:'a2:0'}]);
+ const final={...answer,frame:note('agent_message_chunk',{content:{type:'text',text:'First reply'},_meta:{'io.khor.message':{source:'codex-rollout',kind:'final_answer'}}})};
+ const second=[{...thought,key:'s2'},{...final,key:'a2'},{...turn,duration_ms:900}];
+ const firstWork={keys:['s:0'],elapsed:3800,finalKey:'a:0'};
+ const secondWork={keys:['s2:0'],elapsed:900,finalKey:'a2:0'};
+ assert.deepEqual(fold([prompt,thought,final,...second]),[firstWork,secondWork],'a missing prompt never buries the previous delivered reply');
+ assert.deepEqual(fold([thought,final,turn,...second],{older:true}),[{...firstWork,elapsed:undefined},secondWork]);
+ assert.deepEqual(fold([prompt,thought,final,{...final,key:'continuation'},turn]),[{...firstWork,elapsed:4000}]);
+ assert.deepEqual(fold([prompt,thought,final,{...thought,key:'s2'}]),[firstWork],'a following process does not belong to the delivered answer');
 });
 test('canonical active body is independent of retained live permission and optimistic suffixes', () => {
   const done = {key:'opaque-finished',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}};
@@ -217,6 +289,42 @@ test('native before and after cursor encodings join only through their completed
  const next=page('next',{older:'opaque-before-record-C'});
  const after=receive(w,next,'newer',w.newer);assert.equal(after.pages.length,1);
  assert.equal(after.older,w.older);assert.equal(after.newer,'after:next');
+});
+test('reference-only pages retain a large record without evicting its completed turn',()=>{
+ const ref=(index)=>({start:index*100,end:(index+1)*100,item:null,cursor:'record:'+index,
+  missing_start:index!==0,missing_end:index!==39});
+ let w=receive(EMPTY,{...page('tail'),older:'record:40',entries:[entry('final')]},'tail');
+ for(let index=39;index>=0;index--){
+  const part={entries:[],references:[ref(index)],older:index?`record:${index-1}`:null,
+   newer:`record:${index+1}`,has_more:false,reset:false,encoded_bytes:256};
+  w=receive(w,part,'older',w.older);
+ }
+ assert.equal(w.latest,true,'Packing a large referenced record keeps the known latest turn attached');
+ assert.deepEqual(historyEntries(w).map(item=>item.key),['final']);
+ assert.equal(module.exports.historyReferences(w).length,40,'Every physical slice remains available for the historical reader');
+ assert.equal(w.pages.length,1,'References and completed transcript share a bounded page group');
+ assert.equal(w.pages[0].checkpoints.length,1,'Only pages with readable entries need checkpoints');
+ assert(w.pages.length<LIMITS.pages);
+});
+test('forward scans of a fragmented record keep the prompt across distinct native cursor encodings',()=>{
+ let w=receive(EMPTY,page('prompt',{more:true}),'tail');
+ for(let index=0;index<40;index++){
+  const ref={start:index*100,end:(index+1)*100,item:null,cursor:'part:'+index,
+   missing_start:index>0,missing_end:index<39};
+  const part={entries:[],references:[ref],older:'before:'+index,newer:'after:'+index,
+   has_more:true,reset:false,encoded_bytes:256};
+  w=receive(w,part,'newer',w.newer);
+ }
+ assert.deepEqual(historyEntries(w).map(item=>item.key),['prompt:0']);
+ assert.equal(module.exports.historyReferences(w).length,40);
+ assert.equal(w.pages.length,1);
+ assert.equal(module.exports.historyResumeCursor(w,'prompt:0'),'after:prompt');
+});
+test('packing never discards hidden-record proofs when their combined set exceeds a page',()=>{
+ const ranges=from=>Array.from({length:130},(_,i)=>({start:from+i,end:from+i+1}));
+ const w=receive(EMPTY,{...page('latest'),hidden:ranges(130)},'tail');
+ const prior=receive(w,{...page('older'),hidden:ranges(0)},'older',w.older);
+ assert.equal(prior.pages.flatMap(module.exports.historyHiddenRanges).length,260);
 });
 test('packed history still evicts at the original entry budget and exposes a reload cursor',()=>{
  const chunk=(from,to)=>({entries:Array.from({length:to-from},(_,i)=>entry(String(from+i))),references:[],
@@ -390,6 +498,17 @@ test('growing unfinished reference replaces prior page', () => {
   assert.equal(w.pages.length, 1);
   assert.equal(w.pages[0].references[0].end, 990);
   assert.equal(w.older, 'before:raw');
+});
+test('packing older references preserves replacement of a growing tail',()=>{
+ const first={start:0,end:10,item:null,cursor:'first',missing_start:false,missing_end:false};
+ const pending=end=>({start:10,end,item:null,cursor:'pending-'+end,missing_start:false,missing_end:true});
+ let w=receive(EMPTY,page('head',{refs:[first]}),'tail');
+ w=receive(w,page('raw',{count:0,refs:[pending(20)]}),'newer',w.newer);
+ const before=w.older;
+ for(let end=30;end<500;end+=10)w=receive(w,page('raw',{count:0,refs:[pending(end)]}),'newer',w.newer);
+ assert.equal(w.pages.length,2,'The mutable trailing wire page retains its replacement boundary');
+ assert.equal(w.older,before);
+ assert.deepEqual(module.exports.historyReferences(w).map(ref=>[ref.start,ref.end]),[[0,10],[10,490]]);
 });
 test('parsed messages retire their earlier fragments while retaining unrelated record items', () => {
   const fragment = {start: 100, end: 150, item: null, missing_start: false, missing_end: true, cursor: 'partial'};
@@ -1009,6 +1128,19 @@ test('compaction stays at its first position and patches only its public summary
  assert.deepEqual(cleared.summary,[]);
 });
 
+test('a context compaction alone never folds unrelated history into completed work', () => {
+ const prompt={...entry('prompt'),at_ms:1000,frame:note('user_message_chunk',{content:{type:'text',text:'question'}})};
+ const compact={...entry('compact'),starts_message:false,frame:note('compaction_update',{compactionId:'context',status:'completed'})};
+ const answer=entry('answer','Answer');
+ const tool={...entry('tool'),starts_message:false,frame:note('tool_call',{toolCallId:'read',kind:'read',status:'completed'})};
+ const fold=list=>module.exports.completedHistoryWork(projectHistory(list).steps,{latest:true});
+ assert.deepEqual(fold([prompt,compact,answer]),[],
+  'a standalone context marker does not hide an otherwise visible answer');
+ assert.deepEqual(fold([prompt,tool,compact,answer]),[
+  {keys:['tool:0'],elapsed:undefined,finalKey:'answer:0'},
+ ],'the context marker remains outside a real activity disclosure');
+});
+
 test('canonical plans retain separate turns and update only their own turn',()=>{
  const plan=(key,status)=>({key,starts_message:false,record:null,frame:note('plan',{entries:[{content:key.startsWith('first')?'First task':'Second task',status}]})});
  const items=paintHistory([entry('intro'),plan('first-a','pending'),plan('first-b','completed'),{key:'turn',starts_message:true,record:null,frame:{kind:'turn',stop:'EndTurn'}},plan('second','pending')]);
@@ -1034,10 +1166,14 @@ test('inline media never fetches a URI, permits raster data, and rejects active 
 });
 test('readable export reads all source pages chronologically, independent of the visible cache',async()=>{
  const newest=page('new',{older:'old-cursor',newer:'new-end'}),oldest=page('old',{older:null,newer:'old-end'});
+ const status=entry('runtime','Temporary status');
+ status.frame.update.update._meta={'io.khor.message':{kind:'reasoning_summary'}};
+ newest.entries.unshift(status);
  const calls=[],bytes=[];let closed=0,aborted=0;
  const source={page:async(cursor)=>{calls.push(cursor);return cursor===null||cursor==='new-end'?newest:oldest;}};
  await module.exports.exportReadableHistory(source,{write:async value=>bytes.push(value),close:async()=>{closed++;},abort:async()=>{aborted++;}},'A session',new AbortController().signal);
  const text=new TextDecoder().decode(Buffer.concat(bytes));assert(text.indexOf('old:0')<text.indexOf('new:0'));assert(text.includes('# A session'));
+ assert.doesNotMatch(text,/Temporary status|## 思考/,'a runtime update leaves no empty section');
  assert.deepEqual(calls,[null,'old-cursor','old-end','new-end']);assert.equal(closed,1);assert.equal(aborted,0);
 });
 test('readable export carries source-proven hidden ranges across both sides of a page seam',async()=>{

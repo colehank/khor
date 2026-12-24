@@ -1296,6 +1296,10 @@ pub struct HistoryEntry {
     #[ts(optional, type = "number")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<i64>,
+    /// Provider-reported elapsed time for a completed turn.
+    #[ts(optional, type = "number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     /// True for a complete recorded message; false for a streamed ACP chunk.
     pub starts_message: bool,
     /// Exact parser-produced record provenance; scaffold projections have none.
@@ -1483,6 +1487,7 @@ fn body_projection_response(
         let entry = HistoryEntry {
             tool_deferred: None,
             at_ms: None,
+            duration_ms: None,
             key: format!("projection:{index}"),
             starts_message,
             // A checked byte selection and caller-built scaffold do not prove
@@ -1692,6 +1697,7 @@ fn history_page_response_mode<T: Into<khor_node::session_content::ContentEvent>>
                 ..
             }
         );
+        let mut duration_ms = None;
         let mut frame = match payload {
             ContentEvent::Native(khor_node::adaptor::claude::Utterance::Diagnostic {
                 severity,
@@ -1706,7 +1712,13 @@ fn history_page_response_mode<T: Into<khor_node::session_content::ContentEvent>>
                 })
             }
             ContentEvent::Update { update, .. } => Some(ChatFrame::Note { update }),
-            ContentEvent::Turn { stop } => Some(ChatFrame::Turn { stop }),
+            ContentEvent::Turn {
+                stop,
+                duration_ms: elapsed,
+            } => {
+                duration_ms = elapsed;
+                Some(ChatFrame::Turn { stop })
+            }
             ContentEvent::CaptureGap {
                 opening,
                 interrupted,
@@ -1794,6 +1806,7 @@ fn history_page_response_mode<T: Into<khor_node::session_content::ContentEvent>>
                 source_end: page.folded_end(&event.position),
                 message,
                 at_ms: event.at_ms,
+                duration_ms,
                 key: format!("{}:{}", event.position.start, event.position.item),
                 starts_message,
                 record: Some(HistoryRecordRef {
@@ -2676,6 +2689,7 @@ mod bounded_history_response_tests {
                 },
                 "stop" => ContentEvent::Turn {
                     stop: "MaxTokens".into(),
+                    duration_ms: Some(17000),
                 },
                 "gap" => ContentEvent::CaptureGap {
                     opening: "resume".into(),
@@ -2700,6 +2714,8 @@ mod bounded_history_response_tests {
             matches!(&response.entries[0].frame,ChatFrame::Note {update} if update["update"]["content"][0]["newText"]=="new")
         );
         assert!(!response.entries[0].starts_message);
+        assert_eq!(response.entries[0].duration_ms, None);
+        assert_eq!(response.entries[1].duration_ms, Some(17000));
         for (entry, (start, end)) in response.entries.iter().zip([(0, 5), (5, 10), (10, 14)]) {
             let record = entry
                 .record

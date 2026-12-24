@@ -3,6 +3,7 @@ import {historyDisplayScan} from './history-window';
 import type {historySource} from './history-source';
 import {checkedReplayPage} from './history-find-stream';
 import {paintHistory,type HistoryItem} from './history-paint';
+import {isRuntimeSummary} from './acp-view';
 import {historyText} from './history-find-model';
 import {recordText} from './history-find-record';
 type Source=Pick<ReturnType<typeof historySource>,'page'|'record'|'project'>;
@@ -35,6 +36,7 @@ export async function exportReadableHistory(source:Source,writer:Writer,title:st
   const records=new Set<string>();
   let previousText:{who:string;messageId?:string}|null=null;
   const itemText=async(item:HistoryItem,starts:boolean)=>{
+   if(isRuntimeSummary(item)){previousText=null;return;}
    const body=historyText(item);if(!body.complete)throw new Error('部分内容无法完整读取');
    const messageId='messageId' in item?item.messageId:undefined;
    const continued='text' in item&&!starts&&previousText?.who===item.who

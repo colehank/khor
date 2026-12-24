@@ -2,7 +2,7 @@ import type { HistoryPage } from '@/gen/bindings/HistoryPage';
 import { historyDisplayPage } from './history-window';
 import type { HistoryItem } from './history-paint';
 import { appendHistoryEntry, historyReferenceBetween, type HistoryPaintStep } from './history-paint';
-import { toolInputText, type AcpUpdate } from './acp-view';
+import { isRuntimeSummary, toolInputText, type AcpUpdate } from './acp-view';
 import type { HistoryReplay, HistoryContext } from './history-find-stream';
 
 export const FIND_HITS = 32;
@@ -54,6 +54,7 @@ export function findQuery(query: FindQuery): FindQuery {
 /** Search and message copying consume projected items, never JSON keys,
  * encoded attachments, or a mounted DOM subtree. Projection remains paintHistory's. */
 export function historyText(item: HistoryItem): { texts: string[]; complete: boolean; outputPart?: number } {
+  if (isRuntimeSummary(item)) return { texts: [], complete: true };
   if(item.who==='plan')return {texts:item.entries.map(entry=>entry.content),complete:true};
   if ('text' in item) return { texts: [item.text], complete: true };
   if (item.who === 'compaction') return { texts: [...item.summary.flatMap(part => typeof part === 'string' ? [part] : [part.name, ...(part.uri ? [part.uri] : [])]), ...(item.error ? [item.error] : [])], complete: true };
@@ -167,7 +168,7 @@ export function findSnippet(text: string, from: number, to: number): string {
 /** A clipped leading group cannot be matched at a guessed non-overlap phase.
  * Keep only its authenticated bounds until the earlier true start is known. */
 function plainHistoryText(item: HistoryItem): boolean {
-  return ['agent','user','thought'].includes(item.who) && 'text' in item;
+  return ['agent','user','thought'].includes(item.who) && 'text' in item && !isRuntimeSummary(item);
 }
 function replayStart(item: HistoryItem, page: HistoryPage): Pick<HistoryReplay,'before'|'forward'|'first'> {
   const record=page.entries[0]?.record;

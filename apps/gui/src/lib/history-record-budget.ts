@@ -1,9 +1,10 @@
-import {HistoryPreviewLimit} from './history-record-error';
+import {HistoryPreviewLimit,HistoryRecordBudgetBusy} from './history-record-error';
 
 /** Shared display admission, separate from the small metadata/page cache.
  * At most two records decode at once; retained UTF16 bodies have one 64MiB
  * owner budget across mounted conversations and full-turn readers. */
 let active=0,retained=0;
+const MAX_RETAINED_BYTES=64*1024*1024;
 const waiting=new Set<()=>void>();
 export async function admitHistoryRecord(signal:AbortSignal){
  while(active>=2){
@@ -29,7 +30,7 @@ export function retainHistoryRecord(value:unknown){
 }
 /** Temporary original-byte buffers share the same admission as decoded media. */
 export function reserveHistoryRecordBytes(bytes:number){
- if(!Number.isSafeInteger(bytes)||bytes<0)throw new HistoryPreviewLimit('内容超过预览范围');
- if(retained+bytes>64*1024*1024)throw new HistoryPreviewLimit('附件较多，滚动后可继续读取');
+ if(!Number.isSafeInteger(bytes)||bytes<0||bytes>MAX_RETAINED_BYTES)throw new HistoryPreviewLimit('内容超过预览范围');
+ if(retained+bytes>MAX_RETAINED_BYTES)throw new HistoryRecordBudgetBusy('当前打开的记录占用了读取预算');
  retained+=bytes;let released=false;return()=>{if(!released){released=true;retained-=bytes;}};
 }

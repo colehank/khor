@@ -1,6 +1,6 @@
 import type { HistoryRecordRef } from "@/gen/bindings/HistoryRecordRef";
 import type { historySource } from "./history-source";
-import type { AcpUpdate } from "./acp-view";
+import { browserCompletionTitle, type AcpUpdate } from "./acp-view";
 import type { HistoryPaintStep } from "./history-paint";
 import { historyResumeCursor, type HistoryWindow } from "./history-window";
 import { splitAttachments } from "./paths";
@@ -33,7 +33,8 @@ export function historyTurns(window: HistoryWindow, steps: readonly HistoryPaint
       current = undefined;
       continue;
     }
-    if (step.who === "agent" && current && step.text.trim()) current.reply = excerpt(step.text, 240);
+    if (step.who === "agent" && current && step.text.trim() && browserCompletionTitle(step.text) === undefined)
+      current.reply = excerpt(step.text, 240);
     const entry = step.historyEntries[0];
     let prompt: string;
     if (step.who === "user") {

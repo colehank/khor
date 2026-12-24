@@ -5,8 +5,8 @@ export function historyComposerRoom(element: HTMLElement): number {
   const screen=element.closest<HTMLElement>('[data-session-screen]')??element.closest<HTMLElement>('[data-chat-surface]');
   return Math.max(0,parseFloat(screen?.style?.getPropertyValue('--chat-composer-room')??'')||0);
 }
-export function historyReadingTop(element: HTMLElement): number {
-  const view = element.getBoundingClientRect();
+export function historyReadingTop(element: HTMLElement, measuredView?: DOMRect): number {
+  const view = measuredView ?? element.getBoundingClientRect();
   const header=element.closest<HTMLElement>('[data-session-screen]')?.querySelector<HTMLElement>(':scope > [data-session-header][data-band-material=glass]');
   const area=element.parentElement;
   const edge=area?.matches('.lg-scroll-area[data-bar]')?area.querySelector<HTMLElement>(':scope > .lg-scroll-edge[data-bar]'):null;
@@ -23,7 +23,7 @@ export function historyReadingTop(element: HTMLElement): number {
 const clamp = (n: number) => Math.min(1,Math.max(0,n));
 export function historyViewport(pane: HTMLElement, latest: boolean, entries: readonly (string|undefined)[] = []) {
   const measured=measureRead('history.viewport');
-  const view = pane.getBoundingClientRect(), top = historyReadingTop(pane);
+  const view = pane.getBoundingClientRect(), top = historyReadingTop(pane, view);
   const bottom=Math.max(top,view.bottom-historyComposerRoom(pane));
   const line = top + (bottom-top)*.2;
   let entry: string|undefined, from: number|undefined, to: number|undefined;

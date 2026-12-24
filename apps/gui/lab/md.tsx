@@ -26,6 +26,8 @@ import * as md from "@/components/Markdown";
 
 import { measured as highlighted } from "@/lib/highlight";
 import { cut } from "@/lib/md/blocks";
+import { prepare } from "@/lib/md/extras";
+import { renderMeasured } from "@/lib/md/render";
 
 import { longReply } from "./md-long";
 
@@ -39,8 +41,10 @@ const settle = () =>
   new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
 
 let show: (s: Shown) => void = () => {};
+let mount: (value: boolean) => void = () => {};
 
 function Lab() {
+  const [mounted, setMounted] = useState(true);
   const [shown, setShown] = useState<Shown>(() =>
     location.hash === "#readme"
       ? { text: README, file: { machine: "m", path: "/repo/README.md" } }
@@ -49,25 +53,36 @@ function Lab() {
         : { text: "" },
   );
   show = (s) => flushSync(() => setShown(s));
+  mount = (value) => flushSync(() => setMounted(value));
   // The props this lane added are passed through loosely so the same
   // page measures the renderer before and after them.
   const Md = Markdown as unknown as (p: Record<string, unknown>) => React.ReactNode;
   return (
     <div data-lab-md className="mx-auto max-w-[44em] p-6">
-      {shown.file ? (
+      {mounted && shown.file ? (
         <div data-file-preview="md">
           <Md text={shown.text} className="prose-khor px-6 py-4" lines machine={shown.file.machine} path={shown.file.path} />
         </div>
-      ) : (
+      ) : mounted ? (
         <Md text={shown.text} className="text-read text-read-ink" />
-      )}
+      ) : null}
     </div>
   );
 }
 
 const w = window as unknown as Record<string, unknown>;
 w.mdLong = longReply;
-w.mdMeasured = () => ({ ...(measured as object), paints: highlighted.paints });
+w.mdMeasured = () => ({ ...(measured as object), ...renderMeasured, paints: highlighted.paints });
+w.mdLoadMath = async () => {
+  prepare({ math: true, emoji: false }, false);
+  await settle();
+};
+w.mdRemount = async () => {
+  mount(false);
+  await settle();
+  mount(true);
+  await settle();
+};
 /** Whether cutting a growing text tail-first agrees with cutting it
     whole, at every `step` of `text`: the mismatching prefix lengths. */
 w.mdCutAgrees = (text: string, step: number) => {

@@ -20,7 +20,27 @@ pub struct CatalogCapabilities {
     pub initialized: bool,
     #[serde(default)]
     pub close: bool,
+    #[serde(default)]
+    pub writer_guard: bool,
 }
+
+/// The client declares AIR in clientCapabilities. An agent accepts it
+/// in the top-level initialize response metadata.
+pub fn writer_guard_meta() -> serde_json::Map<String, Value> {
+    serde_json::Map::from_iter([(
+        "jetbrains".into(),
+        json!({"air":{"version":1,"capabilities":["sessionWriterGuard"]}}),
+    )])
+}
+
+pub fn supports_writer_guard(declaration: &Value) -> bool {
+    let air = &declaration["_meta"]["jetbrains"]["air"];
+    air["version"].as_u64().is_some_and(|version| version >= 1)
+        && air["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|v| v == "sessionWriterGuard"))
+}
+
 impl CatalogCapabilities {
     pub fn from_initialize(hello: &Value) -> Result<Self, Refusal> {
         if hello["protocolVersion"].as_u64() != Some(1) {
@@ -30,6 +50,7 @@ impl CatalogCapabilities {
         let session = &caps["sessionCapabilities"];
         Ok(Self {
             initialized: true,
+            writer_guard: supports_writer_guard(hello),
             version: hello["agentInfo"]["version"]
                 .as_str()
                 .filter(|v| {
@@ -149,8 +170,10 @@ async fn discover(
     let hello = match raw_request(
         connection,
         "initialize",
-        serde_json::to_value(InitializeRequest::new(ProtocolVersion::V1))
-            .map_err(|error| Refusal::Wont(error.to_string()))?,
+        serde_json::to_value(
+            InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_capabilities()),
+        )
+        .map_err(|error| Refusal::Wont(error.to_string()))?,
     )
     .await
     {

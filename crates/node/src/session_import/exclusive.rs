@@ -1,12 +1,10 @@
-//! A catalog describes a potential takeover. The original provider must
-//! still acquire and retain its own lock when load/resume actually starts.
+//! Discovery is only a preflight. Check the provider lock or the guarded
+//! Claude writer again before publishing a writable session.
 use super::*;
 use khor_sync::agents::Origin;
 
-/// Limit the first cold-admission paths to the implementations tested with
-/// two real, independent processes. An ACP implementation name by itself
-/// is not evidence of exclusivity.
-pub(super) async fn verified_cli(spec: &AgentSpec) -> Option<String> {
+/// Optional diagnostic banner. Never used for admission.
+pub(super) async fn cli_version(spec: &AgentSpec) -> Option<String> {
     let Some(Origin::Builtin { id }) = &spec.origin else {
         return None;
     };
@@ -67,6 +65,8 @@ pub(crate) fn program(provider: &str) -> Option<String> {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Installation {
+    #[serde(default)]
+    pub verified_adapter: bool,
     pub cli: Option<bool>,
     pub desktop: Option<bool>,
     pub authenticated: Option<bool>,
@@ -78,6 +78,7 @@ pub(super) async fn installation(root: &Path, spec: &AgentSpec, verified: bool) 
     };
     let program = program(provider);
     let mut facts = Installation {
+        verified_adapter: verified,
         cli: Some(program.is_some()),
         desktop: desktop(root, provider),
         authenticated: None,
@@ -156,20 +157,25 @@ pub(super) fn profile(root: &Path, spec: &AgentSpec) -> Option<String> {
 
 pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
     snapshot.profile.as_ref()?;
-    match (
-        native_history_agent(&snapshot.spec)?,
-        snapshot.exclusive_cli.as_deref()?,
-    ) {
-        ("codex", "codex-cli 0.175.0" | "codex-cli 0.177.4" | "codex-cli 0.178.0")
-            if snapshot.catalog.capabilities.load =>
+    let Some(Origin::Builtin { id }) = &snapshot.spec.origin else {
+        return None;
+    };
+    if !snapshot.installation.verified_adapter
+        || snapshot.installation.cli != Some(true)
+        || crate::agent_registry::builtin(id)?.spec().as_ref() != Some(&snapshot.spec)
+    {
+        return None;
+    }
+    // Version banners are diagnostic only. Require the negotiated method
+    // and the provider's live writer checks, including after startup.
+    match native_history_agent(&snapshot.spec)? {
+        "claude"
+            if snapshot.catalog.capabilities.load && snapshot.catalog.capabilities.writer_guard =>
         {
-            Some("codex")
+            Some("claude")
         }
-        ("dsh", "0.2.1-rc.5" | "0.2.2-rc.5" | "0.3.0-rc.2")
-            if snapshot.catalog.capabilities.resume =>
-        {
-            Some("dsh")
-        }
+        "codex" if snapshot.catalog.capabilities.load => Some("codex"),
+        "dsh" if snapshot.catalog.capabilities.resume => Some("dsh"),
         _ => None,
     }
 }
@@ -183,6 +189,7 @@ pub(super) fn execution(
         "codex" => crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(root))
             .import_writer_owned(&row.id)
             .ok(),
+        "claude" => return claude_writer::Writers::scan(root).state(&row.id, None),
         "dsh" => dsh_occupied(root, row),
         _ => None,
     };
@@ -208,7 +215,11 @@ pub(crate) fn verify_occupied(
         updated_at: None,
         archived: None,
     };
-    if provider != identity.agent || execution(root, provider, &row) != RecoveryExecution::Live {
+    let occupied = match provider {
+        "claude" => claude_writer::Writers::scan(root).sole_writer(&row.id),
+        _ => execution(root, provider, &row) == RecoveryExecution::Live,
+    };
+    if provider != identity.agent || !occupied {
         return Err("The native provider did not acquire the original writer lease".into());
     }
     Ok(())
@@ -326,11 +337,15 @@ pub(crate) fn recovery_allowed(
     let Some(cwd) = record.cwd.as_deref() else {
         return Ok(false);
     };
+    let original = binding::original(root, &record.id)?;
     Ok(snapshot.catalog.sessions.iter().any(|row| {
         row.id == identity.native_id
             && row.archived != Some(true)
-            && stored::same_directory(Path::new(cwd), &row.cwd)
-            && row.cwd.is_dir()
+            && Path::new(cwd).is_dir()
+            && (stored::same_directory(Path::new(cwd), &row.cwd)
+                || (matches!(provider, "codex" | "claude")
+                    && original.as_deref().map(Path::new) == Some(row.cwd.as_path())
+                    && missing_directory(&row.cwd)))
             && execution(root, provider, row) == RecoveryExecution::Ended
     }))
 }
@@ -338,6 +353,62 @@ pub(crate) fn recovery_allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_import_capabilities_and_provenance_replace_version_lists() {
+        for (agent, expected) in [
+            ("claude-acp", "claude"),
+            ("codex-acp", "codex"),
+            ("dsh", "dsh"),
+        ] {
+            let mut snapshot = Snapshot {
+                subagents_filtered: true,
+                subagents_filter_version: super::SUBAGENT_FILTER_VERSION,
+                workspaces: Default::default(),
+                profile: Some("profile".into()),
+                installation: Installation {
+                    verified_adapter: true,
+                    cli: Some(true),
+                    ..Default::default()
+                },
+                cli_version: Some("99.125.999-preview".into()),
+                spec: crate::agent_registry::builtin(agent)
+                    .unwrap()
+                    .spec()
+                    .unwrap(),
+                at_ms: 0,
+                external_owners: Default::default(),
+                catalog: khor_acp::SessionCatalog {
+                    conflicts: Default::default(),
+                    sessions: vec![],
+                    capabilities: khor_acp::CatalogCapabilities {
+                        load: true,
+                        resume: true,
+                        writer_guard: true,
+                        ..Default::default()
+                    },
+                },
+            };
+            assert_eq!(provider(&snapshot), Some(expected));
+            snapshot.cli_version = None;
+            assert_eq!(provider(&snapshot), Some(expected));
+            snapshot.installation.verified_adapter = false;
+            assert_eq!(provider(&snapshot), None);
+            snapshot.installation.verified_adapter = true;
+            snapshot.spec.origin = None;
+            assert_eq!(provider(&snapshot), None);
+            snapshot.spec = crate::agent_registry::builtin(agent)
+                .unwrap()
+                .spec()
+                .unwrap();
+            match expected {
+                "claude" => snapshot.catalog.capabilities.writer_guard = false,
+                "codex" => snapshot.catalog.capabilities.load = false,
+                _ => snapshot.catalog.capabilities.resume = false,
+            }
+            assert_eq!(provider(&snapshot), None);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn session_import_dsh_requires_a_real_lock_file_on_unix() {

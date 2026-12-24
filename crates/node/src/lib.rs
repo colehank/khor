@@ -2361,12 +2361,19 @@ impl Node {
     ) -> Result<khor_acp::Listing, String> {
         let spec = self.agent_or_refuse(name)?;
         let launch = session_import::history_command(self.root(), &spec)?;
-        tokio::runtime::Builder::new_current_thread()
+        let mut listing = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?
             .block_on(khor_acp::list(&launch, cwd))
-            .map_err(|r| r.said().to_owned())
+            .map_err(|r| r.said().to_owned())?;
+        if let khor_acp::Listing::Sessions(rows) = &mut listing
+            && !rows.is_empty()
+        {
+            let children = session_import::subagent_ids(self.root(), &spec);
+            rows.retain(|row| !children.contains(&row.id));
+        }
+        Ok(listing)
     }
 
     /// The registration behind a name, or a refusal that **names what
@@ -2489,7 +2496,26 @@ impl Node {
     /// them would tell a person "no past conversations" about a
     /// question never put.
     pub fn agent_seen(&self, name: &str) -> Result<Option<AgentAnswer>, String> {
-        Ok(self.agents_loaded()?.doc.seen(name))
+        let loaded = self.agents_loaded()?;
+        let mut answer = loaded.doc.seen(name);
+        // Pre-upgrade answers sync across machines. The local native store
+        // can only identify children of a launch on this same device.
+        if let Some(AgentAnswer::Sessions {
+            home: Some(home),
+            rows,
+        }) = &mut answer
+            && *home == self.device().0
+            && !rows.is_empty()
+            && let Some(spec) = loaded
+                .doc
+                .get(name)
+                .or_else(|| agent_registry::builtin(name).and_then(|entry| entry.spec()))
+        {
+            drop(loaded);
+            let children = session_import::subagent_ids(self.root(), &spec);
+            rows.retain(|row| !children.contains(&row.id));
+        }
+        Ok(answer)
     }
 
     /// Adopts a satellite: a machine only ssh can reach, led into the
@@ -3470,7 +3496,7 @@ impl Node {
         // conversation, with the directory each was recorded in as its
         // place — which is what the project grouping groups by.
         if let Ok(sessions) = crate::dsh_sessions::sessions() {
-            for session in sessions {
+            for session in sessions.into_iter().filter(|row| !row.is_subagent) {
                 let alias = session_content::Observation::id(
                     self.device(),
                     khor_core::ObservationNamespace::Native,
@@ -3509,8 +3535,9 @@ impl Node {
     /// candidate string, so a stale panel cannot import a wrong name.
     fn import_dsh_candidate(&self, id: &str) -> Result<SessionId, String> {
         let native = id.strip_prefix(DSH_CANDIDATE).unwrap_or(id);
-        let session =
-            crate::dsh_sessions::session_of(native).ok_or_else(|| msg::not_a_candidate(id))?;
+        let session = crate::dsh_sessions::session_of(native)
+            .filter(|row| !row.is_subagent)
+            .ok_or_else(|| msg::not_a_candidate(id))?;
         self.register_observation(session_content::Observation::new(
             self.device(),
             self.device(),

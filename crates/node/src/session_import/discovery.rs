@@ -57,7 +57,10 @@ pub(crate) fn history_command(root: &std::path::Path, spec: &AgentSpec) -> Resul
     read_only_command(spec, command)
 }
 
-async fn local_catalog(node: &Node, native: &'static str) -> Result<SessionCatalog, String> {
+async fn local_catalog(
+    node: &Node,
+    native: &'static str,
+) -> Result<stored::NativeSessions, String> {
     let root = node.root().to_path_buf();
     tokio::task::spawn_blocking(move || stored::catalog(&root, native))
         .await
@@ -67,13 +70,15 @@ async fn local_catalog(node: &Node, native: &'static str) -> Result<SessionCatal
 pub(super) struct Discovery {
     pub catalog: SessionCatalog,
     pub verified_adapter: bool,
+    pub subagents_filtered: bool,
 }
 
 impl Discovery {
     async fn local(node: &Node, native: &'static str) -> Result<Self, String> {
         Ok(Self {
-            catalog: local_catalog(node, native).await?,
+            catalog: local_catalog(node, native).await?.into_catalog(),
             verified_adapter: false,
+            subagents_filtered: true,
         })
     }
 
@@ -125,33 +130,41 @@ impl Discovery {
                 if let Some(khor_sync::agents::Origin::Builtin { id }) = &spec.origin
                     && let Some((provider, _)) = crate::agent_registry::shim(id)
                 {
-                    if agent_name.as_deref() != Some(format!("khor-{provider}").as_str())
-                        || agent_version.as_deref() != Some(crate::agent_registry::ADAPTER_VERSION)
-                    {
+                    if agent_name.as_deref() != Some(format!("khor-{provider}").as_str()) {
                         return Err("The installed Khor adapter does not match this release".into());
                     }
-                    // The in-process version contract qualifies execution;
+                    // The bundled shim negotiates execution capabilities;
                     // the provider's native store supplies discovery only.
-                    let native = local_catalog(node, provider).await?;
+                    let native = local_catalog(node, provider).await?.into_catalog();
                     catalog.sessions = native.sessions;
                     catalog.conflicts = native.conflicts;
                     catalog.capabilities.list = true;
                     return Ok(Self {
                         catalog,
                         verified_adapter: true,
+                        subagents_filtered: true,
                     });
                 }
-                // ACP is authoritative about membership. DSH 0.2.1-rc.5
-                // lists no titles; join only unique rows from this profile.
-                if native_history_agent(spec) == Some("dsh")
-                    && !catalog.sessions.is_empty()
-                    && let Ok(local) = local_catalog(node, "dsh").await
+                // An upstream adapter can list delegated threads alongside
+                // user sessions. Only join a known launch to its own store.
+                let mut subagents_filtered = true;
+                if let Some(native) = native_history_agent(spec)
+                    && (!catalog.sessions.is_empty() || !catalog.conflicts.is_empty())
                 {
-                    stored::fill_titles(&mut catalog, local);
+                    if let Ok(local) = local_catalog(node, native).await {
+                        stored::exclude_subagents(&mut catalog, &local.subagents);
+                        if native == "dsh" {
+                            stored::fill_titles(&mut catalog, local.into_catalog());
+                        }
+                    } else {
+                        // A temporary store failure must not bless unfiltered
+                        // ACP rows as clean for the lifetime of this snapshot.
+                        subagents_filtered = false;
+                    }
                 }
                 let verified_adapter = match (agent_name, agent_version) {
-                    (Some(name), Some(version)) if native_history_agent(spec) == Some("dsh") => {
-                        name == "deepseek-harness-acp" && version == "0.0.1"
+                    (Some(name), _) if native_history_agent(spec) == Some("dsh") => {
+                        name == "deepseek-harness-acp"
                     }
                     (Some(name), Some(version)) if registry_runner(spec) => spec
                         .args
@@ -162,6 +175,7 @@ impl Discovery {
                 Ok(Self {
                     catalog,
                     verified_adapter,
+                    subagents_filtered,
                 })
             }
         }

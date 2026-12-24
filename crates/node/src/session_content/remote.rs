@@ -267,7 +267,7 @@ impl Reply {
                     activity: None,
                     ..
                 },
-            ) if source == &binding.source_id() && is_native_codex(binding) => {
+            ) if source == &binding.source_id() && has_native_metadata(binding) => {
                 read.validate_request(cursor.as_ref(), *newer)
             }
             (
@@ -437,9 +437,12 @@ impl Reply {
         Ok(())
     }
 }
-fn is_native_codex(binding: &ReadBinding) -> bool {
+fn has_native_metadata(binding: &ReadBinding) -> bool {
     binding.reference().namespace == khor_core::ObservationNamespace::Native
-        && super::Provider::of(Some(&binding.reference().agent)) == Some(super::Provider::Codex)
+        && matches!(
+            super::Provider::of(Some(&binding.reference().agent)),
+            Some(super::Provider::Codex | super::Provider::Claude)
+        )
 }
 fn source_id(source: &str) -> Result<(), String> {
     if source.is_empty() || source.len() > 128 {
@@ -603,7 +606,7 @@ pub(crate) fn execute_here(
                 &|| request.flag().load(std::sync::atomic::Ordering::Acquire),
             )?;
             request.check()?;
-            if messages && is_native_codex(&binding) {
+            if messages && has_native_metadata(&binding) {
                 let read = crate::adaptor::transcript_page::native::NativeWindow::prepare(
                     root,
                     &source_id,
@@ -865,7 +868,7 @@ impl crate::Node {
     ) -> Result<crate::adaptor::transcript_page::Page<super::ContentEvent>, String> {
         let messages = request.binding.reference().namespace
             == khor_core::ObservationNamespace::Acp
-            || is_native_codex(&request.binding);
+            || has_native_metadata(&request.binding);
         self.read_page(request, cursor, newer, messages).await
     }
     async fn read_page(
@@ -898,32 +901,32 @@ impl crate::Node {
                     .flag()
                     .load(std::sync::atomic::Ordering::Acquire)
             };
-            let page = match reply {
-                Reply::NativeWindow { source, read } => {
-                    read.into_page(&source, cursor.as_ref(), newer, parse, &stopped)?
-                }
-                Reply::Window { source, read } if messages && is_native_codex(&request.binding) => {
-                    crate::adaptor::transcript_page::native::NativeWindow::legacy(read).into_page(
-                        &source,
-                        cursor.as_ref(),
-                        newer,
-                        parse,
-                        &stopped,
-                    )?
-                }
-                Reply::Window { source, read } => crate::adaptor::transcript_page::parse_prepared(
-                    read,
-                    &source,
-                    cursor.as_ref(),
-                    newer,
-                    parse,
-                    &stopped,
-                )?,
-                Reply::Messages { source, read } => {
-                    read.into_page(&source, cursor.as_ref(), newer, &stopped)?
-                }
-                _ => return Err("content reader expected a history window".into()),
-            };
+            let page =
+                match reply {
+                    Reply::NativeWindow { source, read } => {
+                        read.into_page(&source, cursor.as_ref(), newer, parse, &stopped)?
+                    }
+                    Reply::Window { source, read }
+                        if messages && has_native_metadata(&request.binding) =>
+                    {
+                        crate::adaptor::transcript_page::native::NativeWindow::legacy(read)
+                            .into_page(&source, cursor.as_ref(), newer, parse, &stopped)?
+                    }
+                    Reply::Window { source, read } => {
+                        crate::adaptor::transcript_page::parse_prepared(
+                            read,
+                            &source,
+                            cursor.as_ref(),
+                            newer,
+                            parse,
+                            &stopped,
+                        )?
+                    }
+                    Reply::Messages { source, read } => {
+                        read.into_page(&source, cursor.as_ref(), newer, &stopped)?
+                    }
+                    _ => return Err("content reader expected a history window".into()),
+                };
             request.check()?;
             // Keep output and owner together if the waiting caller is dropped.
             Ok((page, request))

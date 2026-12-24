@@ -6,6 +6,7 @@ import type {ToolPosition} from '@/gen/bindings/ToolPosition';
 import {presentHistoryRecord} from './history-record-presentation';
 import {admitHistoryRecord} from './history-record-budget';
 import type {historyApi} from './history-api';
+import {historyReadAuthorityChanged,readHistoryWithRetry} from './history-read-retry';
 export const toolPosition=(ref:HistoryRecordRef):ToolPosition=>({start:ref.start,end:ref.end,item:ref.item??0});
 export const toolPositionKey=(ref:ToolPosition)=>`${ref.start}:${ref.end}:${ref.item}`;
 export function summaryTool(sourceTool:HistoryTool):AcpTool&{who:'tool'}{
@@ -35,7 +36,7 @@ export function mergeHistoryTool(previous:AcpTool,next:AcpTool):AcpTool{
 export async function readHistoricalTool(source:ReturnType<typeof historyApi>,base:AcpTool,references:readonly HistoryRecordRef[],signal:AbortSignal,mediaOnly=false){
  let descriptor=base.sourceTool;
  if(!descriptor&&references.length){
-  try{const meta=await source.activity(references.at(-1)!.cursor,{kind:'locate',positions:[toolPosition(references.at(-1)!)]},signal);descriptor=meta?.tools.find(tool=>tool.summary.id===base.id);}catch{if(signal.aborted)throw new Error('cancelled');}
+  try{const meta=await readHistoryWithRetry(()=>source.activity(references.at(-1)!.cursor,{kind:'locate',positions:[toolPosition(references.at(-1)!)]},signal),signal);descriptor=meta?.tools.find(tool=>tool.summary.id===base.id);}catch(error){if(historyReadAuthorityChanged(error))throw error;if(signal.aborted)throw new Error('cancelled');}
  }
  let result:AcpTool={...base,raw:null,out:null,diff:null,diffs:[],patches:[],media:[],deferred:false};
  const consume=async(ref:HistoryRecordRef)=>{
@@ -47,7 +48,7 @@ export async function readHistoricalTool(source:ReturnType<typeof historyApi>,ba
   let after:ToolPosition|null=null;
   let previous:ToolPosition|undefined,processed=0;
   do{
-   const page=await source.activity(descriptor.cursor,{kind:'records',call:descriptor.summary.position,after},signal);
+   const page=await readHistoryWithRetry(()=>source.activity(descriptor.cursor,{kind:'records',call:descriptor.summary.position,after},signal),signal);
    if(!page||page.read.state!=='ready')throw new Error('Tool source unavailable');
    for(const ref of page.records){const position=toolPosition(ref);if(previous&&(position.start<previous.start||position.start===previous.start&&position.item<=previous.item))throw new Error('Tool record cursor did not advance');previous=position;processed++;await consume(ref);}
    if(!page.read.more)break;

@@ -89,6 +89,8 @@ try {
      const message=record(id,payload.text,true);
      if(info){message.command.status='done';message.command.ended_at_ms=Date.now();message.command.stdout='Messages: 1';}
      else message.command.agent.updates=[
+      {sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Looking up devices'}},
+      {sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Checking available devices'}},
       {sessionUpdate:'tool_call',toolCallId:'device-list',title:'mcp__khor__devices',kind:'read',status:'completed',rawInput:{}},
       {sessionUpdate:'tool_call',toolCallId:'session-list',title:'mcp__khor__sessions',kind:'read',status:'in_progress',rawInput:{}},
      ].map(update=>JSON.stringify(update));
@@ -234,13 +236,26 @@ try {
   const tools=taskA.locator('[data-chat-older-tools]');
   await tools.locator('[data-chat-activity-preview="session-list"]').waitFor();
   assert.equal(await taskA.locator('[data-chat-tool]').count(),0);
+  const thought=taskA.locator('[data-reasoning-toggle]');
+  await thought.click();
+  await taskA.locator('[data-activity-thought]').getByText('Checking available devices',{exact:true}).waitFor();
+  assert.equal(await tools.getAttribute('aria-expanded'),'false','Showing public thoughts does not open tool calls');
   await tools.click();
+  assert.equal(await taskA.locator('[data-chat-reasoning] [data-chat-tool]').count(),0);
   assert.deepEqual(await taskA.locator('[data-chat-tool]').evaluateAll(rows=>rows.map(row=>row.dataset.toolId)),['device-list','session-list']);
   const stop=page.locator('[data-chat-stop]');
   assert.equal(await taskA.getAttribute('aria-busy'),'true');
-  assert.equal(await page.locator('[data-chat-turn-progress], [data-chat-busy-for]').count(),0,'a running Khor turn has no separate busy row');
+  const runtime=page.locator('[data-chat-runtime-status]');
+  assert.match(await runtime.innerText(), /读取|Read/);
+  assert.doesNotMatch(await runtime.innerText(), /mcp__khor__sessions/);
+  assert.equal(await taskA.locator('[data-chat-message] [data-message-actions]').count(),0);
+  assert.equal(await taskA.getByRole('button',{name:'查看完整内容'}).count(),0);
   await stop.click();
   await stop.waitFor({state:'detached'});
+  await runtime.waitFor({state:'detached'});
+  assert.equal(await taskA.locator('[data-chat-message] [data-message-actions]').count(),0,'a turn ending in tools has no final prose');
+  assert.equal(await taskA.getByRole('button',{name:'查看完整内容'}).count(),0);
+  assert(!calls.some(c=>c.cmd==='khor_agent'&&c.args.action==='history'));
   assert.equal(calls.find(c=>c.cmd==='khor_agent'&&c.args.action==='stop').args.payload.session,A);
   await page.evaluate(()=>window.showNew());await choose('khor');await page.locator('[data-new-session-name]').fill('Manual B');
   await page.locator('[data-new-session-create]').click();await page.locator('[data-chat-composer]').waitFor();

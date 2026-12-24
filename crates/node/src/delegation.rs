@@ -704,17 +704,67 @@ fn host_op(root: &Path, session: &SessionId, op: &GuiOp) -> Result<(), String> {
     write_frame(&mut connect_host(root, session)?, op)
 }
 
-/// Held in the detached GUI host, so closing a caller or restarting the node
-/// does not abandon a live agent. Errors fail the task and cancel the prompt.
+/// The A2A result stays a single text part. Save byte boundaries alongside
+/// process updates so the child reader can replay the original interleaving.
+#[derive(Serialize, Deserialize)]
+struct TextRun {
+    after: usize,
+    end: usize,
+    phase: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_id: Option<String>,
+}
+
 #[derive(Default)]
 struct DelegatedTrace {
     updates: Vec<String>,
+    text: Vec<TextRun>,
     bytes: usize,
     partial: bool,
 }
 impl DelegatedTrace {
+    fn record_text(&mut self, update: &Value, chunk: &str) {
+        let phase = crate::session_content::message_kind(update);
+        let message_id = update["messageId"].as_str();
+        let after = self.updates.len();
+        if let Some(last) = self.text.last_mut()
+            && last.after == after
+            && last.phase.as_deref() == phase
+            && last.message_id.as_deref() == message_id
+        {
+            last.end += chunk.len();
+            return;
+        }
+        let end = self.text.last().map_or(0, |last| last.end) + chunk.len();
+        let run = TextRun {
+            after,
+            end,
+            phase: phase.map(str::to_owned),
+            message_id: message_id.map(str::to_owned),
+        };
+        // Reserve room for both offsets to grow to six digits as deltas arrive.
+        let bytes = serde_json::to_string(&run)
+            .expect("text run serializes")
+            .len()
+            + 10;
+        if self.text.len() + after >= 512 || self.bytes + bytes > 128 * 1024 {
+            self.partial = true;
+        } else {
+            self.bytes += bytes;
+            self.text.push(run);
+        }
+    }
+
     fn note(&mut self, update: &Value) -> Result<(), String> {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        if kind == "agent_message_chunk" && update["content"]["type"] == "text" {
+            if !self.partial
+                && let Some(chunk) = update["content"]["text"].as_str().filter(|s| !s.is_empty())
+            {
+                self.record_text(update, chunk);
+            }
+            return Ok(());
+        }
         let display = matches!(
             kind,
             "agent_thought_chunk"
@@ -723,7 +773,8 @@ impl DelegatedTrace {
                 | "plan"
                 | "compaction_update"
                 | "compaction_summary_chunk"
-        ) || kind == "agent_message_chunk" && update["content"]["type"] != "text";
+                | "agent_message_chunk"
+        );
         if !display {
             return Ok(());
         }
@@ -732,6 +783,9 @@ impl DelegatedTrace {
         if self.updates.len() >= 512 || self.bytes + encoded.len() > 128 * 1024 {
             self.partial = true;
         } else {
+            if self.updates.len() + self.text.len() >= 512 {
+                self.partial = true;
+            }
             self.bytes += encoded.len();
             self.updates.push(encoded);
         }
@@ -739,11 +793,56 @@ impl DelegatedTrace {
     }
 }
 
+/// Incomplete traces and older/replaced messages keep their canonical parts.
+pub(crate) fn transcript_updates(message: &protocol::Message) -> Option<Vec<String>> {
+    let metadata = message.metadata.as_ref()?;
+    let runs = metadata.get("khor.acp_text")?.as_array()?;
+    let updates = metadata.get("khor.acp_updates")?.as_array()?;
+    if runs.is_empty()
+        || runs.len() + updates.len() > 512
+        || metadata.get("khor.acp_trace_partial") == Some(&Value::Bool(true))
+        || message.role != protocol::Role::Agent
+        || message.parts.len() != 1
+    {
+        return None;
+    }
+    let protocol::PartContent::Text(text) = &message.parts[0].content else {
+        return None;
+    };
+    let mut result = Vec::with_capacity(runs.len() + updates.len());
+    let (mut from, mut at) = (0, 0);
+    for value in runs {
+        let run: TextRun = serde_json::from_value(value.clone()).ok()?;
+        let chunk = text.get(from..run.end)?;
+        for update in updates.get(at..run.after)? {
+            result.push(update.as_str()?.to_owned());
+        }
+        let mut update =
+            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":chunk}});
+        if let Some(message_id) = run.message_id {
+            update["messageId"] = message_id.into();
+        }
+        if let Some(phase) = run.phase {
+            update["_meta"] = json!({"io.khor.message":{"kind":phase}});
+        }
+        result.push(update.to_string());
+        from = run.end;
+        at = run.after;
+    }
+    for update in &updates[at..] {
+        result.push(update.as_str()?.to_owned());
+    }
+    (from == text.len()).then_some(result)
+}
+
+/// Held in the detached GUI host, so closing a caller or restarting the node
+/// does not abandon a live agent. Errors fail the task and cancel the prompt.
 pub(crate) struct HostedTask {
     execution: Execution,
     output: String,
     trace: DelegatedTrace,
     pending: Option<Value>,
+    started: Instant,
     published: Instant,
     owned: bool,
 }
@@ -782,13 +881,15 @@ impl HostedTask {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let started = Instant::now();
         Ok((
             Self {
                 execution,
                 output: String::new(),
                 trace: DelegatedTrace::default(),
                 pending: None,
-                published: Instant::now(),
+                started,
+                published: started,
                 owned,
             },
             text,
@@ -797,6 +898,15 @@ impl HostedTask {
     pub fn note(&mut self, json: &str) -> Result<(), String> {
         let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let update = &value["update"];
+        if matches!(
+            update["sessionUpdate"].as_str(),
+            Some("agent_message_chunk" | "agent_thought_chunk")
+        ) && matches!(
+            crate::session_content::message_kind(update),
+            Some("raw_reasoning" | "encrypted_reasoning" | "internal")
+        ) {
+            return Ok(());
+        }
         self.trace.note(update)?;
         if update["sessionUpdate"] == "agent_message_chunk" {
             if let Some(text) = update["content"]["text"].as_str() {
@@ -856,8 +966,16 @@ impl HostedTask {
         let mut metadata = std::collections::HashMap::new();
         metadata.insert("khor.acp_trace".into(), json!(1));
         metadata.insert("khor.acp_updates".into(), json!(self.trace.updates));
+        if state == protocol::TaskState::Completed {
+            metadata.insert(
+                "khor.duration_ms".into(),
+                json!(self.started.elapsed().as_millis()),
+            );
+        }
         if self.trace.partial {
             metadata.insert("khor.acp_trace_partial".into(), json!(true));
+        } else if !self.trace.text.is_empty() {
+            metadata.insert("khor.acp_text".into(), json!(self.trace.text));
         }
         if let Some(pending) = &self.pending {
             metadata.insert("khor.approval".into(), pending.clone());
@@ -887,6 +1005,97 @@ impl Drop for HostedTask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delegated_text_keeps_the_task_result_and_projects_progress_in_order() {
+        let mut trace = DelegatedTrace::default();
+        let mut output = String::new();
+        for (phase, text) in [
+            ("commentary", "先"),
+            ("commentary", "检查"),
+            ("partial_answer", "第一项"),
+            ("final_answer", "完成"),
+        ] {
+            if phase == "partial_answer" {
+                trace
+                    .note(&json!({"sessionUpdate":"tool_call","toolCallId":"read"}))
+                    .unwrap();
+            }
+            let update = json!({"sessionUpdate":"agent_message_chunk","content":{
+                "type":"text","text":text,"_meta":{"io.khor.message":{"kind":phase}}
+            }});
+            trace.note(&update).unwrap();
+            output.push_str(text);
+        }
+        assert_eq!(trace.updates.len(), 1);
+        let mut message = agent_message(&output);
+        message.metadata = Some(std::collections::HashMap::from([
+            ("khor.acp_updates".into(), json!(trace.updates)),
+            ("khor.acp_text".into(), json!(trace.text)),
+        ]));
+        let updates = transcript_updates(&message).unwrap();
+        let rows: Vec<Value> = updates
+            .iter()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0]["content"]["text"], "先检查");
+        assert_eq!(rows[1]["toolCallId"], "read");
+        assert_eq!(
+            crate::session_content::message_kind(&rows[2]),
+            Some("partial_answer")
+        );
+        assert_eq!(rows[3]["content"]["text"], "完成");
+        assert!(
+            matches!(&message.parts[0].content,protocol::PartContent::Text(s) if s == "先检查第一项完成")
+        );
+        message.parts = vec![protocol::Part::text("shorter")];
+        assert!(transcript_updates(&message).is_none());
+    }
+
+    #[test]
+    fn delegated_text_preserves_message_ids_until_the_process_budget_is_full() {
+        let mut trace = DelegatedTrace::default();
+        for id in ["a", "a", "b"] {
+            trace
+                .note(&json!({
+                    "sessionUpdate": "agent_message_chunk", "messageId": id,
+                    "content": {"type":"text", "text":"字"}
+                }))
+                .unwrap();
+        }
+        let mut message = agent_message("字字字");
+        message.metadata = Some(std::collections::HashMap::from([
+            ("khor.acp_updates".into(), json!(trace.updates)),
+            ("khor.acp_text".into(), json!(trace.text)),
+        ]));
+        let updates = transcript_updates(&message).unwrap();
+        assert_eq!(updates.len(), 2);
+        let first: Value = serde_json::from_str(&updates[0]).unwrap();
+        assert_eq!(first["content"]["text"], "字字");
+        assert_eq!(first["messageId"], "a");
+        let second: Value = serde_json::from_str(&updates[1]).unwrap();
+        assert_eq!(second["messageId"], "b");
+
+        let mut limited = DelegatedTrace::default();
+        for _ in 0..512 {
+            limited
+                .note(&json!({"sessionUpdate":"plan","entries":[]}))
+                .unwrap();
+        }
+        assert!(!limited.partial);
+        assert!(limited.text.is_empty());
+        assert_eq!(limited.updates.len(), 512);
+        limited
+            .note(&json!({"sessionUpdate":"plan","entries":[]}))
+            .unwrap();
+        assert!(limited.partial);
+        assert_eq!(limited.updates.len(), 512);
+        assert_eq!(
+            limited.bytes,
+            limited.updates.iter().map(String::len).sum::<usize>()
+        );
+    }
 
     #[test]
     fn delegated_trace_retains_only_bounded_task_process_without_failing_execution() {

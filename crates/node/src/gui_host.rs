@@ -1227,6 +1227,7 @@ fn gui_host_main_with_timeouts(
     // the ghost acquires it and later moves that same File into its Journal.
     let mut replay_import = false;
     let mut imported_provider = None;
+    let mut import_original = None;
     let mut reservation = resume
         .as_ref()
         .map(|native_id| {
@@ -1252,6 +1253,7 @@ fn gui_host_main_with_timeouts(
             if let Some(observed) = observed.filter(|r| {
                 r.adopt_on_open && r.reference.namespace == khor_core::ObservationNamespace::Native
             }) {
+                import_original = crate::session_import::binding::original(&root, &id)?;
                 imported_provider = observed
                     .import_spec
                     .as_ref()
@@ -1296,10 +1298,12 @@ fn gui_host_main_with_timeouts(
     };
     // Keep authentication checks out of ordinary discovery and generic
     // third-party sessions. Only the built-in resume shim understands this.
-    let command = if imported_provider == Some("codex") {
+    let command = if matches!(imported_provider, Some("codex" | "claude")) {
         let mut spec: serde_json::Value =
             serde_json::from_str(&command).map_err(|error| error.to_string())?;
         spec["env"]["KHOR_VERIFY_IMPORT"] = serde_json::json!("1");
+        spec["env"]["KHOR_IMPORT_ORIGINAL_CWD"] =
+            serde_json::json!(import_original.unwrap_or_default());
         spec.to_string()
     } else {
         command

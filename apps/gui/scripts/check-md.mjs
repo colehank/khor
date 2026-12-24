@@ -150,6 +150,17 @@ try {
   };
   const FILE = { machine: "m", path: "/repo/docs/README.md" };
 
+  {
+    const text = "A recently visited virtual row should reuse its bounded parsed Markdown tree.";
+    await show(text);
+    const before = await page.evaluate(() => window.mdMeasured().parses);
+    await page.evaluate(() => window.mdRemount());
+    const after = await page.evaluate(() => window.mdMeasured());
+    if (after.parses !== before || after.hits < 1)
+      fail(`virtual-row revisit parsed the same block again (${before} → ${after.parses}, ${after.hits} cache hits)`);
+    else ok("virtual-row revisit reuses a bounded parsed Markdown tree");
+  }
+
   // 0. probe
   const long = await page.evaluate(() => window.mdLong());
   if (long.length < 50_000) fail(`probe: the long reply is ${long.length} characters, not 50 000`);

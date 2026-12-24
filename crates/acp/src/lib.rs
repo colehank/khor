@@ -1191,7 +1191,12 @@ fn append_refusal(refusal: Refusal, context: String) -> Refusal {
 }
 
 fn client_capabilities() -> ClientCapabilities {
-    serde_json::from_value(serde_json::json!({"session":{"configOptions":{"boolean":{}},"compaction":{},"notices":{}},"elicitation":{"form":{},"url":{}}})).expect("client capabilities")
+    serde_json::from_value(serde_json::json!({
+        "_meta": session_catalog::writer_guard_meta(),
+        "session":{"configOptions":{"boolean":{}},"compaction":{},"notices":{}},
+        "elicitation":{"form":{},"url":{}}
+    }))
+    .expect("client capabilities")
 }
 
 /// The handshake and the one session, or the reason there is neither.

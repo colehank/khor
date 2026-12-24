@@ -3,6 +3,20 @@ import type {HistoryReaderState} from '@/lib/history-reader';
 import {historyEdgeUnchanged,historyPrefetchDistance,historyPrefetchTarget,historyWindowHasRoom,HISTORY_CACHE_LIMITS,type HistoryEdge} from '@/lib/history-window';
 type PageDirection = 'older'|'newer';
 type HistoryPosition = {top: number; bottom: number; firstRow?: string; lastRow?: string; settling?: boolean};
+
+/** Native wheel scrolling can settle with the leading status line already
+ * visible. Use the reserved slot and the measured band, without widening the
+ * page demand or changing the virtualizer's corrected scroll position. */
+function leadingStatusVisible(element: HTMLElement) {
+  const slot = element.querySelector<HTMLElement>('[data-history-boundary="older"]');
+  if (!slot) return false;
+  const style = getComputedStyle(slot);
+  const band = parseFloat(style.getPropertyValue('--band-h')) || 0;
+  const bounds = slot.getBoundingClientRect();
+  const inset = Math.max(0, (bounds.height - parseFloat(style.lineHeight)) / 2);
+  return bounds.top + inset >= element.getBoundingClientRect().top + band;
+}
+
 /** Direction belongs to the reader, not to layout/measurement scroll events.
  * Keep listening during IO so reversing a gesture cannot continue loading in
  * the old direction when that page arrives. Only one source read is admitted. */
@@ -45,7 +59,8 @@ export function useHistoryPrefetch(root:RefObject<HTMLElement|null>,state:Histor
    const bottom=Math.max(0,position.bottom);
    const uncoveredTop=direction.current==='up'&&position.top < -1&&state.window.older!==null;
    const loading=state.loading??state.warming;
-   const edge=direction.current==='up'&&top<=1&&state.window.older!==null?'older'
+   const atStart=top<=1||(direction.current==='up'&&loading==='older'&&top<element.clientHeight&&leadingStatusVisible(element));
+   const edge=direction.current==='up'&&atStart&&state.window.older!==null?'older'
      :direction.current==='down'&&bottom<=1&&!state.window.latest?'newer':null;
    setBlocked(position.settling?'older':loading===edge||uncoveredTop?edge:null);
    if(state.busy)return;

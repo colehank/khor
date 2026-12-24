@@ -30,8 +30,9 @@ import type { TerminalRecoveryOwner } from "@/views/TerminalPane";
 import {ConversationAccessProvider,ConversationState} from '@/components/ConversationAccess';
 import {ConversationComposer} from '@/components/ConversationComposer';
 import {sessionCwd} from '@/lib/session-cwd';
+import {readHistoryWithRetry} from '@/lib/history-read-retry';
 
-export function ObservedSession({ row, onReading, preview=false,previewSource }: { row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean;previewSource?:{home:string;agent:string;native:string} }) {
+export function ObservedSession({ row, onReading, preview=false,previewSource,previewControls }: { previewControls?:(fault?:string,retry?:()=>void,floating?:ReactNode)=>ReactNode; row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean;previewSource?:{home:string;agent:string;native:string} }) {
   const viewport=useRef<HTMLDivElement|null>(null);
   const authority=useRef({generation:0,invalid:false});
   const [answer, setAnswer] = useState<{key: string; content: SessionContent} | null>(null);
@@ -49,21 +50,23 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
   const failure = fault?.key === queryKey ? fault.message : null;
   useEffect(() => {
     let stopped = false;
+    const stop=new AbortController();
     const generation=authority.current.generation;
-    setAnswer(null); setFault(null);
+    setAnswer(previous=>previous?.key===queryKey?previous:null); setFault(null);
     if(authority.current.invalid)return;
     if (!locator) {
       setAnswer({ key: queryKey, content: { kind: 'unavailable', reason: 'no_source' } });
       return;
     }
-    fetchSessionContent(row.id, locator).then(answer => {
+    readHistoryWithRetry(()=>fetchSessionContent(row.id, locator),stop.signal).then(answer => {
+      if (!answer||stopped)return;
       if (!stopped&&generation===authority.current.generation) setAnswer({key: queryKey, content: answer});
     }, error => {
       if(stopped||generation!==authority.current.generation)return;
       if(historyReadAuthorityChanged(error))window.dispatchEvent(new Event('khor:read-authority-changed'));
       else setFault({key: queryKey, message: String(error)});
     });
-    return () => { stopped = true; };
+    return () => { stopped = true; stop.abort(); };
   }, [row.id, locator, queryKey, attempt]);
   const readBinding=content?.kind==='available'&&content.following&&!row.can_control?content.binding:null;
   const readRefresh=content?.kind==='available'&&!!content.read_refresh;
@@ -71,11 +74,12 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
     if(!readBinding||!locator)return;
     let stopped=false,asking=false;
     const generation=authority.current.generation;
-    let timer:ReturnType<typeof setTimeout>|undefined;
+    let timer:ReturnType<typeof setTimeout>|undefined,readStop:AbortController|undefined;
     const tick=async()=>{
       if(stopped||asking||authority.current.invalid||generation!==authority.current.generation)return;
       if(document.hidden||previewSource&&isImportApplying(previewSource.home,previewSource.agent,previewSource.native)){timer=setTimeout(tick,3000);return;}
       asking=true;
+      readStop=new AbortController();
       try{
         if(preview&&readRefresh){
           if(!previewSource)return;
@@ -85,7 +89,8 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
         if(stopped||generation!==authority.current.generation)return;
         // Configuration may change without a transcript chunk. The source's
         // bounded metadata cache makes unchanged refreshes a stat-only read.
-        const next=await fetchSessionContent(row.id,locator);
+        const next=await readHistoryWithRetry(()=>fetchSessionContent(row.id,locator),readStop.signal);
+        if(!next)return;
         if(!stopped&&generation===authority.current.generation)setAnswer(was=>was?.key===queryKey&&JSON.stringify(was.content)===JSON.stringify(next)?was:{key:queryKey,content:next});
         if(!stopped)setFault(null);
       }catch(error){
@@ -97,7 +102,7 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
       finally{asking=false;if(!stopped)timer=setTimeout(tick,preview?3000:1600);}
     };
     timer=setTimeout(tick,preview?2000:800);
-    return()=>{stopped=true;if(timer)clearTimeout(timer);};
+    return()=>{stopped=true;if(timer)clearTimeout(timer);readStop?.abort();};
   },[row.id,locator,queryKey,readBinding,readRefresh,preview,previewSource?.home,previewSource?.agent,previewSource?.native]);
   const detail=preview?<p>{gui.import_preview_note}</p>:(row.kind==='observe'||content?.kind==='available'&&content.capture||failure)?<>
     {row.kind==='observe'&&<p>{gui.session_observation_note}</p>}
@@ -106,7 +111,10 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
   </>:undefined;
   if (content?.kind === 'available') {
     return <ChatView id={row.id} still binding={content.binding} watch={content.following} category={row.category}
-      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview} readOnlyDetail={detail} reportedConfiguration={content.configuration} readFault={failure} onReadRetry={()=>setAttempt(value=>value+1)}/>;
+      home={row.home} machine={row.home} ended={row.word === 'failed'} onReading={onReading} hideComposer={preview}
+      previewControls={previewControls && (floating => previewControls(failure ? gui.session_follow_failed : undefined,
+        failure ? () => setAttempt(value => value + 1) : undefined, floating))}
+      readOnlyDetail={detail} reportedConfiguration={content.configuration} readFault={failure} onReadRetry={()=>setAttempt(value=>value+1)}/>;
   }
   const reason = content?.kind === 'unavailable' ? {
     no_source: gui.content_no_source,
@@ -115,7 +123,9 @@ export function ObservedSession({ row, onReading, preview=false,previewSource }:
     ambiguous_source: gui.content_ambiguous_source,
   }[content.reason] : failure ?? gui.content_loading;
   if(preview)return <div data-chat-surface data-session-content={content?.kind??(failure?'failed':'loading')} className="flex min-h-0 flex-1 flex-col">
-    <EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>
+    {previewControls?<><div ref={viewport} className="min-h-0 flex-1"/>
+      <ConversationComposer readingViewport={viewport}>{previewControls(locator&&content?reason:failure?gui.content_unreadable:undefined,
+        locator&&(content||failure)?()=>setAttempt(value=>value+1):undefined)}</ConversationComposer></>:<EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>}
   </div>;
   return <div data-chat-surface className="flex min-h-0 flex-1 flex-col" data-session-content={content?.kind ?? (failure ? 'failed' : 'loading')}>
     <div ref={viewport} className="min-h-0 flex-1"/>

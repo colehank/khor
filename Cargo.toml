@@ -233,6 +233,11 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# A cold preview materializes a seekable snapshot of a compressed rollout.
+# Keep decoding within the Lab's read timeout even for large histories.
+[profile.dev.package.ruzstd]
+opt-level = 3
+
 # iroh 1.5.0 with the remaining Khor integration patches. Why, which change,
 # and when this block and the directory can go: vendor/iroh/KHOR.md.
 [patch.crates-io]

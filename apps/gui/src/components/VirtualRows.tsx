@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type Key, type KeyboardEvent, type ReactNode } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, measureElement, useVirtualizer } from "@tanstack/react-virtual";
 
 /** Let short wheel reversals use the rows we already measured. Keep two
  * neighbours on either side, and refill the usual buffer on larger moves.
@@ -58,10 +58,6 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     readingRow.current = element && element.parentElement === body.current ? {element, current} : null;
   };
   const [list, setList] = useState<E | null>(null);
-  const setBody = useCallback((element: E | null) => {
-    body.current = element;
-    setList(element);
-  }, []);
   const [geometry, setGeometry] = useState<{ element: HTMLElement | null; margin: number; paddingStart: number; paddingEnd: number }>({ element: null, margin: 0, paddingStart: 0, paddingEnd: 0 });
   const [focusedKey, setFocusedKey] = useState<Key>();
   const [focus, setFocus] = useState<{ index: number; selector: string; last: boolean }>();
@@ -71,6 +67,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     while (!scrollSelector && element && !/auto|scroll/.test(getComputedStyle(element).overflowY)) element = element.parentElement;
     if (!element) return;
     const scroll = element;
+    let lastMargin: number | undefined, lastStart: number, lastEnd: number;
     const update = () => {
       const margin = Math.round(list.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - scroll.clientTop);
       // CSS scroll-padding describes the same measured header/footer used by
@@ -79,6 +76,12 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       const padding = scrollPadding ? getComputedStyle(scroll) : null;
       const paddingStart = Number.parseFloat(padding?.scrollPaddingTop ?? "") || 0;
       const paddingEnd = Number.parseFloat(padding?.scrollPaddingBottom ?? "") || 0;
+      // A row measurement resizes the list, usually without moving its origin.
+      // Don't enqueue a parent render for an unchanged viewport.
+      if (lastMargin === margin && lastStart === paddingStart && lastEnd === paddingEnd) return;
+      lastMargin = margin;
+      lastStart = paddingStart;
+      lastEnd = paddingEnd;
       setGeometry(previous => previous.element === scroll && previous.margin === margin && previous.paddingStart === paddingStart && previous.paddingEnd === paddingEnd
         ? previous : { element: scroll, margin, paddingStart, paddingEnd });
     };
@@ -112,8 +115,24 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   const bufferedRange = useMemo(() => positioned ? chatMountRange() : null, [positioned]);
   const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) =>
     [...new Set([...defaultRangeExtractor(bufferedRange ? bufferedRange(range) : range), ...keep])].sort((a, b) => a - b), [bufferedRange, keep[0], keep[1], keep[2]]);
-  const virtualizer = useVirtualizer({
+  const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
+    // Chat range changes can mount Markdown and resource views. Let React
+    // schedule that work instead of flushing the entire tree inside scroll.
+    useFlushSync: !positioned,
     count: items.length,
+    // Positioned transcripts have a single geometry owner. Sizing and moving
+    // rows together also avoids painting an old transform after a scroll correction.
+    directDomUpdates: positioned,
+    ...(positioned && {
+      measureElement: (row, entry, instance) => {
+        const height = measureElement(row, entry, instance);
+        // A hidden tab has no layout boxes. Preserve its measurements while
+        // still allowing a visible, intentionally empty record to shrink to 0.
+        if (height || row.getClientRects().length) return height;
+        const index = instance.indexFromElement(row);
+        return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index);
+      },
+    }),
     // TanStack writes initialOffset when attaching its scroll element. A
     // nested directory must wait for that element, then join its live offset;
     // caching the default zero before attachment resets the whole chat.
@@ -122,6 +141,8 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     getScrollElement: () => geometry.element,
     getItemKey,
     estimateSize,
+    // Changing the observed column's extent inside ResizeObserver itself
+    // creates a resize loop. Content replacements are handled before paint below.
     useAnimationFrameWithResizeObserver: true,
     overscan,
     rangeExtractor,
@@ -135,6 +156,55 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     followOnAppend: follow ?? false,
     scrollEndThreshold: follow === false ? -1 : 1,
   });
+  const setBody = useCallback((element: E | null) => {
+    body.current = element;
+    if (positioned) virtualizer.containerRef(element);
+    setList(element);
+  }, [positioned, virtualizer]);
+  useLayoutEffect(() => {
+    if (!list || !enabled || !positioned) return;
+    // When a deferred record replaces its placeholder, waiting for the next
+    // ResizeObserver frame leaves its neighbours at their old positions for
+    // one paint. Batch changed rows, read all heights first and let TanStack
+    // apply its usual reading-anchor and touch compensation.
+    const changes = new MutationObserver(records => {
+      if (!list.isConnected) return;
+      const dirty = new Set<HTMLElement>();
+      for (const {target, type, addedNodes} of records) {
+        if (target === list) {
+          // During a pan, refs register new rows but leave their estimated
+          // sizes in place until ResizeObserver. Include them in this same
+          // pre-paint batch so a tall first render cannot cover its neighbour.
+          for (const node of addedNodes) {
+            if (node instanceof HTMLElement && node.parentElement === list && node.hasAttribute("data-index"))
+              dirty.add(node);
+          }
+          continue;
+        }
+        // Ignore the virtualizer's own transforms.
+        if (type === "attributes" && target.parentElement?.hasAttribute("data-virtual-list")) continue;
+        let row: HTMLElement | null = target instanceof HTMLElement ? target : target.parentElement;
+        while (row && row.parentElement !== list) row = row.parentElement;
+        if (row?.hasAttribute("data-index")) dirty.add(row);
+      }
+      const sizes = [];
+      for (const row of dirty) {
+        const index = virtualizer.indexFromElement(row);
+        if (index < 0 || index >= virtualizer.options.count) continue;
+        const key = virtualizer.options.getItemKey(index);
+        if (virtualizer.elementsCache.get(key) !== row) continue;
+        const height = row.offsetHeight;
+        if (!height && !row.getClientRects().length) continue;
+        if (virtualizer.itemSizeCache.get(key) !== height) sizes.push({index, key, height});
+      }
+      for (const {index, key, height} of sizes) {
+        if (index < virtualizer.options.count && virtualizer.options.getItemKey(index) === key)
+          virtualizer.resizeItem(index, height);
+      }
+    });
+    changes.observe(list, {subtree: true, childList: true, characterData: true, attributeFilter: ["style"]});
+    return () => changes.disconnect();
+  }, [list, enabled, positioned, virtualizer]);
   /** A checkpoint needs both the measured row and its settled scroll origin.
    * A short estimated list is bottom-aligned by the chat column; measuring a
    * tall first row moves that origin. Restoring before that shift loses it. */
@@ -196,7 +266,7 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName,
   const mounted = virtualizer.getVirtualItems();
   let end = 0;
   return <div ref={setBody} className="[overflow-anchor:none]" data-virtual-list onKeyDown={onKeyDown}
-    style={positioned ? { height: virtualizer.getTotalSize(), position: "relative", flexShrink: 0 } : undefined}>
+    style={positioned ? { position: "relative", flexShrink: 0 } : undefined}>
     {mounted.map(row => {
       const space = row.start - virtualizer.options.scrollMargin - end;
       end = row.end - virtualizer.options.scrollMargin;
@@ -205,7 +275,7 @@ export function VirtualRows<T>({ items, rows, children, onKeyDown, rowClassName,
       return <Fragment key={row.key}>
         {!positioned && space > 0 && <div aria-hidden="true" style={{ height: space }} />}
         <div {...rowAttributes?.(items[index],index)} ref={virtualizer.measureElement} data-index={row.index} className={className ? `flow-root ${className}` : "flow-root"}
-          style={positioned ? { position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` } : undefined}
+          style={positioned ? { position: "absolute", top: 0, left: 0, width: "100%" } : undefined}
           onFocusCapture={() => setFocusedKey(row.key)}
           onBlurCapture={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedKey(undefined);
