@@ -188,7 +188,7 @@ function acceptHistory(previous: Painting, entries: Parameters<typeof projectHis
 }
 
 type HistoryTextPoint = { tail: number; sampleFrom: number; sample: string; top: number; entries: string[]; contribution: HistoryContributionPoint | null };
-type SavedReading = { before: string; windowEnd: string | null; entry: string; top: number; point: HistoryTextPoint | null };
+type SavedReading = { before: string; windowEnd: string | null; latest: boolean; entry: string; top: number; point: HistoryTextPoint | null };
 const readingPlaces=new Map<string,SavedReading>();
 const readingKey=(session:string,binding:string)=>JSON.stringify([session,binding]);
 
@@ -886,27 +886,39 @@ export function ChatView({
     if(!entry)return;
     readingPlaces.delete(key);
     readingPlaces.set(key, { before: historyResumeCursor(history.window, entry) ?? page.newer,
-      windowEnd: history.window.newer, entry, top: node.rect.top - top, point });
+      windowEnd: history.window.newer, latest: history.window.latest, entry, top: node.rect.top - top, point });
     while(readingPlaces.size>64)readingPlaces.delete(readingPlaces.keys().next().value!);
   };
   const preserveTouchReading=()=>{
     const element=scroller.current;
     if(!sourceBinding||!element||!history?.loaded)return;
     const view=element.getBoundingClientRect(),clear=historyReadingTop(element,view);
-    const list=element.querySelector<HTMLElement>('[data-history-body] > [data-virtual-list]');
+    const list=virtualRows.body.current;
     if(!list)return;
     // Touch moves can arrive faster than a frame. Inspect only the primary
     // virtual rows that are already mounted. Walking every nested history key
     // and searching the full transcript here made gesture cost grow with the
     // session length and expanded tool output.
+    let anchor: HTMLElement | undefined;
     for(const candidate of list.children){
       if(!(candidate instanceof HTMLElement)||!candidate.hasAttribute('data-index'))continue;
       const box=candidate.getBoundingClientRect();
       if(box.bottom<=clear||box.top>=view.bottom)continue;
-      const ticket=capturePositionTicket();
-      virtualRows.preserveReadingRow(candidate,()=>capturePositionTicket()===ticket);
-      break;
+      // A clipped disclosure or its padding can still be visible above the
+      // first paragraph. Anchor the paragraph, as page admission does. Keep a
+      // large expanded activity when the reader is inside its details.
+      const content=candidate.firstElementChild;
+      if(content?.hasAttribute('data-history-key')){
+        if(content.getBoundingClientRect().bottom<=clear)continue;
+        anchor=candidate;
+        break;
+      }
+      anchor??=candidate;
+      if(box.bottom>=(clear+view.bottom)/2)break;
     }
+    if(!anchor)return;
+    const ticket=capturePositionTicket();
+    virtualRows.preserveReadingRow(anchor,()=>capturePositionTicket()===ticket);
   };
   // A page read keeps its last confirmed window while busy. Record that
   // window even if the final scroll happened during the read, and capture
@@ -1472,7 +1484,11 @@ export function ChatView({
     const cursor = history.window.newer;
     const roomBelow = element.scrollHeight - element.clientHeight - element.scrollTop;
     const needsRoom = !node || node.getBoundingClientRect().top - element.getBoundingClientRect().top - pending.saved.top > roomBelow + 1;
-    if (needsRoom && cursor && cursor !== pending.saved.windowEnd && cursor !== pending.requested
+    // A positioned read and cached inverse pages cannot prove a live tail.
+    // Once we reach the previously live cursor, verify it once with the
+    // source so final replies regain their actions and polling can resume.
+    const atSavedEnd = cursor === pending.saved.windowEnd;
+    if ((atSavedEnd ? pending.saved.latest : needsRoom) && cursor && cursor !== pending.requested
       && !history.window.latest && historyWindowHasRoom(history.window)) {
       pending.requested = cursor;
       if (historyView.current?.newer(() => resumeReading.current === pending && capturePositionTicket() === pending.ticket)) return;

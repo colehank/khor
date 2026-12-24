@@ -65,7 +65,21 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
    assert(Math.abs(before-after)<3,'Completion preserves the reading anchor: '+JSON.stringify({before,after}));
    if(detail){assert(await detail.evaluate(el=>el.isConnected),'Opened tool detail keeps its DOM');assert.equal(await detail.evaluate(el=>el.scrollTop),detailTop);assert.equal(await tool.getAttribute('data-tool-open'),'yes');}
    await page.screenshot({path:path.join(report,`streaming-disclosure-${engine}-${mode}.png`)});cases.push({mode,before,after,detailTop,retained:true});
-   await group.click();await page.waitForFunction(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false',group);
+   await group.click();
+   if(mode==='acp-group'){
+    // Closing the last inspected group releases the completed turn. It
+    // folds as a whole, while a pinned tool below keeps its original owner.
+    const archive=page.locator('[data-chat-completed-toggle]').last();
+    await page.waitForFunction(el=>!el.isConnected,group);
+    await archive.waitFor();
+    assert.equal(await archive.getAttribute('aria-expanded'),'false');
+    await archive.click();
+    const inspected=page.locator('[data-chat-completed-work] [data-chat-older-tools][data-tool-latest="inspection-b"]');
+    await inspected.waitFor();
+    assert.equal(await inspected.getAttribute('aria-expanded'),'false');
+    continue;
+   }
+   await page.waitForFunction(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false',group);
    assert(await group.evaluate(el=>el.isConnected&&el.getAttribute('aria-expanded')==='false'),'A manual close after completion remains closed without reparenting');
   }catch(error){errors.push({mode,error:String(error.stack??error)});await page.screenshot({path:path.join(report,`streaming-disclosure-${engine}-${mode}-failure.png`)}).catch(()=>{});}
   finally{await context.close();}

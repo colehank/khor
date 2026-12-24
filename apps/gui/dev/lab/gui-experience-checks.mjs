@@ -87,7 +87,10 @@ export async function checkGuiExperience(browser,{port,report,engine}){
   // Read older pages using a real reader gesture, without touching Load older.
   const scroll=page.locator('[data-chat-scroll]:visible');await scroll.hover();
   for(let index=0;index<5;index++){await page.mouse.wheel(0,-1600);await page.waitForTimeout(200);}
-  await page.waitForFunction(()=>!!document.querySelector('[data-chat-tool], [data-chat-activity-preview]'));
+  // Completed groups summarize actions instead of previewing the last command.
+  const tools=scroll.locator('[data-chat-older-tools][data-tool-latest]').first();
+  await tools.waitFor();
+  assert.match(await tools.innerText(),/执行了 1 条命令/);
   const thumbnail=page.locator('[data-chat-media-preview]');await thumbnail.waitFor();
   const thumbnailBox=await thumbnail.boundingBox();await thumbnail.click();
   await page.getByRole('dialog').waitFor();const preview=page.getByRole('dialog').locator('img');

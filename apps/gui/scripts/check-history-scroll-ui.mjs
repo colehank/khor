@@ -405,10 +405,26 @@ try{
       Object.defineProperty(pane,'scrollTop',{get(){return native.get.call(this)},set(value){if(window.__touchProbe.held)window.__touchProbe.blocked.push(value);else native.set.call(this,value)}});
       const scrollTo=pane.scrollTo.bind(pane);
       pane.scrollTo=(...args)=>{if(window.__touchProbe.held)window.__touchProbe.blocked.push(args);else scrollTo(...args)};
-      window.__touchProbe.move=async()=>{
+      window.__touchProbe.move=async(partialTool=false)=>{
        const fire=(type,y)=>{const event=new Event(type,{bubbles:true});Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientY:y}]});inspectingTouch=type==='touchmove';pane.dispatchEvent(event);inspectingTouch=false;if(type==='touchmove'&&touchScans)throw Error('A touchmove recursively scanned history descendants');};
        if(!window.__touchProbe.held){window.__touchProbe.held=true;fire('touchstart',400)}
        native.set.call(pane,80);
+       let paragraph;
+       if(partialTool){
+        // Keep the leading tool header partially visible regardless of the
+        // platform's font metrics. Its label is not the reading paragraph.
+        const header=pane.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]');
+        const fold=pane.getBoundingClientRect().top+parseFloat(getComputedStyle(header).height);
+        for(const tool of pane.querySelectorAll('[data-history-body] > [data-virtual-list] > [data-index] > [data-chat-activity]')){
+         const rect=tool.getBoundingClientRect(),target=pane.scrollTop+rect.top+rect.height/2-fold;
+         if(target<0)continue;
+         const body=tool.parentElement.nextElementSibling.querySelector('[data-history-key]');
+         paragraph={key:body.dataset.historyKey,text:body.querySelector('p').textContent};
+         native.set.call(pane,target);
+         break;
+        }
+        if(!paragraph)throw Error('Missing tool above the reading line');
+       }
        // The setup jumps from the tail to the local head. Observe the new
        // rendered frame before choosing a reading paragraph, as a user would.
        let previous='',quiet=0;
@@ -417,7 +433,7 @@ try{
         const shape=[pane.scrollTop,pane.scrollHeight,...[...pane.querySelectorAll('[data-index]')].map(row=>row.style.transform)].join('/');
         quiet=shape===previous?quiet+1:0;previous=shape;
        }
-       window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point();
+       window.__touchProbe.y+=80;fire('touchmove',window.__touchProbe.y);return window.__point(paragraph);
       };
       window.__touchProbe.end=()=>{window.__touchProbe.held=false;const event=new Event('touchend',{bubbles:true});Object.defineProperty(event,'touches',{value:[]});pane.dispatchEvent(event)};
       window.__touchProbe.step=(distance=20)=>{
@@ -503,7 +519,7 @@ try{
      await settleWheel(view);
      let retained;
      for(let pageNumber=0;pageNumber<2;pageNumber++){
-      const before=await page.evaluate(()=>window.__touchProbe.move());
+      const before=await page.evaluate(second=>window.__touchProbe.move(second),pageNumber===1);
       await until(()=>heldPageWanted(page),'The touch joins the held adjacent read');
       if(pageNumber===1){
        await page.evaluate(saved=>{
@@ -593,9 +609,20 @@ try{
      await settleWheel(view);
      assert.equal(await page.locator('[data-history-edge-loading]').count(),0,'Background IO stays quiet while readable content remains');
      const quiet=await boundaryGeometry();
+     // A wheel can stop short of numeric zero with the reserved feedback
+     // slot already fully visible below the heading.
+     await view.evaluate(node=>{
+      const slot=node.querySelector('[data-history-boundary=older]');
+      const header=document.querySelector('[data-band]').getBoundingClientRect();
+      node.scrollTop+=slot.getBoundingClientRect().top-header.bottom;
+     });
+     await settleWheel(view);
+     const loading=page.locator('[data-history-edge-loading="older"]');
+     await loading.waitFor();
+     const near=await boundaryGeometry();fixedSlot(near,quiet);assert(near.status&&near.scrollTop>1);
      await page.mouse.wheel(0,-100000);await settleWheel(view);
      const before=await page.evaluate(point),height=await view.evaluate(node=>node.scrollHeight);
-     const loading=page.locator('[data-history-edge-loading="older"]');await loading.waitFor();
+     await loading.waitFor();
      const waiting=await boundaryGeometry();fixedSlot(waiting,quiet);assert(waiting.status);
      const edge=await view.evaluate(node=>parseFloat(getComputedStyle(node.parentElement.querySelector(':scope > .lg-scroll-edge[data-bar]')).height));
      assert(edge>=(await page.locator('[data-band]').boundingBox()).height,'The SDK edge continues to cover the complete header while an unloaded page waits');
