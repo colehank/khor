@@ -3080,6 +3080,7 @@ history_message_reading = "正在读取完整消息"
 history_message_too_large = "消息较长，当前显示其中一段。可继续滚动阅读。"
 history_record_unsupported = "这条记录暂时无法显示"
 history_record_preview_limit = "这条记录超出预览范围"
+history_record_budget_busy = "当前打开的记录较多，稍后重试"
 history_read_failed = "读取历史记录失败"
 history_capture_scope = "这里显示 Khor 实际收到并记录的内容；无法保证离线期间的外部更改已合并。"
 history_capture_gap = "有 {0} 段间隔无法确认连续捕获；其中的外部更改可能未记录。"
@@ -5534,12 +5535,29 @@ chat-needs-login = "这个智能体需要先登录才能开始对话"
 chat-empty = "这里还没有可显示的消息"
 # The agent's own plan (ACP `plan`). 一行标题,底下是条目——不写「计划」两个字
 # 当标签,因为条目本身就长得像计划,一个说明它是什么的标签是在解释实现。
-chat-reasoning-active = "智能体正在工作"
+chat-reasoning-active = "工作中"
 chat-tool-read = "读取"
 chat-tool-edit = "修改"
 chat-tool-image-view = "查看图片"
 chat-tool-image-generation = "生成图片"
+chat-tool-script = "运行脚本"
+chat-tool-js = "运行 JavaScript"
+chat-tool-wait = "等待结果"
+chat-tool-command = "运行命令"
+chat-tool-terminal = "与终端交互"
+chat-tool-patch = "应用补丁"
+chat-tool-clock = "查看时间"
+chat-tool-browse = "浏览网页"
 chat-tool-read-done = "已读取"
+chat-activity-read = "读取文件 {0} 次"
+chat-activity-edit = "编辑文件 {0} 次"
+chat-activity-search = "搜索了 {0} 次"
+chat-activity-execute = "执行了 {0} 条命令"
+chat-activity-script = "运行了 {0} 次脚本"
+chat-activity-wait = "等待结果 {0} 次"
+chat-activity-fetch = "浏览了 {0} 个页面"
+chat-activity-failed = "{0} 次失败"
+chat-activity-other = "调用工具 {0} 次"
 chat-tool-search-done = "已搜索"
 chat-tool-edit-done = "已修改"
 chat-tool-list-files = "列出文件"
@@ -5550,7 +5568,7 @@ agent-detail-cut = "部分过程详情超出显示上限"
 chat-confirmation-sending = "正在提交"
 chat-confirmation-waiting = "已提交，等待会话确认"
 chat-request-closed = "请求已结束"
-chat-reasoning = "智能体活动"
+chat-reasoning = "思考过程"
 chat-plan = "计划"
 # The agent's current mode, when it is not the ordinary one. **只在不是
 # 默认档的时候出现**——一个常年挂着的标记等于没有标记,而这三档恰恰是
@@ -6229,6 +6247,7 @@ import-writer-hint = "请先在其他宿主结束此会话，然后重新检查�
 import-recheck = "重新检查"
 import-details = "查看详情"
 import-update-hint = "此智能体未提供恢复原会话的能力。请在会话所在设备更新智能体或适配器后重新检查。"
+import-adapter-unavailable = "暂时无法连接智能体适配器，请重新检查能否恢复此会话。"
 import-ready = "可导入"
 
 import-directory-unavailable = "会话目录不可用"
@@ -6236,40 +6255,6 @@ import-directory-unavailable = "会话目录不可用"
 import-auth-required = "需登录"
 
 import-identity-conflict = "会话身份冲突"
-
-import-source-capabilities = "来源与能力"
-
-import-source-label = "启动来源"
-
-import-adapter-version = "适配器版本"
-
-import-cli = "CLI"
-
-import-cli-version = "CLI 版本"
-
-import-desktop = "桌面应用"
-
-import-history-store = "本地历史"
-
-import-authenticated = "已认证"
-
-import-capability-create = "新建会话"
-
-import-capability-restore = "恢复原会话"
-
-import-capability-release = "释放会话"
-
-import-source-builtin = "随 Khor 提供"
-
-import-source-registry = "注册表"
-
-import-source-custom = "自定义命令"
-
-import-source-legacy = "旧版登记"
-
-import-fact-yes = "是"
-
-import-fact-no = "否"
 
 [menu]
 about = "关于 khor"
@@ -6330,6 +6315,15 @@ front = "前置全部窗口"
 # `khor_catalog::count` (Rust) and `words.ts` `count` (the GUI), never
 # at a call site.
 [one]
+chat-activity-read = "读取文件 {0} 次"
+chat-activity-edit = "编辑文件 {0} 次"
+chat-activity-search = "搜索了 {0} 次"
+chat-activity-execute = "执行了 {0} 条命令"
+chat-activity-script = "运行了 {0} 次脚本"
+chat-activity-wait = "等待结果 {0} 次"
+chat-activity-fetch = "浏览了 {0} 个页面"
+chat-activity-failed = "{0} 次失败"
+chat-activity-other = "调用工具 {0} 次"
 child_sessions_count = "{0} 个子会话"
 second = "{0} 秒"
 minute = "{0} 分钟"

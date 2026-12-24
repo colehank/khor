@@ -96,6 +96,9 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
   await segment('recent').click();await pendingFirst();
   const reads=await page.evaluate(()=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length);
   await header.locator('[data-import-refresh]').click();await page.waitForFunction(n=>window.__importProbe.replies.filter(reply=>reply.body.action.kind==='read').length>n,reads);
+  // Reading the cached catalog precedes the per-agent checks.
+  await header.locator('[data-import-refresh]:enabled:not([aria-busy="true"])').waitFor();
+  assert.equal(await header.locator('details').count(),0,'the three-row header opens directly onto the session list');
   assert.equal(await row('external-running').getAttribute('data-import-intent'),'preview','read capability never becomes a saved observation');
   assert.equal((await page.evaluate(()=>window.__importProbe.calls)).filter(call=>call.action.kind==='observe'||call.action.kind==='apply'&&call.action.intent==='fork').length,0,'import has no silent readonly admission or fork');
   await segment('workspace').click();

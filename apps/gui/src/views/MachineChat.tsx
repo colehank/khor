@@ -5,7 +5,7 @@ import {ImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {withNamedAttachments} from '@/lib/paths';
 import { DraftAlternatives } from "@/components/DraftAlternatives";
 import { raiseKeyboard } from "@/lib/soft-keyboard";
-import {hasTranscriptReply} from '@/lib/acp-view';
+import {hasTranscriptReply, projectAcp} from '@/lib/acp-view';
 import {MessageActions} from '@/components/MessageActions';
 import {ScrollToBottom} from '@/components/ScrollToBottom';
 import {composerFiles,composerReady} from '@/lib/composer-files';
@@ -48,7 +48,7 @@ import { YIELD_MS } from "@/lib/tempo";
 import {ConversationComposer} from "@/components/ConversationComposer";
 import { Composer, COMPOSER_TEXT, ModeSeat } from "@/views/Composer";
 import { imeKey } from "@/lib/ime";
-import { IconShield } from "@/components/icons";
+import { AgentRuntimeStatus } from "@/components/ai-elements/agent";
 import { ConsoleResult } from "@/views/Console";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommands} from '@/lib/agent-commands';
@@ -88,6 +88,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
   const [agent, setAgent] = useState<KhorAgentView | null>(null);
   const agentHome = useRef('');
   const runningAgent=log?.messages.reduce<CommandRecord|null>((last,m)=>m.command?.agent&&(m.command.status==='running'||m.command.status==='blocked')?m.command:last,null)??null;
+  const runningUpdates = runningAgent?.agent?.updates;
+  const runningItem = useMemo(() => runningUpdates && projectAcp(runningUpdates, true).items.at(-1), [runningUpdates]);
   const latestReplyId = useMemo(() => {
     const messages = log?.messages ?? [];
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -333,11 +335,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           existing={pendingFileSources(pending.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),attachmentMachine,landsOn)}
           into={into} onInto={setInto} destinationBusy={attachments.items.some(fileTransferring)} onCancel={()=>{attachments.discardUnconfirmed();attachmentPanel.close();}}
           onConfirm={entries=>{const confirmed=attachments.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
-        {runningAgent?.status === "blocked" && (
-          <div data-chat-turn-progress="confirmation" className="flex items-center gap-in pb-xxs text-caption text-state-blocked">
-            <IconShield className="size-4" />{gui.chat_confirmation}
-          </div>
-        )}
+        {runningAgent && <AgentRuntimeStatus key={runningAgent.id} item={runningItem} startedAt={runningAgent.started_at_ms}
+          ticking={active && !hidden} confirmation={runningAgent.status === "blocked"} />}
         <Composer stacked
           floating={showReturn && <ScrollToBottom data-machine-chat-bottom material="conversation" placement="composer" onClick={toBottom}/>}
           attachmentPreview={<ComposerAttachments key={id} items={pending}

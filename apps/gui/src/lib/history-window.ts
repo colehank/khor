@@ -89,9 +89,9 @@ function exceedsBudget(pages: HistoryPage[]) {
     || pages.reduce((count, page) => count + page.entries.length, 0) > HISTORY_CACHE_LIMITS.entries
     || pages.reduce((bytes, page) => bytes + page.encoded_bytes, 0) > HISTORY_CACHE_LIMITS.bytes;
 }
-/** A server may send tiny pages while a reply streams. Pack only proven
- * contiguous body pages; keep wire-size and cache-size bounds unchanged.
- * Reference-only ranges retain their replacement semantics below. */
+/** Large source records can span dozens of tiny reference-only pages.
+ * Pack proven adjacent pages within the existing metadata budget, retaining
+ * a standalone unfinished tail so later source revisions can replace it. */
 function packHistoryPages(source:CachedHistoryPage[],connected?:'older'|'newer'):CachedHistoryPage[]{
  const packed:CachedHistoryPage[]=[];
  for(const [index,right] of source.entries()){
@@ -101,15 +101,19 @@ function packHistoryPages(source:CachedHistoryPage[],connected?:'older'|'newer')
   // proves adjacency at the newly admitted edge.
   const adjacent=left&&(left.newer===right.older
    ||(connected==='older'&&index===1)||(connected==='newer'&&index===source.length-1));
-  if(left&&adjacent&&left.entries.length&&right.entries.length
+  const mutableTail=index===source.length-1&&!right.has_more&&right.entries.length===0
+   &&right.references.some(ref=>ref.missing_end);
+  const hidden=left?uniqueHiddenRanges([...historyHiddenRanges(left),...historyHiddenRanges(right)]):[];
+  if(left&&adjacent&&!mutableTail
    &&left.entries.length+right.entries.length<=128
    &&left.references.length+right.references.length<=256
+   &&hidden.length<=256
    &&left.encoded_bytes+right.encoded_bytes<=PAGE_BYTES){
    packed[packed.length-1]={...right,older:left.older,reset:false,
-    ...((left.hidden || right.hidden) && {hidden:uniqueHiddenRanges([...historyHiddenRanges(left),...historyHiddenRanges(right)])}),
+    ...((left.hidden || right.hidden) && {hidden}),
     entries:[...left.entries,...right.entries],references:[...left.references,...right.references],
-    checkpoints:[...(left.checkpoints??[{newer:left.newer,entries:left.entries.map(entry=>entry.key)}]),
-     ...(right.checkpoints??[{newer:right.newer,entries:right.entries.map(entry=>entry.key)}])],
+    checkpoints:[...(left.checkpoints??(left.entries.length?[{newer:left.newer,entries:left.entries.map(entry=>entry.key)}]:[])),
+     ...(right.checkpoints??(right.entries.length?[{newer:right.newer,entries:right.entries.map(entry=>entry.key)}]:[]))],
     encoded_bytes:left.encoded_bytes+right.encoded_bytes};
   }else packed.push(right);
  }

@@ -3,6 +3,7 @@ import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { historySource } from './history-source';
 import { appendHistoryEntry, historyReferenceBetween, type HistoryItem, type HistoryPaintStep } from './history-paint';
 import { historyDisplayScan } from './history-window';
+import { isRuntimeSummary } from './acp-view';
 import { literalMatcher, findSnippet, type FindHit, type FindQuery } from './history-find-model';
 import { recordStartsMessage } from './history-find-record';
 
@@ -65,7 +66,7 @@ export async function historyPageContext(page: HistoryPage, io: IO,
 }
 
 const plain = (item: HistoryPaintStep): item is Extract<HistoryItem, {who: 'agent' | 'user' | 'thought'}> =>
-  ['agent','user','thought'].includes(item.who) && 'text' in item;
+  ['agent','user','thought'].includes(item.who) && 'text' in item && !isRuntimeSummary(item);
 
 /** A streaming consumer retires text after each exact shared projection step.
  * At most 512 small tool/compaction identities plus one text delta survive;

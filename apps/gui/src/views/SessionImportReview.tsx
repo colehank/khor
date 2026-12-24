@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {sessionImport} from '@/api';
 import {ConversationState} from '@/components/ConversationAccess';
 import {PathField,settledPath} from '@/components/PathField';
@@ -22,7 +22,7 @@ export function SessionImportReview({preview,machine,onOpen,onUpdate}:{
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const active=useRef(true),pending=useRef(false);
   useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  const action=importAction(row,undefined);
+  const action=importAction(row,preview.source);
   const moved=row.reason==='directory_missing'&&machine!==undefined;
   const cwd=settledPath(directory??'');
   const run=async(submit:boolean)=>{
@@ -36,13 +36,13 @@ export function SessionImportReview({preview,machine,onOpen,onUpdate}:{
         if(!active.current)return;
         if(next.existing_id&&!next.legacy_readonly){onOpen(next.existing_id);return;}
         const source=catalog.agents.find(item=>item.agent===row.agent);
-        const unavailable=(issue:string)=>({home,row:next,id,locator:'',issue});
+        const unavailable=(issue:string)=>({home,row:next,source,id,locator:'',issue});
         const value=canPreviewImport(next,source)
           ?await openImportPreview(home,next).catch(error=>unavailable(importFailure(error,next,gui.content_unreadable)))
           :unavailable(gui.import_read_unsupported);
         if(active.current){
           if(next.cwd!==row.cwd||next.reason!=='directory_missing')setDirectory(null);
-          onUpdate(value);
+          onUpdate({...value,source});
         }
         return;
       }
@@ -65,7 +65,9 @@ export function SessionImportReview({preview,machine,onOpen,onUpdate}:{
     }
   };
   const ready=action==='import',running=row.execution==='live'||row.reason==='running_elsewhere';
-  const controls=(fault?:string,retry?:()=>void)=><ConversationState
+  const controls=(fault?:string,retry?:()=>void,floating?:ReactNode)=>preview.pending
+    ?<ConversationState title={gui.import_refreshing} floating={floating}/>
+    :<ConversationState floating={floating}
     title={running?gui.import_external_readonly:ready&&!error&&!preview.issue?gui.import_ready:gui.import_preview}
     detail={<div data-import-review className="flex min-w-0 flex-col gap-in [overflow-wrap:anywhere]">
       {!ready&&<p>{importHint(row)}</p>}

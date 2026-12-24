@@ -392,6 +392,7 @@ fn activity_summaries_preserve_optional_fields_across_peer_and_resident_frames()
             subject: Some("source".into()),
         };
         let group = ToolGroup {
+            actions: flag(16).then(|| [("read".into(), 128)].into()),
             media_count: usize::from(flag(8)),
             media_revision: flag(8).then(|| position.clone()),
             latest: Some(ToolPreview {

@@ -5,6 +5,7 @@ import {messageAttachments,messageAttachmentText} from '@/lib/message-attachment
 import {ImageAnnotationTarget,useImageAnnotationTarget} from '@/components/ImageAnnotationTarget';
 import {useHistoryToolRanges} from '@/hooks/use-history-tool-ranges';
 import {useHistoryTools} from '@/hooks/use-history-tools';
+import {useCommittedCallback} from '@/hooks/use-committed-callback';
 import {toolPosition,toolPositionKey,toolReferences} from '@/lib/history-tools';
 import {HistoryReadBoundary} from '@/components/history/HistoryReadBoundary';
 import {HistoricalTool} from '@/components/history/HistoricalTool';
@@ -42,7 +43,7 @@ import {
   type Miss,
 } from "@/api";
 import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-elements/content";
-import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, CompletedTurnActivity, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
+import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, AgentRuntimeStatus, CompletedTurnActivity, ThoughtDisclosure, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
 import { Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
 import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
@@ -64,7 +65,7 @@ import { filesFolderIn, splitAttachments, withAttachments } from "@/lib/paths";
 import { Composer, COMPOSER_TEXT, ModeSeat, SendSeat, StopSeat, WhoSeat, type AddOption, type Who } from "@/views/Composer";
 import { SessionStatusLine } from "@/components/ai-elements/SessionStatusLine";
 import { imeKey } from "@/lib/ime";
-import { agentReplies, groupAgentActivity, applyAcpUpdate } from "@/lib/acp-view";
+import { activityDefaultOpen, agentReplies, groupAgentActivity, applyAcpUpdate, transcriptBody } from "@/lib/acp-view";
 import {FollowUpDelivery} from "@/components/FollowUpDelivery";
 import {AgentCommandMenu} from '@/components/AgentCommandMenu';
 import {agentCommandUpdate, type AgentCommand} from '@/lib/agent-commands';
@@ -78,7 +79,7 @@ import { turnUsesRecord, type TurnLocation } from '@/lib/history-turns';
 import type { FindHit } from '@/lib/history-find-model';
 import { historyReader, type HistoryReaderState } from '@/lib/history-reader';
 import { EMPTY_HISTORY_WINDOW, HISTORY_CACHE_LIMITS, historyResumeCursor, historyEntries, historyReferences, historyWindowHasRoom } from '@/lib/history-window';
-import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem, type HistoryIdentity } from '@/lib/history-paint';
+import { turnDiagnostic, type SessionDiagnostic, completedHistoryWork, projectHistory, resolvedHistorySteps, retainHistoryIdentity, latestHistoryBody, historyContributionPoint, historyContributionPresent, type HistoryContributionPoint, type HistoryItem, type HistoryIdentity } from '@/lib/history-paint';
 import {HistoryMessageText} from '@/components/history/HistoryMessageText';
 import {historyReadingTop} from '@/lib/history-viewport';
 import {HistoryRecordContent} from '@/components/history/HistoryRecordContent';
@@ -702,7 +703,7 @@ export function ChatView({
   id: string;
   readOnlyDetail?: ReactNode;
   /** The temporary import preview never mounts an editable draft. */
-  previewControls?:ReactNode;
+  previewControls?:(floating:ReactNode)=>ReactNode;
   hideComposer?: boolean;
   reportedConfiguration?: unknown;
   readFault?:string|null;
@@ -775,7 +776,12 @@ export function ChatView({
   // **The tab pill's third seat is this conversation's re-attach**
   // (UX-33): the same attempt its 重试 makes.
   useEffect(() => offerTabAct(id, { kind: "reload", run: () => setAttempt((n) => n + 1) }), [id]);
-  const [inTurn, setInTurn] = useState(false);
+  const [observedTurnStart, setObservedTurnStart] = useState<number | null>(null);
+  const inTurn = observedTurnStart !== null;
+  const setInTurn = useCallback((running: boolean) => {
+    const now = Date.now();
+    setObservedTurnStart(previous => running ? previous ?? now : null);
+  }, []);
   const [turnStatus,setTurnStatus]=useState('');
   /** This conversation's own context window, as the agent last reported
       it. `null` until an agent says — never a default: the whole reason
@@ -866,31 +872,41 @@ export function ChatView({
     const key=readingKey(id,sourceBinding);
     if(following.current){readingPlaces.delete(key);return;}
     const top=element.getBoundingClientRect().top;
-    const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.getBoundingClientRect().bottom>top);
-    const item=paint.past.find(item=>(item.displayKey??item.historyKey)===node?.dataset.historyKey);
-    if(!node||!item)return;
-    const point=precise?captureHistoryTextPoint(node,element,item):null,source=point?.contribution?.entry;
+    const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].map(node=>({
+      node,
+      rect: node.getBoundingClientRect(),
+    })).find(({rect})=>rect.bottom>top);
+    const readingNode=node?.node;
+    const item=paint.past.find(item=>(item.displayKey??item.historyKey)===readingNode?.dataset.historyKey);
+    if(!readingNode||!item)return;
+    const point=precise?captureHistoryTextPoint(readingNode,element,item):null,source=point?.contribution?.entry;
     const page=history.window.pages.find(page=>page.entries.some(entry=>source?entry.key===source:item.historyEntries.includes(entry.key)));
     if(!page)return;
     const entry=source??item.historyEntries.find(key=>page.entries.some(candidate=>candidate.key===key));
     if(!entry)return;
     readingPlaces.delete(key);
     readingPlaces.set(key, { before: historyResumeCursor(history.window, entry) ?? page.newer,
-      windowEnd: history.window.newer, entry, top: node.getBoundingClientRect().top - top, point });
+      windowEnd: history.window.newer, entry, top: node.rect.top - top, point });
     while(readingPlaces.size>64)readingPlaces.delete(readingPlaces.keys().next().value!);
   };
   const preserveTouchReading=()=>{
     const element=scroller.current;
     if(!sourceBinding||!element||!history?.loaded)return;
-    const view=element.getBoundingClientRect(),clear=historyReadingTop(element);
-    const visible=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].filter(node=>{
-      const box=node.getBoundingClientRect();return box.bottom>clear&&box.top<view.bottom;
-    });
-    const node=visible.find(node=>{
-      const item=paint.past.find(item=>(item.displayKey??item.historyKey)===node.dataset.historyKey);
-      return item&&(item.who==='agent'||item.who==='thought'||item.who==='user');
-    })??visible[0];
-    if(node){const ticket=capturePositionTicket();virtualRows.preserveReadingRow(node,()=>capturePositionTicket()===ticket);}
+    const view=element.getBoundingClientRect(),clear=historyReadingTop(element,view);
+    const list=element.querySelector<HTMLElement>('[data-history-body] > [data-virtual-list]');
+    if(!list)return;
+    // Touch moves can arrive faster than a frame. Inspect only the primary
+    // virtual rows that are already mounted. Walking every nested history key
+    // and searching the full transcript here made gesture cost grow with the
+    // session length and expanded tool output.
+    for(const candidate of list.children){
+      if(!(candidate instanceof HTMLElement)||!candidate.hasAttribute('data-index'))continue;
+      const box=candidate.getBoundingClientRect();
+      if(box.bottom<=clear||box.top>=view.bottom)continue;
+      const ticket=capturePositionTicket();
+      virtualRows.preserveReadingRow(candidate,()=>capturePositionTicket()===ticket);
+      break;
+    }
   };
   // A page read keeps its last confirmed window while busy. Record that
   // window even if the final scroll happened during the read, and capture
@@ -1000,6 +1016,8 @@ export function ChatView({
     const reading = {};
     reader.current = reading;
     setPaint(BLANK);
+    setInTurn(false);
+    setTurnStatus('');
     setCaptureWhy(null);
     setHistoryBinding(null); setFindingHistory(false); setMatchedEntry(null); historyMatch.current = null;
     setTurnArrival(null);
@@ -1063,8 +1081,12 @@ export function ChatView({
         schedule: (run, delay) => window.setTimeout(run, delay), cancel: timer => window.clearTimeout(timer),
       }, watch);
       historyView.current = view;
+      let visible = !document.hidden && contentHeight > 0;
       const visibility = () => {
-        if (document.hidden || contentHeight <= 0) {
+        const next = !document.hidden && contentHeight > 0;
+        if (next === visible) return;
+        visible = next;
+        if (!next) {
           stopHistorySearch.current?.(); setFindingHistory(false);
           view.pause();
         }
@@ -1272,7 +1294,7 @@ export function ChatView({
             let refreshHistory = contentChanged;
             for(const f of batch.frames){
               if(f.kind==='turn'||f.kind==='gone')setInTurn(false);
-              if(f.kind==='turning'){setInTurn(true);setTurnStatus('正在处理');}
+              if(f.kind==='turning'){setInTurn(true);setTurnStatus('');}
               if (f.kind === 'turn') {
                 setTurnStatus(turnDiagnostic(f.stop)?.text ?? (f.stop.toLowerCase() === 'cancelled' ? '已停止' : '回复完成'));
                 if (f.stop === 'EndTurn' || f.stop === 'end_turn') markReplyComplete();
@@ -1441,7 +1463,9 @@ export function ChatView({
       pending.positioned=true;
       acceptRestoredPosition(pending.ticket,()=>virtualRows.virtualizer.scrollToIndex(resumeIndex,{align:"center",behavior:"instant"}));
     }
-    const node=[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.dataset.historyKey===(item?.displayKey??item?.historyKey));
+    const folded=resumeItem>=0&&completed.owner.has(resumeItem);
+    const node=folded?element.querySelector<HTMLElement>(`[data-history-body] > [data-virtual-list] > [data-index="${resumeIndex}"]`)
+      :[...element.querySelectorAll<HTMLElement>('[data-history-key]')].find(node=>node.dataset.historyKey===(item?.displayKey??item?.historyKey));
     // A short wire page can contain only the saved picture or paragraph.
     // Restore enough of the previously visible window to place it at its
     // saved height. Stop at the old boundary or as soon as the reader moves.
@@ -1462,7 +1486,8 @@ export function ChatView({
       // The measured paragraph now owns the final offset, replacing any
       // coarse index alignment still pending in the virtualizer.
       virtualRows.virtualizer.scrollToOffset(element.scrollTop,{align:"start",behavior:"instant"});
-      if(!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-pending.saved.top;
+      if(folded||!pending.saved.point||!restoreHistoryTextPoint(node,element,pending.saved.point,item))
+        element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-(folded?Math.max(0,pending.saved.top):pending.saved.top);
     });
     resumeReading.current=null;
   });
@@ -1486,20 +1511,20 @@ export function ChatView({
         // initiating gesture may already have moved on by several lines.
         const ticket = beginPageLayout();
         const view = element.getBoundingClientRect();
-        const clear = historyReadingTop(element);
-        const nodes = [...element.querySelectorAll<HTMLElement>('[data-history-key]')];
-        const first = nodes.find(node => node.getBoundingClientRect().bottom > clear);
+        const clear = historyReadingTop(element, view);
+        const nodes = [...element.querySelectorAll<HTMLElement>('[data-history-key]')].map(node => ({
+          node,
+          rect: node.getBoundingClientRect(),
+        }));
+        const first = nodes.find(({rect}) => rect.bottom > clear)?.node;
         if (first?.dataset.historyKey) {
           virtualRows.preserveReadingRow(first, () => capturePositionTicket() === ticket);
           historyAnchor.current = { key: first.dataset.historyKey, ticket, point: null };
         }
-        const firstBottom = first?.getBoundingClientRect().bottom ?? view.bottom;
+        const firstBottom = nodes.find(item => item.node === first)?.rect.bottom ?? view.bottom;
         const middle = Math.min(clear + (view.bottom - clear) / 2, firstBottom - 1);
         for (const y of [middle, ...[.35, .65, .2, .8].map(f => clear + (view.bottom - clear) * f)]) {
-          const node = nodes.find(candidate => {
-            const bounds = candidate.getBoundingClientRect();
-            return bounds.top <= y && bounds.bottom > y;
-          });
+          const node = nodes.find(({rect}) => rect.top <= y && rect.bottom > y)?.node;
           const key = node?.dataset.historyKey;
           const item = key && paint.past.find(item => (item.displayKey ?? item.historyKey) === key);
           if (!node || !key || !item) continue;
@@ -1800,24 +1825,44 @@ export function ChatView({
   // only when the picture actually moved — `absorb` answers the same
   // object otherwise, so a poll that brought nothing paintable stops
   // here rather than walking the list again.
+  const awaitingReply = inTurn && !still && history?.window.latest === true;
+  const runtimeItem = !still && history?.window.latest === true && latestBody?.who !== 'sys'
+    && (inTurn || latestBody?.who === 'compaction') ? latestBody : null;
+  const showRuntimeStatus = !hideComposer && !still && !gone && !awaitingConfirmation
+    && (inTurn || runtimeItem?.who === 'compaction');
+  const statusCompaction = showRuntimeStatus && runtimeItem?.who === 'compaction'
+    && !runtimeItem.summary.length && !runtimeItem.error ? runtimeItem : null;
   const rawItems = useMemo(
     () =>
-      [...paint.past, ...paint.live].filter(
-        (i): i is Exclude<Item, { who: "seal" }> => i.who !== "seal" && !(canConfirm && i.who === "ask" && i.answer === null),
+      transcriptBody([...paint.past, ...paint.live]).filter(
+        (i): i is Exclude<Item, { who: "seal" }> => i.who !== "seal" && !(canConfirm && i.who === "ask" && i.answer === null)
+          && i !== statusCompaction,
       ),
-    [paint, canConfirm],
+    [paint, canConfirm, statusCompaction],
   );
   const sourceReferences=useMemo(()=>paint.projection?.references??[],[paint.projection]);
-  const recordOwner=JSON.stringify([id,sourceBinding,historyEpoch]);
+  const recordOwner=JSON.stringify([scrollId,id,sourceBinding,historyEpoch]);
   const emptyRecords = useMemo(emptyHistoryRecords, [recordOwner]);
   const recordTools=useRecordTools(recordOwner,sourceReferences,open);
   const toolSnapshot=history?.window.pages.at(-1)?.observation??history?.window.newer;
-  const {tools:toolIndex,unavailable:toolIndexUnavailable,pending:toolIndexPending}=useHistoryTools(id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes);
+  const {tools:toolIndex,unavailable:toolIndexUnavailable,pending:toolIndexPending,covered}=useHistoryTools(
+    id,sourceBinding,toolSnapshot,historyEpoch,rawItems,history?.window.pages.at(-1)?.source_bytes,sourceReferences);
+  const foldReferences=useMemo(()=>sourceReferences.filter(ref=>!covered.has(ref)),[sourceReferences,covered]);
+  const historySteps=useMemo(()=>paint.projection && resolvedHistorySteps(paint.projection.steps,covered),[paint.projection,covered]);
   const items=useMemo(()=>rawItems.map(item=>{
-    if(item.who!=='tool'||!item.historyRecords?.length)return item;
-    const patched={...item,...recordTools.patches.get(item.id)};
-    const ref=toolReferences(item).at(-1),sourceTool=(ref&&toolIndex.get(toolPositionKey(toolPosition(ref))))??patched.sourceTool;
-    return sourceTool?{...patched,sourceTool,title:sourceTool.summary.title,kind:sourceTool.summary.kind,status:sourceTool.summary.status}:patched;
+    if (item.who !== 'tool') return item;
+    const patch = recordTools.patches.get(item.id);
+    const ref = toolReferences(item).at(-1);
+    const sourceTool = (ref && toolIndex.get(toolPositionKey(toolPosition(ref)))) ?? patch?.sourceTool ?? item.sourceTool;
+    if (!patch && !sourceTool) return item;
+    return {
+      ...item, ...patch, sourceTool,
+      title: sourceTool?.summary.title ?? (patch?.title && patch.title !== item.id ? patch.title : item.title),
+      kind: sourceTool?.summary.kind ?? (patch?.kind && patch.kind !== 'other' ? patch.kind : item.kind),
+      status: sourceTool?.summary.status ?? patch?.status ?? item.status,
+      raw: patch?.raw ?? item.raw,
+      where: patch?.where?.length ? patch.where : item.where,
+    };
   }),[rawItems,toolIndex,recordTools.patches]);
   const attachments=useMemo(()=>messageAttachments(items),[items]);
   const activity = useMemo(() => groupAgentActivity(items), [items]);
@@ -1832,63 +1877,68 @@ export function ChatView({
     })),[activity,items,historyEpoch]);
   useLayoutEffect(()=>{previousActivityRows.current={epoch:historyEpoch,rows:activityRows};},[activityRows,historyEpoch]);
   const activityRowKeys=useMemo(()=>new Map(activityRows.map(row=>[row.index,row.displayKey])),[activityRows]);
-  const awaitingReply = inTurn && !still && history?.window.latest === true;
-  const { processKeys, latestReplyKey } = useMemo(() => {
-    const { process, latest } = agentReplies(paint.projection?.steps ?? paint.past, awaitingReply);
+  const { replyKeys, latestReplyKey, startedAt } = useMemo(() => {
+    const { finished, startedAt } = agentReplies(historySteps ?? paint.past, awaitingReply || history?.window.latest !== true);
+    const keys = [...finished].flatMap(item => "historyKey" in item ? [item.historyKey] : []);
     return {
-      processKeys: new Set([...process].flatMap(item => "historyKey" in item ? [item.historyKey] : [])),
-      latestReplyKey: latest && "historyKey" in latest ? latest.historyKey : undefined,
+      replyKeys: new Set(keys),
+      latestReplyKey: keys.at(-1),
+      startedAt: awaitingReply ? startedAt : undefined,
     };
-  }, [paint.projection, paint.past, awaitingReply]);
+  }, [historySteps, paint.past, awaitingReply, history?.window.latest]);
   const [openedActivities, setOpenedActivities] = useState<ReadonlyMap<string, boolean>>(new Map());
   const completeToolWindow=toolIndexUnavailable&&!!history?.loaded&&!history.window.older&&history.window.latest&&sourceReferences.length===0;
   const existingMedia=useMemo(()=>items.flatMap(item=>item.who==='resource'?[item]:[]),[items]);
   const originalToolIds=useMemo(()=>new Set(items.flatMap(item=>item.who==='tool'?[item.id]:[])),[items]);
-  const recordSlots=useMemo(()=>historyRecordSlots(items,sourceReferences),[items,sourceReferences]);
+  const recordSlots=useMemo(()=>historyRecordSlots(items,foldReferences),[items,foldReferences]);
+  const completeTail = history?.window.latest === true && !inTurn && !ended && !recordSlots[items.length]?.length;
+  const clippedStart = !!history?.window.older;
   const [openedWork, setOpenedWork] = useState<ReadonlyMap<string, boolean>>(new Map());
-  // Only a checkpoint inside foldable work changes the row grouping. Ordinary
-  // wheel movement must not replace the timeline and remeasure its whole tail.
+  // Completed work groups depend on source facts and explicit expansion.
+  // Passive reading checkpoints must not unfold and remeasure a whole turn.
   const foldable = useMemo(() => {
-    const entries = new Set<string>();
-    const turns: { indices: number[]; elapsed?: number }[] = [];
-    const work = paint.projection && completedHistoryWork(paint.projection.steps);
-    if (!work?.length) return {entries, turns};
+    const turns: { indices: number[]; key: string; elapsed?: number }[] = [];
+    const work = historySteps && completedHistoryWork(historySteps, { latest: completeTail, older: clippedStart });
+    if (!work?.length) return {turns};
     const positions = new Map(items.map((item, index) => [item.historyKey, index]));
     for (const turn of work) {
       const indices = turn.keys.map(key => positions.get(key) ?? -1);
-      if (indices.some(index => index < 0 || recordSlots[index]?.length)) continue;
-      turns.push({indices, elapsed: turn.elapsed});
-      for (const index of indices) {
-        for (const entry of items[index].historyEntries ?? []) entries.add(entry);
+      // A leading reference strictly before the first step paints as a
+      // separate sibling. Keep the measured disclosure while its preceding
+      // page resolves. Never fold over an internal or overlapping record.
+      if (indices.some(index => index < 0 || (index !== 0 && recordSlots[index]?.length))) continue;
+      if (indices[0] === 0 && recordSlots[0]?.length) {
+        const start = items[0].historyRecords?.find(part => part.record)?.record?.start;
+        if (start === undefined || recordSlots[0].some(ref => ref.end > start)) continue;
       }
+      // Earlier pages can add more steps to an already expanded process.
+      const key = `${historyEpoch}:work:${turn.finalKey}`;
+      turns.push({indices, key, elapsed: turn.elapsed});
     }
-    return {entries, turns};
-  }, [paint.projection, items, recordSlots]);
-  const checkpoint = away && sourceBinding ? readingPlaces.get(readingKey(id,sourceBinding))?.entry : undefined;
-  const readingEntry = checkpoint && foldable.entries.has(checkpoint) ? checkpoint : undefined;
+    return {turns};
+  }, [historySteps, items, recordSlots, completeTail, clippedStart, historyEpoch]);
   const completed = useMemo(() => {
-    const groups = new Map<number, { indices: number[]; elapsed?: number }>();
+    const groups = new Map<number, typeof foldable.turns[number]>();
     const owner = new Map<number, number>();
     for (const work of foldable.turns) {
-      const {indices} = work;
+      const {indices, key} = work;
       const first = indices[0];
-      const key = `${historyEpoch}:${items[first].displayKey ?? items[first].historyKey}`;
       const includesEntry = (entry?: string | null) => !!entry && indices.some(index => items[index].historyEntries?.includes(entry));
-      const retainedTools = indices.some(index => {
+      const retainedActivity = indices.some(index => {
         const item = items[index];
-        if (item.who !== 'tool') return false;
+        if (item.who !== 'tool' && item.who !== 'thought') return false;
         const activityKey = `${historyEpoch}:${activityRowKeys.get(activity.owner.get(index) ?? index)}`;
-        return openedActivities.has(activityKey) || open.has(item.id);
+        return openedActivities.get(activityKey) === true || (item.who === 'tool' && open.has(item.id));
       });
       // Keep the live row and disclosure owners while the reader is inspecting
-      // tools. Moving them into an archive on completion loses local state and
+      // an activity. Moving it into an archive on completion loses local state and
       // the scroll anchor even if the new archive defaults to expanded.
-      if (!openedWork.has(key) && !includesEntry(matchedEntry) && (retainedTools || includesEntry(readingEntry))) continue;
+      if (!openedWork.has(key) && !includesEntry(matchedEntry) && retainedActivity) continue;
       groups.set(first, work);
       for (const index of indices) owner.set(index, first);
     }
     return {groups, owner};
-  }, [foldable, items, readingEntry, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
+  }, [foldable, items, matchedEntry, openedWork, historyEpoch, activity, activityRowKeys, openedActivities, open]);
   const timeline = useMemo(() => {
     const rows: { i: number; key: string; reference?: HistoryRecordRef }[] = [];
     for (const [i, records] of recordSlots.entries()) {
@@ -1897,9 +1947,9 @@ export function ChatView({
       const first = completed.owner.get(i) ?? activity.owner.get(i) ?? attachments.owner.get(i);
       if (first !== undefined && first !== i) continue;
       const item = items[i];
-      const key = !completed.groups.has(i)&&activityRowKeys.has(i)?activityRowKeys.get(i)!
+      const key = activityRowKeys.has(i)?activityRowKeys.get(i)!
         : item.who === "ask" ? `ask:${item.ask}` : item.displayKey ?? item.historyKey ?? `live:${i - paint.past.length}`;
-      rows.push({ i, key: `${historyEpoch}:${key}` });
+      rows.push({ i, key: completed.groups.get(i)?.key ?? `${historyEpoch}:${key}` });
     }
     return rows;
   }, [items, activity, activityRowKeys, completed, attachments, recordSlots, historyEpoch, paint.past.length]);
@@ -1923,7 +1973,7 @@ export function ChatView({
     follow: following.current && history?.window.latest !== false,
     positioned: true,
   });
-  const jumpHistoryTurn = (turn: TurnLocation) => {
+  const jumpHistoryTurn = useCommittedCallback((turn: TurnLocation) => {
     cancelScrollSeek();
     resetHistoryPrefetch();
     following.current = false; readingLatest.current = false;
@@ -1933,7 +1983,7 @@ export function ChatView({
     if (history?.busy || (!items.some(item => item.historyEntries?.includes(turn.entry)) &&
       !sourceReferences.some(record => turnUsesRecord(turn.entry, record))))
       void historyView.current?.around(turn.before);
-  };
+  });
   const turnScroll = virtualRows.virtualizer.scrollElement;
   useLayoutEffect(() => {
     if (turnArrival?.phase !== "seek" || history?.busy || !turnScroll) return;
@@ -2027,17 +2077,11 @@ export function ChatView({
     toBottom();
     historyView.current?.wake();
   });
-  const renderItem = (original: typeof items[number], index: number, fullText?: string): ReactNode => {
-    if (fullText === undefined && original.message && sourceBinding && 'text' in original) {
-      return <HistoryMessageText key={original.displayKey ?? original.historyKey} id={id} binding={sourceBinding}
-        coverage={original.message} text={original.text}>{text => renderItem(original,index,text)}</HistoryMessageText>;
+  const renderItem = (item: typeof items[number], index: number, fullText?: string): ReactNode => {
+    if (fullText === undefined && item.message && sourceBinding && 'text' in item) {
+      return <HistoryMessageText key={item.displayKey ?? item.historyKey} id={id} binding={sourceBinding}
+        coverage={item.message} text={item.text}>{text => renderItem(item,index,text)}</HistoryMessageText>;
     }
-    const patch=original.who==='tool'?recordTools.patches.get(original.id):undefined;
-    const item=original.who==='tool'&&patch?{...original,...patch,
-      title:patch.title&&patch.title!==original.id?patch.title:original.title,
-      kind:patch.kind&&patch.kind!=='other'?patch.kind:original.kind,
-      raw:patch.raw===undefined?original.raw:patch.raw,
-      where:patch.where?.length?patch.where:original.where}:original;
     const attached=attachments.groups.get(index);
     const userTurn=index===turnItem||!!attached?.indices.includes(turnItem);
     const content = item.who === "user" || attached ? (
@@ -2048,7 +2092,7 @@ export function ChatView({
       item.who==='tool'&&item.deferred&&sourceBinding?<HistoricalTool key={item.displayKey??item.historyKey??item.id} active={inTurn} id={id} binding={sourceBinding} tool={item}
         references={item.historyRecords?toolReferences(item):[]} open={open.has(item.id)} onOpenChange={shown=>setOpen(previous=>{const next=new Set(previous);if(shown)next.add(item.id);else next.delete(item.id);return next})} onOpenFile={openFile}/>:
       <AgentContent key={item.displayKey ?? item.historyKey ?? (item.who === "tool" ? `${id}:${item.id}` : `${id}:${index}`)} item={fullText !== undefined && 'text' in item ? {...item,text:fullText} : item}
-        streaming={awaitingReply && item === latestBody} process={item.historyKey !== undefined && processKeys.has(item.historyKey)}
+        streaming={awaitingReply && item === latestBody} finishedReply={item.historyKey !== undefined && replyKeys.has(item.historyKey)}
         active={inTurn} atMs={item.atMs}
         latestReply={history?.window.latest && latestReplyKey !== undefined && item.historyKey === latestReplyKey}
         open={item.who === "tool" && open.has(item.id)} onOpenFile={openFile}
@@ -2150,7 +2194,7 @@ export function ChatView({
   const sourceBytes = history?.window.pages.at(-1)?.source_bytes ?? 0;
   const globalScrollbar = !!(history?.loaded && sourceBytes > 0 && (history.window.older || !history.window.latest));
   const returnToBottom = (showReturn || (history?.loaded && !history.window.latest)) && (
-    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement={hideComposer?'viewport':'composer'}
+    <ScrollToBottom data-chat-bottom material="conversation" fresh={fresh} placement="composer"
       replyStatus={inTurn && !gone && !still ? 'replying' : replyComplete ? 'complete' : undefined}
       onClick={jumpLatest}/>
   );
@@ -2206,7 +2250,9 @@ export function ChatView({
           const wasReadingLatest = readingLatest.current;
           onScroll();
           if (!wasReadingLatest && readingLatest.current) historyView.current?.wake();
-          rememberReading(false);
+          // Persist a reading point after the gesture settles, or synchronously
+          // in the pane's layout-effect cleanup. Re-querying every mounted
+          // message here forced repeated layout reads during a continuous pan.
           scheduleReadingCheckpoint();
         }}
         onKeyDown={event => {
@@ -2295,8 +2341,9 @@ export function ChatView({
               setOpenedWork(previous => new Map(previous).set(key,next));
             }}>
               <CompletedTurnProcessItems items={work.indices.map(index => items[index])} openTools={open}
-                renderGroup={(indices,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} pending={toolIndexPending} contiguous tools={indices.flatMap(offset=>{const tool=items[work.indices[offset]];return tool.who==='tool'?[tool]:[]})}
-                  open={shown} onOpenChange={change} onOpenFile={openFile} openTools={open}>{indices.map(offset=>renderItem(items[work.indices[offset]],work.indices[offset]))}</HistoricalToolGroup>:undefined}
+                renderGroup={(group,shown,change)=>sourceBinding?<HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} pending={toolIndexPending} completed activity={group}
+                  open={shown} onOpenChange={change} onOpenFile={openFile} openTools={open}
+                  renderItem={offset=>renderItem(items[work.indices[offset]],work.indices[offset])}/>:undefined}
                 renderItem={offset => renderItem(items[work.indices[offset]], work.indices[offset])}
                 groupOpen={toolId => openedActivities.get(JSON.stringify([key, toolId]))}
                 onGroupOpenChange={(toolId, next) =>
@@ -2311,25 +2358,26 @@ export function ChatView({
             return renderItem(original, i);
           const tools = group.kind === "tools";
           const single = group.indices.length === 1;
-          const latest = tools ? items[group.indices.at(-1)!] : undefined;
-          const matchedTool = tools && !!matchedEntry && group.indices.some(index => items[index].historyEntries?.includes(matchedEntry));
-          const expanded = matchedTool || (openedActivities.get(key) ?? (tools && group.indices.some(index => {
-            const tool = items[index];
-            return tool.who === "tool" && open.has(tool.id);
-          })));
+          const matchedTool = group.kind !== "permissions" && !!matchedEntry && group.indices.some(index => items[index].historyEntries?.includes(matchedEntry));
+          const active = awaitingReply && !!latestBody && group.indices.some(index => items[index].historyKey === latestBody.historyKey);
+          const expanded = matchedTool || (openedActivities.get(key) ?? (group.kind !== "permissions" && activityDefaultOpen(group, active, open)));
+          const change = (next: boolean) => {
+            if (matchedTool && !next) setMatchedEntry(null);
+            setOpenedActivities(previous => new Map(previous).set(key, next));
+          };
+          if (group.kind === "thoughts") return <ThoughtDisclosure active={active} open={expanded} onOpenChange={change}>
+            {expanded && group.indices.map(index => renderItem(items[index], index))}
+          </ThoughtDisclosure>;
           if(tools&&sourceBinding&&group.indices.every(index=>!!items[index].historyKey))return <div data-chat-activity>
-            <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} pending={toolIndexPending} active={inTurn} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})}
-              open={expanded} onOpenChange={next=>{if(matchedTool&&!next)setMatchedEntry(null);setOpenedActivities(previous=>new Map(previous).set(key,next))}}
-              onOpenFile={openFile} openTools={open}>{group.indices.map(index=>renderItem(items[index],index))}</HistoricalToolGroup>
-            <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.indices.flatMap(index=>{const tool=items[index];return tool.who==='tool'?[tool]:[]})} onOpenFile={openFile}/>
+            <HistoricalToolGroup id={id} binding={sourceBinding} complete={completeToolWindow} pending={toolIndexPending} active={active} activity={group}
+              open={expanded} onOpenChange={change} onOpenFile={openFile} openTools={open}
+              renderItem={index=>renderItem(items[index],index)}/>
+            <HistoricalToolMediaGroups id={id} binding={sourceBinding} existing={existingMedia} tools={group.tools} onOpenFile={openFile}/>
           </div>;
           return <div data-chat-activity={tools && !single ? "" : undefined} data-chat-permissions={tools ? undefined : ""}>
-            <AgentActivityDisclosure kind={group.kind} count={group.indices.length} open={expanded}
-              latest={latest?.who === "tool" ? latest : undefined} active={inTurn}
-              onOpenChange={next => {
-                if (matchedTool && !next) setMatchedEntry(null);
-                setOpenedActivities(previous => new Map(previous).set(key, next));
-              }}>
+            <AgentActivityDisclosure kind={group.kind} count={tools ? group.tools.length : group.indices.length} open={expanded}
+              activity={tools ? group : undefined} latest={tools ? group.tools.at(-1) : undefined}
+              active={active} onOpenChange={change}>
               {(single || expanded) && group.indices.map(index => renderItem(items[index], index))}
             </AgentActivityDisclosure>
           </div>;
@@ -2352,7 +2400,6 @@ export function ChatView({
       </ScrollArea>
       {globalScrollbar && history && <HistoryScrollbar scroller={scroller} controls={scrollId}
         history={history.window} entries={readingRows} total={sourceBytes} seek={seekFraction}/>}
-      {hideComposer&&returnToBottom}
       </div>
       </div>
       {/* **On the narrow face the footer is the session bar's second
@@ -2360,7 +2407,7 @@ export function ChatView({
           has its row of accessory keys, a chat has its input box」) —
           above the deck (2026-10-13); the deck sits on the keyboard.
           On the wide face it stands here, as it always did. */}
-      {hideComposer&&previewControls&&<ConversationComposer readingViewport={scroller}>{previewControls}</ConversationComposer>}
+      {hideComposer&&previewControls&&<ConversationComposer readingViewport={scroller}>{previewControls(returnToBottom)}</ConversationComposer>}
       {!hideComposer&&<><DraftAlternatives draftKey={`gui:${id}`} />
       <ConversationComposer readingViewport={scroller}>
       {settingRequest.pending&&<p role="status" className="px-row text-caption text-muted-foreground">正在应用{settingRequest.name}</p>}
@@ -2429,6 +2476,8 @@ export function ChatView({
             existing={pendingFileSources(files.items.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),machine,home??machine??'会话所在机器')}
             into={into} onInto={setInto} destinationBusy={files.items.some(fileTransferring)} onCancel={()=>{files.discardUnconfirmed();attachmentPanel.close();}}
             onConfirm={entries=>{const confirmed=files.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
+          {showRuntimeStatus && <AgentRuntimeStatus key={id} item={runtimeItem} startedAt={startedAt ?? observedTurnStart ?? 0}
+            ticking={watch && !hidden} />}
           <div className="relative flex items-end">
             {/* The agent's own commands, above the box that will carry
                 them. Absolute so opening it does not push the

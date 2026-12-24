@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     collections::VecDeque,
     fs::File,
-    io::{BufRead, BufReader, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -184,8 +184,10 @@ impl Context {
         // never needs to find both distant record boundaries.
         if events.is_empty()
             && end - start >= crate::adaptor::transcript_window::INLINE_RECORD_BYTES as u64
-            && serde_json::from_str::<Value>(line)
-                .is_ok_and(|row| crate::adaptor::codex::is_replay_metadata(&row))
+            && serde_json::from_str::<Value>(line).is_ok_and(|row| {
+                crate::adaptor::codex::is_replay_metadata(&row)
+                    || crate::adaptor::claude::is_replay_metadata(&row)
+            })
         {
             db.execute(
                 "INSERT INTO hidden_native_record VALUES(?1,?2)",
@@ -372,6 +374,7 @@ pub(super) fn batch(
     parse: Parser,
     start: u64,
     target: u64,
+    acp: bool,
     indexed: u64,
     ctx: &mut Context,
     limited: &mut Option<u64>,
@@ -435,8 +438,30 @@ pub(super) fn batch(
         if newline.is_some() {
             if let Some(line) = record.line() {
                 ctx.record(db, parse, complete, ofs, line)?;
-            } else if limited.is_none() {
-                *limited = Some(ofs)
+            } else {
+                // Revisit only overflowing native records. Keep the original
+                // byte positions for paging and leave unknown shapes limited.
+                let mut hidden = false;
+                if !acp {
+                    reader.seek(SeekFrom::Start(complete))?;
+                    let snapshot = crate::adaptor::codex::is_compaction_snapshot(
+                        reader.by_ref().take(ofs - complete),
+                    );
+                    reader.seek(SeekFrom::Start(ofs))?;
+                    hidden = match snapshot {
+                        Ok(valid) => valid,
+                        Err(error) if error.is_io() => return Err(error.into()),
+                        Err(_) => false,
+                    };
+                }
+                if hidden {
+                    db.execute(
+                        "INSERT INTO hidden_native_record VALUES(?1,?2)",
+                        params![complete, ofs],
+                    )?;
+                } else {
+                    limited.get_or_insert(ofs);
+                }
             }
             complete = ofs;
             if ofs >= until {

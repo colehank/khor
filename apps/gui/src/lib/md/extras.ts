@@ -27,7 +27,6 @@ const loading = new Set<keyof Loaded>();
 /** Chunks that would not load. The text is drawn without them rather
     than waited on for ever; the next text that needs one tries again. */
 const failed = new Set<keyof Loaded>();
-let version = 0;
 const listeners = new Set<() => void>();
 
 function load<K extends keyof Loaded>(key: K, get: () => Promise<Loaded[K]>) {
@@ -48,7 +47,6 @@ function load<K extends keyof Loaded>(key: K, get: () => Promise<Loaded[K]>) {
 }
 
 function bump() {
-  version += 1;
   for (const l of listeners) l();
 }
 
@@ -67,11 +65,21 @@ export function prepare(needs: Needs, file: boolean) {
   if (file) load("file", () => import("@/lib/md/file"));
 }
 
-/** What is loaded now, as a version that changes when more is; asks for
-    what `needs` names and is not loaded yet. `ready` is whether all of
-    it is here. */
+/** A compact snapshot of only the chunks this text depends on. Unrelated
+    lazy imports still notify the store, but React sees an unchanged
+    snapshot and leaves this Markdown tree alone. */
+function snapshot(needs: Needs, file: boolean) {
+  const state = (key: keyof Loaded) => loaded[key] !== undefined ? 1 : failed.has(key) ? 2 : 0;
+  return (needs.math ? state("math") : 0)
+    | (needs.emoji ? state("emoji") << 2 : 0)
+    | (file ? state("file") << 4 : 0);
+}
+
+/** What is loaded now, asks for what `needs` names and is not loaded yet.
+    `ready` is whether all of it is here. */
 export function useExtras(needs: Needs, file: boolean): { loaded: Loaded; version: number; ready: boolean } {
-  const v = useSyncExternalStore(subscribe, () => version);
+  const getSnapshot = () => snapshot(needs, file);
+  const v = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   useEffect(() => prepare(needs, file), [needs.math, needs.emoji, file]);
   const here = (k: keyof Loaded) => loaded[k] !== undefined || failed.has(k);
   const ready = (!needs.math || here("math")) && (!needs.emoji || here("emoji")) && (!file || here("file"));

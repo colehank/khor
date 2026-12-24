@@ -131,7 +131,10 @@ fn published_manifest(
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Record<'a, T: Serialize> {
     Update {
-        at_ms: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        starts_message: bool,
         turn: Option<&'a str>,
         notification: &'a T,
     },
@@ -154,6 +157,11 @@ enum Record<'a, T: Serialize> {
         outcome: Outcome,
         detail: Option<&'a str>,
     },
+    ReplayEnd {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at_ms: Option<i64>,
+        outcome: Outcome,
+    },
     Gap {
         opening: Opening,
         interrupted_turn: Option<&'a str>,
@@ -168,6 +176,17 @@ pub(crate) enum Outcome {
     Cancelled,
     Failed,
     Unknown,
+}
+
+impl Outcome {
+    pub(super) fn stop(self) -> &'static str {
+        match self {
+            Self::Ended => "EndTurn",
+            Self::Cancelled => "Cancelled",
+            Self::Failed => "Failed",
+            Self::Unknown => "Unknown",
+        }
+    }
 }
 
 pub(crate) struct Journal {
@@ -496,10 +515,34 @@ impl Journal {
     pub fn note<T: Serialize>(&mut self, notification: &T) -> Result<(), String> {
         let turn = self.manifest.active_turn.clone();
         self.append(&Record::Update {
-            at_ms: jiff::Timestamp::now().as_millisecond(),
+            at_ms: Some(jiff::Timestamp::now().as_millisecond()),
+            starts_message: false,
             turn: turn.as_deref(),
             notification,
         })
+    }
+
+    /// Replayed native messages keep their source boundaries and timestamps.
+    pub(crate) fn replay_message<T: Serialize>(
+        &mut self,
+        notification: &T,
+        at_ms: Option<i64>,
+    ) -> Result<(), String> {
+        self.append(&Record::Update {
+            at_ms,
+            starts_message: true,
+            turn: None,
+            notification,
+        })
+    }
+
+    pub(crate) fn replay_end(
+        &mut self,
+        outcome: Outcome,
+        at_ms: Option<i64>,
+    ) -> Result<(), String> {
+        let end: Record<'_, ()> = Record::ReplayEnd { at_ms, outcome };
+        self.append(&end)
     }
 
     /// The record file, while this writer holds it open.
@@ -1087,7 +1130,9 @@ pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
             }
             vec![ContentEvent::Update {
                 update: notification,
-                starts_message: false,
+                starts_message: object
+                    .get("starts_message")
+                    .is_some_and(|value| value == true),
             }]
         }
         Some("prompt") => {
@@ -1128,27 +1173,27 @@ pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
             }
             updates
         }
-        Some("turn") => {
-            if object.get("turn").and_then(|v| v.as_str()).is_none()
-                || object
-                    .get("detail")
-                    .is_none_or(|v| !v.is_null() && !v.is_string())
+        Some(kind @ ("turn" | "replay_end")) => {
+            if kind == "turn"
+                && (object.get("turn").and_then(|v| v.as_str()).is_none()
+                    || object
+                        .get("detail")
+                        .is_none_or(|v| !v.is_null() && !v.is_string()))
             {
                 return vec![ContentEvent::Reference];
             }
-            let fallback = match object.get("outcome").and_then(|v| v.as_str()) {
-                Some("ended") => "EndTurn",
-                Some("cancelled") => "Cancelled",
-                Some("failed") => "Failed",
-                Some("unknown") => "Unknown",
-                _ => return vec![ContentEvent::Reference],
+            let Some(outcome) = object
+                .get("outcome")
+                .and_then(|v| Outcome::deserialize(v).ok())
+            else {
+                return vec![ContentEvent::Reference];
             };
+            let detail = (kind == "turn")
+                .then(|| object.get("detail")?.as_str())
+                .flatten();
             vec![ContentEvent::Turn {
-                stop: object
-                    .get("detail")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(fallback)
-                    .to_owned(),
+                stop: detail.unwrap_or(outcome.stop()).to_owned(),
+                duration_ms: None,
             }]
         }
         Some("gap") => match object.get("opening").and_then(|v| v.as_str()) {
@@ -1851,7 +1896,7 @@ mod tests {
             "SDK messageId and original payload stay intact"
         );
         let turn = r#"{"kind":"turn","turn":"turn","outcome":"ended","detail":"MaxTokens"}"#;
-        assert!(matches!(&parse_record(turn)[0],ContentEvent::Turn {stop} if stop=="MaxTokens"));
+        assert!(matches!(&parse_record(turn)[0],ContentEvent::Turn {stop,..} if stop=="MaxTokens"));
         for damaged in [
             "{\"interrupted\":",
             r#"{"kind":"prompt","text":"would lose attachments"}"#,

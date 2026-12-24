@@ -273,10 +273,8 @@ async function checkProfile(browser, usage, profile) {
           assert.equal(catalog.agents.find(agent=>agent.agent==='custom-work')?.status,'failed');
           assert.equal((await bridge.sessions()).length,0);
           assert.equal(await page.locator('[data-import-row]').count(),0);
-          // Failure must be visible as a failed source, not a successful empty catalog.
-          const failedSource = importHeader().locator('details:not([data-import-capabilities]) > summary');
-          await failedSource.waitFor();
-          assert.equal(await failedSource.innerText(),'Some agents could not be queried');
+          assert.equal(await importHeader().locator('details').count(),0,'the header stays compact after a source failure');
+          assert(await importHeader().locator('[data-import-confirm]').isDisabled());
         }
         rmSync(join(home,'fault'));
       }

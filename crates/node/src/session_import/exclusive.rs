@@ -361,6 +361,8 @@ mod tests {
             ("dsh", "dsh"),
         ] {
             let mut snapshot = Snapshot {
+                subagents_filtered: true,
+                subagents_filter_version: super::SUBAGENT_FILTER_VERSION,
                 workspaces: Default::default(),
                 profile: Some("profile".into()),
                 installation: Installation {

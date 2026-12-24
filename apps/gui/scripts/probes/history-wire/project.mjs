@@ -24,7 +24,13 @@ for(const phase of ['initial','appended','native']){
   assert(find('RAW').some(item=>item.who==='user'),'the user quotation was removed');
   if(phase!=='native'){assert.equal(find('GENERIC').length,1);assert.equal(find('GENERIC')[0].semantic,undefined);assert.equal(find('GENERIC')[0].who,'thought');}
   if(phase!=='initial'){assert.equal(find('FINAL').length,1);assert.equal(find('FINAL')[0].semantic,'final_answer');assert.equal(latest,find('FINAL')[0]);}
-  assert.equal(completedTurnProcess(items),undefined,'a delivered partial answer was archived into process');
+  const work=completedTurnProcess(items);
+  if(phase==='initial')assert.equal(work,undefined,'awaiting the final answer');
+  else{
+   assert.equal(items[work.indices[0]],find('PUBLIC_SUMMARY')[0]);
+   assert(work.indices.some(index=>items[index]===find('PARTIAL')[0]));
+   assert.equal(items[work.final],find('FINAL')[0]);
+  }
   surfaces.push({side,frames:updates.length,items:items.length,partialAnswers:find('PARTIAL').length,publicSummaries:find('PUBLIC_SUMMARY').length,
    progress:find('PROGRESS').length,finalAnswers:find('FINAL').length,genericActivities:find('GENERIC').length,hiddenOutsideUser:0,userQuotePreserved:true,digest:hash(items)});
  }

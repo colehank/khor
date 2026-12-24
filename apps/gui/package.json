@@ -209,7 +209,7 @@
     "search-layout": "node scripts/check-search-layout.mjs",
     "menu-expansion": "node scripts/check-menu-expansion.mjs",
     "menu-interaction": "node scripts/check-menu-interaction.mjs",
-    "session-import": "node scripts/check-session-import.mjs && node scripts/check-session-import-verdict.mjs && node scripts/check-import-agent-facts.mjs",
+    "session-import": "node scripts/check-session-import.mjs && node scripts/check-session-import-verdict.mjs",
     "session-import-ui": "node scripts/check-session-import-ui.mjs",
     "subscription-usage": "python3 ../../scripts/check-subscription-usage.py ../../target/debug/bridge --gui scripts/check-subscription-usage.mjs",
     "glass-material-ui": "node scripts/check-glass-material-ui.mjs",

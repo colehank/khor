@@ -190,6 +190,93 @@ fn cold_giant_attachments_keep_prompt_and_reload_with_an_exact_byte_anchor() {
     assert_eq!(turns[0].reply.as_deref(), Some("visible reply"));
 }
 #[test]
+fn oversized_compaction_does_not_disable_tool_counts_or_turns() {
+    use activity::{ActivityQuery, ActivityState, ToolPosition};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("history");
+    let parse = Provider::Codex.content_parser();
+    append(&path, codex("user_message", "question"));
+    let start = path.metadata().unwrap().len();
+    let blocks = vec!["x".repeat(10_000); 120];
+    append(
+        &path,
+        json!({"type":"compacted","payload":{"replacement_history":blocks}}),
+    );
+    let end = path.metadata().unwrap().len();
+    append(
+        &path,
+        json!({"type":"response_item","payload":{
+            "type":"function_call","name":"web_search","arguments":"{}","call_id":"lookup"
+        }}),
+    );
+    append(&path, codex("agent_message", "answer"));
+    let cache = message_store::projection_path(root, "sample", false).unwrap();
+    let mut file = File::open(&path).unwrap();
+    let index = Connection::open(&cache).unwrap();
+    index.execute_batch(SCHEMA).unwrap();
+    index.execute_batch(activity::SCHEMA).unwrap();
+    let cursor = snap(&path);
+    build(&cache, &mut file, parse, false, &cursor, &|| false).unwrap();
+    let rows = ready(page(root, &path, &cursor, parse, false));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reply.as_deref(), Some("answer"));
+    let version = FileVersion::of(&file).unwrap();
+    assert_eq!(
+        hidden_records(
+            root,
+            "sample",
+            &mut file,
+            &version,
+            &[start + 100..end - 100]
+        ),
+        [start..end]
+    );
+    let calls: i64 = index
+        .query_row("SELECT count(*) FROM activity_calls", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(calls, 1);
+    // A cold window can deliver several slices before the index catches up.
+    // Only the fully contained slices belong to this snapshot.
+    let range = |start, end| ToolPosition {
+        start,
+        end,
+        item: 0,
+    };
+    let query = ActivityQuery::Ranges {
+        positions: vec![
+            range(start - 1, start + 1),
+            range(start + 100, start + 200),
+            range(end - 100, end),
+            range(end - 1, end + 1),
+        ],
+    };
+    let proof = activity::read(
+        root,
+        "sample",
+        file.try_clone().unwrap(),
+        parse,
+        false,
+        &cursor,
+        &query,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(proof.state, ActivityState::Ready);
+    assert_eq!(proof.handled, [range(start, end)]);
+    assert!(proof.calls.is_empty() && !proof.more);
+    append(
+        &path,
+        json!({"type":"unknown","payload":{"replacement_history":blocks}}),
+    );
+    let later = snap(&path);
+    build(&cache, &mut file, parse, false, &later, &|| false).unwrap();
+    assert!(matches!(
+        page(root, &path, &later, parse, false),
+        Directory::Unsupported
+    ));
+}
+#[test]
 fn native_claude_tools_and_dsh_user_roles_are_distinct() {
     let tmp = tempfile::tempdir().unwrap();
     for (name, parse, prompt, answer) in [

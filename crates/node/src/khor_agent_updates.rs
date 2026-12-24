@@ -316,6 +316,9 @@ fn store(agent: &mut AgentTurn, mut value: Value) -> bool {
             if last["sessionUpdate"] == kind
                 && last["content"]["type"] == "text"
                 && value["content"]["type"] == "text"
+                && last["messageId"] == value["messageId"]
+                && crate::session_content::message_kind(&last)
+                    == crate::session_content::message_kind(&value)
             {
                 let text = format!(
                     "{}{}",
@@ -455,6 +458,32 @@ mod tests {
             json!({"sessionUpdate":"notice","title":"temporary","severity":"info"}),
         );
         assert_eq!(agent.updates.len(), count);
+    }
+
+    #[test]
+    fn snapshots_preserve_phase_and_message_boundaries() {
+        let mut agent = turn();
+        let mut recorder = Recorder::new("");
+        for (id, kind, body) in [
+            ("one", "commentary", "Checking"),
+            ("one", "final_answer", "Done"),
+            ("one", "final_answer", "."),
+            ("two", "final_answer", "Details"),
+        ] {
+            recorder.push(
+                &mut agent,
+                json!({
+                    "sessionUpdate": "agent_message_chunk", "messageId": id,
+                    "_meta": {"io.khor.message": {"kind": kind}},
+                    "content": {"type": "text", "text": body}
+                }),
+            );
+        }
+        let rows = values(&agent);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["content"]["text"], "Checking");
+        assert_eq!(rows[1]["content"]["text"], "Done.");
+        assert_eq!(rows[2]["content"]["text"], "Details");
     }
 
     #[test]

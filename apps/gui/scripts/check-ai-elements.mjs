@@ -84,9 +84,14 @@ const longPath = `/work/${"nested-project/".repeat(12)}src/session.ts`;
 const messageTime = Date.UTC(2026, 10, 28, 9, 14);
 const history = (sessionUpdate, rest) => ({ ...note(sessionUpdate, rest), at_ms: messageTime });
 const commentary = { "io.khor.message": { source: "codex-app-server", kind: "commentary" } };
+const partial = { "io.khor.message": { source: "codex-app-server", kind: "partial_answer" } };
+const summary = (messageId, text) => note("agent_thought_chunk", { messageId,
+  _meta: { "io.khor.message": { source: "codex-app-server", kind: "reasoning_summary" } },
+  content: { type: "text", text } });
 const reviewFrames = () => [
   history("user_message_chunk", { content: { type: "text", text: "修一下工作区里的撤销快捷键，切换文件后也要保留编辑状态。" } }),
   history("agent_message_chunk", { _meta: commentary, content: { type: "text", text: "我先检查编辑器的快捷键绑定和文件切换时的状态保存。" } }),
+  history("agent_message_chunk", { _meta: partial, content: { type: "text", text: "接下来核对焦点。" } }),
   history("agent_thought_chunk", { content: { type: "text", text: "撤销应当由当前编辑器处理。先确认系统快捷键有没有被全局菜单截获，再检查每个文件的历史是否独立保存。" } }),
   history("tool_call", { toolCallId: "review-read", title: "Read /work/khor/apps/gui/src/components/CodeEditor.tsx", kind: "read", status: "completed", rawInput: { file_path: "/work/khor/apps/gui/src/components/CodeEditor.tsx" } }),
   history("tool_call", { toolCallId: "review-search", title: "检查全局快捷键与编辑器焦点", kind: "search", status: "completed", rawInput: { pattern: "Mod-z|historyKeymap", path: "/work/khor/apps/gui/src" }, content: [{ type: "content", content: { type: "text", text: "CodeEditor.tsx: historyKeymap\nnative_edit.rs: focused editor dispatch" } }] }),
@@ -266,6 +271,12 @@ try {
     const stop = page.locator("[data-chat-stop]");
     const confirmation = page.locator('[data-chat-turn-progress="confirmation"]');
     await stop.waitFor();
+    const runtime = page.locator("[data-composer-column] [data-chat-runtime-status]");
+    const secondsOnly = / \([1-5]?\d s\)$/;
+    await runtime.waitFor();
+    assert.equal(await runtime.locator("[data-runtime-label]").innerText(), "工作中");
+    assert.match(await runtime.textContent(), secondsOnly);
+    assert.equal(await reasoning.innerText(), "思考过程");
     assert.equal(await page.locator("[data-chat-turn-progress], [data-chat-busy-for]").count(), 0, "streaming reasoning has no separate busy row");
     const textBounds = await page.locator("[data-chat-input]").boundingBox();
     const controlsBounds = await page.locator("[data-composer-actions]").boundingBox();
@@ -291,12 +302,57 @@ try {
     queue.push(thought("第二段思考。"));
     const second = page.locator("[data-reasoning-toggle]").nth(1); await second.waitFor();
     assert.equal(await second.getAttribute("aria-expanded"), "true");
+    const activityNode = await second.elementHandle();
+    await second.click();
+    queue.push(note("compaction_update", { compactionId: "compact-live", status: "in_progress" }));
+    await runtime.getByText("正在压缩上下文", {exact:true}).waitFor();
+    assert.equal(await runtime.locator('svg.lucide-shrink').count(), 1);
+    assert.match(await runtime.textContent(), secondsOnly);
+    queue.push(note("compaction_update", { compactionId: "compact-live", status: "completed" }));
+    await runtime.getByText("上下文已压缩", {exact:true}).waitFor();
+    assert.doesNotMatch(await runtime.textContent(), /\(.* s\)/, "completed compaction is a settled status");
+    assert.equal(await runtime.getAttribute("data-runtime-active"), "false");
+    assert.equal(await page.getByText("上下文已压缩", {exact:true}).count(), 1, "a detail-free compaction is shown once in the status bar");
+    assert.equal(await page.locator("[data-chat-compaction]").count(), 0, "the current status does not reserve a duplicate transcript row");
+    await page.screenshot({path: join(out, `${name}-compaction.png`)});
+    for (const [status, label] of [["failed", "上下文压缩失败"], ["cancelled", "已取消压缩"]]) {
+      queue.push(note("compaction_update", { compactionId: "compact-live", status }));
+      await runtime.getByText(label, {exact:true}).waitFor();
+      assert.equal(await runtime.locator('svg.lucide-shrink').count(), 1);
+      assert.equal(await runtime.getAttribute("data-runtime-active"), "false");
+      assert.equal(await runtime.textContent(), label);
+    }
+    const longSummary = "接下来读取文件。" + "正在核验工作区。".repeat(12);
+    queue.push(summary("summary-a", "正在核验工作区。"), summary("summary-b", longSummary));
+    await runtime.getByText(longSummary, { exact: true }).waitFor();
+    assert.equal(await page.locator("[data-chat-compaction]").count(), 1, "a later activity retains the completed compaction in history");
+    assert.match(await runtime.textContent(), secondsOnly);
+    assert(await runtime.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 2 * parseFloat(getComputedStyle(el).lineHeight)),
+      "long status text leaves the full clock visible on the same line");
+    const statusBounds = await runtime.boundingBox();
+    assert(statusBounds.y + statusBounds.height <= (await page.locator("[data-chat-box]").boundingBox()).y + 1);
+    assert.equal(await runtime.locator("[data-runtime-label]").evaluate(el => getComputedStyle(el).animationName), "none");
+    assert(await activityNode.evaluate(el => el.isConnected && el.getAttribute("aria-expanded") === "false"),
+      "distinct public summaries retain the original collapsed disclosure");
+    assert.equal(await page.locator("[data-reasoning-toggle]").count(), 2, "status updates create no thought disclosure");
+    await second.click();
+    assert.equal(await page.locator("[data-chat-column]").getByText(longSummary).count(), 0,
+      "the current summary has a single home above the composer, even when activity is expanded");
     queue.push(note("tool_call", { toolCallId: "read-long", title: `Read ${longPath}`, kind: "read", status: "in_progress", rawInput: { path: longPath } }));
-    const initialActivity=page.locator("[data-chat-older-tools]");await initialActivity.waitFor();await initialActivity.click();
+    await page.locator("[data-chat-tool]").waitFor();
+    assert.match(await runtime.innerText(), /读取/);
+    assert.doesNotMatch(await runtime.innerText(), /nested-project/);
+    assert(await activityNode.evaluate(el => el.isConnected && el.getAttribute("aria-expanded") === "true"),
+      "appending a tool preserves the explicitly opened reasoning disclosure and its DOM");
     const tool = page.locator("[data-chat-tool]"); await tool.waitFor();
     const earlierAnswer = page.locator("[data-chat-message]").filter({hasText:"我会先读文件，再运行测试。"});
-    assert.equal(await earlierAnswer.locator("[data-message-actions]").count(), 1, "a later tool cannot reclassify unlabelled public prose");
-    assert.equal(await second.getAttribute("aria-expanded"), "false", "automatic reasoning closes on next activity");
+    assert.equal(await earlierAnswer.locator("[data-message-actions], [data-message-toolbar], [data-copy-text]").count(), 0,
+      "starting a tool must not promote earlier streaming text to a finished reply");
+    assert(await earlierAnswer.evaluate(el => el.offsetHeight - el.querySelector("p").offsetHeight) <= 8,
+      "streamed prose stays compact after a tool starts");
+    assert.equal(await second.count(), 1, "the public thought remains a sibling of the tool");
+    assert.equal(await page.locator("[data-chat-column]").getByText("正在核验工作区。", {exact:true}).count(), 0);
+    await page.getByText("第二段思考。", {exact:true}).waitFor();
     const toggle = tool.locator("[data-tool-toggle]"); await toggle.click();
     const header = await toggle.boundingBox();
     const headerLimit = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--touch")));
@@ -312,7 +368,6 @@ try {
     await checkDisclosureMotion(page, toggle);
     await toggle.click();
     assert.equal(await tool.locator("[data-tool-out]").count(), 0, "collapsed output is unmounted");
-    await initialActivity.click();
     queue.push(note("agent_message_chunk", { content: { type: "text", text: " \n " } }),
       note("tool_call", { toolCallId: "no-details", title: "Search project", kind: "search", status: "in_progress" }));
     const activity = page.locator("[data-chat-older-tools]");
@@ -330,7 +385,7 @@ try {
     assert.equal(await previewIcon.isVisible(), true, "the preview keeps the tool kind icon after execution");
     assert.equal(await page.locator("[data-chat-tool]").count(), 0, "the collapsed activity owns the latest tool's preview");
     assert.equal(await activity.locator("[data-chat-activity-count]").textContent(), "2", "whitespace chunks do not split activity");
-    assert.match(await activity.textContent(), /工具调用/);
+    assert.match(await activity.innerText(), /调用工具.*2.*次/s);
     assert.equal(await activity.getAttribute("aria-expanded"), "false");
     await activity.click();
     await page.locator('[data-tool-id="read-long"]').waitFor();
@@ -378,6 +433,7 @@ try {
     await page.locator("[data-chat-input]").fill("等待期间保留的草稿");
     queue.push({ kind: "ask", ask: 31, title: `允许读取 ${longPath}？`, options: [["allow-once", "仅允许本次读取这个文件"], ["deny", "拒绝读取，保留当前工作区不变"]] });
     await confirmation.waitFor();
+    assert.equal(await runtime.count(), 0, "the confirmation replaces the runtime line while the composer needs a decision");
     assert.equal(await page.locator("[data-chat-box] [data-ask-active]").count(), 1);
     assert.equal(await page.locator("[data-chat-scroll] [data-ask-active]").count(), 0);
     assert.equal(await page.locator("[data-chat-input]").isVisible(), false);
@@ -414,6 +470,7 @@ try {
     queue.push({ kind: "ask", ask: 32, title: "需要选择下一步", options: [["allow", "允许"], ["deny", "拒绝"]] });
     await page.locator('[data-ask-option="deny"]').click();
     queue.push({ kind: "answered", ask: 32, option: "deny" }, { kind: "turn", stop: "EndTurn" });
+    await runtime.waitFor({state: "detached"});
     await page.waitForFunction(() => document.querySelectorAll("[data-ask-option]").length === 0);
     queue.push({ kind: "ask", ask: 34, title: "已结束的权限请求", options: [["allow", "允许"]] }, { kind: "answered", ask: 34, option: null });
     const permissionActivity = page.locator("[data-chat-permissions-toggle]");
@@ -443,13 +500,17 @@ try {
     await firstRow.waitFor({ state: "attached" });
     if (await firstRow.isVisible()) await firstRow.click();
     const change = page.locator('[data-tool-id="review-edit"]');
-    await page.locator("[data-chat-activity]").filter({has: page.locator('[data-chat-activity-preview="review-test"]')}).locator("[data-chat-older-tools]").click();
+    await page.locator('[data-chat-older-tools][data-tool-latest="review-test"]').click();
     await change.locator("[data-tool-toggle]").click();
     await change.locator("[data-diff-before]").first().waitFor();
     await page.locator('[data-ask-option="allow-once"]').waitFor();
     const preamble = page.locator("[data-chat-message]").filter({hasText: "我先检查编辑器的快捷键绑定"});
     await preamble.waitFor();
     assert.equal(await preamble.locator("[data-message-actions]").count(), 0, "intermediate prose has no message actions even outside the completed disclosure");
+    const fragment = page.locator("[data-chat-message]").filter({hasText:"接下来核对焦点。"});
+    await fragment.waitFor();
+    assert.equal(await fragment.locator("[data-message-toolbar], [data-message-actions]").count(), 0, "a partial answer never reserves an action row");
+    assert(await fragment.evaluate(el => el.offsetHeight - el.querySelector("p").offsetHeight) <= 8, "a single-line fragment fits tightly around its text");
     const geometry = await page.locator('[data-chat-column] [data-slot="trace-icon"] svg').evaluateAll((icons) => icons.map((icon) => {
       const a = icon.getBoundingClientRect(), b = icon.parentElement.getBoundingClientRect();
       return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
@@ -568,7 +629,7 @@ try {
       note("tool_call", { toolCallId: "scroll-anchor", title: "Read scrolling details", kind: "read", status: "completed", rawInput: { path: "/work/scroll.txt" } }),
       note("agent_message_chunk", { content: { type: "text", text: "这是尾部阅读位置。" } }));
     const scrollTool = page.locator('[data-tool-id="scroll-anchor"]'), scrollToggle = scrollTool.locator("[data-tool-toggle]");
-    const scrollingActivity=page.locator('[data-chat-older-tools]:has([data-chat-activity-preview="scroll-anchor"])');
+    const scrollingActivity=page.locator('[data-chat-older-tools][data-tool-latest="scroll-anchor"]');
     await scrollingActivity.waitFor();await scrollingActivity.click();
     await scrollToggle.waitFor();
     await scrollToggle.scrollIntoViewIfNeeded();
@@ -653,13 +714,19 @@ try {
     await page.getByText('第二段增量已显示。', { exact: false }).waitFor();
     assert(await chatScroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 2), 'returning acknowledges completion and reaches the tail');
     queue.push(
-      note("user_message_chunk", { content: { type: "text", text: "验证完成后的工具分组" } }),
+      history("user_message_chunk", { content: { type: "text", text: "验证完成后的工具分组" } }),
+      note("agent_message_chunk", { content: { type: "text", text: "先看报告。" } }),
+      note("agent_thought_chunk", { _meta: { "io.khor.message": { source: "codex-app-server", kind: "reasoning_summary" } }, content: { type: "text", text: "先核验来源。" } }),
+      note("agent_message_chunk", { _meta: partial, content: { type: "text", text: "已核对第一项。" } }),
       note("tool_call", { toolCallId: "archived-read", title: "Read report", kind: "read", status: "completed" }),
+      thought("公开的思考内容。"),
       note("agent_message_chunk", { _meta: commentary, content: { type: "text", text: "已读到报告，接下来核对两项检查。\n\n```text\ncheck report\n```" } }),
       note("tool_call", { toolCallId: "archived-search", title: "Search report", kind: "search", status: "completed" }),
+      summary("check-1", "正在检查报告。"),
+      summary("check-2", "正在比对结果。"),
       note("tool_call", { toolCallId: "archived-check", title: "Run check", kind: "execute", status: "completed" }),
       note("agent_message_chunk", { content: { type: "text", text: "报告核对完成。" } }),
-      { kind: "turn", stop: "EndTurn" },
+      { kind: "turn", stop: "EndTurn", at_ms: messageTime + 1996000 },
     );
     const finalAnswer = page.getByText("报告核对完成。", { exact: true });
     await finalAnswer.waitFor();
@@ -667,7 +734,16 @@ try {
     const completedToggle = completed.locator("[data-chat-completed-toggle]");
     const archivedGroups = completed.locator("[data-chat-archived-tools]");
     assert.equal(await completedToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await completed.locator("[data-chat-completed-elapsed]").innerText(), "用时 33 分钟 16 秒");
+    for (const text of ["先看报告。", "已核对第一项。", "先核验来源。"])
+      assert.equal(await page.getByText(text, {exact: true}).isVisible(), false);
+    await finalAnswer.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, `${name}-completed.png`) });
     await completedToggle.click();
+    await completed.getByText("先看报告。", {exact: true}).waitFor();
+    await completed.getByText("已核对第一项。", {exact: true}).waitFor();
+    await completed.locator("[data-chat-reasoning]").waitFor();
+    assert(await finalAnswer.isVisible());
     const processMessage = completed.locator("[data-chat-message]").filter({hasText: "已读到报告，接下来核对两项检查。"});
     await processMessage.getByText("check report", { exact: true }).waitFor();
     assert.equal(await processMessage.locator("[data-message-actions], [data-copy-text]").count(), 0, "expanded process prose has no copy controls");
@@ -681,14 +757,25 @@ try {
     assert.equal(await page.locator("[data-chat-column] [data-message-copy]:visible").count(), 1);
 
     assert.equal(await archivedGroups.count(), 2, "intermediate prose separates archived tool groups");
+    assert.match(await archivedGroups.last().innerText(), /搜索.*1.*执行.*1/);
+    assert.deepEqual(await completed.locator("[data-chat-activity-kind]").evaluateAll(rows=>rows.map(row=>row.dataset.chatActivityKind)),
+      ["tools","thoughts","tools"], "thoughts are chronological siblings of tool groups");
+    const publicThought = completed.locator("[data-reasoning-toggle]");
+    assert.equal(await publicThought.locator("svg.lucide-brain").count(),1);
+    await publicThought.click();
+    await completed.getByText("公开的思考内容。", {exact:true}).waitFor();
     assert.equal(await completed.locator("[data-chat-tool]").count(), 0, "the first layer keeps every tool folded");
     await archivedGroups.first().click();
     await completed.locator('[data-tool-id="archived-read"]').waitFor();
     assert.equal(await archivedGroups.last().getAttribute("aria-expanded"), "false");
     await archivedGroups.first().click();
     await archivedGroups.last().click();
+    for (const text of ["先核验来源。", "正在检查报告。", "正在比对结果。"])
+      assert.equal(await completed.getByText(text, {exact:true}).count(), 0, "runtime summaries never enter history or tool details");
     assert.deepEqual(await completed.locator("[data-chat-tool]").evaluateAll(rows => rows.map(row => row.dataset.toolId)),
       ["archived-search", "archived-check"], "the second layer opens one group in chronological order");
+    await finalAnswer.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, `${name}-expanded.png`) });
     await completedToggle.click();
     assert.equal(await finalAnswer.isVisible(), true, "the final answer stays outside both disclosures");
     // Different sessions may use the same numeric ask ID. The local

@@ -254,11 +254,13 @@ fn transcript_messages(record: &Record) -> Vec<Value> {
     }
     messages.into_iter().map(|message| {
         let metadata = message.metadata.as_ref();
+        let replay = delegation::transcript_updates(message);
         json!({
             "id": message.message_id,
             "role": if message.role == protocol::Role::User { "user" } else { "agent" },
-            "parts": message.parts,
-            "updates": metadata.and_then(|values| values.get("khor.acp_updates")),
+            "parts": if replay.is_some() { &[][..] } else { message.parts.as_slice() },
+            "updates": replay.map_or_else(|| metadata.and_then(|values| values.get("khor.acp_updates")).cloned().unwrap_or(Value::Null), |updates| json!(updates)),
+            "duration_ms": metadata.and_then(|values| values.get("khor.duration_ms")).and_then(Value::as_u64),
             "trace_partial": metadata.is_some_and(|values| values.get("khor.acp_trace_partial") == Some(&Value::Bool(true))),
         })
     }).collect()
@@ -488,6 +490,7 @@ mod tests {
         );
         output.metadata = Some(std::collections::HashMap::from([
             ("khor.acp_updates".into(), json!(["retained-process"])),
+            ("khor.duration_ms".into(), json!(38000)),
             ("khor.acp_trace_partial".into(), json!(true)),
         ]));
         execution
@@ -502,6 +505,7 @@ mod tests {
         assert_eq!(messages[0]["role"], "user");
         assert_eq!(messages[0]["parts"][0]["text"], "first task only");
         assert_eq!(messages[1]["updates"], json!(["retained-process"]));
+        assert_eq!(messages[1]["duration_ms"], 38000);
         assert_eq!(messages[1]["trace_partial"], true);
         let mut next = protocol::Message::new(
             protocol::Role::User,

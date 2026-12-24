@@ -26,6 +26,19 @@
 /* Text inside the glass shares the transcript's measure. The shell adds its
    existing padding outside that measure, including at the viewport limit. */
 [data-composer-column]{max-width:calc(var(--measure) + 2 * var(--chat-text-inset))}
+[data-chat-runtime-status]{padding-inline:var(--chat-text-inset)}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
+  @supports (background-clip:text) or (-webkit-background-clip:text){
+    [data-runtime-active="true"] [data-runtime-label]{
+      background:linear-gradient(to right,var(--muted-foreground) 35%,var(--foreground) 50%,var(--muted-foreground) 65%) 100% 0 / 300% 100%;
+      -webkit-background-clip:text;
+      background-clip:text;
+      color:transparent;
+      animation:chat-status-sweep var(--pill-breathe) linear infinite;
+    }
+  }
+}
+@keyframes chat-status-sweep{to{background-position:0 0}}
 /* The desktop shell already owns the outer bottom inset. Narrow decks and
    an attachment band still keep their existing gap beside the composer. */
 [data-conversation-composer]{padding-bottom:var(--gap-in)}

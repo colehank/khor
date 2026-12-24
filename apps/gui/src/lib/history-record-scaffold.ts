@@ -11,7 +11,7 @@ const encoder = new TextEncoder();
 
 export type RecordStringRange = { marker: string; start: number; end: number; prefix: string; container?: { start: number; end: number } };
 export type RecordScaffold = { json: string; strings: RecordStringRange[] };
-type Frame = { kind: 'object'; state: 'keyOrEnd' | 'key' | 'colon' | 'value' | 'commaOrEnd' }
+type Frame = { kind: 'object'; key?: string; state: 'keyOrEnd' | 'key' | 'colon' | 'value' | 'commaOrEnd' }
   | { kind: 'array'; state: 'valueOrEnd' | 'value' | 'commaOrEnd' };
 type Quoted = {
   key: boolean; start: number; bytes: number; short: string; prefix: string;
@@ -47,8 +47,12 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
   let quoted: Quoted | null = null;
   let token = '';
   let literal = '';
+  let assistantMessage = false;
+  let omittedStream = false;
+  let streamDepth = 0;
 
   const append = (text: string) => {
+    if (streamDepth) return;
     encodedBytes += encoder.encode(text).length;
     if (encodedBytes > SCAFFOLD_BYTES) throw new HistoryPreviewLimit('history record structure exceeds its scaffold budget');
     if (piece.length + text.length > 4096) { parts.push(piece); piece = ''; }
@@ -92,16 +96,20 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
   const closeString = () => {
     const value = quoted!;
     if (value.high !== null) throw new Error('unpaired Unicode surrogate in history record');
-    if (value.large) {
+    const parent = stack.at(-1);
+    if (stack.length === 1 && parent?.kind === 'object' && parent.key === 'type' && !value.key) {
+      assistantMessage = value.short === 'assistant/message';
+    }
+    if (value.large && !streamDepth) {
       if (strings.length === STRING_RANGES) throw new HistoryPreviewLimit('history record has too many long string ranges');
       const marker = `\ue000${seed}:${strings.length}\"\\\n\ue001`;
       strings.push({ marker, start: value.start, end: offset + 1, prefix: value.prefix });
       append(JSON.stringify(value.prefix + marker));
     } else append(JSON.stringify(value.short));
     if (value.key) {
-      const parent = stack.at(-1);
       if (!parent || parent.kind !== 'object' || (parent.state !== 'key' && parent.state !== 'keyOrEnd'))
         throw new Error('unexpected key in history record');
+      if (stack.length <= 2) parent.key = value.short;
       parent.state = 'colon';
     } else valueDone();
     quoted = null;
@@ -177,6 +185,14 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
       if (!needsValue()) throw new Error('unexpected container in history record');
       if (stack.length === 128) throw new HistoryPreviewLimit('history record nesting exceeds its scaffold budget');
       append(char);
+      // DeepSeek duplicates the message in thousands of timing samples. Parse
+      // every byte for syntax and offsets, but keep only the canonical blocks.
+      if (assistantMessage && char === '[' && stack.length === 2
+        && stack[0].kind === 'object' && stack[0].key === 'data'
+        && parent?.kind === 'object' && parent.key === 'stream') {
+        streamDepth = stack.length + 1;
+        omittedStream = true;
+      }
       stack.push(char === '{' ? { kind: 'object', state: 'keyOrEnd' } : { kind: 'array', state: 'valueOrEnd' });
       return;
     }
@@ -185,6 +201,7 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
       if (!parent || (parent.kind === 'object') !== object
         || !(parent.state === 'commaOrEnd' || parent.state === (object ? 'keyOrEnd' : 'valueOrEnd')))
         throw new Error('unexpected closing container in history record');
+      if (stack.length === streamDepth) streamDepth = 0;
       stack.pop(); append(char); valueDone(); return;
     }
     if (char === ':') {
@@ -239,7 +256,13 @@ function prepareRecord(start: number, seed: string, onText?: ConsumeText, string
       if (mode !== 'normal' || stack.length || !rootDone || nextInput !== end || offset !== end)
         throw new Error('history record is incomplete');
       parts.push(piece);
-      return { json: parts.join(''), strings };
+      const json = parts.join('');
+      if (omittedStream) {
+        const record = JSON.parse(json);
+        if (record.type !== 'assistant/message' || !Array.isArray(record.data?.message?.content))
+          throw new HistoryPreviewLimit('missing canonical assistant message');
+      }
+      return { json, strings };
     },
   };
 }

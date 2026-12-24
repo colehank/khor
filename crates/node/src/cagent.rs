@@ -1126,9 +1126,21 @@ fn said(block: &serde_json::Value) -> Option<SessionUpdate> {
             let id = block["id"].as_str().unwrap_or("tool");
             let name = block["name"].as_str().unwrap_or("tool");
             let input = &block["input"];
-            let mut call = ToolCall::new(id.to_owned(), titled(name, input))
+            let wrapper = matches!(name, "exec" | "functions.exec")
+                .then(|| {
+                    input
+                        .as_str()
+                        .or_else(|| input["code"].as_str())
+                        .and_then(crate::cagent_exec_title::summarize)
+                })
+                .flatten();
+            let title = wrapper
+                .as_ref()
+                .map_or_else(|| titled(name, input), |s| s.title.clone());
+            let kind = wrapper.map_or_else(|| kind_of(name), |s| s.kind);
+            let mut call = ToolCall::new(id.to_owned(), title)
                 .name(name.to_owned())
-                .kind(kind_of(name))
+                .kind(kind)
                 // **`InProgress`, not the default.** A `ToolCall` built
                 // without a status serialises as `pending`, and claude
                 // announces a `tool_use` when it is about to run the
@@ -1358,15 +1370,6 @@ fn titled(name: &str, input: &serde_json::Value) -> String {
     if let Some(d) = s("description") {
         return d.to_owned();
     }
-    if matches!(name, "exec" | "functions.exec") {
-        if let Some(title) = input
-            .as_str()
-            .or_else(|| s("code"))
-            .and_then(crate::cagent_exec_title::summarize)
-        {
-            return title;
-        }
-    }
     let detail = match name {
         "Read" | "Edit" | "Write" | "NotebookEdit" => s("file_path").map(tail_of),
         "Grep" | "Glob" => s("pattern").map(str::to_owned),
@@ -1421,19 +1424,22 @@ fn tail_of(path: &str) -> String {
 /// improvement right up until it mislabels `grep -r delete`.
 fn kind_of(name: &str) -> ToolKind {
     match name {
-        "Read" | "NotebookRead" => ToolKind::Read,
-        "Write" | "Edit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" | "NotebookRead" | "read" | "read_file" => ToolKind::Read,
+        "Write" | "Edit" | "NotebookEdit" | "write" | "write_file" | "edit" | "edit_file" => {
+            ToolKind::Edit
+        }
         "Bash"
+        | "bash"
         | "BashOutput"
         | "KillShell"
-        | "exec"
-        | "functions.exec"
         | "exec_command"
         | "functions.exec_command"
         | "write_stdin"
         | "functions.write_stdin" => ToolKind::Execute,
-        "Glob" | "Grep" | "ToolSearch" | "WebSearch" => ToolKind::Search,
-        "WebFetch" => ToolKind::Fetch,
+        "Glob" | "Grep" | "ToolSearch" | "WebSearch" | "glob" | "grep" | "web_search" => {
+            ToolKind::Search
+        }
+        "WebFetch" | "web_fetch" => ToolKind::Fetch,
         "Task" => ToolKind::Think,
         "ExitPlanMode" => ToolKind::SwitchMode,
         _ => ToolKind::Other,
@@ -1914,6 +1920,12 @@ mod wire_tests {
             ("ToolSearch", ToolKind::Search),
             ("WebSearch", ToolKind::Search),
             ("WebFetch", ToolKind::Fetch),
+            ("read_file", ToolKind::Read),
+            ("edit", ToolKind::Edit),
+            ("write_file", ToolKind::Edit),
+            ("bash", ToolKind::Execute),
+            ("web_search", ToolKind::Search),
+            ("web_fetch", ToolKind::Fetch),
             ("Task", ToolKind::Think),
             ("ExitPlanMode", ToolKind::SwitchMode),
             ("mcp__github__create_issue", ToolKind::Other),

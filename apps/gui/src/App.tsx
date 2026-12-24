@@ -1940,9 +1940,10 @@ export default function App() {
       setCreating(null);sessionTabs.open(id);setScreen('detail');
     }}/>:sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
     watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null&&(!narrow||screen==='list')}
-    previewKey={importPreview&&selected===IMPORT_PREVIEW_TAB?importRowKey(importPreview.home,importPreview.row):null}
+    preview={selected===IMPORT_PREVIEW_TAB?importPreview:null}
     onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
     onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
+    onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
     onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
     onFailure={(key,issue)=>setImportPreview(current=>
       current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}

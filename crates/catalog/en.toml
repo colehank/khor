@@ -2117,6 +2117,7 @@ history_message_reading = "Reading the full message"
 history_message_too_large = "This message is long. Scroll to read the other sections."
 history_record_unsupported = "This record could not be displayed."
 history_record_preview_limit = "This record exceeds the preview limit."
+history_record_budget_busy = "Many records are open. Try again shortly."
 history_read_failed = "Could not read history"
 history_capture_scope = "This shows content Khor actually received and recorded. External changes made while disconnected may not be included."
 history_capture_gap = "Continuous capture cannot be confirmed across {0} interval(s). External changes in those intervals may be absent."
@@ -3377,12 +3378,29 @@ chat-stop = "Interrupt"
 chat-no-replay = "This agent doesn't replay earlier conversations — whatever was said before isn't visible here"
 chat-needs-login = "This agent needs to log in before it can start a conversation"
 chat-empty = "No messages to show here yet"
-chat-reasoning-active = "Agent working"
+chat-reasoning-active = "Working"
 chat-tool-read = "Read"
 chat-tool-edit = "Edit file"
 chat-tool-image-view = "View image"
 chat-tool-image-generation = "Generate image"
+chat-tool-script = "Run script"
+chat-tool-js = "Run JavaScript"
+chat-tool-wait = "Wait for results"
+chat-tool-command = "Run command"
+chat-tool-terminal = "Interact with terminal"
+chat-tool-patch = "Apply patch"
+chat-tool-clock = "Check time"
+chat-tool-browse = "Browse the web"
 chat-tool-read-done = "Read file"
+chat-activity-read = "{0} file reads"
+chat-activity-edit = "{0} file edits"
+chat-activity-search = "{0} searches"
+chat-activity-execute = "Ran {0} commands"
+chat-activity-script = "Ran {0} scripts"
+chat-activity-wait = "Waited for results {0} times"
+chat-activity-fetch = "Browsed {0} pages"
+chat-activity-failed = "{0} failures"
+chat-activity-other = "{0} tool calls"
 chat-tool-search-done = "Searched"
 chat-tool-edit-done = "Modified"
 chat-tool-list-files = "List files"
@@ -3393,7 +3411,7 @@ agent-detail-cut = "Some activity details exceeded the display limit"
 chat-confirmation-sending = "Submitting"
 chat-confirmation-waiting = "Submitted, waiting for session confirmation"
 chat-request-closed = "Request closed"
-chat-reasoning = "Agent activity"
+chat-reasoning = "Thinking process"
 chat-plan = "Plan"
 chat-access-current = "Execution permissions: {0}"
 chat-access-per-tool = "Ask before changes"
@@ -3655,6 +3673,7 @@ import-writer-hint = "Close the session in the other host, then check again."
 import-recheck = "Check again"
 import-details = "View details"
 import-update-hint = "The agent does not support restoring this session. Update the agent or adapter on the session device, then check again."
+import-adapter-unavailable = "Could not connect to the agent adapter. Check again to see if this session can be restored."
 import-ready = "Ready to import"
 
 import-directory-unavailable = "Session directory unavailable"
@@ -3662,40 +3681,6 @@ import-directory-unavailable = "Session directory unavailable"
 import-auth-required = "Sign-in required"
 
 import-identity-conflict = "Session identity conflict"
-
-import-source-capabilities = "Source and capabilities"
-
-import-source-label = "Launch source"
-
-import-adapter-version = "Adapter version"
-
-import-cli = "CLI"
-
-import-cli-version = "CLI version"
-
-import-desktop = "Desktop app"
-
-import-history-store = "Local history"
-
-import-authenticated = "Authenticated"
-
-import-capability-create = "Create sessions"
-
-import-capability-restore = "Restore original sessions"
-
-import-capability-release = "Release sessions"
-
-import-source-builtin = "Provided by Khor"
-
-import-source-registry = "Registry"
-
-import-source-custom = "Custom command"
-
-import-source-legacy = "Legacy registration"
-
-import-fact-yes = "Yes"
-
-import-fact-no = "No"
 
 [menu]
 about = "About khor"
@@ -3742,6 +3727,15 @@ prev-tab = "Show Previous Tab"
 front = "Bring All to Front"
 
 [one]
+chat-activity-read = "{0} file read"
+chat-activity-edit = "{0} file edit"
+chat-activity-search = "{0} search"
+chat-activity-execute = "Ran {0} command"
+chat-activity-script = "Ran {0} script"
+chat-activity-wait = "Waited for results {0} time"
+chat-activity-fetch = "Browsed {0} page"
+chat-activity-failed = "{0} failure"
+chat-activity-other = "{0} tool call"
 child_sessions_count = "{0} child session"
 second = "{0} second"
 minute = "{0} minute"

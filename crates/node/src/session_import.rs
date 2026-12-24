@@ -18,7 +18,7 @@ pub(crate) mod exclusive;
 mod external_owner;
 pub(crate) use discovery::{LOGIN as IMPORT_LOGIN, history_command, public_refusal};
 mod stored;
-pub(crate) use stored::same_directory;
+pub(crate) use stored::{NativeSessions, same_directory, subagent_ids};
 
 /// The execution home supplies this only for an explicitly rebound import.
 /// A changed or restored source path invalidates the exception.
@@ -40,6 +40,7 @@ type ImportSources = std::collections::HashMap<(String, String), SessionId>;
 
 const MAX_CACHE: usize = 4 * 1024 * 1024;
 const FRESH_MS: i64 = 60_000;
+const SUBAGENT_FILTER_VERSION: u8 = 3;
 
 pub(crate) fn audited_external_source(agent: &str, spec: &AgentSpec) -> bool {
     external_owner::audited(agent, spec).is_some()
@@ -100,6 +101,10 @@ struct Snapshot {
     at_ms: i64,
     catalog: khor_acp::SessionCatalog,
     #[serde(default)]
+    subagents_filtered: bool,
+    #[serde(default)]
+    subagents_filter_version: u8,
+    #[serde(default)]
     external_owners: external_owner::Owners,
 }
 fn snapshot_path(root: &Path, agent: &str) -> PathBuf {
@@ -130,13 +135,22 @@ fn read_snapshot(root: &Path, agent: &str, spec: &AgentSpec) -> Result<Option<Sn
     if bytes.len() > MAX_CACHE {
         return Err("ACP import snapshot exceeds its byte budget".into());
     }
-    let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    Ok((snapshot.spec == *spec
-        && snapshot
+    let mut snapshot: Snapshot =
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if snapshot.spec != *spec
+        || snapshot
             .profile
             .as_ref()
-            .is_none_or(|domain| exclusive::profile(root, spec).as_ref() == Some(domain)))
-    .then_some(snapshot))
+            .is_some_and(|domain| exclusive::profile(root, spec).as_ref() != Some(domain))
+    {
+        return Ok(None);
+    }
+    // Pre-upgrade snapshots can be shown before refresh, or retained after
+    // a failed refresh. Only remove positively identified delegated work.
+    if !snapshot.subagents_filtered || snapshot.subagents_filter_version < SUBAGENT_FILTER_VERSION {
+        stored::exclude_subagents(&mut snapshot.catalog, &subagent_ids(root, spec));
+    }
+    Ok(Some(snapshot))
 }
 
 fn external_snapshot(
@@ -246,7 +260,13 @@ fn intent(
     } else if execution == RecoveryExecution::Live {
         Some("running_elsewhere")
     } else if !(caps.load || caps.resume) {
-        Some("restore_unsupported")
+        // A native store can list sessions even when the adapter never
+        // initialized. Only a negotiated absence is a negative capability.
+        Some(if caps.initialized {
+            "restore_unsupported"
+        } else {
+            "adapter_unavailable"
+        })
     } else {
         Some("owner_unknown")
     };
@@ -730,6 +750,7 @@ impl Node {
         let discovery::Discovery {
             mut catalog,
             verified_adapter,
+            subagents_filtered,
         } = discovery::Discovery::list(self, &spec).await?;
         let external_owners = if verified_adapter && catalog.capabilities.list {
             if let Some(native) = external_owner::audited(agent, &spec) {
@@ -787,6 +808,8 @@ impl Node {
         loaded.doc.set_seen(agent, &answer)?;
         loaded.store.flush(&loaded.doc)?;
         let snapshot = Snapshot {
+            subagents_filtered,
+            subagents_filter_version: SUBAGENT_FILTER_VERSION,
             workspaces: binding::workspaces(&catalog),
             installation,
             profile: exclusive::profile(self.root(), &spec),
@@ -1004,6 +1027,8 @@ mod tests {
             let path = snapshot_path(root.path(), agent);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let snapshot = Snapshot {
+                subagents_filtered: true,
+                subagents_filter_version: SUBAGENT_FILTER_VERSION,
                 spec: old.clone(),
                 at_ms: crate::live::now_ms(),
                 catalog: khor_acp::SessionCatalog {
@@ -1060,6 +1085,8 @@ mod tests {
             rows[2].id = "archived".into();
             rows[2].archived = Some(true);
             let snapshot = Snapshot {
+                subagents_filtered: true,
+                subagents_filter_version: SUBAGENT_FILTER_VERSION,
                 workspaces: Default::default(),
                 profile: None,
                 cli_version: None,
@@ -1154,6 +1181,8 @@ mod tests {
         row.cwd = PathBuf::from("/private");
         row.id = native.into();
         let snapshot = Snapshot {
+            subagents_filtered: true,
+            subagents_filter_version: SUBAGENT_FILTER_VERSION,
             workspaces: Default::default(),
             profile: None,
             cli_version: None,
@@ -1257,6 +1286,28 @@ mod tests {
             archived: Some(false),
         }
     }
+    #[test]
+    fn session_import_local_history_does_not_prove_restore_is_unsupported() {
+        let mut caps = khor_acp::CatalogCapabilities {
+            list: true,
+            ..Default::default()
+        };
+        let row = record();
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Unknown, true),
+            (None, Some("adapter_unavailable".into()))
+        );
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Live, true),
+            (None, Some("running_elsewhere".into()))
+        );
+        caps.initialized = true;
+        assert_eq!(
+            intent(&caps, &row, RecoveryExecution::Ended, true),
+            (None, Some("restore_unsupported".into()))
+        );
+    }
+
     #[test]
     fn session_import_policy_never_treats_absence_as_a_free_owner() {
         let caps = khor_acp::CatalogCapabilities {
@@ -1395,6 +1446,8 @@ mod tests {
             args: Vec::new(),
         };
         let snapshot = Snapshot {
+            subagents_filtered: true,
+            subagents_filter_version: SUBAGENT_FILTER_VERSION,
             workspaces: Default::default(),
             profile: None,
             cli_version: None,
@@ -1449,6 +1502,8 @@ mod tests {
         record.import_spec = Some(spec.clone());
         let id = node.register_observation(record).unwrap();
         let snapshot = Snapshot {
+            subagents_filtered: true,
+            subagents_filter_version: SUBAGENT_FILTER_VERSION,
             workspaces: Default::default(),
             profile: None,
             cli_version: None,

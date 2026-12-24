@@ -90,6 +90,9 @@ try{
   assert.equal(result,'recovered');assert.equal(reads,2);
  }
  let refused=0;await assert.rejects(readHistoryWithRetry(async()=>{refused++;throw Object.assign(new Error('temporary failure'),{status:403})},new AbortController().signal));assert.equal(refused,1);
+ for(const error of [Object.assign(new Error('temporary source failure'),{name:'BackendReadChanged'}),new Error('read-generation-changed: network error')]){
+  let reads=0;await assert.rejects(readHistoryWithRetry(async()=>{reads++;throw error},new AbortController().signal));assert.equal(reads,1,'source changes are terminal even with transient wording');
+ }
  const stopped=new AbortController();let reads=0;
  assert.equal(await readHistoryWithRetry(async()=>{reads++;throw Error('temporary error')},stopped.signal,async()=>stopped.abort()),null);assert.equal(reads,1);
  console.log('PASS history retry: prefetch reuse, failed-before/during wait, finite failure, cancellation and terminal source errors');

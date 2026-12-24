@@ -89,19 +89,20 @@ assert(measurementReads<=8,'prefetch settling only reads mounted measurement bou
 if(settlingSource)assert(source.includes('const settling=historyLayoutSettling(instance);'),'real prefetch location uses the bounded check');
 console.log(JSON.stringify({settlingChecks:24,measurementReads,legacySnapshotRows:1664}));
 
-// Moving the reading checkpoint on ordinary text cannot invalidate the
-// virtualizer's item list. A checkpoint inside a foldable group still protects it.
+// A passive reading checkpoint cannot unfold a completed turn. Explicit
+// search and expanded activities still keep their parent row available.
 {
  const begin=source.indexOf('\n',source.indexOf('  const [openedWork,'));
  const end=source.indexOf('  const rowFacts=',begin);
  const program=stripTypeScriptTypes(source.slice(begin,end),{mode:'strip'});
  const items=Array.from({length:1664},(_,i)=>({who:'agent',historyKey:'k'+i,historyEntries:['entry'+i]}));
- const make=Function('useMemo','completedHistoryWork','items',`
-   const activity={owner:new Map()},attachments={owner:new Map()},activityRowKeys=new Map();
+ const make=Function('useMemo','completedHistoryWork','items','recordSlots','openedActivities=new Map()',`
+   const activity={owner:new Map()},attachments={owner:new Map()},activityRowKeys=new Map([[0,'tools:call']]);
    const historyEpoch=0,sourceBinding="binding",id="demo",away=true,readingKey=()=>id;
-   const readingPlaces=new Map(),open=new Set(),openedActivities=new Map(),openedWork=new Map();
-   const recordSlots=Array.from({length:items.length+1},()=>[]);
-   const paint={projection:{steps:[]},past:items};
+   const readingPlaces=new Map(),open=new Set(),openedWork=new Map();
+   recordSlots ??= Array.from({length:items.length+1},()=>[]);
+   const recordToolKey=ref=>String(ref.start);
+   const paint={past:items},historySteps=[],completeTail=true,clippedStart=false;
    return (entry,matchedEntry)=>{
      readingPlaces.set(id,{entry});
      ${program}
@@ -114,17 +115,35 @@ console.log(JSON.stringify({settlingChecks:24,measurementReads,legacySnapshotRow
    if(!slots[i]||deps.some((value,j)=>!Object.is(value,slots[i].deps[j])))slots[i]={deps,value:factory()};
    return slots[i].value;
  };
- const view=make(memo,()=>{scans++;return [{keys:['k3','k4'],elapsed:20}]},items);
+ const view=make(memo,()=>{scans++;return [{keys:['k3','k4'],finalKey:'k5',elapsed:20}]},items);
  const move=(i,match)=>{step=0;return view('entry'+i,match)};
  const initial=move(99);
  assert.equal(initial.completed.owner.get(4),3);
  let changed=0;
  for(let i=100;i<130;i++)if(move(i).timeline!==initial.timeline)changed++;
  assert.equal(changed,0,'moving over ordinary messages must preserve the virtual timeline');
- assert.equal(move(4).completed.owner.has(4),false);
+ assert.equal(move(4).completed.owner.has(4),true,'A reader position inside completed work does not keep the whole process expanded');
+ assert.equal(move(4).timeline,initial.timeline,'Changing a passive checkpoint cannot replace or remeasure the virtual timeline');
  assert.equal(move(4,'entry3').completed.owner.get(4),3);
- assert.equal(move(3).completed.owner.has(4),false);
+ assert.equal(move(3).completed.owner.has(4),true);
  assert.equal(move(5).completed.owner.get(4),3);
  assert.equal(scans,1);
+ const toolItems=[{...items[0],who:'tool',id:'call'},items[1]];
+ const inspected=shown=>make(fn=>fn(),()=>[{keys:['k0'],finalKey:'k1'}],
+   toolItems,undefined,new Map([['0:tools:call',shown]]))('outside');
+ assert(!inspected(true).completed.owner.has(0),'An explicitly expanded tool stays visible');
+ assert(inspected(false).completed.owner.has(0),'A closed tool cannot prevent folding a completed turn');
+
+ // A page containing only the tail of a large record adds a sibling
+ // before the clipped turn. Keep its measured row while the index replies.
+ const clipped=[0,1,2].map(i=>({...items[i],historyRecords:[{record:{start:100+i*10,end:110+i*10}}]}));
+ const fold=(leading=[],middle=[])=>make(fn=>fn(),()=>[{keys:['k0','k1'],finalKey:'k2'}],
+   clipped,[leading,middle,[],[]])('outside');
+ const before=fold(),fragment={start:10,end:100,missing_start:true};
+ const pending=fold([fragment]);
+ assert.equal(pending.timeline[0].reference,fragment,'the unresolved record stays readable');
+ assert.equal(pending.timeline[1].key,before.timeline[0].key,'a preceding record must not replace the measured turn');
+ assert(!fold([{...fragment,end:110}]).completed.owner.has(0),'an ambiguous first record prevents folding');
+ assert(!fold([],[{start:109,end:110}]).completed.owner.has(0),'an interior reference prevents folding');
  console.log('PASS 30 ordinary scroll checkpoints retained the item list, group and match overrides preserved');
 }

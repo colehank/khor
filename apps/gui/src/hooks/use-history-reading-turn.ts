@@ -26,7 +26,10 @@ export function useHistoryReadingTurn(scroller: RefObject<HTMLElement | null>, e
     resize.observe(pane);
     resize.observe(column);
     const mutation = new MutationObserver(schedule);
-    mutation.observe(column, {childList:true, subtree:true, attributes:true, attributeFilter:["style", "data-index"]});
+    // Row transforms are written directly by the virtualizer during scrolling.
+    // They do not change the reading turn. Observing style mutations here made
+    // every scroll sample schedule another viewport scan on long histories.
+    mutation.observe(column, {childList:true, subtree:true});
     pane.addEventListener("scroll", schedule, {passive:true});
     schedule();
     return () => {

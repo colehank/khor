@@ -106,6 +106,40 @@ export type AcpUpdate = {
   entries?: { content?: string; status?: string; priority?: string }[];
 };
 
+export function messageKind(update: AcpUpdate) {
+  const metadata = update._meta?.['io.khor.message']
+    ?? (!Array.isArray(update.content) ? update.content?._meta?.['io.khor.message'] : undefined);
+  return metadata && typeof metadata === 'object' ? (metadata as {kind?: unknown}).kind : undefined;
+}
+
+const browserPrefix = '::browser-complete{title="';
+
+/** A browser completion directive is a recorded UI activity. Keep its source
+ * text intact for chunk assembly; only a complete standalone directive gets
+ * this presentation. Quoted examples and malformed input stay ordinary prose. */
+export function browserCompletionTitle(text: string): string | undefined {
+  const value = text.trimStart();
+  if (!value.startsWith(browserPrefix)) return;
+  const directive = value.trimEnd();
+  if (!directive.endsWith('"}')) return;
+  try {
+    const title: string = JSON.parse(directive.slice(browserPrefix.length - 1, -1));
+    return title.trim() || undefined;
+  } catch { return; }
+}
+
+/** Hold an unfinished control message only while it is the streaming tail.
+ * A completed malformed message remains visible for diagnosis. */
+export function pendingBrowserCompletion(text: string): boolean {
+  const value = text.trimStart();
+  if (value.length <= browserPrefix.length) return !!value && browserPrefix.startsWith(value);
+  return value.startsWith(browserPrefix) && /^(?:[^"\\\r\n]|\\[^\r\n])*(?:\\|")?$/.test(value.slice(browserPrefix.length));
+}
+
+function isBrowserActivity(item: AcpItem) {
+  return item.who === "agent" && browserCompletionTitle(item.text) !== undefined;
+}
+
 /** The Codex app server parses simple shell actions. Use its facts for
  * display and leave mixed or unknown commands under the original tool kind. */
 function codexCommandAction(raw: Record<string, unknown>, kind: AcpUpdate["kind"]): AcpTool["commandAction"] {
@@ -181,8 +215,7 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
     return true;
   }
   if (["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"].includes(u.sessionUpdate ?? "")) {
-    const metadata=u._meta?.['io.khor.message']??(!Array.isArray(u.content)?u.content?._meta?.['io.khor.message']:undefined);
-    const kind=metadata&&typeof metadata==='object'?(metadata as {kind?:unknown}).kind:undefined;
+    const kind=messageKind(u);
     const semantic=typeof kind==='string'&&['reasoning_summary','commentary','partial_answer','final_answer','answer'].includes(kind)?kind as MessageSemantic:undefined;
     const who = u.sessionUpdate==='user_message_chunk'?'user':semantic==='reasoning_summary'||u.sessionUpdate==='agent_thought_chunk'?'thought':'agent';
     if(who!=='user'&&['raw_reasoning','encrypted_reasoning','internal'].includes(String(kind)))return false;
@@ -246,21 +279,62 @@ export function applyAcpUpdate<T extends { who: string }>(out: (AcpItem | T)[], 
   return false;
 }
 
-/** Process before a finished turn's final answer. Keep leading user attachments and
- * an answer followed by more tool work in the main transcript. */
-export function completedTurnProcess(items: readonly AcpItem[]) {
-  const first = items.findIndex(item => item.who !== "resource");
-  let final = items.length - 1;
-  while (final > first) {
-    const item = items[final];
-    if (item.who === "agent" && item.text.trim()) break;
-    final--;
+/** Collapse earlier output only after completion. Streaming classification stays
+ * independent: a partial reply is still public prose when the reader expands it. */
+export function completedTurnProcess(items: readonly AcpItem[], separateReply = false):
+  { indices: number[]; final: number } | undefined {
+  let first = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (isUserMessage(items[i])) { first = i + 1; break; }
   }
-  if (first < 0 || final <= first || items.slice(final + 1).some(item => item.who === "tool")) return;
-  const process = items.slice(first, final);
-  if(process.some(item=>item.who==='agent'&&item.semantic!=='commentary'))return;
-  if (process.some(item => item.who === "user" || item.who === "resource") || !process.some(item => item.who === "tool")) return;
-  return { first, final };
+  const empty = (item: AcpItem) => (item.who === "plan" && !item.entries.length)
+    || ("text" in item && !item.text.trim());
+  let final = items.length;
+  if (!separateReply) {
+    // Locate the delivered answer past attachments and browser activities.
+    // The activities still belong to the process, including trailing ones.
+    let result: number | undefined;
+    while (final > first) {
+      const item = items[final - 1];
+      if (item.who === "resource" && item.author !== "thought") result = final - 1;
+      else if (!empty(item) && !isBrowserActivity(item)) break;
+      final--;
+    }
+    const answer = items[final - 1];
+    if (answer?.who === "agent" && answer.semantic !== "commentary" && answer.semantic !== "partial_answer") {
+      final--;
+      let previous = final - 1;
+      while (previous >= first) {
+        const prior = items[previous];
+        if (prior.who !== "resource" && !empty(prior) && !isBrowserActivity(prior)) {
+          if (prior.who !== "agent" || prior.semantic !== answer.semantic) break;
+          if (answer.semantic !== "final_answer" && (!answer.messageId || prior.messageId !== answer.messageId)) break;
+          final = previous;
+        }
+        previous--;
+      }
+    } else {
+      if (result === undefined) return;
+      final = result;
+    }
+  }
+  // Use the same membership for history, live receipts and child tasks.
+  // Attachments are deliverables even when emitted before the final prose.
+  const indices: number[] = [];
+  const reply = items[final];
+  let activity = reply?.who === "agent" && reply.semantic === "final_answer";
+  for (let index = first; index < items.length; index++) {
+    const item = items[index];
+    const browser = isBrowserActivity(item);
+    if (index >= final && !browser) continue;
+    // Context compaction is a separate visible timeline event. It does not
+    // represent work that should be hidden behind the completed-turn row.
+    if (item.who === "resource" || item.who === "compaction" || empty(item)) continue;
+    indices.push(index);
+    if (browser || item.who !== "agent" || item.semantic === "commentary" || item.semantic === "partial_answer")
+      activity = true;
+  }
+  if (activity && indices.length) return { indices, final };
 }
 
 export function turnElapsed(start?: number | null, end?: number | null) {
@@ -268,72 +342,127 @@ export function turnElapsed(start?: number | null, end?: number | null) {
     ? end - start : undefined;
 }
 
-/** Only source-labelled commentary belongs to the process. A later tool or
+/** Commentary and explicit browser activities belong to the process. A later tool or
  * answer cannot retroactively turn already visible prose into progress. */
-export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "boundary"; turn?: string; missing?: boolean }>(
+export function agentReplies<T extends AcpItem | { who: "sys" } | { who: "boundary"; turn?: string; missing?: readonly unknown[] }>(
   items: readonly T[], awaitingReply = false,
 ) {
   const process = new Set<T>();
+  // Message operations belong to a delivered reply. The last streamed block
+  // can stop growing long before the turn ends (for example, at a tool call).
+  const finished = new Set<T>();
   let candidate: T | undefined;
   let latest: T | undefined;
+  let startedAt: number | undefined;
+  const finish = () => {
+    if (candidate?.who !== 'agent') return;
+    latest = candidate;
+    if (candidate.semantic !== 'partial_answer') finished.add(candidate);
+  };
   for (const item of items) {
     if (item.who === "agent") {
       if (!item.text.trim()) continue;
+      if (isBrowserActivity(item)) { process.add(item); continue; }
       if(item.semantic==='commentary'){process.add(item);candidate=undefined;continue;}
       candidate = item;
     } else if (item.who === "tool") {
       candidate = undefined;
     } else if (isUserMessage(item) || item.who === "sys" || (item.who === "boundary" && (item.turn || item.missing))) {
       // Native histories may start the next prompt without an explicit turn end.
-      if (candidate && (isUserMessage(item) || (item.who === "boundary" && item.turn === "EndTurn"))) latest = candidate;
+      const prompt = isUserMessage(item);
+      if (prompt || (item.who === "boundary" && (item.turn === "EndTurn" || item.turn === "end_turn"))) finish();
+      startedAt = prompt && "atMs" in item && typeof item.atMs === "number" ? item.atMs : undefined;
       candidate = undefined;
     }
   }
   // Visible public prose is never retroactively progress. For legacy streams
   // without a source phase, however, the unfinished next turn does not replace
   // the last delivered reply's marker (including after an image-only prompt).
-  if (candidate && (!awaitingReply || (candidate.who === 'agent' && candidate.semantic))) latest = candidate;
-  return { process, latest };
+  if (!awaitingReply) finish();
+  else if (candidate?.who === 'agent' && candidate.semantic) latest = candidate;
+  return { process, latest, finished, startedAt };
+}
+
+/** Status updates belong to the composer even after newer updates arrive. */
+export function isRuntimeSummary(item: {who: string; semantic?: string}) {
+  return item.who === "thought" && item.semantic === "reasoning_summary";
+}
+
+export function transcriptBody<T extends {who: string; semantic?: string}>(items: T[]) {
+  return items.filter(item => !isRuntimeSummary(item));
 }
 
 type ActivityItem = AcpItem | { who: "ask"; answer: string | null } | { who: "sys" };
 
-export function groupAgentActivity(items: readonly ActivityItem[], { contiguousTools = false } = {}) {
-  const groups = new Map<number, { kind: "tools" | "permissions"; indices: number[] }>();
+export type ToolActivity = {
+  kind: "tools";
+  key: string;
+  indices: number[];
+  tools: AcpTool[];
+};
+type ThoughtActivity = { kind: "thoughts"; key: string; indices: number[] };
+
+export function groupAgentActivity(items: readonly ActivityItem[]) {
+  const groups = new Map<number, ToolActivity | ThoughtActivity | { kind: "permissions"; indices: number[] }>();
   const owner = new Map<number, number>();
-  let tools: number[] | undefined;
-  let toolGroup:string|undefined;
+  let activity: ToolActivity | ThoughtActivity | undefined;
+  let sourceGroup: string | undefined;
   let permissions: number[] | undefined;
   for (const [index, item] of items.entries()) {
-    if ((contiguousTools && item.who !== "tool") || isUserMessage(item) || item.who === "ask" ||
-        (item.who === "agent" && item.text.trim())) tools = undefined;
     if (item.who !== "ask" || item.answer === null) permissions = undefined;
-    let indices: number[];
+    if (item.who === "resource" && !isUserMessage(item)) continue;
+    if ((item.who === "agent" || item.who === "thought") && !item.text.trim()) continue;
+    if (isRuntimeSummary(item)) continue;
+    if (item.who === "thought") {
+      sourceGroup = undefined;
+      if (activity?.kind !== "thoughts") {
+        activity = { kind: "thoughts", key: `thought:${item.messageId ?? index}`, indices: [] };
+        groups.set(index, activity);
+      }
+      activity.indices.push(index);
+      owner.set(index, activity.indices[0]);
+      continue;
+    }
     if (item.who === "tool") {
-      const source=item.sourceTool?.summary,position=source&&(contiguousTools?source.span:source.group).position;
-      const key=position?`${position.start}:${position.item}`:undefined;
-      if(key!==undefined&&toolGroup!==undefined&&key!==toolGroup)tools=undefined;
-      toolGroup=key;
-      if (!tools) groups.set(index, { kind: "tools", indices: tools = [] });
-      indices = tools;
-    } else if (item.who === "ask" && item.answer !== null) {
+      const position = item.sourceTool?.summary.group.position;
+      if (position) {
+        const key = `${position.start}:${position.item}`;
+        if (sourceGroup !== undefined && sourceGroup !== key) activity = undefined;
+        sourceGroup = key;
+      }
+      if (activity?.kind !== "tools") {
+        activity = { kind: "tools", key: item.id, indices: [], tools: [] };
+        groups.set(index, activity);
+      }
+      activity.indices.push(index);
+      owner.set(index, activity.indices[0]);
+      activity.tools.push(item);
+      continue;
+    }
+    activity = undefined;
+    sourceGroup = undefined;
+    if (item.who === "ask" && item.answer !== null) {
       if (!permissions) groups.set(index, { kind: "permissions", indices: permissions = [] });
-      indices = permissions;
-    } else continue;
-    indices.push(index);
-    owner.set(index, indices[0]);
+      permissions.push(index);
+      owner.set(index, permissions[0]);
+    }
   }
   return { groups, owner };
 }
 
-export function projectAcp(updates: readonly string[]) {
+export function activityDefaultOpen(group: ToolActivity | ThoughtActivity, active: boolean, openTools: ReadonlySet<string>) {
+  if (group.kind === "thoughts") return active;
+  return group.tools.some(tool => openTools.has(tool.id));
+}
+
+export function projectAcp(updates: readonly string[], inlinePlan = false) {
   const items: AcpItem[] = [];
   let plan: { content: string; status: string }[] = [];
   for (const encoded of updates) {
     try {
       const u = JSON.parse(encoded) as AcpUpdate;
       if (!u || typeof u !== "object") continue;
-      if (u.sessionUpdate === "plan" && Array.isArray(u.entries)) plan = u.entries.map((e) => ({ content: e.content ?? "", status: e.status ?? "pending" }));
+      if (!inlinePlan && u.sessionUpdate === "plan" && Array.isArray(u.entries)) plan = u.entries.map((e) => ({ content: e.content ?? "", status: e.status ?? "pending" }));
       else applyAcpUpdate(items, u);
     } catch { /* An older or damaged optional display record must not lose the turn. */ }
   }
@@ -342,6 +471,19 @@ export function projectAcp(updates: readonly string[]) {
 
 /** A completed receipt may contain only tools, or only legacy stdout. */
 export function hasTranscriptReply(updates: readonly string[], fallback: string) {
-  const { items } = projectAcp(updates);
-  return !!agentReplies(items).latest || (!!fallback.trim() && !items.some(item => item.who === "agent" && item.text.trim()));
+  return !!agentReplies(transcriptItems(updates, fallback)).latest;
+}
+
+/** Receipts can precede a legacy stdout reply, or duplicate that stdout. */
+export function transcriptItems(updates: readonly string[], fallback: string): AcpItem[] {
+  const { items } = projectAcp(updates, true);
+  if (!fallback.trim()) return items;
+  const title = browserCompletionTitle(fallback);
+  for (const item of items) {
+    if (item.who !== "agent" || !item.text.trim()) continue;
+    const recorded = browserCompletionTitle(item.text);
+    if (recorded === undefined || recorded === title) return items;
+  }
+  items.push({ who: "agent", text: fallback });
+  return items;
 }

@@ -38,6 +38,63 @@ export function pipeline(remark: PluggableList, bridge: Bridge, rehype: Pluggabl
     .freeze();
 }
 
+// Virtualized history rows are unmounted when they leave the viewport.
+// Rebuilding the same Markdown tree as the reader scrolls back would make
+// every revisit pay the full remark/rehype cost again. Keep only a small,
+// process-local LRU of recently painted trees. The byte estimate charges
+// text plus a generous allowance for the resulting React elements.
+const RENDER_CACHE_LIMIT = 4 * 1024 * 1024;
+const RENDER_CACHE_ENTRIES = 512;
+const RENDER_CACHE_TEXT_LIMIT = 32 * 1024;
+type CachedRender = {
+  id: number;
+  pipeline: Pipeline;
+  components: Components;
+  text: string;
+  node: ReactNode;
+  cost: number;
+  bucket: Map<string, CachedRender>;
+};
+const renderBuckets = new WeakMap<Pipeline, WeakMap<Components, Map<string, CachedRender>>>();
+const renderLru = new Map<number, CachedRender>();
+let renderSequence = 0;
+let renderCacheBytes = 0;
+
+/** Counts actual parse/conversion work for the Markdown lab and profiling. */
+export const renderMeasured = { parses: 0, hits: 0 };
+
+function bucketFor(p: Pipeline, components: Components) {
+  let byComponents = renderBuckets.get(p);
+  if (!byComponents) {
+    byComponents = new WeakMap();
+    renderBuckets.set(p, byComponents);
+  }
+  let bucket = byComponents.get(components);
+  if (!bucket) {
+    bucket = new Map();
+    byComponents.set(components, bucket);
+  }
+  return bucket;
+}
+
+function cached(p: Pipeline, text: string, components: Components, bucket: Map<string, CachedRender>, node: ReactNode) {
+  const cost = text.length * 8 + 2048;
+  if (text.length > RENDER_CACHE_TEXT_LIMIT || cost > RENDER_CACHE_LIMIT) return;
+  const id = ++renderSequence;
+  const entry = { id, pipeline: p, components, text, node, cost, bucket };
+  bucket.set(text, entry);
+  renderLru.set(id, entry);
+  renderCacheBytes += cost;
+  while (renderCacheBytes > RENDER_CACHE_LIMIT || renderLru.size > RENDER_CACHE_ENTRIES) {
+    const oldest = renderLru.entries().next().value as [number, CachedRender] | undefined;
+    if (!oldest) break;
+    const [key, removed] = oldest;
+    renderLru.delete(key);
+    if (removed.bucket.get(removed.text) === removed) removed.bucket.delete(removed.text);
+    renderCacheBytes -= removed.cost;
+  }
+}
+
 type Hast = {
   type: string;
   tagName?: string;
@@ -68,6 +125,15 @@ export function safeUrl(value: string): string {
 }
 
 export function render(p: Pipeline, text: string, components: Components): ReactNode {
+  const bucket = bucketFor(p, components);
+  const hit = bucket.get(text);
+  if (hit) {
+    renderLru.delete(hit.id);
+    renderLru.set(hit.id, hit);
+    renderMeasured.hits += 1;
+    return hit.node;
+  }
+  renderMeasured.parses += 1;
   const tree = p.runSync(p.parse(text), text) as unknown as Hast;
   visit(tree as never, (node: Hast, index: number | undefined, parent: Hast | undefined) => {
     if (node.type === "raw" && parent?.children && typeof index === "number") {
@@ -85,7 +151,7 @@ export function render(p: Pipeline, text: string, components: Components): React
     }
     return undefined;
   });
-  return toJsxRuntime(tree as never, {
+  const node = toJsxRuntime(tree as never, {
     Fragment,
     components,
     ignoreInvalidStyle: true,
@@ -94,4 +160,6 @@ export function render(p: Pipeline, text: string, components: Components): React
     passKeys: true,
     passNode: true,
   });
+  cached(p, text, components, bucket, node);
+  return node;
 }

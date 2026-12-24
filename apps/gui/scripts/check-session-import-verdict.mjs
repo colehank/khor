@@ -6,6 +6,7 @@ const {importAction,canPreviewImport}=new Function(stripTypeScriptTypes(code,{mo
 const agent={read:true},base={intent:null,execution:'unknown',existing_id:null};
 for(const [row,expected]of [[base,'preview'],[{...base,intent:'import'},'preview'],[{...base,intent:'import',takeover:false},'preview'],[{...base,intent:'import',takeover:true},'import'],[{...base,intent:'import',takeover:true,execution:'live'},'preview'],[{...base,existing_id:'gui/owned'},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true,intent:'import',takeover:true},'import'],[{...base,preview:false},'unavailable']])assert.equal(importAction(row,agent),expected);
 assert.equal(canPreviewImport({...base,preview:false},agent),false);
+assert.equal(canPreviewImport({...base,preview:false,reason:'stale'},agent),true);
 assert.equal(canPreviewImport({...base,preview:true},{read:false}),true);
 console.log('PASS import verdict: explicit takeover, preview, legacy upgrade and managed-open capabilities remain independent');
 // Run the actual component's serial commit handler with a per-row failure.

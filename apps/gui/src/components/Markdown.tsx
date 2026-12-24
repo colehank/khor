@@ -69,7 +69,7 @@ import { fetchPreview } from "@/api";
 import { onDisk } from "@/components/HtmlView";
 import { MermaidBlock } from "@/components/Mermaid";
 import { PathLink, remarkPaths } from "@/components/PathLinks";
-import { gui } from "@/gen/catalog";
+import { gui, speaking } from "@/gen/catalog";
 import { useLinkHome } from "@/views/linkHome";
 import { languageOf, openFenceAt, paint, painted } from "@/lib/highlight";
 import { rehypeAlerts } from "@/lib/md/alerts";
@@ -499,8 +499,8 @@ function rehypeSourceLines() {
   };
 }
 
-/** Counted for the gate (`scripts/check-md.mjs`): blocks drawn. */
-export const measured = { blocks: 0 };
+/** Counted for the gate (`scripts/check-md.mjs`): blocks/components drawn. */
+export const measured = { blocks: 0, components: 0 };
 
 /** What one face draws with: the parser's plugins, the passes over the
     tree, and the component table. Made once per face and per set of
@@ -513,6 +513,21 @@ type Kit = {
   open: Pipeline;
   components: Components;
 };
+
+// Virtual rows create a new Markdown component when they enter the
+// viewport. Keep the few processor configurations shared across mounts so
+// the bounded render cache below can serve the same row after a revisit.
+const kits = new Map<string, Kit>();
+
+// `render` uses the component table as part of its cache key. Keep this
+// table stable when a virtual row is unmounted and later remounted so the
+// bounded Markdown render cache can serve that revisit without parsing.
+function componentsFor(kit: Kit, openAt: number | null) {
+  // Closed blocks share the kit's stable table and the bounded render cache.
+  // An arriving fence has a changing source offset on every streamed chunk.
+  // Keep its table local so an active response cannot grow this map forever.
+  return openAt === null ? kit.components : { ...kit.components, code: codePart(openAt) };
+}
 
 /**
  * **The one place the two faces differ** (统一一套, the owner's ruling).
@@ -533,6 +548,10 @@ type Kit = {
  * emoji short codes, code colour, diagrams — is the same code.
  */
 function kitOf(doc: boolean, lines: boolean, loaded: Loaded): Kit {
+  const language = speaking();
+  const key = [language, doc, lines, !!loaded.math, !!loaded.file, !!loaded.emoji].join(":");
+  const existing = kits.get(key);
+  if (existing) return existing;
   const { math, file, emoji } = loaded;
   const alerts = rehypeAlerts({
     note: gui.md_note,
@@ -562,11 +581,14 @@ function kitOf(doc: boolean, lines: boolean, loaded: Loaded): Kit {
     // bridge doing it too would make it twice.
     ...(doc && file ? { clobberPrefix: "" } : {}),
   };
-  return {
+  const components: Components = { ...parts, code: codePart(null) };
+  const kit = {
     closed: pipeline(remark, bridge, [...clean, alerts, ...(math ? [math.rehypeKatex] : []), ...tail]),
     open: pipeline(remark, bridge, [...clean, alerts, ...tail]),
-    components: parts,
+    components,
   };
+  kits.set(key, kit);
+  return kit;
 }
 
 /** Finished blocks are drawn in runs of about this many characters. */
@@ -613,7 +635,7 @@ function grouped({ blocks, shown, code }: Cut): string[] {
 const Block = memo(function Block({ text, kit }: { text: string; kit: Kit }) {
   measured.blocks += 1;
   const openAt = openFenceAt(text);
-  const components = useMemo(() => ({ ...kit.components, code: codePart(openAt) }), [kit, openAt]);
+  const components = componentsFor(kit, openAt);
   return render(openAt === null && !mathOpen(text) ? kit.closed : kit.open, text, components);
 });
 
@@ -657,12 +679,13 @@ export const Markdown = memo(function Markdown({
   pictures?: readonly string[] | null;
   copyCode?: boolean;
 }) {
+  measured.components += 1;
   const doc = path !== undefined;
   const needs = useMemo(() => needsOf(text, doc), [text, doc]);
   const { loaded, version, ready } = useExtras(needs, doc);
   // `version` stands for `loaded`, which is one object that grows.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const kit = useMemo(() => kitOf(doc, lines, loaded), [doc, lines, version]);
+  const kit = useMemo(() => kitOf(doc, lines, loaded), [doc, lines, version, speaking()]);
   const file = useMemo(
     () => (path === undefined ? null : { machine: machine ?? "", dir: path.slice(0, path.lastIndexOf("/")) || "/", asked: new Set<string>() }),
     [machine, path],

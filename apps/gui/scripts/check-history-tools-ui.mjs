@@ -11,15 +11,17 @@ const fingerprint=()=>Object.fromEntries([...files(join(gui,'src')),fileURLToPat
 const before=fingerprint();writeFileSync(join(out,'source-before.json'),JSON.stringify(before,null,2));
 const fixture=mkdtempSync(join(gui,'.history-tools-check-')),port=24918;
 writeFileSync(join(fixture,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="./probe.tsx"></script>');
-writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';import{flushSync}from'react-dom';
-const root=createRoot(document.getElementById('root'));
-const repaint=()=>root.render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);
-window.repeatParent=()=>{for(let i=0;i<10;i++)flushSync(repaint);};repaint();`);
+writeFileSync(join(fixture,'probe.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{ChatView}from'/src/views/ChatView';import{AgentTranscript}from'/src/components/ai-elements/content';import{TooltipProvider}from'/src/components/ui/tooltip';import '/src/styles/tokens.css';import '/src/styles/app.css';import '/src/styles/glisse-theme.css';import{flushSync}from'react-dom';
+const root=createRoot(document.getElementById('root'));let serial=0;
+const repaint=()=>root.render(<TooltipProvider><main style={{height:'100vh',display:'flex',flexDirection:'column'}}><ChatView key={serial} id="observe/tools" binding="tools-fixture" still/></main></TooltipProvider>);
+window.showBrowserTranscript=(updates,busy,completed,fallback='')=>flushSync(()=>root.render(<TooltipProvider><main className="mx-auto max-w-measure p-pane"><AgentTranscript updates={updates} busy={busy} completed={completed} fallback={fallback} startedAt={1000} completedAt={17000} onOpenFile={()=>{}}/></main></TooltipProvider>));
+window.remountChat=()=>{serial++;repaint();};window.repeatParent=()=>{for(let i=0;i<10;i++)flushSync(repaint);};
+if(new URLSearchParams(location.search).get('mode')==='browser-live')window.showBrowserTranscript([],true,false);else repaint();`);
 function transport(){
  const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT2kAAAAASUVORK5CYII=';
  const mode=new URLSearchParams(location.search).get('mode')??'normal',total=mode==='large'?260:9;
- const encoder=new TextEncoder(),wire=window.__toolsWire={pages:0,activity:[],record:0,project:0,recordIds:[],held:null,delay:true,fail:true,counts:[]};let serial=0;
- new MutationObserver(()=>{for(const el of document.querySelectorAll('[data-chat-older-tools] [data-chat-activity-count]')){const n=Number(el.textContent);if(n>0&&wire.counts.at(-1)!==n)wire.counts.push(n)}}).observe(document,{subtree:true,childList:true,characterData:true});
+ const encoder=new TextEncoder(),wire=window.__toolsWire={pages:0,activity:[],record:0,project:0,recordIds:[],held:null,delay:true,failuresLeft:2,counts:[]};let serial=0;
+ new MutationObserver(()=>{for(const el of document.querySelectorAll('[data-chat-older-tools]')){const n=Number(el.querySelector('[data-chat-activity-count]')?.textContent??el.textContent.match(/执行了 (\d+) 条命令/)?.[1]);if(n>0&&wire.counts.at(-1)!==n)wire.counts.push(n)}}).observe(document,{subtree:true,childList:true,characterData:true});
  const raw=i=>({kind:'update',notification:{sessionId:'sample',update:{sessionUpdate:'tool_call',toolCallId:'call-'+i,title:'Tool '+i,kind:'execute',status:'completed',rawInput:{command:'command '+i},content:[{type:'content',content:{type:'text',text:'Result body '+i}}]}}});
  const item=i=>{const value=raw(i),u=value.notification.update;if(['rich','results'].includes(mode)){
   if(i===0)u.rawOutput={type:'commandExecution',commandActions:[{type:'read',name:'README.md'}]};
@@ -35,6 +37,8 @@ function transport(){
  }return value;};
  const text=i=>JSON.stringify(item(i))+'\n',pos=i=>({start:i*10000,end:i*10000+encoder.encode(text(i)).length,item:0});
  const group={...(['results','acp-results','media-revisit'].includes(mode)?{media_count:2,media_revision:pos(3)}:{}),position:pos(0),count:total,closed:true,latest:{id:'call-8',title:'Tool 8',kind:'execute',status:'completed'}};
+ if(mode==='indexed')group.actions={search:2,fetch:3,execute:1,script:2,wait:1};
+ if(mode==='bad-totals')group.actions={execute:2};
  const tool=i=>({summary:{...(['results','acp-results','media-revisit'].includes(mode)?{media_count:i===2||i===3?1:0,media_revision:pos(i)}:{}),...(['rich','results'].includes(mode)&&i<3?{presentation:{action:['read','edit','imageGeneration'][i],subject:i===0?'README.md':i===1?'/work/file.txt':null}}:{}),position:pos(i),selected:pos(i),id:'call-'+i,title:['acp','acp-results','media-revisit'].includes(mode)?['读取 README.md','修改 /work/file.txt','查看图片','播放视频'][i]??'Tool '+i:'Tool '+i,kind:['acp','acp-results','media-revisit'].includes(mode)&&i===1?'edit':'execute',status:'completed',detail:true,group,span:group},cursor:'tool:'+i,selected_cursor:'tool:'+i});
  const entry=i=>({key:pos(i).start+':0',starts_message:false,tool_deferred:true,record:{...pos(i),cursor:'tool:'+i,missing_start:false,missing_end:false},frame:{kind:'note',update:{sessionId:'sample',update:{sessionUpdate:'tool_call',toolCallId:'call-'+i,title:'Tool '+i,kind:'execute',status:'completed'}}}});
  const invoke=async(cmd,args={})=>{
@@ -43,7 +47,9 @@ function transport(){
   if(cmd==='history_turns')return {state:'ready',snapshot:'snapshot',turns:[],older:null};
   if(cmd==='history_activity'){
    wire.activity.push(args.query.kind);const q=args.query;if(mode==='legacy')throw new Error('Unknown command history_activity');if(mode==='complete')return {read:{state:'unsupported',calls:[],records:[],handled:[],more:false},tools:[],records:[],snapshot:'snapshot'};
-   if(q.kind==='locate'&&wire.delay)await new Promise(resolve=>setTimeout(resolve,200));
+   if(mode==='media-revisit'&&q.kind==='tools'&&q.media_only)await new Promise(resolve=>setTimeout(resolve,500));
+   if(q.kind==='locate'&&mode==='indexed')await new Promise(resolve=>{wire.releaseIndex=resolve;});
+   else if(q.kind==='locate'&&wire.delay)await new Promise(resolve=>setTimeout(resolve,200));
    const all=Array.from({length:total},(_,i)=>tool(i)),boundary=q.after?Math.floor(q.after.start/10000):null;
    const selected=q.kind==='tools'?all.filter(t=>(!q.media_only||t.summary.media_count>0)&&(boundary===null||(q.backwards?t.summary.position.start<q.after.start:t.summary.position.start>q.after.start))):[];
    const tools=q.kind==='tools'?(q.backwards?selected.slice(-128):selected.slice(0,128)):q.kind==='locate'?q.positions.map(p=>tool(Math.floor(p.start/10000))):q.kind==='ranges'&&['raw','growing'].includes(mode)?[tool(7)]:[];
@@ -52,10 +58,25 @@ function transport(){
   }
   if(cmd==='history_page'){
    wire.pages++;if(args.cursor!==null&&!args.newer)await new Promise(resolve=>{wire.held=resolve});
+   if(mode==='browser'){
+    const message=(key,text,kind,starts_message=true)=>({key,starts_message,record:null,frame:{kind:'note',update:{sessionId:'sample',update:{
+     sessionUpdate:kind?'agent_message_chunk':'user_message_chunk',content:{type:'text',text},
+     _meta:kind?{'io.khor.message':{source:'codex-rollout',kind}}:undefined,
+    }}}});
+    const entries=[
+     {...message('q','请检查登录页面。'),at_ms:1000},
+     message('progress','我会检查页面和登录入口。','commentary'),
+     ...[0,1].map(i=>({key:'tool'+i,starts_message:false,record:null,frame:{kind:'note',update:raw(i).notification}})),
+     message('browser','::browser-complete{title="Prepared Open','commentary'),
+     message('rest','Review sign in"}\n','commentary',false),
+     {...message('answer','登录页面已就绪。','final_answer'),at_ms:17000},
+    ];
+    return {entries,observation:'snapshot',older:null,newer:'snapshot',has_more:false,references:[],encoded_bytes:1500,source_bytes:2000,reset:false};
+   }
    return {entries:mode==='complete'?Array.from({length:total},(_,i)=>entry(i)):['raw','growing'].includes(mode)?[]:[...(['offset','media-revisit'].includes(mode)?[{key:'0:prefix',starts_message:true,record:null,frame:{kind:'note',update:{sessionId:'sample',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Earlier conversation paragraph.\n\n'.repeat(120)}}}}}]:[]),entry(total-2),entry(total-1)],observation:mode==='growing'?'snapshot:'+wire.pages:'snapshot',older:['growing','offset','results','complete','acp-results','media-revisit'].includes(mode)?null:'before7',newer:'snapshot',has_more:false,references:['raw','growing'].includes(mode)?[{...pos(7),cursor:'tool:7',missing_start:false,missing_end:false}]:[],encoded_bytes:1500,source_bytes:mode==='growing'?100000+wire.pages:100000,reset:false};
   }
   if(cmd==='history_record'){
-   wire.record++;wire.recordIds.push(Number(args.cursor.split(':')[1]));if(mode==='media-revisit')await new Promise(resolve=>setTimeout(resolve,1000));if(mode==='failure'&&wire.fail){wire.fail=false;throw new Error('Temporary transport failure');}if(mode==='cancel'&&wire.delay)await new Promise(resolve=>{wire.releaseDetail=()=>{wire.delay=false;resolve()}});const i=Number(args.cursor.split(':')[1]),bytes=encoder.encode(text(i)),from=args.from-pos(i).start;
+   wire.record++;wire.recordIds.push(Number(args.cursor.split(':')[1]));if(mode==='media-revisit')await new Promise(resolve=>setTimeout(resolve,1000));if(mode==='failure'&&wire.failuresLeft>0){wire.failuresLeft--;throw new Error('Temporary transport failure');}if(mode==='cancel'&&wire.delay)await new Promise(resolve=>{wire.releaseDetail=()=>{wire.delay=false;resolve()}});const i=Number(args.cursor.split(':')[1]),bytes=encoder.encode(text(i)),from=args.from-pos(i).start;
    return {offset:args.from,next:null,data:btoa(String.fromCharCode(...bytes.slice(from)))};
   }
   if(cmd==='history_projection'){
@@ -77,6 +98,13 @@ async function clickTool(page,button){
    const pane=el.closest('[data-chat-scroll]'),view=pane.getBoundingClientRect();
    const bottom=Math.min(view.bottom,document.querySelector('[data-chat-box]').getBoundingClientRect().top);
    const y=(view.top+bottom)/2,x=view.left+12;
+    // A previous disclosure can still be changing the row's height.  WebKit
+    // may dispatch the pointer at the old compositor position in that window,
+    // even when the target's layout box already looks visible.  Let the
+    // disclosure finish before evaluating the hit target.
+    const animations=(pane?.getAnimations({subtree:true})??[])
+      .filter(animation=>/accordion-(down|up)/.test(animation.animationName));
+    await Promise.allSettled(animations.map(animation=>animation.finished));
    const before=el.getBoundingClientRect();
    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    const box=el.getBoundingClientRect(),center=box.top+box.height/2;
@@ -98,10 +126,66 @@ try{
  for(const [name,type]of [['chromium',chromium],['webkit',webkit]]){
   if(process.env.HISTORY_TOOLS_ENGINE&&process.env.HISTORY_TOOLS_ENGINE!==name)continue;
   browser=await type.launch(name==='chromium'?{headless:true,channel:'chrome'}:{headless:true});
-  for(const width of [1100,390])for(const mode of ['normal','raw','legacy','failure','cancel','large','rich','acp','growing','offset','results','complete','acp-results','media-revisit']){if(process.env.HISTORY_TOOLS_MODE&&process.env.HISTORY_TOOLS_MODE!==mode)continue;const page=await browser.newPage({viewport:{width,height:844},locale:'zh-CN',colorScheme:'dark'}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(transport);
+  for(const width of [1100,390])for(const mode of ['normal','indexed','bad-totals','raw','legacy','failure','cancel','large','rich','acp','growing','offset','results','complete','acp-results','media-revisit','browser','browser-live']){if(process.env.HISTORY_TOOLS_MODE&&process.env.HISTORY_TOOLS_MODE!==mode)continue;const page=await browser.newPage({viewport:{width,height:844},locale:'zh-CN',colorScheme:'dark'}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(transport);
    try{
     await page.goto('http://127.0.0.1:'+port+'/'+fixture.split('/').at(-1)+'/index.html?mode='+mode);
     await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+    if(mode==='browser-live'){
+     const result=await page.evaluate(()=>{
+      const directive='::browser-complete{title="Prepared OpenReview sign in"}';
+      const update=(text,id='browser',kind='commentary',sessionUpdate='agent_message_chunk')=>JSON.stringify({
+       sessionUpdate,messageId:id,_meta:{'io.khor.message':{source:'codex-app-server',kind}},content:{type:'text',text},
+      });
+      for(let split=1;split<directive.length;split++){
+       window.showBrowserTranscript([update(directive.slice(0,split))],true,false);
+       if(document.querySelector('main').textContent.trim())return {leakedAt:split};
+      }
+      window.showBrowserTranscript([update(directive.slice(0,20)),update(directive.slice(20))],true,false);
+      const streamed=document.querySelector('[data-chat-browser-complete]')?.textContent;
+      window.showBrowserTranscript([update(directive)],false,true,'Legacy result');
+      return {streamed,folded:document.querySelector('[data-chat-completed-toggle]')?.getAttribute('aria-expanded'),
+       final:document.querySelector('[data-chat-message]')?.textContent.includes('Legacy result')};
+     });
+     assert.deepEqual(result,{streamed:'Prepared OpenReview sign in',folded:'false',final:true});
+     await page.locator('[data-chat-completed-toggle]').click();
+     const receipt=page.locator('[data-chat-browser-complete]');await receipt.waitFor();
+     assert.equal(await receipt.locator('[data-slot="trace-icon"] svg').count(),1);
+     assert.equal(await receipt.locator('button,[data-message-actions]').count(),0);
+     await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
+     await page.evaluate(()=>{
+      const directive='::browser-complete{title="Prepared OpenReview sign in"}';
+      window.showBrowserTranscript([],false,true,directive);
+     });
+     assert.equal(await page.locator('[data-chat-browser-complete]').count(),1);
+     assert.equal(await page.locator('[data-message-actions]').count(),0);
+     await page.evaluate(()=>window.showBrowserTranscript([JSON.stringify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'::browser-complete{title="unfinished'}})],false,true));
+     assert.match(await page.locator('main').innerText(),/::browser-complete/,'Malformed completed prose stays readable');
+     assert.deepEqual(errors,[]);results.push({name,width,mode});continue;
+    }
+    if(mode==='browser'){
+     const work=page.locator('[data-chat-completed-work]'),toggle=work.locator('[data-chat-completed-toggle]');
+     await toggle.waitFor({timeout:10000});
+     assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+     assert.match(await toggle.innerText(),/16\s*秒/);
+     const receipt=work.locator('[data-chat-browser-complete]');
+     assert.equal(await receipt.count(),0);
+     assert(await page.getByText('登录页面已就绪。',{exact:true}).isVisible());
+     await toggle.click();
+     await receipt.waitFor({timeout:5000});
+     assert.equal(await receipt.innerText(),'Prepared OpenReview sign in');
+     assert.equal(await receipt.locator('[data-slot="trace-icon"] svg').count(),1);
+     assert.equal(await receipt.locator('button, [data-chat-message]').count(),0);
+     assert.equal(await work.locator('[data-message-actions]').count(),0);
+     assert.doesNotMatch(await page.locator('[data-chat-scroll]').innerText(),/::browser-complete/);
+     assert.match(await work.locator('[data-chat-older-tools]').innerText(),/执行了 2 条命令/);
+     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0);
+     await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.animationName?.includes('accordion')).map(a=>a.finished)));
+     await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
+     await toggle.click();
+     await receipt.waitFor({state:'hidden',timeout:5000});
+     assert.deepEqual(errors,[]);
+     results.push({name,width,mode});continue;
+    }
     const group=page.locator('[data-chat-older-tools]').first();await group.waitFor();
     const readonly=page.locator('[data-chat-box]');
     assert.equal(await readonly.locator('[data-session-readonly-model][data-known="false"]').textContent(),'模型未知','Missing observation metadata is explicit');
@@ -110,19 +194,86 @@ try{
      const partial=page.locator('[data-chat-activity-partial="true"] [data-chat-older-tools]').first();
      await partial.waitFor();
      assert.match(await partial.textContent(),/已加载工具调用/,'Old peers explicitly qualify the loaded range');
-     assert.equal(await partial.locator('[data-chat-activity-count]').textContent(),'2');
-     assert.equal(await partial.locator('[data-chat-activity-preview="call-8"]').count(),1);
+     assert.match(await partial.textContent(),/已加载工具调用 · 执行了 2 条命令/);
      assert.equal(await page.locator('[data-chat-activity-partial="false"] [data-chat-activity-count]').count(),0,'Old peers never present a total for an incomplete range');
      results.push({name,width,mode});continue;
     }
+    if(mode==='indexed'){
+     await page.waitForFunction(()=>!!window.__toolsWire.releaseIndex);
+     assert.equal(await group.innerText(),'命令','Pending groups use action labels without partial counts or raw wrapper names');
+     await page.evaluate(()=>window.__toolsWire.releaseIndex());
+     await group.getByText('搜索了 2 次、浏览了 3 个页面、执行了 1 条命令、运行了 2 次脚本、等待结果 1 次',{exact:true}).waitFor({timeout:5000});
+     assert.equal(await page.evaluate(()=>window.__toolsWire.record+window.__toolsWire.project),0);
+     await page.evaluate(()=>window.showBrowserTranscript(['exec','js','wait','executor'].map(name=>JSON.stringify({
+      sessionUpdate:'tool_call',name,toolCallId:name,title:name==='executor'?'Custom title':name,status:'completed',kind:'other',
+     })),false,false));
+     const scripts=page.locator('[data-chat-older-tools]');
+     assert.equal(await scripts.innerText(),'运行了 2 次脚本、等待结果 1 次、调用工具 1 次');
+     await scripts.click();
+     await page.locator('[data-chat-tool]').first().waitFor();
+     assert.deepEqual(await page.locator('[data-chat-tool]').allInnerTexts(),['运行脚本','运行 JavaScript','等待结果','Custom title']);
+     await page.evaluate(()=>window.showBrowserTranscript([
+      ['search','web.search Rust bindings'],
+      ['fetch','web.open turn1search2'],
+      ['fetch','web.open https://example.com · web.open turn2view1'],
+      ['execute','wait'],
+     ].map(([kind,title],index)=>JSON.stringify({
+      sessionUpdate:'tool_call',name:'exec',toolCallId:'wrapper-'+index,title,status:'completed',kind,
+     })),false,false));
+     if(await scripts.getAttribute('aria-expanded')==='false')await scripts.click();
+     await page.locator('[data-chat-tool]').first().waitFor();
+     assert.deepEqual(await page.locator('[data-chat-tool]').allInnerTexts(),['搜索 Rust bindings','浏览网页','浏览 https://example.com · 浏览网页','wait']);
+     assert.deepEqual(errors,[]);results.push({name,width,mode});continue;
+    }
     const expected=mode==='large'?260:9;
     await page.waitForFunction(count=>document.querySelector('[data-chat-older-tools]')?.textContent.includes(String(count)),expected,{timeout:5000});
-    assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The badge uses the complete source count');
+    if(mode==='complete')assert.match(await group.textContent(),/执行了 9 条命令/);
+    else assert.equal(await group.locator('[data-chat-activity-count]').textContent(),String(expected),'The summary uses the complete source count');
     if(['results','acp-results','media-revisit'].includes(mode)){
+     if(mode==='media-revisit'){
+      const directory=page.locator('[data-history-tool-directory]').last();
+      await directory.locator('[role="status"]').first().waitFor();
+      const initial=await directory.evaluate(el=>el.getBoundingClientRect().height);
+      await page.waitForFunction(()=>document.querySelectorAll('[data-chat-result-media]').length===2);
+      const pending=await directory.evaluate(el=>el.getBoundingClientRect().height);
+      assert(pending>300&&Math.abs(initial-pending)<=2,
+       'Opening the media directory must preserve the reserved preview space '+JSON.stringify({initial,pending}));
+     }
      await page.locator('[data-chat-result-media] [data-chat-image]').first().waitFor();
      assert.equal(await page.locator('[data-chat-result-media] [data-chat-image]').count(),1,'Public image results remain visible outside the closed process');
      assert.equal(await page.locator('[data-tool-body]:visible').count(),0,'Publishing a result does not expand the tool details');
      assert(await page.evaluate(()=>window.__toolsWire.recordIds.every(id=>id===2||id===3)),'Only public result bodies are hydrated before disclosure');
+     if(mode==='media-revisit'){
+      const directory=page.locator('[data-history-tool-directory]').last();
+      await directory.locator('[data-chat-image]').first().waitFor();
+      const before=(await directory.boundingBox())?.height??0;
+      assert(before>300,'The media directory has a measured result layout');
+      await directory.locator('img').first().evaluate(image=>image.decode());
+      const reads=await page.evaluate(()=>window.__toolsWire.record);
+      await page.evaluate(()=>{
+       window.__mediaOnMount=null;
+       const observer=new MutationObserver(records=>{
+        for(const record of records)for(const node of record.addedNodes){
+         if(!(node instanceof Element))continue;
+         const media=node.matches('[data-chat-result-media]')?node:node.querySelector('[data-chat-result-media]');
+         if(!media)continue;
+         window.__mediaOnMount=!!media.querySelector('img');observer.disconnect();return;
+        }
+       });
+       observer.observe(document.body,{childList:true,subtree:true});
+      });
+      await page.evaluate(()=>window.remountChat());
+      const revisited=page.locator('[data-history-tool-directory]').last();
+      await revisited.waitFor();
+      await page.waitForFunction(()=>{const el=document.querySelector('[data-history-tool-directory]');return !!el&&!!el.querySelector('[role="status"]')&&parseFloat(el.style.minHeight)>300;});
+      const loading=(await revisited.boundingBox())?.height??0;
+      assert(loading>=before-2,'Revisiting media keeps the previously measured directory height while its page loads');
+      await revisited.locator('[data-chat-image]').first().waitFor();
+      assert.equal(await page.evaluate(()=>window.__mediaOnMount),true,'A cached tool result paints its preview on the first remount');
+      assert.equal(await page.evaluate(()=>window.__toolsWire.record),reads,'Revisiting a tool result does not reread its original source');
+      const after=(await revisited.boundingBox())?.height??0;
+      assert(Math.abs(after-before)<=2,'The decoded results settle to the retained layout without shifting the following content');
+     }
     }
     if(mode==='offset'){
      await page.waitForTimeout(500);
@@ -130,6 +281,15 @@ try{
      const gap=async fraction=>{await scroll.evaluate((el,fraction)=>{const target=el.scrollHeight-el.clientHeight*(1+fraction);el.dispatchEvent(new WheelEvent('wheel',{deltaY:target-el.scrollTop,bubbles:true}));el.scrollTop=target;el.dispatchEvent(new Event('scroll'))},fraction);await page.waitForTimeout(100)};
      await gap(.15);assert.equal(await button.count(),0,'A small upward scroll does not show the return control');
      await gap(.8);await button.waitFor({state:'visible'});
+     const edge=await scroll.evaluate(view=>{
+      const area=view.parentElement;
+      const mask=getComputedStyle(area.dataset.soften==='filter'?area:view).maskImage;
+      const room=parseFloat(getComputedStyle(view).getPropertyValue('--chat-composer-room'));
+      const box=document.querySelector('[data-chat-box]').getBoundingClientRect();
+      return {mask,room,overlap:view.getBoundingClientRect().bottom-box.top};
+     });
+     assert(edge.overlap>0&&edge.room>=edge.overlap-1,'The measured composer covers the bottom of the reading viewport');
+     assert(edge.mask.includes('100% - '+edge.room+'px'),'Transcript ink must fade out at the measured composer edge: '+edge.mask);
      const measures=await page.evaluate(()=>{
       const read=window.getComputedStyle,control=document.querySelector('[data-chat-bottom]');
       let count=0;
@@ -193,7 +353,7 @@ try{
      assert.equal(await page.locator('[data-chat-image]').count(),published+1,'An explicitly opened tool may also show its own source image');
     }
     results.push({name,width,mode,lazy:true,stableCount:expected});await page.screenshot({path:join(out,name+'-'+width+'-'+mode+'.png')});
-   }catch(error){console.error('Tool fixture failed',name,width,mode);writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}
+   }catch(error){console.error('Tool fixture failed',name,width,mode);writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),name,width,mode,errors,body:await page.locator('body').textContent(),tools:await page.locator('[data-tool-id]').evaluateAll(elements=>elements.slice(0,4).map(el=>({id:el.getAttribute('data-tool-id'),open:el.getAttribute('data-tool-open'),state:el.querySelector('[data-slot="collapsible-trigger"]')?.getAttribute('data-state'),content:!!el.querySelector('[data-slot="collapsible-content"]'),focused:el.contains(document.activeElement),label:el.querySelector('[data-tool-toggle]')?.getAttribute('aria-label')}))),wire:await page.evaluate(()=>window.__toolsWire)},null,2));await page.screenshot({path:join(out,'failure.png')});throw error;}finally{await page.close()}
   }await browser.close();browser=null;
  }
  assert(results.length>0,'No scenarios matched the selected mode');const after=fingerprint();writeFileSync(join(out,'source-after.json'),JSON.stringify(after,null,2));assert.deepEqual(after,before,'Production source stayed fixed during UI verification');console.log(JSON.stringify(results));writeFileSync(join(out,'results.json'),JSON.stringify(results,null,2));

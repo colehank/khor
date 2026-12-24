@@ -594,17 +594,35 @@ pub(crate) fn record_time(text: &str) -> Option<i64> {
         #[serde(borrow)]
         timestamp: Option<&'a str>,
     }
-    if !text.contains("\"at_ms\"") && !text.contains("\"timestamp\"") {
+    if (text.contains("\"at_ms\"") || text.contains("\"timestamp\""))
+        && let Ok(clock) = serde_json::from_str::<Clock<'_>>(text)
+        && let Some(ms) = clock.at_ms.or_else(|| {
+            clock
+                .timestamp?
+                .parse::<jiff::Timestamp>()
+                .ok()
+                .map(|stamp| stamp.as_millisecond())
+        })
+    {
+        return Some(ms);
+    }
+    // DeepSeek uses a numeric millisecond clock on its own event envelope.
+    // Other sources can use "time" for unrelated data such as tool timings.
+    #[derive(Deserialize)]
+    struct DshClock<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+        time: i64,
+    }
+    if !text.contains("\"time\"") {
         return None;
     }
-    let clock: Clock<'_> = serde_json::from_str(text).ok()?;
-    clock.at_ms.or_else(|| {
-        clock
-            .timestamp?
-            .parse::<jiff::Timestamp>()
-            .ok()
-            .map(|stamp| stamp.as_millisecond())
-    })
+    let clock: DshClock<'_> = serde_json::from_str(text).ok()?;
+    matches!(
+        clock.kind,
+        "user/message" | "assistant/message" | "tool/result" | "turn/end"
+    )
+    .then_some(clock.time)
 }
 
 fn parse_older<T>(
@@ -1002,6 +1020,19 @@ pub fn read_record_chunk(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn dsh_message_times_are_epoch_milliseconds() {
+        for kind in ["user/message", "assistant/message", "tool/result"] {
+            let line = format!(r#"{{"type":"{kind}","time":1794729585272}}"#);
+            assert_eq!(record_time(&line), Some(1794729585272));
+        }
+        assert_eq!(
+            record_time(r#"{"type":"update","time":1794729585272}"#),
+            None
+        );
+        assert_eq!(record_time(r#"{"time":"unknown","at_ms":123}"#), Some(123));
+    }
 
     struct Fixture {
         tree: crate::testdir::TempTree,

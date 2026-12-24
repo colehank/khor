@@ -396,6 +396,8 @@ mod tests {
     fn snapshot(root: &Path, previous: Option<&Snapshot>) -> Snapshot {
         let catalog = catalog(root);
         Snapshot {
+            subagents_filtered: true,
+            subagents_filter_version: super::SUBAGENT_FILTER_VERSION,
             workspaces: Default::default(),
             profile: None,
             cli_version: None,

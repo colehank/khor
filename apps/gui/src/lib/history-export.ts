@@ -1,6 +1,7 @@
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { historySource } from './history-source';
 import type { FileHandoff } from '@/gen/bindings/FileHandoff';
+import { recordBytes } from './history-record';
 type Writer = {write:(bytes:Uint8Array<ArrayBuffer>)=>Promise<void>;close:()=>Promise<void>;abort:()=>Promise<void>};
 
 /** Locate physical JSONL boundaries from the same reader's window facts.
@@ -91,7 +92,7 @@ export async function exportHistoryRecord(source: Pick<ReturnType<typeof history
       if (!chunk || signal.aborted) throw new Error('history export cancelled');
       if (chunk.offset !== from || chunk.data.length > 4 * Math.ceil(65536 / 3)) throw new Error('invalid history export chunk');
       const raw = atob(chunk.data);
-      const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
+      const bytes = recordBytes(raw);
       const end = from + bytes.length;
       if (!bytes.length || bytes.length > 65536 || end > reference.end || chunk.next !== (end < reference.end ? end : null))
         throw new Error('invalid history export continuation');

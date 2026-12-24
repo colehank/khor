@@ -32,7 +32,9 @@ function pan(dy) {
   pane.scrollTop += dy;
   chat.onScroll();
 }
+reads = 0;
 pan(-100);
+assert.equal(reads, 2, 'wheel admission and scroll each sample the viewport once');
 reads = 0;
 listeners.get('scrollend')();
 assert.equal(reads, 0, 'a settled virtual pan should not force a second layout');

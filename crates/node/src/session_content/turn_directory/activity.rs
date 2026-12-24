@@ -9,7 +9,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path};
+use std::{collections::BTreeMap, fs::File, path::Path};
 use ts_rs::TS;
 
 pub(super) const SCHEMA: &str = "
@@ -272,6 +272,10 @@ pub struct ToolPreview {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct ToolGroup {
+    /// Complete semantic totals for this group at the requested snapshot.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions: Option<BTreeMap<String, usize>>,
     #[ts(as = "Option<usize>", optional)]
     #[serde(default)]
     pub media_count: usize,
@@ -392,6 +396,27 @@ impl ActivityRead {
             return Err("invalid activity record".into());
         }
         for group in self.calls.iter().flat_map(|call| [&call.group, &call.span]) {
+            if group.actions.as_ref().is_some_and(|totals| {
+                totals.iter().any(|(kind, count)| {
+                    !matches!(
+                        kind.as_str(),
+                        "read"
+                            | "edit"
+                            | "search"
+                            | "execute"
+                            | "fetch"
+                            | "script"
+                            | "wait"
+                            | "failed"
+                            | "other"
+                    ) || *count == 0
+                }) || totals
+                    .values()
+                    .try_fold(0usize, |sum, n| sum.checked_add(*n))
+                    != Some(group.count)
+            }) {
+                return Err("invalid activity totals".into());
+            }
             if group.latest.as_ref().is_some_and(|p| {
                 p.presentation.as_ref().is_some_and(|p| !p.valid())
                     || p.id.len() > 1024
@@ -541,8 +566,12 @@ impl Context {
                 return Ok(());
             }
             ContentEvent::Native(Utterance::Content { user: false, block })
-                if block["type"] == "text"
-                    && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary" =>
+                if block["_meta"]["io.khor.message"]["kind"] == "reasoning_summary" =>
+            {
+                return Ok(());
+            }
+            ContentEvent::Native(Utterance::Content { user: false, block })
+                if block["type"] == "text" =>
             {
                 self.close(db, end, true)?;
                 return Ok(());
@@ -559,6 +588,13 @@ impl Context {
             _ => return Ok(()),
         };
         let role = body["sessionUpdate"].as_str().unwrap_or("");
+        // Composer status has no transcript row and does not split a tool span.
+        if matches!(role, "agent_message_chunk" | "agent_thought_chunk")
+            && (body["_meta"]["io.khor.message"]["kind"] == "reasoning_summary"
+                || body["content"]["_meta"]["io.khor.message"]["kind"] == "reasoning_summary")
+        {
+            return Ok(());
+        }
         if !matches!(role, "tool_call" | "tool_call_update") {
             match role {
                 "user_message_chunk" => {
@@ -730,19 +766,19 @@ fn group(
     item: usize,
     contiguous: bool,
     limit: u64,
+    cache: &mut BTreeMap<(u64, usize, bool), ToolGroup>,
 ) -> Result<ToolGroup> {
+    let key = (start, item, contiguous);
+    if let Some(group) = cache.get(&key) {
+        return Ok(group.clone());
+    }
     let (gstart, gitem) = if contiguous {
         ("sstart", "sitem")
     } else {
         ("gstart", "gitem")
     };
-    let count = db.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM activity_calls WHERE {gstart}=?1 AND {gitem}=?2 AND end<=?3"
-        ),
-        params![start, item, limit],
-        |r| r.get(0),
-    )?;
+    let actions = action_totals(db, start, item, contiguous, limit)?;
+    let count = actions.values().sum();
     let (end, closed) = db.query_row(
         "SELECT end,closed_end FROM activity_groups WHERE kind=?1 AND start=?2 AND item=?3",
         params![i64::from(contiguous), start, item],
@@ -750,14 +786,88 @@ fn group(
     )?;
     let latest=db.query_row(&format!("SELECT start,item FROM activity_calls WHERE {gstart}=?1 AND {gitem}=?2 AND end<=?3 ORDER BY start DESC,item DESC LIMIT 1"),params![start,item,limit],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,usize>(1)?))).optional()?.map(|(s,i)|preview(db,s,i,limit)).transpose()?;
     let media_count=db.query_row(&format!("SELECT COALESCE(SUM({MEDIA_SQL}),0) FROM activity_calls c WHERE {gstart}=?1 AND {gitem}=?2 AND c.end<=?3"),params![start,item,limit],|r|r.get(0))?;
-    Ok(ToolGroup {
+    let group = ToolGroup {
+        actions: Some(actions),
         media_revision: media_revision(db, start, item, Some(contiguous), limit)?,
         media_count,
         latest,
         position: ToolPosition { start, end, item },
         count,
         closed: closed.is_some_and(|v| v <= limit),
-    })
+    };
+    cache.insert(key, group.clone());
+    Ok(group)
+}
+
+fn action_totals(
+    db: &Connection,
+    start: u64,
+    item: usize,
+    contiguous: bool,
+    limit: u64,
+) -> Result<BTreeMap<String, usize>> {
+    let (gs, gi) = if contiguous {
+        ("sstart", "sitem")
+    } else {
+        ("gstart", "gitem")
+    };
+    // Read only indexed metadata. The original tool bodies can be arbitrarily large.
+    let mut query = db.prepare(&format!(
+        "SELECT
+        (SELECT kind FROM activity_records WHERE cstart=c.start AND citem=c.item AND end<=?3 AND kind IS NOT NULL ORDER BY start DESC,item DESC LIMIT 1),
+        (SELECT status FROM activity_records WHERE cstart=c.start AND citem=c.item AND end<=?3 AND status IS NOT NULL ORDER BY start DESC,item DESC LIMIT 1),
+        (SELECT l.presentation FROM activity_labels l JOIN activity_records r ON r.start=l.start AND r.item=l.item WHERE r.cstart=c.start AND r.citem=c.item AND r.end<=?3 ORDER BY l.start DESC,l.item DESC LIMIT 1)
+        FROM activity_calls c WHERE {gs}=?1 AND {gi}=?2 AND c.end<=?3 ORDER BY c.start,c.item"
+    ))?;
+    let mut rows = query.query(params![start, item, limit])?;
+    let mut totals = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let kind = row
+            .get::<_, Option<String>>(0)?
+            .unwrap_or_else(|| "other".into());
+        let status: Option<String> = row.get(1)?;
+        let presentation: Option<String> = row.get(2)?;
+        let presentation = presentation
+            .map(|text| serde_json::from_str::<ToolPresentation>(&text))
+            .transpose()?;
+        let category = action_category(&kind, status.as_deref(), presentation.as_ref());
+        *totals.entry(category.into()).or_default() += 1;
+    }
+    Ok(totals)
+}
+
+fn action_category<'a>(
+    kind: &'a str,
+    status: Option<&str>,
+    presentation: Option<&ToolPresentation>,
+) -> &'a str {
+    if status == Some("failed") {
+        return "failed";
+    }
+    match presentation.map(|p| p.action.as_str()) {
+        Some("read" | "imageView") => return "read",
+        Some("search" | "listFiles") => return "search",
+        Some("edit") => return "edit",
+        _ => {}
+    }
+    if kind == "other" {
+        match presentation.and_then(|p| p.name.as_deref()) {
+            Some("read" | "read_file" | "Read" | "view_image") => return "read",
+            Some(
+                "write" | "write_file" | "edit" | "edit_file" | "Write" | "Edit" | "apply_patch",
+            ) => return "edit",
+            Some("glob" | "grep" | "web_search" | "Glob" | "Grep" | "WebSearch") => return "search",
+            Some("bash" | "Bash" | "exec_command") => return "execute",
+            Some("web_fetch" | "WebFetch") => return "fetch",
+            Some("exec" | "functions.exec" | "js") => return "script",
+            Some("wait" | "functions.wait" | "wait_agent" | "sleep") => return "wait",
+            _ => {}
+        }
+    }
+    match kind {
+        "read" | "edit" | "search" | "execute" | "fetch" => kind,
+        _ => "other",
+    }
 }
 fn call(
     db: &Connection,
@@ -765,6 +875,7 @@ fn call(
     item: usize,
     limit: u64,
     selected: Option<ToolPosition>,
+    groups: &mut BTreeMap<(u64, usize, bool), ToolGroup>,
 ) -> Result<ToolSummary> {
     let (end,id,gs,gi,ss,si):(u64,String,u64,usize,u64,usize)=db.query_row("SELECT end,id,gstart,gitem,sstart,sitem FROM activity_calls WHERE start=?1 AND item=?2 AND end<=?3",params![start,item,limit],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
     let field = |name: &str| -> Result<Option<String>> {
@@ -788,30 +899,53 @@ fn call(
         kind: field("kind")?.unwrap_or_else(|| "other".into()),
         status: field("status")?.unwrap_or_else(|| "pending".into()),
         detail,
-        group: group(db, gs, gi, false, limit)?,
-        span: group(db, ss, si, true, limit)?,
+        group: group(db, gs, gi, false, limit, groups)?,
+        span: group(db, ss, si, true, limit, groups)?,
     })
 }
 fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<ActivityRead> {
     let mut out = ActivityRead::state(ActivityState::Ready);
+    let mut groups = BTreeMap::new();
     match query {
         ActivityQuery::Ranges { positions } => {
             let mut seen = std::collections::HashSet::new();
+            let mut handled = std::collections::HashSet::new();
+            // A cold page can send slices before the native index is ready.
+            // Consult both disjoint sets of physical records in this snapshot.
+            // Only the nearest predecessor in either set can contain the slice.
             let mut q = db.prepare(
-                "SELECT start,end FROM activity_sources WHERE start<=?1 AND end>=?2 AND end<=?3 AND tools_only IN (0,1) ORDER BY start DESC LIMIT 1",
+                "SELECT start,end,tools_only FROM (
+                    SELECT start,end,tools_only FROM activity_sources
+                    WHERE start<=?1 ORDER BY start DESC LIMIT 1
+                 ) WHERE end>=?2 AND end<=?3 AND tools_only IN (0,1)
+                 UNION ALL
+                 SELECT start,end,0 FROM (
+                    SELECT start,end FROM hidden_native_record
+                    WHERE start<=?1 ORDER BY start DESC LIMIT 1
+                 ) WHERE end>=?2 AND end<=?3",
             )?;
             for p in positions {
-                if let Some((start, end)) = q
+                if let Some((start, end, has_tools)) = q
                     .query_row(params![p.start, p.end, limit], |r| {
-                        Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?))
+                        Ok((
+                            r.get::<_, u64>(0)?,
+                            r.get::<_, u64>(1)?,
+                            r.get::<_, bool>(2)?,
+                        ))
                     })
                     .optional()?
                 {
+                    if !handled.insert(start) {
+                        continue;
+                    }
                     out.handled.push(ToolPosition {
                         start,
                         end,
                         item: 0,
                     });
+                    if !has_tools {
+                        continue;
+                    }
                     let mut q=db.prepare("SELECT start,end,item,cstart,citem FROM activity_records WHERE start=?1 AND end=?2 ORDER BY item LIMIT ?3")?;
                     let rows = q
                         .query_map(params![start, end, PAGE + 1], |r| {
@@ -840,6 +974,7 @@ fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<Activity
                                     end: e,
                                     item: i,
                                 }),
+                                &mut groups,
                             )?)
                         }
                     }
@@ -848,7 +983,7 @@ fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<Activity
         }
         ActivityQuery::Locate { positions } => {
             for p in positions {
-                if let Some((start,item))=db.query_row("SELECT cstart,citem FROM activity_records WHERE start=?1 AND item=?2 AND end=?3 AND end<=?4",params![p.start,p.item,p.end,limit],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,usize>(1)?))).optional()?{out.calls.push(call(db,start,item,limit,Some(p.clone()))?);}
+                if let Some((start,item))=db.query_row("SELECT cstart,citem FROM activity_records WHERE start=?1 AND item=?2 AND end=?3 AND end<=?4",params![p.start,p.item,p.end,limit],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,usize>(1)?))).optional()?{out.calls.push(call(db,start,item,limit,Some(p.clone()),&mut groups)?);}
             }
         }
         ActivityQuery::Tools {
@@ -897,7 +1032,8 @@ fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<Activity
                 rows.reverse();
             }
             for (start, item) in rows {
-                out.calls.push(call(db, start, item, limit, None)?);
+                out.calls
+                    .push(call(db, start, item, limit, None, &mut groups)?);
             }
         }
         ActivityQuery::Records { call, after } => {
@@ -1198,6 +1334,11 @@ mod tests {
             },
         );
         assert_eq!(result.calls.len(), 2);
+        assert_eq!(
+            result.calls[0].group.actions.as_ref().unwrap().get("other"),
+            Some(&9)
+        );
+        assert_eq!(result.calls[1].group.actions, result.calls[0].group.actions);
         assert!(
             result
                 .calls
@@ -1227,6 +1368,83 @@ mod tests {
                 .all(|c| c.group.count == 2 && !c.group.closed)
         );
         assert_eq!(previous.calls[0].status, "pending");
+        assert_eq!(
+            previous.calls[0]
+                .group
+                .actions
+                .as_ref()
+                .unwrap()
+                .get("other"),
+            Some(&2)
+        );
+    }
+
+    #[test]
+    fn semantic_totals_are_snapshot_bound_and_separate_failures_and_remote_fetches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let first = append(
+            &path,
+            json!({"sessionUpdate":"tool_call","toolCallId":"read","kind":"read"}),
+        );
+        append(
+            &path,
+            json!({"sessionUpdate":"tool_call","toolCallId":"fetch","kind":"fetch"}),
+        );
+        append(
+            &path,
+            json!({"sessionUpdate":"tool_call","toolCallId":"failed","kind":"execute"}),
+        );
+        append(
+            &path,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"failed","status":"failed"}),
+        );
+        for (id, name, kind) in [
+            ("script", "exec", "other"),
+            ("javascript", "js", "other"),
+            ("waiting", "wait", "other"),
+            ("classified", "exec", "search"),
+            ("custom", "executor", "other"),
+        ] {
+            append(
+                &path,
+                json!({
+                    "sessionUpdate":"tool_call","toolCallId":id,"kind":kind,"name":name
+                }),
+            );
+        }
+        let result = read_at(
+            dir.path(),
+            &path,
+            &snapshot(&path),
+            ActivityQuery::Locate {
+                positions: vec![first],
+            },
+        );
+        let totals = result.calls[0].group.actions.as_ref().unwrap();
+        assert_eq!(totals.get("read"), Some(&1));
+        assert_eq!(totals.get("fetch"), Some(&1));
+        assert_eq!(totals.get("script"), Some(&2));
+        assert_eq!(totals.get("wait"), Some(&1));
+        assert_eq!(totals.get("search"), Some(&1));
+        assert_eq!(totals.get("other"), Some(&1));
+        assert_eq!(totals.get("failed"), Some(&1));
+        assert_eq!(totals.values().sum::<usize>(), result.calls[0].group.count);
+        let mut invalid = result.clone();
+        invalid.calls[0]
+            .group
+            .actions
+            .as_mut()
+            .unwrap()
+            .insert("read".into(), usize::MAX);
+        assert!(invalid.validate(u64::MAX).is_err());
+        let mut legacy = serde_json::to_value(&result).unwrap();
+        legacy["calls"][0]["group"]
+            .as_object_mut()
+            .unwrap()
+            .remove("actions");
+        let legacy: ActivityRead = serde_json::from_value(legacy).unwrap();
+        assert!(legacy.calls[0].group.actions.is_none());
     }
     #[test]
     fn group_directory_and_detail_record_positions_page_independently() {
@@ -1345,6 +1563,31 @@ mod tests {
         assert_eq!(tail.records.len(), 3);
         assert!(!tail.more);
     }
+    #[test]
+    fn runtime_summaries_do_not_split_a_tool_span() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let first = append(&path, json!({"sessionUpdate":"tool_call","toolCallId":"a"}));
+        append(
+            &path,
+            json!({
+                "sessionUpdate":"agent_thought_chunk",
+                "content":{"type":"text","text":"Checking","_meta":{"io.khor.message":{"kind":"reasoning_summary"}}}
+            }),
+        );
+        let second = append(&path, json!({"sessionUpdate":"tool_call","toolCallId":"b"}));
+        let result = read_at(
+            dir.path(),
+            &path,
+            &snapshot(&path),
+            ActivityQuery::Locate {
+                positions: vec![first, second],
+            },
+        );
+        assert_eq!(result.calls.len(), 2);
+        assert!(result.calls.iter().all(|call| call.span.count == 2));
+    }
+
     #[test]
     fn duplicate_updates_reused_ids_and_thought_boundaries_have_real_membership() {
         let dir = tempfile::tempdir().unwrap();

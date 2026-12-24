@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useHistoryTurnDirectory } from "@/hooks/use-history-turn-directory";
 import { useHistoryReadingTurn } from "@/hooks/use-history-reading-turn";
 import { IconBookmark } from "@/components/icons";
@@ -16,6 +16,13 @@ const TICK_HEIGHT = 24;
 const RAIL_HEIGHT_PERCENT = 55;
 const railWidth = "w-6 shrink-0 md:w-[calc(var(--ctl-md)+var(--gap-in))]";
 
+function previewDate(atMs: TurnLocation["atMs"]) {
+  const date = new Date(atMs ?? Number.NaN);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString(speaking(), { dateStyle: "medium", timeStyle: "short" })
+    : gui.history_turn_preview;
+}
+
 function turnPage(page: HistoryPage) {
   const window = receiveHistoryPage(EMPTY_HISTORY_WINDOW, page, "tail");
   const projection = projectHistory(historyEntries(window), historyReferences(window));
@@ -31,7 +38,7 @@ function savedTurns(key: string): TurnLocation[] {
   }
 }
 
-export function HistoryTurnRail({ id, binding, window, steps, scroller, readingRows, onJump }: {
+export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, window, steps, scroller, readingRows, onJump }: {
   id: string;
   binding: string;
   window: HistoryWindow;
@@ -203,7 +210,6 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
             previewSave.current.focus();
           } else if (event.key === "Escape") dismiss();
         };
-        const date = new Date(turn.atMs ?? Number.NaN);
         const pinned = saved.has(turn.entry);
         const active = activeTurn === turn.entry;
         const nearBookmark = !favoritesOnly && [locations[index - 1], locations[index + 1]].some(neighbor => neighbor && saved.has(neighbor.entry));
@@ -252,7 +258,7 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
               </span>
             </button>
           </PopoverAnchor>
-          <PopoverContent side="right" sideOffset={4} align="center" aria-label={gui.history_turn_preview}
+          {open === turn.entry && <PopoverContent side="right" sideOffset={4} align="center" aria-label={gui.history_turn_preview}
             data-turn-preview={turn.entry} className="w-72 max-w-(--radix-popover-content-available-width) space-y-xxs"
             onPointerEnter={() => reveal(turn.entry)} onPointerLeave={leave}
             onFocusCapture={() => reveal(turn.entry)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) leave(); }}
@@ -261,7 +267,7 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
             onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
             <div className="flex items-center justify-between gap-in">
               <span className="text-caption tabular-nums text-muted-foreground">
-                {Number.isFinite(date.getTime()) ? date.toLocaleString(speaking(), { dateStyle: "medium", timeStyle: "short" }) : gui.history_turn_preview}
+                {previewDate(turn.atMs)}
               </span>
               <Button ref={open === turn.entry ? previewSave : undefined} size="sm" variant="ghost" aria-label={label} title={label} aria-pressed={pinned}
                 data-turn-preview-save onClick={() => save(turn)} icon={<IconBookmark marked={pinned}/>} />
@@ -271,9 +277,9 @@ export function HistoryTurnRail({ id, binding, window, steps, scroller, readingR
               <span className="line-clamp-2 break-words text-callout font-title">{preview.prompt || gui.history_turn_preview}</span>
               {preview.reply && <span className="line-clamp-3 break-words text-callout text-muted-foreground">{preview.reply}</span>}
             </button> : <p role="status" className="text-callout text-muted-foreground">{previewFailed ? gui.history_read_failed : gui.history_searching}</p>}
-          </PopoverContent>
+          </PopoverContent>}
         </Popover>;
       }}</VirtualRows>
     </div>
   </nav>;
-}
+});

@@ -12,6 +12,7 @@ export function importHint(row:ImportRow,reason=row.reason){
     case 'auth_required':return gui.import_sign_in_hint(name);
     case 'identity_conflict':return gui.import_identity_conflict;
     case 'restore_unsupported':return gui.import_update_hint;
+    case 'adapter_unavailable':return gui.import_adapter_unavailable;
     case 'stale':return gui.import_refresh_required;
     case 'running_elsewhere':
     case 'thread_active_writer':return gui.import_writer_hint;

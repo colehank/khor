@@ -157,7 +157,9 @@ pub(super) fn projection_path(
 }
 pub(super) fn cache_file(root: &Path, source_id: &str, acp: bool) -> std::path::PathBuf {
     let dir = root.join(".khor/cache").join(if acp {
-        "acp-messages-v2"
+        // Earlier indexes could give a progress update and the final response
+        // the same extent, causing copy and search to read both as one message.
+        "acp-messages-v3"
     } else {
         // Native tool media no longer contributes standalone message slots.
         "native-turns-v2"

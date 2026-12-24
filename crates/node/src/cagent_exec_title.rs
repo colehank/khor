@@ -1,5 +1,12 @@
 //! Bounded labels for historical Codex `exec` envelopes. Read literal call
 //! arguments only; never execute code or infer shell operations from words.
+use agent_client_protocol::schema::v1::ToolKind;
+
+pub(crate) struct Summary {
+    pub title: String,
+    pub kind: ToolKind,
+}
+
 const MAX_CODE: usize = 64 * 1024;
 fn space(bytes: &[u8], mut at: usize) -> usize {
     while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
@@ -60,7 +67,7 @@ fn quoted(code: &str, at: usize) -> Option<(usize, Option<String>)> {
     }
     None
 }
-fn first_argument(code: &str, at: usize) -> Option<String> {
+fn first_property(code: &str, at: usize) -> Option<(String, usize)> {
     let bytes = code.as_bytes();
     let mut at = space(bytes, at);
     if bytes.get(at) != Some(&b'{') {
@@ -74,14 +81,61 @@ fn first_argument(code: &str, at: usize) -> Option<String> {
         let end = ident(bytes, at);
         (end, code.get(at..end)?.to_owned())
     };
-    if !matches!(key.as_str(), "cmd" | "command" | "description" | "title") {
-        return None;
-    }
     at = space(bytes, end);
     if bytes.get(at) != Some(&b':') {
         return None;
     }
-    quoted(code, space(bytes, at + 1))?.1
+    Some((key, space(bytes, at + 1)))
+}
+
+fn first_argument(code: &str, at: usize) -> Option<String> {
+    let (key, value) = first_property(code, at)?;
+    matches!(key.as_str(), "cmd" | "command" | "description" | "title")
+        .then(|| quoted(code, value).and_then(|(_, text)| text))
+        .flatten()
+}
+
+fn operation(code: &str, at: usize, name: &str) -> (String, ToolKind) {
+    match name {
+        "exec_command" => (
+            first_argument(code, at)
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_else(|| name.into()),
+            ToolKind::Execute,
+        ),
+        "write_stdin" => ("write_stdin".into(), ToolKind::Execute),
+        "web__run" | "web_run" => {
+            let Some((key, value)) = first_property(code, at) else {
+                return ("web.run".into(), ToolKind::Fetch);
+            };
+            let (label, kind, field) = match key.as_str() {
+                "search_query" | "image_query" => ("web.search", ToolKind::Search, "q"),
+                "open" | "click" | "find" | "screenshot" => ("web.open", ToolKind::Fetch, "ref_id"),
+                _ => return ("web.run".into(), ToolKind::Fetch),
+            };
+            let bytes = code.as_bytes();
+            let nested = (bytes.get(value) == Some(&b'['))
+                .then(|| space(bytes, value + 1))
+                .and_then(|index| first_property(code, index))
+                .filter(|(key, _)| key == field)
+                .and_then(|(_, index)| quoted(code, index)?.1);
+            (
+                nested
+                    .filter(|text| !text.trim().is_empty())
+                    .map_or_else(|| label.into(), |text| format!("{label} {text}")),
+                kind,
+            )
+        }
+        "clock__curr_time" => ("clock".into(), ToolKind::Other),
+        "view_image" => (
+            first_property(code, at)
+                .filter(|(key, _)| key == "path")
+                .and_then(|(_, value)| quoted(code, value)?.1)
+                .unwrap_or_else(|| name.into()),
+            ToolKind::Read,
+        ),
+        _ => (name.into(), ToolKind::Other),
+    }
 }
 fn short(text: &str, limit: usize) -> String {
     text.lines()
@@ -93,7 +147,7 @@ fn short(text: &str, limit: usize) -> String {
         .take(limit)
         .collect()
 }
-pub(crate) fn summarize(code: &str) -> Option<String> {
+pub(crate) fn summarize(code: &str) -> Option<Summary> {
     let mut end = code.len().min(MAX_CODE);
     while !code.is_char_boundary(end) {
         end -= 1;
@@ -103,6 +157,7 @@ pub(crate) fn summarize(code: &str) -> Option<String> {
     let mut at = 0;
     let mut labels = Vec::new();
     let mut calls = 0;
+    let mut kind = None;
     while at < bytes.len() && calls < 32 {
         if matches!(bytes[at], b'\'' | b'"' | b'`') {
             let Some((end, _)) = quoted(code, at) else {
@@ -139,14 +194,13 @@ pub(crate) fn summarize(code: &str) -> Option<String> {
             let open = space(bytes, end);
             if end > start && bytes.get(open) == Some(&b'(') {
                 let name = &code[start..end];
-                let label = if name == "exec_command" {
-                    first_argument(code, open + 1)
-                        .map(|text| short(&text, 120))
-                        .filter(|text| !text.is_empty())
-                        .unwrap_or_else(|| name.into())
-                } else {
-                    name.into()
-                };
+                let (label, next) = operation(code, open + 1, name);
+                kind = Some(match kind {
+                    None => next,
+                    Some(prior) if prior == next => prior,
+                    Some(_) => ToolKind::Other,
+                });
+                let label = short(&label, 120);
                 calls += 1;
                 if labels.len() < 3 && !labels.contains(&label) {
                     labels.push(label);
@@ -160,11 +214,17 @@ pub(crate) fn summarize(code: &str) -> Option<String> {
     if labels.is_empty() {
         return None;
     }
-    Some(labels.join(" · ").chars().take(240).collect())
+    Some(Summary {
+        title: labels.join(" · ").chars().take(240).collect(),
+        kind: kind?,
+    })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn summarize(code: &str) -> Option<String> {
+        super::summarize(code).map(|s| s.title)
+    }
     #[test]
     fn literal_commands_are_the_label_not_the_exec_envelope() {
         assert_eq!(summarize(r#"const r=await tools.exec_command({cmd:"git status --short",yield_time_ms:1000});"#).as_deref(),Some("git status --short"));
@@ -213,5 +273,32 @@ mod tests {
             .count()
                 <= 240
         );
+    }
+    #[test]
+    fn wrapper_kinds_follow_literal_operations() {
+        let web =
+            super::summarize(r#"await tools.web__run({search_query:[{q:"Rust bindings"}]});"#)
+                .unwrap();
+        assert_eq!(web.title, "web.search Rust bindings");
+        assert_eq!(web.kind, ToolKind::Search);
+        assert_eq!(
+            super::summarize(r#"await tools.web__run({open:[{ref_id:"https://example.com"}]})"#)
+                .unwrap()
+                .kind,
+            ToolKind::Fetch
+        );
+        assert_eq!(
+            super::summarize("await tools.clock__curr_time({})")
+                .unwrap()
+                .kind,
+            ToolKind::Other
+        );
+        assert_eq!(
+            super::summarize("tools.exec_command({cmd:'id'}); tools.web__run({open:[]})")
+                .unwrap()
+                .kind,
+            ToolKind::Other
+        );
+        assert!(super::summarize("await eval(load('run'))(tasks)").is_none());
     }
 }

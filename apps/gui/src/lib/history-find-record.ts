@@ -7,6 +7,7 @@ import { recordString, prepareEncodedInput, limitedToolOutput } from './history-
 import type { HistoryProjection } from '@/gen/bindings/HistoryProjection';
 import type { HistoryTextTransform } from '@/gen/bindings/HistoryTextTransform';
 import { HistoryPreviewLimit } from './history-record-error';
+import { recordBytes } from './history-record';
 import { recordScaffold, type RecordStringRange } from './history-record-scaffold';
 
 type IO = Pick<ReturnType<typeof historySource>, 'record' | 'project'>;
@@ -63,7 +64,7 @@ function recordReader(io: IO, ref: HistoryRecordRef, mediaPreview=false) {
       if(!chunk||chunk.offset!==from||typeof chunk.data!=='string'||chunk.data.length>4*Math.ceil(CHUNK_BYTES/3))throw new Error('invalid media record chunk');
       const raw=atob(chunk.data),next=from+raw.length;
       if(!raw.length||raw.length>CHUNK_BYTES||next>ref.end||chunk.next!==(next<ref.end?next:null))throw new Error('invalid media record continuation');
-      return Uint8Array.from(raw,char=>char.charCodeAt(0));
+      return recordBytes(raw);
     })();
     buffered.set(from,job);void job.catch(()=>{});return job;
   };
@@ -88,7 +89,7 @@ function recordReader(io: IO, ref: HistoryRecordRef, mediaPreview=false) {
           throw new Error('history search record reply did not advance within its range');
         if (chunk.next !== (from + encoded.length < ref.end ? from + encoded.length : null))
           throw new Error('history search record continuation does not match its bytes');
-        cached = { offset: from, bytes: Uint8Array.from(encoded, char => char.charCodeAt(0)) };
+        cached = { offset: from, bytes: recordBytes(encoded) };
         const pause = account(cached.bytes.length);
         if (pause) await pause;
       }

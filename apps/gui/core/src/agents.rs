@@ -377,7 +377,7 @@ pub fn dsh_transcript(native_id: &str) -> Result<Vec<DshLine>, String> {
         })
         .collect())
 }
-/// Every DSH conversation in this machine's DSH home, newest first.
+/// Top-level DSH conversations on this machine, newest first.
 ///
 /// Reads the store DSH writes (`khor agents dsh` runs the same scan); a
 /// machine without DSH is an empty list, not an error.
@@ -385,6 +385,7 @@ pub fn dsh_conversations() -> Vec<DshConversation> {
     khor_node::dsh_sessions::sessions()
         .unwrap_or_default()
         .into_iter()
+        .filter(|session| !session.is_subagent)
         .map(|session| DshConversation {
             id: session.id,
             cwd: session.cwd,

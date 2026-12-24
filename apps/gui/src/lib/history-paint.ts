@@ -1,6 +1,6 @@
 import type { HistoryRecordRef } from '@/gen/bindings/HistoryRecordRef';
 import type { HistoryEntry } from '@/gen/bindings/HistoryEntry';
-import { applyAcpUpdate, isUserMessage, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
+import { applyAcpUpdate, browserCompletionTitle, isRuntimeSummary, isUserMessage, completedTurnProcess, turnElapsed, type AcpItem, type AcpUpdate } from './acp-view';
 import { gui } from '../gen/catalog';
 import { messageCoverage, type MessageCoverage } from './history-message';
 import { HISTORY_CACHE_LIMITS } from './history-window';
@@ -26,6 +26,8 @@ export type HistoryItem = (AcpItem | SessionDiagnostic) & {
   displayKey?: string;
   message?: MessageCoverage;
   atMs?: number;
+  completeMessage?: boolean;
+  lastAtMs?: number;
   /** Contributions belong only to the currently retained bounded window. */
   historyEntries: string[];
   historyRecords: { entry: string; record: HistoryRecordRef | null }[];
@@ -46,7 +48,7 @@ export function historyReferenceBetween(reference: HistoryRecordRef, left?: Hist
 }
 
 export type HistoryPaintStep = HistoryItem | AcpItem | {
-  who: 'boundary'; turn?: string; atMs?: number; missing?: boolean;
+  who: 'boundary'; turn?: string; atMs?: number; durationMs?: number; missing?: readonly HistoryRecordRef[];
 };
 
 function timeOf(entry: HistoryEntry) {
@@ -59,9 +61,10 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
   const record = entry.record ?? null;
   // A referenced raw record may contain text we have not projected. Never
   // concatenate the visible fragments across it into an invented message.
-  if (references.length && (!record || (previousRecord && references.some(reference =>
-    historyReferenceBetween(reference, previousRecord, record)))))
-    out.push({who:'boundary', missing: true});
+  if (references.length && (!record || previousRecord)) {
+    const missing = record ? references.filter(reference => historyReferenceBetween(reference, previousRecord, record)) : references;
+    if (missing.length) out.push({who:'boundary', missing});
+  }
   const nextRecord = record ?? previousRecord;
   const frame = entry.frame;
   if (frame.kind === 'capture_gap') {
@@ -74,7 +77,9 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
       : {who: 'sys', text: frame.text, severity: frame.severity};
     if (diagnostic) out.push({...diagnostic, historyKey: `${entry.key}:diagnostic`, atMs: timeOf(entry),
       historyEntries: [entry.key], historyRecords: [{entry: entry.key, record}]});
-    if (frame.kind === 'turn') out.push({who: 'boundary', turn: frame.stop, atMs: timeOf(entry)});
+    if (frame.kind === 'turn') out.push({
+      who: 'boundary', turn: frame.stop, atMs: timeOf(entry), durationMs: entry.duration_ms,
+    });
     return nextRecord;
   }
   if (frame.kind !== 'note')
@@ -116,6 +121,10 @@ export function appendHistoryEntry(out: HistoryPaintStep[], entry: HistoryEntry,
         clear:'content' in update?(update.content==null||Array.isArray(update.content)&&update.content.length===0):(prior?.who==='tool'&&prior.toolChange?.clear)||false,
       }}:{}),
       ...(atMs === undefined ? {} : { atMs }),
+      ...(next.who === 'agent' ? {
+        completeMessage: entry.starts_message && !prior,
+        lastAtMs: timeOf(entry) ?? prior?.lastAtMs,
+      } : {}),
       ...(spans===undefined ? {} : {historyTextSpans:spans}),
       ...(entry.message ? {message:messageCoverage(prior?.message, entry)} : {}),
       historyKey: prior?.historyKey ?? (entry.message ? `${entry.message.start}:0:0` : `${entry.key}:${index - start}`),
@@ -152,27 +161,81 @@ export function projectHistory(entries: HistoryEntry[], references: HistoryRecor
   return { entries, references, steps, lastRecord, items };
 }
 
-export function completedHistoryWork(steps: readonly HistoryPaintStep[]) {
-  const turns: { keys: string[]; elapsed?: number }[] = [];
-  let prompt: HistoryItem | undefined;
-  let items: (AcpItem & { historyKey: string })[] = [];
+/** Keep the original text boundaries and identity keys. Only a proven tool
+ * result or control record can be skipped by both timing and turn folding. */
+export function resolvedHistorySteps(steps: HistoryPaintStep[], covered: ReadonlySet<HistoryRecordRef>) {
+  if (!covered.size) return steps;
+  return steps.filter(item => item.who !== 'boundary' || !item.missing?.every(ref => covered.has(ref)));
+}
+
+/** A journal seals turns explicitly. Native histories can instead start a new
+ * prompt, or end with a whole recorded reply. A page edge alone proves neither. */
+export function completedHistoryWork(steps: readonly HistoryPaintStep[],
+  { latest = false, older = false }: { latest?: boolean; older?: boolean } = {}) {
+  const turns: { keys: string[]; finalKey: string; elapsed?: number }[] = [];
+  let start: number | undefined;
+  // The first prompt can precede the bounded window. Never substitute the
+  // timestamp of the first loaded tool for that missing prompt.
+  let started = false;
+  let delivered = false;
+  let items: (HistoryItem & AcpItem)[] | undefined = [];
+  const reset = (atMs?: number) => {
+    start = atMs;
+    started = true;
+    delivered = false;
+    items = [];
+  };
+  const finish = (end?: number, duration?: number, tail = false) => {
+    const measured = duration !== undefined && Number.isSafeInteger(duration) && duration >= 0;
+    const parts = items;
+    if (!parts) return;
+    // A cursor only proves that more history exists. Without the prompt or
+    // a turn end, ordinary tool calls interleaved with unlabelled paragraphs
+    // must not collapse the entire window into the last message.
+    if (!started && !delivered && !measured) {
+      if (!older) return;
+      if (tail && !parts.some(item => item.who === 'thought' ||
+        (item.who === 'agent' && (item.semantic === 'commentary' || item.semantic === 'partial_answer')))) return;
+    }
+    const range = completedTurnProcess(parts);
+    if (!range) return;
+    const reply = parts[range.final];
+    if (tail && !reply.completeMessage && !(reply.who === 'agent' && reply.semantic === 'final_answer')) return;
+    const last = parts.at(-1);
+    turns.push({
+      keys: range.indices.map(index => parts[index].historyKey),
+      finalKey: reply.historyKey,
+      elapsed: measured ? duration : turnElapsed(start, end ?? last?.lastAtMs ?? last?.atMs ?? reply.atMs),
+    });
+  };
   for (const item of steps) {
+    if (isRuntimeSummary(item)) continue;
     if (item.who === 'boundary') {
-      if (prompt && item.turn === 'EndTurn') {
-        const range = completedTurnProcess(items);
-        if (range) turns.push({keys: items.slice(range.first, range.final).map(part => part.historyKey),
-          elapsed: turnElapsed(prompt.atMs, item.atMs)});
-      }
       if (!item.turn && !item.missing) continue;
-      prompt = undefined;
-      items = [];
+      if (item.turn === 'EndTurn' || item.turn === 'end_turn') finish(item.atMs, item.durationMs);
+      if (item.missing) items = undefined;
+      else reset();
     } else if ('historyKey' in item) {
-      if (isUserMessage(item) || item.who === 'sys') {
-        prompt = isUserMessage(item) ? item : undefined;
-        items = [];
-      } else if (prompt) items.push(item);
+      if (item.who === 'sys') {
+        items = undefined;
+      } else if (isUserMessage(item)) {
+        finish();
+        reset(item.atMs);
+      } else if (items) {
+        // Native records can omit a prompt between two delivered replies.
+        // Keep adjacent final blocks and their attachments together.
+        const browser = item.who === 'agent' && browserCompletionTitle(item.text) !== undefined;
+        const final = item.who === 'agent' && item.semantic === 'final_answer' && !browser;
+        if (delivered && !final && !browser && item.who !== 'resource') {
+          finish();
+          reset();
+        }
+        items.push(item);
+        if (final) delivered = true;
+      }
     }
   }
+  if (latest) finish(undefined, undefined, true);
   return turns;
 }
 

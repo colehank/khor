@@ -7,6 +7,7 @@ import {recordString,recordStringChunks,limitedToolOutput} from './history-recor
 import {HistoryPreviewLimit,HistoryReadError,HistoryRecordBoundaryError} from './history-record-error';
 import {reserveHistoryRecordBytes} from './history-record-budget';
 import {paintHistory,type HistoryItem} from './history-paint';
+import {readHistoryWithRetry} from './history-read-retry';
 export {historyRecordFailure} from './history-record-error';
 
 type Source=Pick<ReturnType<typeof historySource>,'page'|'record'|'project'>;
@@ -20,7 +21,7 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
  // Keep transport failures distinct from malformed bytes and parser limits.
  async function read<T>(request: () => Promise<T | null>): Promise<T> {
   let value: T | null;
-  try { value=await request(); }
+  try { value=await readHistoryWithRetry(request,signal); }
   catch(cause){ check(); throw new HistoryReadError('History source request failed',{cause}); }
   check();
   if(value===null)throw new HistoryReadError('History source closed');

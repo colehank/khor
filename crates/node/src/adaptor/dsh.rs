@@ -99,9 +99,14 @@ pub fn utterances_of(text: &str) -> Vec<Utterance> {
                 }
             }
             Some("tool/result") => {
+                // DeepSeek Harness stores the result id beside the tool
+                // message. Keep the older envelope spelling as a fallback,
+                // but never collapse valid results onto the generic
+                // "tool" id.
                 let call = event
-                    .pointer("/data/toolCallId")
+                    .pointer("/data/message/toolCallId")
                     .and_then(|c| c.as_str())
+                    .or_else(|| event.pointer("/data/toolCallId").and_then(|c| c.as_str()))
                     .unwrap_or("tool");
                 let content = event
                     .pointer("/data/message/content")
@@ -351,6 +356,20 @@ mod tests {
                     "is_error": true,
                 })),
             ]
+        );
+    }
+
+    #[test]
+    fn a_nested_tool_result_id_settles_the_matching_tool() {
+        let nested = r#"{"type":"tool/result","seq":21,"time":3,"data":{"message":{"role":"tool","toolCallId":"call_nested","content":[{"type":"text","text":"ok"}]}}}"#;
+        assert_eq!(
+            utterances_of(nested),
+            vec![Utterance::ToolDone(serde_json::json!({
+                "type": "tool_result",
+                "tool_use_id": "call_nested",
+                "content": [{ "type": "text", "text": "ok" }],
+                "is_error": false,
+            }))]
         );
     }
 

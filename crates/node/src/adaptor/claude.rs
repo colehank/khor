@@ -18,6 +18,25 @@ use super::{Adaptor, CRASH_GRACE_MS, Procs, Sighting, Sweep, read_text};
 /// the badge that can never reach zero.
 const WAITING_FOR_PERMISSION: &str = "permission prompt";
 
+fn agent_file_id(path: &Path) -> Option<&str> {
+    let id = path.file_stem()?.to_str()?;
+    (path.extension()? == "jsonl" && id.starts_with("agent-")).then_some(id)
+}
+
+/// Older Claude versions stored sidechains next to the main transcript.
+/// Require the file's own agent identity, not a name or a parent reference alone.
+fn flat_subagent_id(path: &Path) -> Option<&str> {
+    use std::io::{BufRead, BufReader, Read};
+    let id = agent_file_id(path)?;
+    let mut first = String::new();
+    BufReader::new(std::fs::File::open(path).ok()?.take(256 * 1024))
+        .read_line(&mut first)
+        .ok()?;
+    let row: serde_json::Value = serde_json::from_str(&first).ok()?;
+    (row["isSidechain"] == true && row["agentId"].as_str() == id.strip_prefix("agent-"))
+        .then_some(id)
+}
+
 /// Claude's live status file. Unknown fields are ignored on purpose:
 /// the vendor adds them between patch versions, and a session that
 /// khor can otherwise read must not vanish because a field appeared.
@@ -395,7 +414,10 @@ impl Claude {
     pub(crate) fn import_path(&self, sid: &str, cwd: &Path) -> Option<PathBuf> {
         let leaf = crate::live::clean_leaf(sid);
         let (path, id) = self.unique_transcript_path(&leaf, None).ok()??;
-        if id != sid || !path.symlink_metadata().ok()?.is_file() {
+        if id != sid
+            || !path.symlink_metadata().ok()?.is_file()
+            || flat_subagent_id(&path).is_some()
+        {
             return None;
         }
         let canonical = path.canonicalize().ok()?;
@@ -407,24 +429,37 @@ impl Claude {
         Some(path)
     }
 
-    pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
-        let mut rows = Vec::new();
-        let Ok(projects) = std::fs::read_dir(self.projects_dir()) else {
-            return rows;
-        };
-        for project in projects.flatten() {
-            let Ok(entries) = std::fs::read_dir(project.path()) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
-                    continue;
-                }
-                let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+    fn project_entries(&self) -> impl Iterator<Item = std::fs::DirEntry> {
+        fn entries(path: PathBuf) -> impl Iterator<Item = std::fs::DirEntry> {
+            std::fs::read_dir(path)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+        }
+        entries(self.projects_dir()).flat_map(|project| entries(project.path()))
+    }
+
+    pub(crate) fn stored_sessions(&self) -> crate::session_import::NativeSessions {
+        let mut sessions = crate::session_import::NativeSessions::default();
+        for entry in self.project_entries() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                // A nested transcript can repeat the parent's sessionId.
+                // Only exclude its own file identity from upstream ACP lists.
+                let Ok(children) = std::fs::read_dir(path.join("subagents")) else {
                     continue;
                 };
-                rows.push(khor_acp::CatalogSession {
+                for child in children.flatten() {
+                    if let Some(id) = agent_file_id(&child.path()) {
+                        sessions.subagents.insert(id.to_owned());
+                    }
+                }
+            } else if let Some(id) = flat_subagent_id(&path) {
+                sessions.subagents.insert(id.to_owned());
+            } else if path.extension().is_some_and(|ext| ext == "jsonl")
+                && let Some(id) = path.file_stem().and_then(|stem| stem.to_str())
+            {
+                sessions.roots.push(khor_acp::CatalogSession {
                     id: id.to_owned(),
                     cwd: cwd_in(&path).map(PathBuf::from).unwrap_or_default(),
                     title: read_transcript_title(&path),
@@ -433,7 +468,7 @@ impl Claude {
                 });
             }
         }
-        rows
+        sessions
     }
 
     /// **Every directory this vendor remembers working in**, for the
@@ -939,6 +974,33 @@ pub(crate) fn utterances_of(text: &str) -> Vec<Utterance> {
         }
     }
     out
+}
+
+/// Claude writes request snapshots beside user-visible messages in its
+/// transcript. These exact envelopes contain no replay utterance. Require
+/// their identifying fields so unknown future record kinds remain readable.
+pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
+    match record["type"].as_str() {
+        Some("api-request-shape") => {
+            record["sessionId"].is_string()
+                && record["shapeHash"].is_string()
+                && record["version"].is_string()
+                && record["shape"].is_object()
+        }
+        Some("api-request-blob") => {
+            record["sessionId"].is_string()
+                && record["hash"].is_string()
+                && record["message"].is_object()
+        }
+        Some("attachment") => {
+            let value = &record["attachment"];
+            record["sessionId"].is_string()
+                && value["type"] == "prompt_snapshot"
+                && (value["systemPrompt"].is_array() || value["systemPrompt"].is_string())
+                && value.get("tools").is_none_or(serde_json::Value::is_array)
+        }
+        _ => false,
+    }
 }
 
 /// This vendor's name, which is also the category its rows carry. Named
@@ -1899,7 +1961,10 @@ mod tests {
         text.push_str("{\"type\":\"custom-title\",\"customTitle\":");
         std::fs::write(&path, &text).unwrap();
         assert_eq!(claude.ai_title(&leaf).as_deref(), Some("新名称"));
-        assert_eq!(claude.stored_sessions()[0].title.as_deref(), Some("新名称"));
+        assert_eq!(
+            claude.stored_sessions().roots[0].title.as_deref(),
+            Some("新名称")
+        );
 
         let exact = "a".repeat(4096);
         std::fs::write(&path, custom(id, &exact)).unwrap();

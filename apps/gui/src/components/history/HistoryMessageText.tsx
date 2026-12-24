@@ -83,7 +83,7 @@ export function HistoryMessageText({id, binding, coverage, text, children}: {
   // replacement at the same offset, a rewind or a source change.
   const prefix = result?.owner===owner && result.end<range.end ? result.text : undefined;
   const body = available ?? (!current?.error ? current?.text ?? cached ?? prefix : undefined);
-  return <div ref={box} className="min-h-touch" data-history-message={range.start}
+  return <div ref={box} className={body === undefined ? "min-h-touch" : undefined} data-history-message={range.start}
     data-history-text-start={body!==undefined?range.start:coverage.from}
     data-history-text-end={body!==undefined?(available!==undefined?range.end:result?.end??range.end):range.block_end}
     aria-busy={visible && !inline && !current} style={{minHeight:!inline && (!visible||body===undefined&&!current?.error) ? height || undefined : undefined}}>

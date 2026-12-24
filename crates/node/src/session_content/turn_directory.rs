@@ -90,8 +90,8 @@ struct Checkpoint {
     context: String,
     limited: Option<u64>,
 }
-// V6 also identifies oversized control records that have no visible body.
-const ACTIVITY_VERSION: i64 = 6;
+// Rebuild older directories that stopped at large context snapshots.
+const ACTIVITY_VERSION: i64 = 13;
 
 fn checkpoint(
     conn: &Connection,
@@ -359,6 +359,7 @@ fn build(
             parse,
             start,
             target,
+            acp,
             indexed,
             &mut context,
             &mut limited,

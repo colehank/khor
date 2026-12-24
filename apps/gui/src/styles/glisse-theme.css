@@ -51,6 +51,13 @@
 .lg-scroll-area.lg-scroll[data-bar][data-soften=backdrop][data-foot]>.lg-scroll-view{
   --lg-edge-fade:linear-gradient(to bottom,var(--khor-scroll-head-fade),#000 calc(100% - var(--lg-edge-bottom-size)),rgb(0 0 0 / .8) calc(100% - .85 * var(--lg-edge-bottom-size)),rgb(0 0 0 / .5) calc(100% - .6 * var(--lg-edge-bottom-size)),rgb(0 0 0 / .4) 100%);
 }
+/* A floating composer can carry text above the glass. End the transcript
+   at its measured top, using the same mask and reserved room as the reader. */
+.lg-scroll-area.lg-scroll[data-bar][data-soften=filter]:has(>:is([data-chat-scroll],[data-machine-chat-scroll])),
+.lg-scroll-area.lg-scroll[data-bar][data-soften=backdrop]>:is([data-chat-scroll],[data-machine-chat-scroll]){
+  --khor-chat-edge:calc(100% - var(--chat-composer-room,0rem));
+  --lg-edge-fade:linear-gradient(to bottom,var(--khor-scroll-head-fade),#000 calc(var(--khor-chat-edge) - var(--gap-in)),transparent var(--khor-chat-edge));
+}
 /* Navigation stays in the SDK Sidebar; the active pane has its own Toolbar. */
 [data-settings-navigation] [data-more-open]{font-size:var(--text-body);line-height:var(--text-body--line-height)}
 [data-settings-navigation] [data-more-glyph]{flex:none;color:var(--muted-foreground)}

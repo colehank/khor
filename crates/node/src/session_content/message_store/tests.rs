@@ -321,9 +321,7 @@ fn unavailable_or_corrupt_cache_is_distinct_from_cancelled_or_truncated_source()
     assert!(matches!(run(), Err(PageError::CacheUnavailable(_))));
     fs::remove_file(&hidden).unwrap();
     run().unwrap();
-    let cache = hidden
-        .join("cache/acp-messages-v2")
-        .join(format!("{}.sqlite3", blake3::hash(b"source").to_hex()));
+    let cache = cache_file(log.root.path(), "source", true);
     fs::write(&cache, b"broken SQLite header").unwrap();
     assert!(matches!(run(), Err(PageError::CacheUnavailable(_))));
     fs::remove_file(cache).unwrap();
@@ -340,6 +338,23 @@ fn unavailable_or_corrupt_cache_is_distinct_from_cancelled_or_truncated_source()
         ),
         Err(PageError::Read(_))
     ));
+}
+
+#[test]
+fn same_id_different_phases_have_independent_copy_and_search_ranges() {
+    let (log, mut writer) = Journal::new();
+    let mut progress = chunk(AGENT, "Checking", "turn", Some("shared"));
+    progress["notification"]["update"]["_meta"] = json!({"io.khor.message":{"kind":"commentary"}});
+    let start = emit(&mut writer, progress);
+    let mut answer = chunk(AGENT, "Result", "turn", Some("shared"));
+    answer["notification"]["update"]["content"]["_meta"] =
+        json!({"io.khor.message":{"kind":"final_answer"}});
+    let end = emit(&mut writer, answer);
+    let rows = log.read().records;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].text.as_ref().unwrap().message_end, start);
+    let result = rows[1].text.as_ref().unwrap();
+    assert_eq!((result.message_start, result.message_end), (start, end));
 }
 
 #[test]

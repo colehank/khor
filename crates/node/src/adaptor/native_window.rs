@@ -1,4 +1,4 @@
-//! Display classification for large Codex records. Physical windows and their cursors
+//! Display classification for large native records. Physical windows and their cursors
 //! remain exactly the same as legacy reads. These facts affect only deferred GUI rows.
 use super::*;
 use crate::adaptor::transcript_window::{Record, SCAN_BYTES};
@@ -15,8 +15,10 @@ pub struct NativeWindow {
 }
 
 fn is_hidden(line: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(line)
-        .is_ok_and(|event| crate::adaptor::codex::is_replay_metadata(&event))
+    serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|event| {
+        crate::adaptor::codex::is_replay_metadata(&event)
+            || crate::adaptor::claude::is_replay_metadata(&event)
+    })
 }
 
 fn edges(record: Record<'_>) -> Option<(Range<u64>, bool, bool)> {
@@ -286,6 +288,12 @@ mod tests {
             "/payload/state/agents_md",
             54218,
         );
+        let reasoning = line_of_size(
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{
+                "type":"Reasoning","id":"r1","summary_text":[],"raw_content":[""]}}}),
+            "/payload/item/raw_content/0",
+            294_096,
+        );
         let done = line_of_size(
             json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"compact-done"},"padding":""}}),
             "/payload/padding",
@@ -301,7 +309,7 @@ mod tests {
             "/payload/padding",
             80_000,
         );
-        for bytes in [&compact, &state, &done, &tool, &media] {
+        for bytes in [&compact, &state, &reasoning, &done, &tool, &media] {
             file.write_all(bytes).unwrap();
         }
         let version = FileVersion::of(&file).unwrap();
@@ -335,7 +343,7 @@ mod tests {
                 }
             }
             assert_eq!(public, vec![Utterance::Compaction("compact-done".into())]);
-            let tool_at = (compact.len() + state.len() + done.len()) as u64;
+            let tool_at = (compact.len() + state.len() + reasoning.len() + done.len()) as u64;
             assert!(
                 refs.iter().all(|r| r.start >= tool_at),
                 "{forward}: {refs:?}"
@@ -439,6 +447,63 @@ mod tests {
         assert!(!codex::is_replay_metadata(
             &json!({"type":"session_meta","payload":{}})
         ));
+    }
+
+    #[test]
+    fn claude_request_snapshots_are_hidden_but_tools_and_unknown_records_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        let size = 70_000;
+        for event in [
+            json!({"type":"api-request-shape","sessionId":"s","shapeHash":"h","version":"1","shape":{}}),
+            json!({"type":"api-request-blob","sessionId":"s","hash":"h","message":{}}),
+            json!({"type":"attachment","sessionId":"s","attachment":{"type":"prompt_snapshot","systemPrompt":[],"tools":[]}}),
+            json!({"type":"attachment","sessionId":"s","attachment":{"type":"prompt_snapshot","systemPrompt":["prompt"]}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t"}]}}),
+            json!({"type":"attachment","sessionId":"s","attachment":{"type":"prompt_snapshot","systemPrompt":false}}),
+            json!({"type":"api-request-blob","sessionId":"s","message":{}}),
+        ] {
+            let mut row = event;
+            row["padding"] = json!("");
+            file.write_all(&line_of_size(row, "/padding", size))
+                .unwrap();
+        }
+        let mut cursor = None;
+        let mut ranges = Vec::new();
+        loop {
+            let raw = prepare_read(&mut file, "src", cursor.as_ref(), false, &|| false).unwrap();
+            let window =
+                NativeWindow::prepare(dir.path(), "src", &mut file, raw, cursor.as_ref(), &|| {
+                    false
+                })
+                .unwrap();
+            window.validate().unwrap();
+            let page = window
+                .into_page(
+                    "src",
+                    cursor.as_ref(),
+                    false,
+                    crate::adaptor::claude::utterances_of,
+                    &|| false,
+                )
+                .unwrap();
+            ranges.extend(page.hidden);
+            cursor = page.older;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        ranges.sort_by_key(|r| r.start);
+        ranges.dedup();
+        assert_eq!(
+            ranges,
+            [
+                0..70_000,
+                70_000..140_000,
+                140_000..210_000,
+                210_000..280_000
+            ]
+        );
     }
 
     #[test]
