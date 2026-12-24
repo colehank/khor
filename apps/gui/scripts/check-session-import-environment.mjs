@@ -263,6 +263,14 @@ async function checkProfile(browser, usage, profile) {
         return action.kind==='refresh' && action.agent==='custom-work';
       });
       if (profile==='faults') {
+        // Registration already listed this session. A later list failure
+        // revokes admission, but its independent read route still works.
+        const [source] = rows;
+        const cached = row(source.id);
+        await cached.locator('[data-side-open]').click();
+        const preview = page.locator('[data-import-preview]:visible');
+        const message = preview.locator('[data-chat-column]').getByText(source.text,{exact:true}).first();
+        await message.waitFor();
         for (const fault of ['list-login','list-disconnect']) {
           writeFileSync(join(home,'fault'),fault);
           const failed = refreshCustom();
@@ -272,7 +280,14 @@ async function checkProfile(browser, usage, profile) {
           const catalog = await bridge.catalog();
           assert.equal(catalog.agents.find(agent=>agent.agent==='custom-work')?.status,'failed');
           assert.equal((await bridge.sessions()).length,0);
-          assert.equal(await page.locator('[data-import-row]').count(),0);
+          const hint = fault==='list-login' ? /sign in to custom-work/i : /refresh to check available actions/i;
+          await preview.locator('[data-import-review]').getByText(hint).waitFor();
+          await message.waitFor();
+          assert.equal(await page.locator('[data-import-row]').count(),1);
+          assert.equal(await cached.getAttribute('data-import-intent'),'preview');
+          assert(await cached.locator('[data-import-select]').isDisabled());
+          assert.equal(await preview.locator('[data-import-single]').count(),0);
+          await assertReadonly(preview,true);
           assert.equal(await importHeader().locator('details').count(),0,'the header stays compact after a source failure');
           assert(await importHeader().locator('[data-import-confirm]').isDisabled());
         }
