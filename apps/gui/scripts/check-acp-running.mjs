@@ -14,7 +14,7 @@ for(const width of [1200,390,320]){
  const context=await browser.newContext({viewport:{width,height:850},colorScheme:'dark',hasTouch:width<600,isMobile:width<600});const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  const api=(cmd,args={})=>page.evaluate(async({cmd,args})=>{const response=await fetch(location.origin+'/api/'+cmd,{method:'POST',body:JSON.stringify(args)});if(!response.ok)throw Error(await response.text());return response.json();},{cmd,args});
  try{
- await page.goto(scene('claude'));assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');const input=page.locator('[data-chat-input]');await input.waitFor();await page.waitForTimeout(500);
+ await page.goto(scene('claude')+'&history=long');assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');const input=page.locator('[data-chat-input]');await input.waitFor();await page.waitForTimeout(500);
  const id='gui/ai-elements-review';await api('__ai_preview/runtime-hold',{hold:true});
  await input.fill('Original foreground');await page.locator('[data-chat-send]:not([inert]):not([inert] *)').click();await page.locator('[data-chat-stop]:not([inert]):not([inert] *)').waitFor();
  // Configuration still works during the running prompt, with actual receipt ownership.
@@ -42,8 +42,19 @@ for(const width of [1200,390,320]){
  if(width===1200){
    await page.locator('[data-row="gui/ai-elements-plan"] [data-row-open]').click();await page.locator('[data-row="gui/ai-elements-review"] [data-row-open]').click();await page.locator(`[data-queued-input="${token}"]`).waitFor();
  }
+ // While reading history, the floating return button must clear all queue actions.
+ await page.locator('[data-chat-scroll]').evaluate(view=>{
+   view.dispatchEvent(new WheelEvent('wheel',{deltaY:-view.clientHeight,bubbles:true}));
+   view.scrollTop-=view.clientHeight;
+ });
+ const back=page.locator('[data-chat-bottom]:not([aria-hidden=true])');
+ await back.waitFor();
+ const button=await back.boundingBox(),queue=await page.locator('[data-chat-input-queue]').boundingBox();
+ assert(button.y+button.height<=queue.y,'return button overlaps the queued message');
  assert.equal(await input.inputValue(),'');await page.screenshot({path:`${out}/queued-${width}.png`});
  await page.locator('[data-queued-input]').getByRole('button',{name:'取消',exact:true}).click();await until(async()=>await page.locator('[data-queued-input]').count()===0,'cancel removes queued input');
+ await back.click();
+ await back.waitFor({state:'hidden'});
  await input.fill('Dispatch once '+width);await page.locator('[data-chat-delivery]').click();await page.getByRole('menuitemradio',{name:'本轮结束后发送',exact:true}).click();await page.locator('[data-chat-send]:not([inert]):not([inert] *)').click();await page.locator('[data-queued-input]').waitFor();
  await api('__ai_preview/runtime-finish',{id});await until(async()=>await page.locator('[data-queued-input]').count()===0,'end dispatch drains queue');
  // Unknown outcome stays recoverable and is never replayed by the UI.

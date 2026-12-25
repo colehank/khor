@@ -423,10 +423,10 @@ export function AgentRuntimeStatus({ item, startedAt, confirmation, ticking }: {
   item?: AcpItem | null; startedAt: number; confirmation?: boolean; ticking: boolean;
 }) {
   const label = confirmation ? gui.chat_confirmation : runtimeLabel(item) || gui.chat_reasoning_active;
-  return <div data-chat-runtime-status data-runtime-active={item?.who === 'compaction' && item.status !== 'in_progress' ? 'false' : 'true'} className="flex min-w-0 items-center pb-in text-callout text-muted-foreground">
+  return <div data-chat-runtime-status data-runtime-active={item?.who === 'compaction' && item.status !== 'in_progress' ? 'false' : 'true'} className="flex w-full min-w-0 items-center text-caption text-muted-foreground">
     {item?.who === 'compaction' && !confirmation
       ? <ShrinkIcon aria-hidden className={`me-in size-4 shrink-0 ${item.status === 'in_progress' ? 'motion-safe:animate-pulse' : ''}`} />
-      : <span aria-hidden className="me-in size-2 shrink-0 rounded-full bg-foreground motion-safe:animate-pulse" />}
+      : <span aria-hidden className="me-in size-1.5 shrink-0 rounded-full bg-foreground motion-safe:animate-pulse" />}
     <span data-runtime-label className="truncate" role="status">{label}</span>
     {(item?.who !== 'compaction' || item.status === 'in_progress') && <RuntimeElapsed startedAt={startedAt} ticking={ticking} />}
   </div>;

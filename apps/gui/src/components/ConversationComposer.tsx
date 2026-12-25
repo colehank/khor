@@ -25,12 +25,16 @@ export function ConversationComposer({children,readingViewport}:{children:ReactN
     const insets={paddingLeft:`${Math.max(0,left-frame.left)}px`,paddingRight:`${Math.max(0,frame.right-right)}px`};
     for(const key of ['paddingLeft','paddingRight'] as const)if(element.style[key]!==insets[key])element.style[key]=insets[key];
    }
-   const box=footer.querySelector('[data-chat-box]');
+   // The footer reserves reading space for the entire queue and notices.
+   // Only the glass itself should pick up colour from the transcript.
+   const box=footer.querySelector('[data-chat-box]')?.getBoundingClientRect();
    const bounds=box && footer.getBoundingClientRect();
    const room=`${bounds?.height ?? 0}px`;
-   const glass=`${box && bounds ? bounds.bottom-box.getBoundingClientRect().top : 0}px`;
+   const glass=`${box && bounds ? bounds.bottom-box.top : 0}px`;
+   const inset=`${box && bounds ? bounds.bottom-box.bottom : 0}px`;
    if(screen.style.getPropertyValue('--chat-composer-room')!==room)screen.style.setProperty('--chat-composer-room',room);
    if(screen.style.getPropertyValue('--chat-glass-room')!==glass)screen.style.setProperty('--chat-glass-room',glass);
+   if(screen.style.getPropertyValue('--chat-glass-inset')!==inset)screen.style.setProperty('--chat-glass-inset',inset);
   };
   // Measuring writes the transcript's reserved room. Coalesce observer
   // notifications outside their delivery phase instead of resizing an
@@ -45,6 +49,7 @@ export function ConversationComposer({children,readingViewport}:{children:ReactN
    observer.disconnect();content.disconnect();
    screen.style.removeProperty('--chat-composer-room');
    screen.style.removeProperty('--chat-glass-room');
+   screen.style.removeProperty('--chat-glass-inset');
   };
  },[element,readingViewport]);
  return <BarSeat at="above"><ConversationGlassContext.Provider value={true}><div ref={seat} data-conversation-composer data-composer-wide={!narrow||undefined}>{children}</div></ConversationGlassContext.Provider></BarSeat>;

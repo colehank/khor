@@ -13,7 +13,7 @@ import type {CommandRecord} from '@/gen/bindings/CommandRecord';
 import {KhorHeader,SessionAdd,KhorSend} from '@/views/SessionPreferences';
 import {sessionDrafts, syncSessionDrafts, useSessionDraft} from '@/hooks/use-session-draft';
 import {useUpdateBlocker} from '@/lib/update-readiness';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   compose,
@@ -295,9 +295,8 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             </Button>
           </div>
         )}
-        {shownMsgs.map((m, i) => (
+        {shownMsgs.map((m, i) => <Fragment key={m.id}>
           <MsgLine
-            key={m.id}
             session={id}
             m={m}
             latestReply={m.id === latestReplyId}
@@ -309,7 +308,9 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
             onSession={onSession}
             linked={m.command?.session ? sessions.find((row) => row.id === m.command?.session) : undefined}
           />
-        ))}
+          {runningAgent && m.command === runningAgent && <AgentRuntimeStatus item={runningItem} startedAt={runningAgent.started_at_ms}
+            ticking={active && !hidden} confirmation={runningAgent.status === "blocked"} />}
+        </Fragment>)}
         </div>
       </ScrollArea>
       </div>
@@ -335,10 +336,10 @@ export function MachineChat({ id, active = true, onSession, sessions = [] }: { i
           existing={pendingFileSources(pending.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),attachmentMachine,landsOn)}
           into={into} onInto={setInto} destinationBusy={attachments.items.some(fileTransferring)} onCancel={()=>{attachments.discardUnconfirmed();attachmentPanel.close();}}
           onConfirm={entries=>{const confirmed=attachments.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
-        {runningAgent && <AgentRuntimeStatus key={runningAgent.id} item={runningItem} startedAt={runningAgent.started_at_ms}
-          ticking={active && !hidden} confirmation={runningAgent.status === "blocked"} />}
         <Composer stacked
-          floating={showReturn && <ScrollToBottom data-machine-chat-bottom material="conversation" placement="composer" onClick={toBottom}/>}
+          floating={showReturn && <ScrollToBottom data-machine-chat-bottom material="conversation" placement="composer"
+            replyStatus={runningAgent?.status === 'running' && shownMsgs.at(-1)?.command === runningAgent ? 'replying' : undefined}
+            onClick={toBottom}/>}
           attachmentPreview={<ComposerAttachments key={id} items={pending}
             onAdd={sending||attachments.busy ? undefined : attach}
             onRemove={key=>{attachments.remove(key);if(pending.find(item=>item.key===key)?.error)setRefused(null);}}
