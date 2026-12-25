@@ -26,7 +26,6 @@
 /* Text inside the glass shares the transcript's measure. The shell adds its
    existing padding outside that measure, including at the viewport limit. */
 [data-composer-column]{max-width:calc(var(--measure) + 2 * var(--chat-text-inset))}
-[data-chat-runtime-status]{padding-inline:var(--chat-text-inset)}
 @media (prefers-reduced-motion:no-preference) and (forced-colors:none){
   @supports (background-clip:text) or (-webkit-background-clip:text){
     [data-runtime-active="true"] [data-runtime-label]{
@@ -50,6 +49,13 @@
 [data-chat-surface]>[data-conversation-composer]:has([data-chat-box]),[data-session-screen][data-deck-at="top"]>[data-session-composer]:has([data-chat-box]){bottom:var(--attachment-panel-room,0rem)}
 [data-conversation-composer] [data-chat-box],
 [data-conversation-composer] :is(button,a,input,textarea,[role="dialog"]){pointer-events:auto}
+/* Clear both the transcript and the return button from the strip occupied by
+   queued messages or settings feedback, including the portalled mobile seat. */
+:is([data-session-screen],[data-chat-surface]):has([data-chat-input-queue],[data-conversation-composer]>:is([role=status],[role=alert])){
+  --khor-chat-underlay:transparent;
+  --chat-return-lift:calc(var(--chat-composer-room,0rem) - var(--chat-glass-room,0rem));
+}
+[data-chat-box]>[data-scroll-to-bottom]{bottom:calc(100% + var(--chat-return-lift,0rem))}
 :is([data-chat-surface],[data-session-screen][data-deck-at="top"]) :is([data-chat-scroll],[data-machine-chat-scroll]){padding-bottom:calc(var(--chat-composer-room,0rem) + var(--gap-pane));scroll-padding-bottom:calc(var(--chat-composer-room,0rem) + var(--gap-in))}
 [data-chat-surface] [data-history-scrollbar]{bottom:var(--chat-composer-room,0rem)}
 [data-chat-surface] [data-history-edge-loading="newer"]{bottom:calc(var(--chat-composer-room,0rem) + var(--gap-in))}

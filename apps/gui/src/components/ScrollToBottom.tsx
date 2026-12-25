@@ -30,7 +30,7 @@ const ReturnControl=memo(function ReturnControl({fresh,replyStatus,placement='vi
     className={cn('absolute z-10',placement==='composer'?'bottom-full right-0 mb-in':'bottom-in right-row',className)}>
     <IconArrow to="down"/>
     {replyStatus === 'replying' && <span aria-hidden="true" data-chat-bottom-ring
-      className="pointer-events-none absolute -inset-xxs rounded-full border-(length:--badge-stroke) border-transparent border-t-state-busy motion-safe:animate-spin" />}
+      className="pointer-events-none absolute inset-0 rounded-full border-(length:--badge-stroke) border-transparent border-t-state-busy motion-safe:animate-spin" />}
     {replyStatus === 'complete' && <span aria-hidden="true" data-chat-bottom-dot
       className="pointer-events-none absolute right-0 top-0 size-in rounded-full bg-badge" />}
   </Control>;

@@ -245,7 +245,8 @@ try {
   assert.deepEqual(await taskA.locator('[data-chat-tool]').evaluateAll(rows=>rows.map(row=>row.dataset.toolId)),['device-list','session-list']);
   const stop=page.locator('[data-chat-stop]');
   assert.equal(await taskA.getAttribute('aria-busy'),'true');
-  const runtime=page.locator('[data-chat-runtime-status]');
+  const runtime=page.locator('[data-chat-column] [data-chat-runtime-status]');
+  assert.equal(await page.locator('[data-composer-column] [data-chat-runtime-status]').count(),0);
   assert.match(await runtime.innerText(), /读取|Read/);
   assert.doesNotMatch(await runtime.innerText(), /mcp__khor__sessions/);
   assert.equal(await taskA.locator('[data-chat-message] [data-message-actions]').count(),0);

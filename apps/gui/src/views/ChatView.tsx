@@ -1845,7 +1845,7 @@ export function ChatView({
   const runtimeItem = !still && history?.window.latest === true && latestBody?.who !== 'sys'
     && (inTurn || latestBody?.who === 'compaction') ? latestBody : null;
   const showRuntimeStatus = !hideComposer && !still && !gone && !awaitingConfirmation
-    && (inTurn || runtimeItem?.who === 'compaction');
+    && (awaitingReply || runtimeItem?.who === 'compaction');
   const statusCompaction = showRuntimeStatus && runtimeItem?.who === 'compaction'
     && !runtimeItem.summary.length && !runtimeItem.error ? runtimeItem : null;
   const rawItems = useMemo(
@@ -2398,7 +2398,12 @@ export function ChatView({
             </AgentActivityDisclosure>
           </div>;
         }}</VirtualRows>
-        {history&&<HistoryReadBoundary side="newer" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}/>}
+        {/* Reuse the reserved tail space so starting or finishing a turn
+            changes neither the virtual rows nor the height of the footer. */}
+        {history && <HistoryReadBoundary side="newer" state={history} waiting={historyEdgeLoading} retry={()=>void historyView.current?.retry()}>
+          {showRuntimeStatus && <AgentRuntimeStatus key={id} item={runtimeItem} startedAt={startedAt ?? observedTurnStart ?? 0}
+            ticking={watch && !hidden} />}
+        </HistoryReadBoundary>}
         </div>
         {notice&&<div data-chat-notice role={notice.severity==='error'?'alert':'status'} className="rounded-md bg-fill p-row text-callout"><strong>{notice.title}</strong>{notice.message&&<p>{notice.message}</p>}<Button size="sm" onClick={()=>setNotice(null)}>关闭</Button></div>}
         {controlError&&<p role="alert" className="text-destructive">{controlError}</p>}
@@ -2492,8 +2497,6 @@ export function ChatView({
             existing={pendingFileSources(files.items.filter(file=>file.path!==null||file.transfer&&file.transfer.state!=='awaiting'),machine,home??machine??'会话所在机器')}
             into={into} onInto={setInto} destinationBusy={files.items.some(fileTransferring)} onCancel={()=>{files.discardUnconfirmed();attachmentPanel.close();}}
             onConfirm={entries=>{const confirmed=files.confirm(entries);attachmentPanel.close();box.current?.appendFiles(confirmed);}}/>
-          {showRuntimeStatus && <AgentRuntimeStatus key={id} item={runtimeItem} startedAt={startedAt ?? observedTurnStart ?? 0}
-            ticking={watch && !hidden} />}
           <div className="relative flex items-end">
             {/* The agent's own commands, above the box that will carry
                 them. Absolute so opening it does not push the

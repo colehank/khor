@@ -271,9 +271,11 @@ try {
     const stop = page.locator("[data-chat-stop]");
     const confirmation = page.locator('[data-chat-turn-progress="confirmation"]');
     await stop.waitFor();
-    const runtime = page.locator("[data-composer-column] [data-chat-runtime-status]");
+    const runtime = page.locator("[data-chat-runtime-status]");
     const secondsOnly = / \([1-5]?\d s\)$/;
     await runtime.waitFor();
+    assert(await runtime.evaluate(el => !!el.closest('[data-chat-column]')), "the turn owns the runtime line in the transcript");
+    assert.equal(await page.locator('[data-composer-column] [data-chat-runtime-status]').count(), 0);
     assert.equal(await runtime.locator("[data-runtime-label]").innerText(), "工作中");
     assert.match(await runtime.textContent(), secondsOnly);
     assert.equal(await reasoning.innerText(), "思考过程");
@@ -336,8 +338,8 @@ try {
       "distinct public summaries retain the original collapsed disclosure");
     assert.equal(await page.locator("[data-reasoning-toggle]").count(), 2, "status updates create no thought disclosure");
     await second.click();
-    assert.equal(await page.locator("[data-chat-column]").getByText(longSummary).count(), 0,
-      "the current summary has a single home above the composer, even when activity is expanded");
+    assert.equal(await page.locator("[data-chat-column]").getByText(longSummary).count(), 1,
+      "the current summary appears only at the tail, even when activity is expanded");
     queue.push(note("tool_call", { toolCallId: "read-long", title: `Read ${longPath}`, kind: "read", status: "in_progress", rawInput: { path: longPath } }));
     await page.locator("[data-chat-tool]").waitFor();
     assert.match(await runtime.innerText(), /读取/);
@@ -579,6 +581,11 @@ try {
         await selection.waitFor({state:"hidden"});
       }
     }
+    // With the review diff collapsed the short transcript may not span the
+    // return threshold. Exercise both wheel gestures on the long reply.
+    const paragraphs = Array.from({length: 35}, (_, i) => `阅读记录 ${i + 1}。这里保留足够长的历史，用于检查展开与流式回复时的位置。`);
+    queue.push(note("agent_message_chunk", {content: {type: "text", text: "\n\n" + paragraphs.join("\n\n")}}));
+    await page.getByText(paragraphs.at(-1), {exact: true}).waitFor({state: 'attached'});
     const resume=page.locator('[data-chat-bottom]:not([aria-hidden=true])');
     if(await resume.isVisible())await resume.click();
     else await page.locator("[data-chat-scroll]").evaluate((el) => { el.scrollTop = el.scrollHeight; });
@@ -625,8 +632,7 @@ try {
     await bottom.click();
     await bottom.waitFor({state: 'hidden'});
     await page.screenshot({ path: join(out, `${name}-approval.png`) });
-    queue.push(note("agent_message_chunk", { content: { type: "text", text: "\n\n" + Array.from({ length: 35 }, (_, i) => `阅读记录 ${i + 1}。这里保留足够长的历史，用于检查展开与流式回复时的位置。`).join("\n\n") } }),
-      note("tool_call", { toolCallId: "scroll-anchor", title: "Read scrolling details", kind: "read", status: "completed", rawInput: { path: "/work/scroll.txt" } }),
+    queue.push(note("tool_call", { toolCallId: "scroll-anchor", title: "Read scrolling details", kind: "read", status: "completed", rawInput: { path: "/work/scroll.txt" } }),
       note("agent_message_chunk", { content: { type: "text", text: "这是尾部阅读位置。" } }));
     const scrollTool = page.locator('[data-tool-id="scroll-anchor"]'), scrollToggle = scrollTool.locator("[data-tool-toggle]");
     const scrollingActivity=page.locator('[data-chat-older-tools][data-tool-latest="scroll-anchor"]');
@@ -651,7 +657,7 @@ try {
     const tailGap = await page.locator("[data-chat-scroll]").evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
     assert(tailGap <= 2, `tail follows animated streaming growth, gap=${tailGap}`);
     assert.equal(await bottom.count(), 0, 'following streamed growth hides the return control');
-    const reading = page.getByText("阅读记录 18。这里保留足够长的历史，用于检查展开与流式回复时的位置。", { exact: true });
+    const reading = page.getByText(paragraphs[17], { exact: true });
     const composer = page.locator("[data-chat-box]");
     const composerTop = (await composer.boundingBox()).y;
     const readingTop = await page.locator("[data-chat-scroll]").evaluate((el) => {
@@ -681,10 +687,17 @@ try {
       return { animation: style.animationName, width: parseFloat(style.borderTopWidth), top: style.borderTopColor, side: style.borderRightColor };
     });
     assert.match(ringStyle.animation, /spin/);
-    assert(ringStyle.width > 0 && ringStyle.top !== ringStyle.side, 'the outer ring has a visible rotating arc');
+    assert(ringStyle.width > 0 && ringStyle.top !== ringStyle.side, 'the button rim has a visible rotating arc');
     assert.equal(await dot.count(), 0, 'streaming has not completed');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await ring.evaluate(el => getComputedStyle(el).animationName), 'none');
+    const rimOffsets = await ring.evaluate(el => {
+      // A spinning square's transformed bounds grow between quarter turns.
+      const button = el.closest('[data-chat-bottom]').getBoundingClientRect();
+      const arc = el.getBoundingClientRect();
+      return ['left', 'top', 'right', 'bottom'].map(side => arc[side] - button[side]);
+    });
+    assert(rimOffsets.every(offset => Math.abs(offset) <= 0.5), `arc follows the button circumference: ${rimOffsets}`);
     const deliverChunk = async text => {
       const painted = page.waitForResponse(async response =>
         response.url().endsWith('/history_page') && (await response.text()).includes(text));

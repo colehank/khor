@@ -66,6 +66,13 @@ if (runtime.mode === 'frontend') {
   }
   const deviceRows=realData?await fetch('/__real_data/devices',{method:'POST',body:'{}'}).then(async response=>{if(!response.ok)throw new Error('Local reads unavailable');return await response.json() as DeviceRow[];}).catch(()=>[]):undefined;
   const fixture = createLabFixture(true, {deviceRows,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
+  // Exercise the normal streaming path over existing history. Hold the last
+  // frame on request so the return button can be inspected at any time.
+  const reply = query.get('reply');
+  if (!realData && runtime.scene === 'claude' && (reply === 'hold' || reply === 'play')) {
+    fixture.request('__ai_preview/runtime-hold', {hold: reply === 'hold'});
+    fixture.request('chat_say', {id: scene.session, text: '再检查一次撤销快捷键和文件切换。'});
+  }
   // Seed the data boundary before App's first settings read. A later
   // theme write can otherwise lose to the previous page's saved answer.
   if(preview)fixture.request('set_config',{name:'theme',value:preview.theme});
