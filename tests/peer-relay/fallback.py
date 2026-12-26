@@ -97,6 +97,7 @@ try:
     call(peer,'grant-terminal',b,gateway_runtime,aid,sibling['id'],'write')
     healthy=launch([peer,'terminal',a,'127.0.0.1:0',bid,baddr,sibling['id'],sibling['generation'],'healthy-sibling-view','write']);assert receive(healthy)['ok']
     middle=launch([peer,'serve-peer-relay',m,'127.0.0.1:0']);maddr=receive(middle)['addresses'][0]
+    middle_bind='127.0.0.1:%d' % int(maddr.rsplit(':',1)[1])
     bg=call(peer,'forward-allow',b,'target',config('target.json',dict(source=aid,middle=mid,session=session['id'],generation=session['generation'])),60000)[0]['grant']
     mg=call(peer,'forward-allow',m,'middle',config('middle.json',dict(source=aid,target=bid,target_hint=baddr,target_grant=bg,session=session['id'],generation=session['generation'])),60000)[0]['grant']
     fallback=config('fallback.json',dict(enabled=True,middle=mid,hint=maddr,grant='missing-grant' if case=='no-grant' else mg))
@@ -309,9 +310,10 @@ try:
         # The first fault has already installed the explicit Peer Relay
         # carrier. Fail only that existing carrier and allow a fresh Peer
         # Relay candidate to restore the same bound view. The replacement
-        # intentionally uses the middle node. Fault the middle's UDP port,
-        # then reopen it only after the active carrier reports failure so the
-        # replacement can use the same relay without masking the handoff.
+        # intentionally uses the middle node. Stop that relay process after
+        # the active carrier is in use, then restart it on the same address.
+        # This models a stale relay endpoint more faithfully than dropping an
+        # arbitrary UDP destination from the client process.
         assert reply['_network']['after']['mode']=='peer_relay', reply
         log=root/f'process-{children.index(client)}.stderr'
         before_recovery_log=log.read_bytes()
@@ -320,7 +322,6 @@ try:
         # to the public Relay and the active-carrier recovery branch is never
         # exercised.
         gate.wedged=True
-        mapping[:8]=struct.pack('Q',4|(int(maddr.rsplit(':',1)[1])<<16))
         outcome={}
         def recover():
             try:
@@ -333,9 +334,15 @@ try:
                 outcome['error']=error
         worker=threading.Thread(target=recover)
         worker.start()
+        time.sleep(.2)
+        middle.send_signal(signal.SIGINT)
+        try: middle.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            middle.kill(); middle.wait(timeout=3)
+        replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
+        replacement_address=receive(replacement_middle)['addresses'][0]
+        assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
         wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
-        mapping[:8]=struct.pack('Q',0)
-        gate.wedged=False
         worker.join(timeout=6)
         if worker.is_alive(): raise TimeoutError('active recovery response missing')
         if 'error' in outcome: raise outcome['error']
