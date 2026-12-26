@@ -152,8 +152,10 @@ impl OpenedConnection {
         framed: bool,
         permission: impl Fn() -> P,
     ) -> Result<Exchange> {
-        self.exchange_until_observed(bytes, limit, deadline, monitor, framed, permission, None)
-            .await
+        self.exchange_until_observed(
+            bytes, limit, deadline, monitor, framed, permission, None, false,
+        )
+        .await
     }
     /// Opt-in coordination only. The ordinary exchange has no observer or
     /// alternate-carrier behavior. The caller retains the original deadline.
@@ -167,6 +169,7 @@ impl OpenedConnection {
         framed: bool,
         permission: impl Fn() -> P,
         observer: Option<&RecoveryObserver>,
+        handoff_on_stall: bool,
     ) -> Result<Exchange> {
         let observer = observer.filter(|_| monitor && framed && self.recovery.is_some());
         if let Some(observer) = observer {
@@ -328,6 +331,7 @@ impl OpenedConnection {
                         proof=&mut observation=>proof?,
                     }
                 };
+                let mut report_rejected = false;
                 if confirmed {
                     if let Some(observer) = observer { observer.stalled(); }
                     tokio::select! {
@@ -348,6 +352,7 @@ impl OpenedConnection {
                         } else {false};
                         report_attempts+=1;
                         reported.store(if applied {2}else{1},Ordering::Release);
+                        report_rejected = !applied;
                         eprintln!("{{\"business_recovery\":{{\"path_report\":\"{}\",\"connection_preserved\":true}}}}",if applied {"accepted"}else{"rejected"});
                         if !applied && report_attempts<2
                             && deadline.saturating_duration_since(tokio::time::Instant::now())>Duration::from_millis(500)
@@ -365,6 +370,13 @@ impl OpenedConnection {
                             continue;
                         }
 
+                }
+                // An explicitly selected active carrier is owned by the
+                // outer fallback controller. Once the bounded path report has
+                // been rejected twice, return immediately so that controller
+                // can spend the remaining request budget on a fresh carrier.
+                if confirmed && handoff_on_stall && report_rejected {
+                    break Ok(Exchange::Unresponsive);
                 }
                 if confirmed && let Some(observer) = observer {
                     // Native restoration gets its original observation window.

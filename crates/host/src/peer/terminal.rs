@@ -1631,7 +1631,9 @@ impl TerminalClient {
             _ => None,
         };
         let scope = request.scope.clone();
-        let result = self.exchange_observed(request, deadline, observer).await;
+        let result = self
+            .exchange_observed(request, deadline, observer, !allow_redial)
+            .await;
         let Err(failure) = &result else {
             return result;
         };
@@ -1737,13 +1739,14 @@ impl TerminalClient {
     }
 
     async fn exchange(&self, request: Request, deadline: Instant) -> Result<Reply> {
-        self.exchange_observed(request, deadline, None).await
+        self.exchange_observed(request, deadline, None, false).await
     }
     async fn exchange_observed(
         &self,
         mut request: Request,
         deadline: Instant,
         observer: Option<&khor_network::p2p::RecoveryObserver>,
+        handoff_on_stall: bool,
     ) -> Result<Reply> {
         let started = Instant::now();
         tokio::time::timeout_at(deadline.into(), async {
@@ -1781,6 +1784,7 @@ impl TerminalClient {
                     request.progress,
                     || self.host.authorize(peer),
                     observer,
+                    handoff_on_stall,
                 )
                 .await?
             {
