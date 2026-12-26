@@ -46,6 +46,7 @@ class RelayGate:
         self.listener = socket.socket(); self.listener.bind(('127.0.0.1', 0)); self.listener.listen()
         self.url = 'http://127.0.0.1:%d/' % self.listener.getsockname()[1]
         self.backend = None; self.wedged = False; self.probing = False; self.closed = False
+        self.connection_count = 0; self.drop_existing_before = None
         self.data_delay=0; self.drop_from=None; self.data_seen=0
         self.data_dropped = self.control_pongs = 0; self.connections = []; self.errors = []
         self.thread = threading.Thread(target=self.accept, daemon=True); self.thread.start()
@@ -60,6 +61,8 @@ class RelayGate:
 
     def connect(self, client):
         backend = None
+        self.connection_count += 1
+        connection_id = self.connection_count
         try:
             if not self.backend: raise ValueError('fixture backend not ready')
             backend = socket.create_connection(self.backend, 3)
@@ -87,7 +90,7 @@ class RelayGate:
                             try: due,raw,payload=pending.get(timeout=.1)
                             except queue.Empty: continue
                             while not self.closed and time.monotonic()<due: time.sleep(max(0,min(.05,due-time.monotonic())))
-                            if self.wedged or (from_server and self.drop_from is not None and payload[1:33]==self.drop_from):
+                            if self.wedged or (self.drop_existing_before is not None and connection_id <= self.drop_existing_before) or (from_server and self.drop_from is not None and payload[1:33]==self.drop_from):
                                 self.data_dropped+=1;continue
                             if not self.closed: transmit(raw)
                     except OSError: pass
@@ -102,7 +105,7 @@ class RelayGate:
                         data_frame=opcode==2 and payload[:1] in [b'\x04',b'\x05',b'\x06',b'\x07']
                         if data_frame: self.data_seen+=1
                         source_blocked=(from_server and self.drop_from is not None and payload[1:33]==self.drop_from)
-                        if data_frame and (self.wedged or source_blocked):
+                        if data_frame and (self.wedged or (self.drop_existing_before is not None and connection_id <= self.drop_existing_before) or source_blocked):
                             self.data_dropped += 1
                             continue
                         if data_frame and self.data_delay>0:

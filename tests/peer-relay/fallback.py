@@ -23,7 +23,7 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
-if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500']:
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
     raise ValueError('unknown fallback fixture')
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
@@ -299,6 +299,17 @@ try:
         if case not in ['native-return','ready-race','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
         if case in ['native-unblock-observe','relay-return','relay-unblock-observe','healthy-slow','ready-race']:timer.join(timeout=1)
         assert reply['ok'] and elapsed<5000, reply
+    if case=='active-recovery':
+        # The first fault has already installed the explicit Peer Relay
+        # carrier. Fail only that existing outer connection and allow a new
+        # carrier to connect through the same relay fixture.
+        gate.wedged=False
+        gate.drop_existing_before=gate.connection_count
+        replacement, replacement_elapsed=act(client,{'op':'read','cursor':0},within=5)
+        assert replacement['ok'] and replacement_elapsed<5000
+        observed=(root/f'process-{children.index(client)}.stderr').read_bytes()
+        assert b'active_path_failed' in observed and b'replacement_ready' in observed
+        reply=replacement
     actual_mode=reply['_network']['after']['mode']
     native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case in ['native-unblock-observe','relay-unblock-observe'] and actual_mode=='auto_direct_relay')
     if native_won:
