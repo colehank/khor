@@ -163,7 +163,7 @@ impl FallbackTerminal {
             let detach = matches!(action, Action::Detach);
             let result = flow
                 .client()
-                .act_observed(action.clone(), deadline, false, None, step)
+                .act_observed_without_redial(action.clone(), deadline, false, None, step)
                 .await;
             let reply = match result {
                 Ok(reply) => reply,

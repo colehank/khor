@@ -1498,6 +1498,33 @@ impl TerminalClient {
         observer: Option<&khor_network::p2p::RecoveryObserver>,
         step: ClientStep,
     ) -> Result<Reply> {
+        self.act_observed_mode(action, deadline, foreground, observer, step, true)
+            .await
+    }
+    /// The outer Peer Relay fallback owns carrier replacement. Avoid an inner
+    /// redial here so a failed active carrier is surfaced to that controller
+    /// as `Unresponsive` instead of being converted into a lower-level dial
+    /// error after retrying the stale route.
+    async fn act_observed_without_redial(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        step: ClientStep,
+    ) -> Result<Reply> {
+        self.act_observed_mode(action, deadline, foreground, observer, step, false)
+            .await
+    }
+    async fn act_observed_mode(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        step: ClientStep,
+        allow_redial: bool,
+    ) -> Result<Reply> {
         if matches!(action, Action::Attach { .. }) {
             return error("use attach for a new view");
         }
@@ -1526,6 +1553,7 @@ impl TerminalClient {
                     },
                     deadline,
                     observer,
+                    allow_redial,
                 )
                 .await?;
             self.writable = ready.ok && self.write_view && ready.value["writable"] == true;
@@ -1564,6 +1592,7 @@ impl TerminalClient {
                 },
                 deadline,
                 observer,
+                allow_redial,
             )
             .await?;
         if !reply.ok {
@@ -1590,6 +1619,7 @@ impl TerminalClient {
         request: Request,
         deadline: Instant,
         observer: Option<&khor_network::p2p::RecoveryObserver>,
+        allow_redial: bool,
     ) -> Result<Reply> {
         let retry = match &request.action {
             Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
@@ -1604,7 +1634,8 @@ impl TerminalClient {
         let Err(failure) = &result else {
             return result;
         };
-        if observer.is_some()
+        if !allow_redial
+            || observer.is_some()
             || !self.recovery_version
             || !failure.is::<Unresponsive>()
             || retry.is_none()
