@@ -88,6 +88,21 @@ function SessionEntry({session, selected, onPick}: {
   </button>;
 }
 
+function keepSelectedInViewport(root: HTMLDivElement) {
+  // Do not use Element.scrollIntoView here. It is allowed to move every
+  // scrollable ancestor, which makes the whole Lab shell jump when a row is
+  // selected. Move only Khor's own Glisse viewport instead.
+  const target = root.querySelector<HTMLElement>('[data-session][aria-current]')
+    ?? root.querySelector<HTMLElement>('[data-workspace][aria-current]');
+  const viewport = root.closest<HTMLElement>('.directory-viewport');
+  if (!target || !viewport) return;
+  const view = viewport.getBoundingClientRect();
+  const row = target.getBoundingClientRect();
+  const inset = 6;
+  if (row.top < view.top + inset) viewport.scrollTop -= view.top + inset - row.top;
+  else if (row.bottom > view.bottom - inset) viewport.scrollTop += row.bottom - (view.bottom - inset);
+}
+
 function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pick<DirectoryProps, 'groups' | 'group' | 'selected' | 'pane' | 'onWorkspace' | 'onPick'>) {
   const root = useRef<HTMLDivElement>(null);
   const initial = useMemo(() => new Set(group ? [group.key] : groups.slice(0, 1).map(item => item.key)), [group, groups]);
@@ -104,7 +119,7 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
     if (selected.archived) setExpandedArchives(previous => previous.has(selected.workspace) ? previous : new Set(previous).add(selected.workspace));
   }, [selected]);
   useLayoutEffect(() => {
-    root.current?.querySelector('[aria-current]')?.scrollIntoView({block: 'nearest'});
+    if (root.current) keepSelectedInViewport(root.current);
   }, [selected, pane, expandedWorkspaces, expandedArchives]);
 
   return <div ref={root} className="directory-tree-body" role="tree" aria-label="工作区与会话">
