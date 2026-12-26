@@ -383,6 +383,10 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   const filtered=!!query||!!agent;
   const empty=offline?gui.import_status_offline:!home?gui.import_no_machines:query?gui.no_matches:gui.import_empty;
   const list=useMemo(()=>{
+    // Atlas mounts the modern workspace tree when embedded. Avoid constructing
+    // the legacy virtual SideList at all on that path, especially for large
+    // discovery catalogs where the old row descriptors are otherwise wasted.
+    if(embedded)return null;
     const agentsById=new Map(catalog?.agents.map(agent=>[agent.agent,agent]));
     const sideRows:SideRow[]=ordered.map(({row,group})=>{
       const sourceAgent=agentsById.get(row.agent);
@@ -406,7 +410,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     });
     return <SideList rows={sideRows} loading={loading} query="" filtered={filtered} virtual
       label={group=>group} empty={empty} none={gui.no_matches} mark={{'data-import-list':''}}/>;
-  },[ordered,catalog,checking,home,failures,face,previewKey,message,showPreview,picked,batch,loading,filtered,empty,language]);
+  },[embedded,ordered,catalog,checking,home,failures,face,previewKey,message,showPreview,picked,batch,loading,filtered,empty,language]);
   const reload=useCommittedCallback(()=>{if(home)void refresh(home,true);});
   const modernList=useMemo(()=>{
     const notice=error&&<div data-import-error role="alert" className="session-import-directory-error text-callout text-state-failed"><span className="min-w-0 flex-1">{error}</span><Button size="sm" variant="ghost" onClick={reload}>{gui.import_recheck}</Button></div>;
