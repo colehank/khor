@@ -7,6 +7,40 @@ use alacritty_terminal::{
     vte::ansi::{Color, CursorShape, Processor},
 };
 use std::sync::{Arc, Mutex};
+
+/// Colors and cell flags owned by the Khor terminal contract.
+///
+/// The active backend currently adapts Alacritty values into these types. A
+/// future Ghostty backend can implement the same contract without leaking its
+/// own representation into GPUI or SessionView.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalColor {
+    Spec { r: u8, g: u8, b: u8 },
+    Foreground,
+    Background,
+    Cursor,
+    Named(u8),
+    Indexed(u8),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellFlags(u8);
+
+impl CellFlags {
+    pub const BOLD: Self = Self(1 << 0);
+    pub const HIDDEN: Self = Self(1 << 1);
+    pub const INVERSE: Self = Self(1 << 2);
+    pub const WIDE_CHAR: Self = Self(1 << 3);
+    pub const WIDE_CHAR_SPACER: Self = Self(1 << 4);
+
+    fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    pub fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+}
 struct Size {
     columns: usize,
     lines: usize,
@@ -35,9 +69,9 @@ impl EventListener for Events {
 pub struct GridCell {
     pub text: String,
     pub width: usize,
-    pub foreground: Color,
-    pub background: Color,
-    pub flags: Flags,
+    pub foreground: TerminalColor,
+    pub background: TerminalColor,
+    pub flags: CellFlags,
     pub cursor: bool,
 }
 pub struct GridSnapshot {
@@ -47,6 +81,21 @@ pub struct GridSnapshot {
     pub alternate_screen: bool,
     pub application_cursor: bool,
     pub bracketed_paste: bool,
+}
+
+/// Backend-neutral terminal state used by the desktop workbench.
+pub trait TerminalEngine {
+    fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>>;
+    fn application_cursor(&self) -> bool;
+    fn snapshot(&self) -> GridSnapshot;
+    fn scroll(&mut self, lines: i32);
+    fn scroll_to_bottom(&mut self);
+    fn resize(&mut self, columns: usize, lines: usize) -> bool;
+    fn dimensions(&self) -> (usize, usize);
+}
+
+pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
+    Grid::new(columns, lines).map(|grid| Box::new(grid) as Box<dyn TerminalEngine>)
 }
 pub struct Grid {
     terminal: Term<Events>,
@@ -129,9 +178,9 @@ impl Grid {
                     } else {
                         1
                     },
-                    foreground: cell.fg,
-                    background: cell.bg,
-                    flags: cell.flags,
+                    foreground: terminal_color(cell.fg),
+                    background: terminal_color(cell.bg),
+                    flags: cell_flags(cell.flags),
                     cursor: content.cursor.shape != CursorShape::Hidden
                         && content.cursor.point == point,
                 });
@@ -167,6 +216,71 @@ impl Grid {
         (self.terminal.columns(), self.terminal.screen_lines())
     }
 }
+
+impl TerminalEngine for Grid {
+    fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>> {
+        Grid::feed_in_epoch(self, bytes, authority)
+    }
+
+    fn application_cursor(&self) -> bool {
+        Grid::application_cursor(self)
+    }
+
+    fn snapshot(&self) -> GridSnapshot {
+        Grid::snapshot(self)
+    }
+
+    fn scroll(&mut self, lines: i32) {
+        Grid::scroll(self, lines)
+    }
+
+    fn scroll_to_bottom(&mut self) {
+        Grid::scroll_to_bottom(self)
+    }
+
+    fn resize(&mut self, columns: usize, lines: usize) -> bool {
+        Grid::resize(self, columns, lines)
+    }
+
+    fn dimensions(&self) -> (usize, usize) {
+        Grid::dimensions(self)
+    }
+}
+
+fn terminal_color(color: Color) -> TerminalColor {
+    match color {
+        Color::Spec(value) => TerminalColor::Spec {
+            r: value.r,
+            g: value.g,
+            b: value.b,
+        },
+        Color::Named(alacritty_terminal::vte::ansi::NamedColor::Foreground) => {
+            TerminalColor::Foreground
+        }
+        Color::Named(alacritty_terminal::vte::ansi::NamedColor::Background) => {
+            TerminalColor::Background
+        }
+        Color::Named(alacritty_terminal::vte::ansi::NamedColor::Cursor) => TerminalColor::Cursor,
+        Color::Named(value) => TerminalColor::Named(value as u8),
+        Color::Indexed(value) => TerminalColor::Indexed(value),
+    }
+}
+
+fn cell_flags(flags: Flags) -> CellFlags {
+    let mut result = CellFlags::default();
+    for (source, target) in [
+        (Flags::BOLD, CellFlags::BOLD),
+        (Flags::HIDDEN, CellFlags::HIDDEN),
+        (Flags::INVERSE, CellFlags::INVERSE),
+        (Flags::WIDE_CHAR, CellFlags::WIDE_CHAR),
+        (Flags::WIDE_CHAR_SPACER, CellFlags::WIDE_CHAR_SPACER),
+    ] {
+        if flags.contains(source) {
+            result.insert(target);
+        }
+    }
+    result
+}
 fn valid_size(columns: usize, lines: usize) -> bool {
     (MIN_COLUMNS..=512).contains(&columns) && (MIN_SCREEN_LINES..=256).contains(&lines)
 }
@@ -181,6 +295,27 @@ mod tests {
         assert_eq!(grid.cell(1, 2), '中');
         grid.resize(40, 10);
         assert_eq!(grid.dimensions(), (40, 10));
+    }
+
+    #[test]
+    fn engine_factory_uses_the_backend_neutral_contract() {
+        let mut engine = new_engine(80, 24).unwrap();
+        engine.feed_in_epoch(b"khor", None);
+        let snapshot = engine.snapshot();
+        assert_eq!(snapshot.columns, 80);
+        assert_eq!(snapshot.rows.len(), 24);
+        assert_eq!(engine.dimensions(), (80, 24));
+    }
+
+    #[test]
+    fn engine_contract_keeps_replay_read_only_across_authority_changes() {
+        let mut engine = new_engine(80, 24).unwrap();
+        assert!(engine.feed_in_epoch(b"\x1b[6n", None).is_empty());
+        assert_eq!(
+            engine.feed_in_epoch(b"\x1b[6n", Some(7)),
+            vec![b"\x1b[1;1R".to_vec()]
+        );
+        assert!(engine.feed_in_epoch(b"\x1b[6n", None).is_empty());
     }
     #[test]
     fn replay_and_readers_emit_no_device_writes() {

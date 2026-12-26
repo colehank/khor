@@ -1,13 +1,9 @@
 //! GPUI cells from the mature terminal grid; no stream parsing or PTY ownership.
 use crate::appearance::*;
-use alacritty_terminal::{
-    term::cell::Flags,
-    vte::ansi::{Color, NamedColor},
-};
 use gpui::{
     Bounds, Pixels, Rgba, ShapedLine, TextRun, canvas, fill, font, point, prelude::*, px, rgb, size,
 };
-use khor_desktop::terminal_grid::GridSnapshot;
+use khor_desktop::terminal_grid::{CellFlags, GridSnapshot, TerminalColor};
 
 struct PaintedCell {
     bounds: Bounds<Pixels>,
@@ -58,7 +54,7 @@ pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoEl
                     }
                     let mut foreground = color(value.foreground, colors.ink, colors);
                     let mut background = color(value.background, colors.canvas, colors);
-                    if value.flags.contains(Flags::INVERSE) {
+                    if value.flags.contains(CellFlags::INVERSE) {
                         std::mem::swap(&mut foreground, &mut background);
                     }
                     if value.cursor {
@@ -69,11 +65,12 @@ pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoEl
                         bounds.top() + px(row as f32 * line_height),
                     );
                     let text = &value.text;
-                    let line = if value.flags.contains(Flags::HIDDEN) || text.trim().is_empty() {
+                    let line = if value.flags.contains(CellFlags::HIDDEN) || text.trim().is_empty()
+                    {
                         None
                     } else {
                         let mut face = font("Menlo");
-                        if value.flags.contains(Flags::BOLD) {
+                        if value.flags.contains(CellFlags::BOLD) {
                             face.weight = gpui::FontWeight::BOLD;
                         }
                         let run = TextRun {
@@ -124,16 +121,15 @@ pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoEl
     .w(px(width))
     .h(px(height))
 }
-fn color(value: Color, fallback: Rgba, colors: Palette) -> Rgba {
+fn color(value: TerminalColor, fallback: Rgba, colors: Palette) -> Rgba {
     match value {
-        Color::Spec(value) => {
-            rgb((u32::from(value.r) << 16) | (u32::from(value.g) << 8) | u32::from(value.b))
+        TerminalColor::Spec { r, g, b } => {
+            rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         }
-        Color::Named(NamedColor::Foreground) => colors.ink,
-        Color::Named(NamedColor::Background) => colors.canvas,
-        Color::Named(NamedColor::Cursor) => colors.ink,
-        Color::Named(value) => indexed(value as usize, colors).unwrap_or(fallback),
-        Color::Indexed(value) => indexed(usize::from(value), colors).unwrap_or(fallback),
+        TerminalColor::Foreground | TerminalColor::Cursor => colors.ink,
+        TerminalColor::Background => colors.canvas,
+        TerminalColor::Named(value) => indexed(usize::from(value), colors).unwrap_or(fallback),
+        TerminalColor::Indexed(value) => indexed(usize::from(value), colors).unwrap_or(fallback),
     }
 }
 fn indexed(value: usize, colors: Palette) -> Option<Rgba> {
@@ -184,11 +180,11 @@ mod tests {
             assert_eq!(indexed(231, colors), Some(rgb(0xffffff)));
             assert_eq!(
                 color(
-                    Color::Spec(alacritty_terminal::vte::ansi::Rgb {
+                    TerminalColor::Spec {
                         r: 0,
                         g: 255,
                         b: 255
-                    }),
+                    },
                     colors.ink,
                     colors
                 ),
