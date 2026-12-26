@@ -341,7 +341,10 @@ try:
         try: middle.wait(timeout=4)
         except subprocess.TimeoutExpired:
             middle.kill(); middle.wait(timeout=3)
-        wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
+        try:
+            wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
+        except TimeoutError as error:
+            raise AssertionError(f'active carrier failure was not classified: {log.read_bytes()!r}') from error
         replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
         replacement_address=receive(replacement_middle)['addresses'][0]
         assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
