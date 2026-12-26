@@ -117,8 +117,11 @@ try:
     caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
     if initial_udp_fault:
         # Let attach establish the native path. The first business operation
-        # must then be the deterministic handoff trigger.
+        # must then be the deterministic handoff trigger. Disable the public
+        # Relay as well so native auto-repair cannot win the race and leave a
+        # cold candidate in place of the active Peer Relay carrier.
         mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16))
+        gate.wedged=True
     reply,_=act(client,{'op':'read','cursor':0});assert reply['ok']
     if initial_udp_fault:
         # The first request must have installed the explicit fallback carrier.
@@ -126,6 +129,7 @@ try:
         # silently turn the active-carrier regression into a cold-start test.
         initial_log=(root/f'process-{children.index(client)}.stderr').read_bytes()
         assert b'restored_original_binding' in initial_log, initial_log
+        assert reply['_network']['after']['mode']=='peer_relay', reply
     assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
     effect=root/'effect'
     command={'op':'input','request':'1','bytes':list(f"printf X >> '{effect}'\n".encode())}
