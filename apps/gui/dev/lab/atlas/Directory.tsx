@@ -142,7 +142,7 @@ function WorkspaceTree({groups, group, machine, machineChoices, selected, pane, 
   }, [selected]);
   useLayoutEffect(() => {
     if (root.current) keepSelectedInViewport(root.current);
-  }, [selected, pane, expandedWorkspaces, expandedArchives]);
+  }, [selected, pane]);
 
   const sessionCount = groups.reduce((count, item) => count + item.sessions.length, 0);
   return <div ref={root} className="directory-tree-body" role="tree" aria-label="机器、工作区与会话">
