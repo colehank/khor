@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, ChevronLeft, FolderInput, LockKeyhole, Plus, Search, X } from 'lucide-react';
+import { Activity, ChevronLeft, FolderInput, LockKeyhole, Search, X } from 'lucide-react';
 import { MachineFace } from '@/components/SessionFace';
 import { importMachineAway } from '@/components/ImportPicker';
 import { GlassCircle } from '@/components/Glass';
@@ -120,12 +120,6 @@ function Atlas({onNew, onOpen, onChange}: AtlasProps) {
           <p title={group.cwd}>{group.machine.shown} · {group.sessions.length} 个会话</p>
         </div>}
       </div>
-      <div className="atlas-actions">
-        <GlassCircle aria-label="搜索会话" aria-expanded={searching} onClick={() => setSearching(true)}>
-          <Search size={19}/>
-        </GlassCircle>
-        <GlassCircle aria-label="新建会话" onClick={createSession}><Plus size={20}/></GlassCircle>
-      </div>
     </header>}
     <span className="sr-only" aria-live="polite">{groups.length} 个工作区，{scope.length} 个会话</span>
     <div className="atlas-content">
@@ -137,9 +131,9 @@ function Atlas({onNew, onOpen, onChange}: AtlasProps) {
         : <div className="atlas-empty">
           {currentMachine ? '这台机器没有可显示的会话' : '没有可用的机器'}
         </div>}
+      {searching && <SessionSearch sessions={scope} onPick={showSession}
+        onClose={() => setSearching(false)} onClear={() => setSearching(false)}/>}
     </div>
-    {searching && <SessionSearch sessions={scope} onPick={showSession}
-      onClose={() => setSearching(false)} onClear={() => setSearching(false)}/>}
   </section>;
 }
 
