@@ -265,6 +265,12 @@ try:
         elif case=='healthy-slow':
             runtime_gate.pause=('Read',None)
             timer=threading.Timer(.8,runtime_gate.release.set);timer.start()
+        elif case == 'active-recovery':
+            # Establish an active Peer Relay carrier first.  The initial
+            # input above may legitimately complete over the native path, so
+            # failing both paths at once would not exercise active recovery.
+            mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16))
+            gate.wedged=False
         else:
             fault()
             if case in ['native-unblock-observe','relay-unblock-observe']:
