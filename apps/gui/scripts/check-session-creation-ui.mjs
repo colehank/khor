@@ -56,6 +56,7 @@ try{
     await mobile.goto(base);
     await mobile.getByRole('button',{name:'新会话',exact:true}).click();
     await mobile.locator('[data-session-creation-tab]').waitFor();
+    assert.equal(await mobile.locator('[data-session-creation-active]').count(),1,'mobile creation marks its own surface');
     assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile creation does not mount the session deck');
     assert.equal(await mobile.locator('[data-session-bar]').count(),0,'mobile creation has no legacy bottom bar');
     // A route transition may retain the previous page in the inert underlay

@@ -3541,7 +3541,7 @@ export default function App() {
         // status bar sits on the first row's colour, both themes. Zero
         // high wherever there is no status bar (`--safe-top` is 0 off a
         // phone).
-        <div data-nav-host={!fullScreen || undefined} data-nav-shown={navShown || undefined} className={cn("relative flex h-full flex-col", !fullScreen && "bg-side pt-safe-top")}>
+        <div data-nav-host={!fullScreen || undefined} data-nav-shown={navShown || undefined} data-session-creation-active={creationSelected || undefined} className={cn("relative flex h-full flex-col", !fullScreen && "bg-side pt-safe-top")}>
           {under && (
             <div
               data-screen-under

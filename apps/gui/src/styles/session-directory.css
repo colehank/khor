@@ -82,6 +82,12 @@
 .session-creation-new-context > [data-form-grid] { padding:var(--gap-in); border:1px solid var(--border); border-radius:var(--radius-md); background:var(--background); }
 .session-creation-new-context > p { margin:0; padding-inline:var(--gap-in); }
 .session-creation-new-card [data-new-session-create] { min-width:var(--ctl-lg); }
+/* The creation tab owns the whole narrow surface. A route transition can
+   retain an inert session underlay for one frame, so keep the old deck from
+   painting through the unified page while that tab is active. */
+[data-session-creation-active] [data-session-screen],
+[data-session-creation-active] [data-session-bar],
+[data-session-creation-active] [data-statusbar] { display:none !important; }
 @media (max-width:800px) {
   .session-import-entry-main { gap:var(--gap-row); padding-block:var(--gap-row); }
   .session-import-session-icon { width:calc(var(--ctl-glyph) - 4px); height:calc(var(--ctl-glyph) - 4px); }
