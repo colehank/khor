@@ -26,6 +26,7 @@ import {gui,speaking} from '@/gen/catalog';
 import {agoOf} from '@/words';
 import {imeKey} from '@/lib/ime';
 import {ChevronDown,ChevronRight,FolderOpen} from 'lucide-react';
+import '@/styles/session-directory.css';
 
 const why=(error:unknown)=>importFailure(error,undefined,gui.import_refresh_required);
 type Choice={home:string;row:ImportRow};
