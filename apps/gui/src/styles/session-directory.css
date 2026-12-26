@@ -45,12 +45,12 @@
 .session-import-agent-icons { display:flex; align-items:center; gap:4px; color:var(--muted-foreground); }
 .session-import-agent-icon { display:grid; width:16px; height:16px; flex:none; place-items:center; color:inherit; }
 .session-import-agent-icon:first-child { margin-left:0; }
-.session-import-workspace-rows { border-top:1px solid var(--border); }
+.session-import-workspace-rows { margin:0 0 7px 20px; padding-left:8px; border-left:1px solid var(--border); }
 .session-import-archive-head { display:flex; width:100%; min-height:34px; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); color:var(--muted-foreground); text-align:left; }
 .session-import-archive-head:hover { background:var(--fill); color:var(--foreground); }
 .session-import-archive-head svg { flex:none; }
 .session-import-archive-head small { margin-left:auto; font-size:var(--text-caption); }
-.session-import-archive-rows { border-top:1px solid var(--border); background:color-mix(in oklab,var(--background) 94%,var(--muted-foreground)); }
+.session-import-archive-rows { border-top:1px solid var(--border); background:transparent; }
 .session-import-entry { position:relative; display:flex; min-width:0; align-items:stretch; border-bottom:1px solid var(--border); }
 .session-import-entry:last-child { border-bottom:0; }
 .session-import-entry.is-selected, .session-import-entry:hover { background:var(--fill); }

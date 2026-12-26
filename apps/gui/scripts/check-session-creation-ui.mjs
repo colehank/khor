@@ -26,6 +26,8 @@ try{
   assert(await page.locator('.session-import-directory').count()===1,'import uses the workspace directory surface');
   assert(await page.locator('.session-import-agent-icons [data-import-agent-icon]').count()>0,'workspace rows expose agent icons');
   assert.match(await page.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'workspace summary shows session count');
+  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).borderLeftStyle),'solid','import sessions use a visible tree connector');
+  assert.notEqual(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','import sessions are indented below the workspace');
   assert.match(await page.locator('.session-import-entry-state').first().innerText(),/条消息 · /,'session rows show message and size metadata');
   assert.equal(await page.locator('[data-import-select]').first().evaluate(e=>getComputedStyle(e).opacity),'0','selection affordance does not reserve a visible empty point');
   const firstRow=page.locator('[data-import-row] .session-import-entry-main').first();
@@ -39,6 +41,7 @@ try{
   await page.getByRole('radio',{name:'新建'}).click();
   await page.locator('[data-new-session-form]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'new mode reuses the tab');
+  assert.equal(await page.locator('[data-session-creation-heading]').count(),0,'new mode does not repeat the session title');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives switching back');
   // A creation surface is a real top tab. Closing the tab is its only way
   // out, so the page does not grow a second, sidebar-style back affordance.

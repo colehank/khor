@@ -54,9 +54,9 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
       <div className="flex min-w-0 flex-none justify-end">{modeControl}</div>
     </header>
     <div data-session-creation-body className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div data-session-creation-heading className="mx-auto flex w-full max-w-[860px] flex-none items-baseline px-page pb-in">
-        <h1 className="min-w-0 truncate text-title-md font-title">{mode==='new'?gui.new_session:gui.import_title}</h1>
-      </div>
+      {mode==='import'&&<div data-session-creation-heading className="mx-auto flex w-full max-w-[860px] flex-none items-baseline px-page pb-in">
+        <h1 className="min-w-0 truncate text-title-md font-title">{gui.import_title}</h1>
+      </div>}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {mode==='new'?<NewSessionPage embedded hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<div className="flex min-h-0 min-w-0 flex-1">
         <SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}
