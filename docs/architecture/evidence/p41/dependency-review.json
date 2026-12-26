@@ -278,6 +278,68 @@
       "allow": [
         "BSD-3-Clause"
       ]
+    },
+    {
+      "name": "aws-lc-rs",
+      "version": "1.20.0",
+      "declared_license": "ISC AND (Apache-2.0 OR ISC)",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "rustls",
+          "version": "0.23.49",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        },
+        {
+          "name": "rustls-webpki",
+          "version": "0.103.17",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8",
+      "allow": [
+        "Apache-2.0",
+        "ISC"
+      ]
+    },
+    {
+      "name": "aws-lc-sys",
+      "version": "0.48.0",
+      "declared_license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "parents": [
+        {
+          "name": "aws-lc-rs",
+          "version": "1.20.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "kinds": [
+            {
+              "kind": null,
+              "target": null
+            }
+          ]
+        }
+      ],
+      "checksum": "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563",
+      "allow": [
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "ISC",
+        "MIT",
+        "MIT-0"
+      ]
     }
   ],
   "notification_adapter": {
