@@ -30,6 +30,9 @@ fn transport_failure_classifier_excludes_business_errors() {
     assert!(!super::recovery::is_transport_failure(
         &std::io::Error::other("terminal response identity mismatch")
     ));
+    assert!(super::recovery::is_transport_failure(
+        &std::io::Error::other("connection violated auto_direct_relay allowed routes")
+    ));
 }
 
 struct Fixture {

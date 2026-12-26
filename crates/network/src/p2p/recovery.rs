@@ -59,6 +59,7 @@ pub fn is_transport_failure(error: &(dyn std::error::Error + 'static)) -> bool {
             | "read_stream_closed"
             | "stream_stopped_by_peer"
             | "write_stream_closed"
+            | "route_policy_violation"
     )
 }
 /// Per-operation, local-only coordination for an explicitly selected fallback.
