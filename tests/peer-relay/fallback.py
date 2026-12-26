@@ -327,7 +327,7 @@ try:
             try:
                 outcome['value']=act(
                     client,
-                    {'op':'read','cursor':reply['value']['next']},
+                    {'op':'write_ready'},
                     within=5,
                 )
             except BaseException as error:
