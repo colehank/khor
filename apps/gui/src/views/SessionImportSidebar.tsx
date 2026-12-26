@@ -33,6 +33,17 @@ type Choice={home:string;row:ImportRow};
 const archivedImportRow=(row:ImportRow)=>row.archived===true||row.reason==='stale'||(
   !!row.updated_at&&Number.isFinite(Date.parse(row.updated_at))&&Date.now()-Date.parse(row.updated_at)>30*86400000
 );
+const importTreeRowKeyDown=(event:KeyboardEvent<HTMLElement>,open:()=>void)=>{
+  if(event.key==='Enter'||event.key===' '){event.preventDefault();open();return;}
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+  const tree=event.currentTarget.closest('[role="tree"]');
+  const rows=tree?[...tree.querySelectorAll<HTMLElement>('[data-import-row] [role="treeitem"]')]:[];
+  const index=rows.indexOf(event.currentTarget);
+  if(index<0)return;
+  const next=event.key==='Home'?rows[0]:event.key==='End'?rows.at(-1):rows[index+(event.key==='ArrowDown'?1:-1)];
+  if(!next)return;
+  event.preventDefault();next.tabIndex=0;event.currentTarget.tabIndex=-1;next.focus({preventScroll:true});
+};
 
 /** Keep the directory's secondary facts compact and stable across rows. */
 const formatImportBytes=(bytes:bigint|number)=>{
@@ -371,11 +382,14 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     return <SideList rows={sideRows} loading={loading} query="" filtered={filtered} virtual
       label={group=>group} empty={empty} none={gui.no_matches} mark={{'data-import-list':''}}/>;
   },[ordered,catalog,checking,home,failures,face,previewKey,message,showPreview,picked,batch,loading,filtered,empty,language]);
+  const reload=useCommittedCallback(()=>{if(home)void refresh(home,true);});
   const modernList=useMemo(()=>{
-    if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{gui.import_refreshing}</div>;
-    if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{empty}</div>;
+    const notice=error&&<div data-import-error role="alert" className="session-import-directory-error text-callout text-state-failed"><span className="min-w-0 flex-1">{error}</span><Button size="sm" variant="ghost" onClick={reload}>{gui.import_recheck}</Button></div>;
+    if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{notice}<span>{gui.import_refreshing}</span></div>;
+    if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{notice}<span>{empty}</span></div>;
     const agentsById=new Map(catalog?.agents.map(item=>[item.agent,item]));
     return <div data-import-list className="session-import-directory" role="tree" aria-label={gui.import_title}>
+      {notice}
       {workspaces.map(group=>{
         const open=expandedWorkspaces.has(group.cwd);
         const workspaceName=group.cwd.split('/').filter(Boolean).at(-1)||group.cwd;
@@ -383,22 +397,19 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
         const archived=group.rows.filter(archivedImportRow);
         const archiveOpen=expandedArchives.has(group.cwd);
         const agentIds=[...new Set(group.rows.map(row=>row.agent))];
-        const renderRow=(row:ImportRow)=>{
+        const renderRow=(row:ImportRow,rowIndex:number)=>{
             const sourceAgent=agentsById.get(row.agent);
             const key=importRowKey(home!,row),pending=checking.has(row.agent);
             const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
-            const selected=picked.has(key),existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
+            const existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
             const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
             const mark=sessionKind('observe',row.agent);
             return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
-              <button type="button" className="session-import-entry-main" onClick={()=>void showPreview(row)}>
+              <button type="button" role="treeitem" aria-level={3} aria-selected={previewKey===key} tabIndex={previewKey===key||(!previewKey&&rowIndex===0)?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>void showPreview(row))} className="session-import-entry-main" onClick={()=>void showPreview(row)}>
                 <span data-import-session-icon className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-6')}</span>
                 <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
                 <span className="session-import-entry-state"><span>{state}</span><small>{importRowStats(row)}</small></span>
               </button>
-              <button type="button" data-import-select={key} aria-label={`${selected?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={selected}
-                disabled={action!=='import'||batch} onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
-                className={`session-import-entry-select${selected?' is-selected':''}`}><span>{selected?'✓':''}</span></button>
             </div>;
         };
         const agentIcons=agentIds.map(agentId=>{
@@ -419,14 +430,14 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
                 onClick={()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
                 {archiveOpen?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<span>已归档</span><small>{archived.length} 个会话</small>
               </button>
-              {archiveOpen&&<div className="session-import-archive-rows">{archived.map(renderRow)}</div>}
+              {archiveOpen&&<div className="session-import-archive-rows" role="group" aria-label="已归档">{archived.map(renderRow)}</div>}
             </>}
           </div>}
         </section>;
       })}
     </div>;
-  },[workspaces,loading,empty,catalog,expandedWorkspaces,expandedArchives,checking,home,admitted,previewKey,picked,batch,face,showPreview]);
-  const cancel=useCommittedCallback(onCancel),reload=useCommittedCallback(()=>{if(home)void refresh(home,true);}),submit=useCommittedCallback(()=>{void apply();});
+  },[workspaces,loading,empty,error,catalog,expandedWorkspaces,expandedArchives,checking,home,admitted,previewKey,showPreview,reload]);
+  const cancel=useCommittedCallback(onCancel),submit=useCommittedCallback(()=>{void apply();});
   const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);onMachineChange?.(id);},[onMachineChange]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
   const searchKey=useCommittedCallback((event:KeyboardEvent<HTMLInputElement>)=>{if(!imeKey(event)&&event.key==='Escape'){event.preventDefault();if(query)setQuery('');else setSearching(false);}});

@@ -2608,7 +2608,11 @@ export default function App() {
   const setupSelected = setup && sessions && selected === ATLAS_TAB;
   const creationSelected = sessions && selected === CREATE_TAB && sessionCreation !== null;
   const creationMachine = sessionCreation?.machine || sessionCreation?.at.machine || devices.find(device=>device.me&&device.hosts)?.id || devices.find(device=>device.hosts&&!device.sponsor)?.id || '';
-  const changeCreationMachine = (machine:string) => setSessionCreation(previous => previous ? {...previous,machine,at:{...previous.at,machine}} : previous);
+  const changeCreationMachine = (machine:string) => {
+    setImportPreview(null);
+    sessionTabs.close(IMPORT_PREVIEW_TAB);
+    setSessionCreation(previous => previous ? {...previous,machine,at:{...previous.at,machine}} : previous);
+  };
   const onCreated = (id:string) => {
     justOpened.current.set(id,Date.now());
     if(sessionCreation?.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
@@ -2635,6 +2639,7 @@ export default function App() {
       // Selecting a discovered session stays inside the unified creation tab.
       // The full review is an explicit action from its inline peek panel.
       onPreview={preview=>{setImportPreview(preview);sessionTabs.focus(CREATE_TAB);setScreen('detail');}}
+      onClearPreview={()=>setImportPreview(null)}
       onOpenPreview={()=>{
         const current=importPreviewRef.current;
         if(!current)return;

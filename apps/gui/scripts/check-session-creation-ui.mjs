@@ -29,13 +29,16 @@ try{
   assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).borderLeftStyle),'solid','import sessions use a visible tree connector');
   assert.notEqual(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','import sessions are indented below the workspace');
   assert.match(await page.locator('.session-import-entry-state').first().innerText(),/条消息 · /,'session rows show message and size metadata');
-  assert.equal(await page.locator('[data-import-select]').first().evaluate(e=>getComputedStyle(e).opacity),'0','selection affordance does not reserve a visible empty point');
+  assert.equal(await page.locator('[data-import-select]').count(),0,'Atlas rows keep import as an explicit preview action instead of an empty selection point');
+  const firstTreeRow=page.locator('[data-import-row] [role="treeitem"]').first();
+  await firstTreeRow.focus();await firstTreeRow.press('ArrowDown');
+  assert.equal(await page.locator('[data-import-row] [role="treeitem"]').nth(1).evaluate(node=>node===document.activeElement),true,'tree rows support keyboard navigation');
   const firstRow=page.locator('[data-import-row] .session-import-entry-main').first();
   await firstRow.click();
   await page.locator('[data-import-peek]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'selecting a session keeps the unified creation tab');
   assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
-  assert.match(await page.locator('[data-import-peek]').innerText(),/最新消息/,'selection renders the latest-message peek');
+  assert.match(await page.locator('[data-import-peek]').innerText(),/只读预览/,'selection renders the latest-message peek');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
 
   await page.getByRole('radio',{name:'新建'}).click();
@@ -72,6 +75,12 @@ try{
     assert.equal(await mobile.getByRole('button',{name:'返回',exact:true}).count(),1,'mobile creation keeps a return affordance');
     assert.equal(await mobile.locator('.session-import-session-icon').count()>0,true,'mobile import keeps compact session type marks');
     assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
+    await mobile.locator('[data-import-row] .session-import-entry-main').first().click();
+    await mobile.locator('[data-import-peek]:visible').waitFor();
+    assert(await mobile.locator('[data-import-page]:visible').boundingBox().then(box=>!!box&&box.width>300),'mobile peek keeps the import tree mounted');
+    await mobile.locator('[data-import-peek-back] button').click();
+    await mobile.locator('[data-import-peek]').waitFor({state:'detached'});
+    assert(await mobile.locator('[data-import-page]:visible').isVisible(),'mobile peek back returns to the tree');
     await mobile.getByRole('button',{name:'返回',exact:true}).click();
     await mobile.locator('[data-session-creation-tab]').waitFor({state:'detached'});
     assert.deepEqual(mobileErrors,[]);
