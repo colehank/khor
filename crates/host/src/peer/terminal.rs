@@ -1505,6 +1505,7 @@ impl TerminalClient {
     /// redial here so a failed active carrier is surfaced to that controller
     /// as `Unresponsive` instead of being converted into a lower-level dial
     /// error after retrying the stale route.
+    #[cfg(feature = "peer-relay")]
     async fn act_observed_without_redial(
         &mut self,
         action: Action,
