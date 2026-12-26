@@ -1,7 +1,7 @@
 import {useMemo} from 'react';
 import type {DeviceRow} from '@/api';
 import {SegmentedControl} from '@/components/ui/segmented-control';
-import {ImportBackControl,ImportMachineControl} from '@/views/SessionImportControls';
+import {ImportMachineControl} from '@/views/SessionImportControls';
 import {NewSessionPage} from '@/views/NewSessionPage';
 import {SessionImportSidebar} from '@/views/SessionImportSidebar';
 import type {ImportPreview} from '@/lib/session-import-preview';
@@ -47,11 +47,9 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-    <header data-session-creation-header className={`mx-auto flex min-w-0 w-full max-w-measure flex-none items-center gap-in px-page pt-pane pb-in ${narrow?'flex-wrap':''}`}>
-      <ImportBackControl language={language} disabled={false} onCancel={onCancel}/>
-      <h1 className="min-w-0 flex-1 truncate text-title font-semibold">{gui.new_session}</h1>
-      {machineControl}
-      {narrow?<div className="flex basis-full justify-end">{modeControl}</div>:modeControl}
+    <header data-session-creation-header className={`mx-auto flex min-w-0 w-full max-w-measure flex-none items-center justify-between gap-in px-page pt-pane pb-in ${narrow?'flex-wrap':''}`}>
+      <div className="min-w-0 flex-1">{machineControl}</div>
+      <div className={narrow?'flex basis-full justify-end':'flex-none'}>{modeControl}</div>
     </header>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {mode==='new'?<NewSessionPage embedded hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}

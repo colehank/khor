@@ -1548,6 +1548,16 @@ export default function App() {
   const openNewTab = (at: NewTabAt = {}) => openSessionSetup('new',at);
   openNewTabRef.current = openNewTab;
   openImportRef.current = () => openSessionSetup('import');
+  // Creation is a real tab, but its form state lives above the tab strip so
+  // previews can stay mounted. Closing it must run the same cleanup as the
+  // form's former back action instead of merely hiding the tab.
+  const closeOpenTab = (id: string) => {
+    if (id === CREATE_TAB) {
+      closeCreationRef.current();
+      return;
+    }
+    sessionTabs.close(id);
+  };
   const leaveCreation = () => {
     const state=sessionCreation;if(!state)return;
     const {from,at}=state;setSessionCreation(null);setImportPreview(null);
@@ -1713,7 +1723,7 @@ export default function App() {
         setSwitchingTabs(false);
         setScreen("detail");
       }}
-      onClose={sessionTabs.close}
+      onClose={closeOpenTab}
       // Only the narrow face draws this screen; its box is L0's there,
       // beside the way back to the tab that was in front.
       seat="side"
@@ -3736,7 +3746,7 @@ export default function App() {
                   active={selected ?? ""}
                   seek={sessionTabs.picks}
                   onFocus={id => { sessionTabs.focus(id); setScreen("detail"); }}
-                  onClose={sessionTabs.close}
+                  onClose={closeOpenTab}
                   onNew={() => openNewTab()}
                   onReorder={sessionTabs.reorder}
                   stripData={{ "data-session-tabs": "", "aria-label": gui.session_tabs }}

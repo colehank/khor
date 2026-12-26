@@ -12,7 +12,7 @@ import {ListPane} from '@/components/ListPane';
 import {SideSeat} from '@/components/SideHead';
 import {SideList,type SideRow} from '@/components/SideList';
 import {ScrollArea} from '@/components/ScrollArea';
-import {sessionKind} from '@/components/SessionFace';
+import {sessionKind,SessionFace} from '@/components/SessionFace';
 import {HeaderTitle} from '@/components/HeaderIdentity';
 import {Button} from '@/components/ui/button';
 import {IconCheck} from '@/components/icons';
@@ -25,6 +25,7 @@ import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent'
 import {gui,speaking} from '@/gen/catalog';
 import {agoOf} from '@/words';
 import {imeKey} from '@/lib/ime';
+import {ChevronDown,ChevronRight,FolderOpen} from 'lucide-react';
 
 const why=(error:unknown)=>importFailure(error,undefined,gui.import_refresh_required);
 type Choice={home:string;row:ImportRow};
@@ -72,6 +73,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   const [searching,setSearching]=useState(false),searchField=useRef<HTMLInputElement>(null);
   useEffect(()=>{if(searching)searchField.current?.focus({preventScroll:true});},[searching]);
   const [arrange,setArrange]=useState<'workspace'|'recent'>('workspace');
+  const [expandedWorkspaces,setExpandedWorkspaces]=useState<Set<string>>(new Set());
   const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
   // Preserve the list while checking an older snapshot. A slow provider
   // must not block rows already confirmed by another provider.
@@ -100,6 +102,14 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   })??[],agent,'',query),[catalog,home,agent,query]);
   const language=speaking(),unknownDirectory=gui.import_directory_unknown;
   const workspaces=useMemo(()=>importWorkspaces(rows),[rows]);
+  useEffect(()=>{
+    setExpandedWorkspaces(previous=>{
+      const available=new Set(workspaces.map(group=>group.cwd));
+      const next=new Set([...previous].filter(key=>available.has(key)));
+      if(next.size===0&&workspaces[0])next.add(workspaces[0].cwd);
+      return next;
+    });
+  },[workspaces]);
   // The menu count describes the same sources offered by the filter.
   const identified=catalog?agents.length:null;
   useEffect(()=>{live.current=true;return()=>{live.current=false;epoch.current++;};},[]);
@@ -330,6 +340,43 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     return <SideList rows={sideRows} loading={loading} query="" filtered={filtered} virtual
       label={group=>group} empty={empty} none={gui.no_matches} mark={{'data-import-list':''}}/>;
   },[ordered,catalog,checking,home,failures,face,previewKey,message,showPreview,picked,batch,loading,filtered,empty,language]);
+  const modernList=useMemo(()=>{
+    if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{gui.import_refreshing}</div>;
+    if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{empty}</div>;
+    const agentsById=new Map(catalog?.agents.map(item=>[item.agent,item]));
+    return <div data-import-list className="session-import-directory" role="tree" aria-label={gui.import_title}>
+      {workspaces.map(group=>{
+        const open=expandedWorkspaces.has(group.cwd);
+        return <section key={group.cwd} className="session-import-workspace" data-import-workspace={group.cwd}>
+          <button type="button" role="treeitem" aria-level={1} aria-expanded={open} className="session-import-workspace-head"
+            onClick={()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
+            {open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}<FolderOpen size={17}/>
+            <span className="min-w-0 flex-1 truncate" title={group.cwd}>{group.cwd}</span>
+            <small>{group.rows.length} 个会话</small>
+          </button>
+          {open&&<div className="session-import-workspace-rows" role="group">
+            {group.rows.map(row=>{
+              const sourceAgent=agentsById.get(row.agent);
+              const key=importRowKey(home!,row),pending=checking.has(row.agent);
+              const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
+              const selected=picked.has(key),existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
+              const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
+              return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
+                <button type="button" className="session-import-entry-main" onClick={()=>void showPreview(row)}>
+                  <SessionFace face={face} word={null} kind="observe" category={row.agent} size="row"/>
+                  <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
+                  <span className="session-import-entry-state">{state}{row.updated_at&&<><br/><ImportAge at={Date.parse(row.updated_at)}/></>}</span>
+                </button>
+                <button type="button" data-import-select={key} aria-label={`${selected?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={selected}
+                  disabled={action!=='import'||batch} onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
+                  className={`session-import-entry-select${selected?' is-selected':''}`}><span>{selected?'✓':''}</span></button>
+              </div>;
+            })}
+          </div>}
+        </section>;
+      })}
+    </div>;
+  },[workspaces,loading,empty,catalog,expandedWorkspaces,checking,home,admitted,previewKey,picked,batch,face,showPreview]);
   const cancel=useCommittedCallback(onCancel),reload=useCommittedCallback(()=>{if(home)void refresh(home,true);}),submit=useCommittedCallback(()=>{void apply();});
   const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);onMachineChange?.(id);},[onMachineChange]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
@@ -361,7 +408,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
     {embedded?importControls:headContent}
     <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
-      <div className="mx-auto w-full max-w-measure pb-nav-room"><ImportClock.Provider value={Date.now()}>{list}</ImportClock.Provider></div>
+      <div className="mx-auto w-full max-w-measure pb-nav-room"><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
     </ScrollArea>
   </div>;
   const head=<SideSeat>{headContent}</SideSeat>;
