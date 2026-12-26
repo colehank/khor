@@ -301,6 +301,17 @@ mod tests {
         assert_eq!(snapshot.rows.len(), 24);
         assert_eq!(engine.dimensions(), (80, 24));
     }
+
+    #[test]
+    fn engine_contract_keeps_replay_read_only_across_authority_changes() {
+        let mut engine = new_engine(80, 24).unwrap();
+        assert!(engine.feed_in_epoch(b"\x1b[6n", None).is_empty());
+        assert_eq!(
+            engine.feed_in_epoch(b"\x1b[6n", Some(7)),
+            vec![b"\x1b[1;1R".to_vec()]
+        );
+        assert!(engine.feed_in_epoch(b"\x1b[6n", None).is_empty());
+    }
     #[test]
     fn replay_and_readers_emit_no_device_writes() {
         let mut grid = Grid::new(80, 24).unwrap();
