@@ -28,6 +28,20 @@ pub struct FallbackTerminal {
     plan: SinglePeerFallback,
     active: Option<RelayedTerminal>,
 }
+
+const HANDOFF_GRACE: Duration = Duration::from_secs(2);
+const HANDOFF_OUTER_SLACK: Duration = Duration::from_millis(250);
+
+/// A candidate is only allowed to take over after the original operation has
+/// produced no business result. The recovery layer normally reports this as
+/// `Unresponsive`, but an outer deadline can surface as Tokio's `Elapsed` when
+/// the handoff watch loses the last scheduling slice. Treating that timeout as
+/// recoverable is safe here because this branch is reached only after an
+/// authenticated candidate reached Ready and the original operation is still
+/// outstanding. It also keeps the original request from being replayed.
+fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    error.is::<Unresponsive>() || error.is::<tokio::time::error::Elapsed>()
+}
 impl TerminalClient {
     /// Consumes one foreground view and its explicit carrier choice. Strict
     /// Relay, direct-private and existing carrier clients cannot enable this.
@@ -92,7 +106,11 @@ impl FallbackTerminal {
     }
     pub async fn act_foreground(&mut self, action: Action) -> Result<Reply> {
         let deadline = Instant::now() + REQUEST;
-        tokio::time::timeout_at(deadline.into(), self.act_until(action, deadline)).await?
+        tokio::time::timeout_at(
+            (deadline + HANDOFF_GRACE + HANDOFF_OUTER_SLACK).into(),
+            self.act_until(action, deadline),
+        )
+        .await?
     }
     async fn act_until(&mut self, action: Action, deadline: Instant) -> Result<Reply> {
         if matches!(action, Action::Input { .. }) {
@@ -245,13 +263,17 @@ impl FallbackTerminal {
         // End the exclusive borrow before restoring a different owned client.
         if !result
             .as_ref()
-            .is_err_and(|error| error.is::<Unresponsive>())
+            .is_err_and(|error| recoverable_handoff_failure(error.as_ref()))
         {
             return result;
         }
+        // The primary exchange consumed its request budget. Give the already
+        // authenticated candidate a bounded window to restore the original
+        // view and complete the same request without replaying it.
+        let handoff_deadline = Instant::now() + HANDOFF_GRACE;
         let restored = candidate
             .client()
-            .restore_bound_view(&binding, deadline)
+            .restore_bound_view(&binding, handoff_deadline)
             .await?;
         if !restored.ok {
             return Ok(restored);
@@ -259,7 +281,7 @@ impl FallbackTerminal {
         eprintln!("{{\"peer_fallback\":{{\"stage\":\"restored_original_binding\"}}}}");
         let reply = candidate
             .client()
-            .act_within(retry, deadline, false)
+            .act_within(retry, handoff_deadline, false)
             .await?;
         if let Some(digest) = input_digest
             && reply.ok
@@ -282,5 +304,28 @@ impl FallbackTerminal {
 impl Drop for FallbackTerminal {
     fn drop(&mut self) {
         self.primary.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_unresponsive_or_outer_deadline_can_trigger_handoff() {
+        let unresponsive = Box::new(Unresponsive) as Box<dyn std::error::Error + Send + Sync>;
+        assert!(recoverable_handoff_failure(unresponsive.as_ref()));
+
+        let elapsed = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            tokio::time::timeout(Duration::ZERO, std::future::pending::<()>())
+                .await
+                .unwrap_err()
+        });
+        let elapsed = Box::new(elapsed) as Box<dyn std::error::Error + Send + Sync>;
+        assert!(recoverable_handoff_failure(elapsed.as_ref()));
+
+        let unrelated = std::io::Error::other("business response");
+        let unrelated = Box::new(unrelated) as Box<dyn std::error::Error + Send + Sync>;
+        assert!(!recoverable_handoff_failure(unrelated.as_ref()));
     }
 }

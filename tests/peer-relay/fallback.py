@@ -23,7 +23,7 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
-if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500']:
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500']:
     raise ValueError('unknown fallback fixture')
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
@@ -247,7 +247,7 @@ try:
             assert not prepare_release.is_set() and not runtime_gate.errors
             assert b'candidate_ready' not in (root/f'process-{children.index(client)}.stderr').read_bytes()
             prepare_release.set()
-        elif case in ['ready-race','relay-return']:
+        elif case in ['ready-race','relay-return','deadline-handoff']:
             runtime_gate.pause=('Read',None);runtime_gate.pause_cursor=0
             client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
             wait(lambda:runtime_gate.entered.is_set())
@@ -256,11 +256,12 @@ try:
                 log=root/f'process-{children.index(client)}.stderr'
                 wait(lambda:b'candidate_ready' in log.read_bytes(),within=4)
                 if case=='relay-return':gate.wedged=False
+                elif case=='deadline-handoff':pass
                 else:mapping[:8]=struct.pack('Q',0);server_mapping[:8]=struct.pack('Q',0)
                 runtime_gate.release.set()
             timer=threading.Thread(target=release_at_ready);timer.start()
             at=time.monotonic();reply=receive(client);elapsed=(time.monotonic()-at)*1000;timer.join(timeout=1)
-            assert reply['ok'] and elapsed<5000
+            assert reply['ok'] and elapsed < (7000 if case=='deadline-handoff' else 5000)
         elif case=='healthy-slow':
             runtime_gate.pause=('Read',None)
             timer=threading.Timer(.8,runtime_gate.release.set);timer.start()
@@ -319,9 +320,11 @@ try:
     assert json.loads((runtime/'sessions'/session['id']/'session.json').read_text())==original_metadata
     health,_=act(healthy,{'op':'write_ready'});assert health['ok'] and health['value']['writable'] is True
     health,_=act(healthy,{'op':'read','cursor':0});assert health['ok']
-    if case in ['ready-race','relay-return']:
+    if case in ['ready-race','relay-return','deadline-handoff']:
         observed=(root/f'process-{children.index(client)}.stderr').read_bytes()
-        assert b'candidate_ready' in observed and b'restored_original_binding' not in observed
+        assert b'candidate_ready' in observed
+        if case=='deadline-handoff':assert b'restored_original_binding' in observed
+        else:assert b'restored_original_binding' not in observed
     client.stdin.close();assert client.wait(timeout=7)==0
     healthy.stdin.close();assert healthy.wait(timeout=7)==0
     wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
