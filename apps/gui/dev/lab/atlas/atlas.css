@@ -122,6 +122,8 @@
   .setup-tab [data-new-session-page] .max-w-measure { padding-top: 26px; }
 }
 @container setup (max-width: 600px) {
+  .directory-machine-tree-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .directory-machine-tree-row > small { display: none; }
   .atlas-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   /* Keep reset, search and create from resizing the second row. */
   .atlas[data-pane=folders] .atlas-filters { display: contents; }

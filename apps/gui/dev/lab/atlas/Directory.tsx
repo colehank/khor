@@ -82,7 +82,7 @@ function SessionEntry({session, selected, onPick}: {
   const state = session.running ? '其他宿主运行中' : owned ? '已导入' : '可导入';
   const hint = [session.title, session.machine.shown, session.cwd, agent, ageText(session.days), sessionStats(session), state];
   if (session.archived) hint.push('已归档');
-  return <button type="button" role="treeitem" aria-level={2} className="directory-entry" data-session={session.id}
+  return <button type="button" role="treeitem" aria-level={3} className="directory-entry" data-session={session.id}
     title={hint.join(' · ')} aria-label={hint.join('，')} aria-current={selected || undefined}
     onClick={() => onPick(session)}>
     <SessionIcon agent={session.agent} kind={session.kind}/>
@@ -111,7 +111,21 @@ function keepSelectedInViewport(root: HTMLDivElement) {
   else if (row.bottom > view.bottom - inset) viewport.scrollTop += row.bottom - (view.bottom - inset);
 }
 
-function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pick<DirectoryProps, 'groups' | 'group' | 'selected' | 'pane' | 'onWorkspace' | 'onPick'>) {
+function MachineTreeRow({machine, machineChoices, groups, sessionCount, onMachine, onSearch, onCreate}: Pick<DirectoryProps, 'machine' | 'machineChoices' | 'onMachine' | 'onSearch' | 'onCreate'> & {groups: Workspace[]; sessionCount: number}) {
+  if (!machine) return null;
+  return <div className="directory-machine-tree-row" role="treeitem" aria-level={1} aria-expanded="true" data-machine={machine.id}>
+    <ChevronDown size={15} aria-hidden="true"/>
+    <PopupButton look="plain" label="机器" value={machine.id} choices={machineChoices}
+      className="directory-machine-selector" onPick={onMachine}/>
+    <small>{groups.length} 个工作区 · {sessionCount} 个会话</small>
+    <div className="directory-machine-actions">
+      <GlassCircle aria-label="搜索会话" onClick={onSearch}><Search size={18}/></GlassCircle>
+      <GlassCircle aria-label="新建会话" onClick={onCreate}><Plus size={19}/></GlassCircle>
+    </div>
+  </div>;
+}
+
+function WorkspaceTree({groups, group, machine, machineChoices, selected, pane, onMachine, onSearch, onCreate, onWorkspace, onPick}: Pick<DirectoryProps, 'groups' | 'group' | 'machine' | 'machineChoices' | 'selected' | 'pane' | 'onMachine' | 'onSearch' | 'onCreate' | 'onWorkspace' | 'onPick'>) {
   const root = useRef<HTMLDivElement>(null);
   const initial = useMemo(() => new Set(group ? [group.key] : groups.slice(0, 1).map(item => item.key)), [group, groups]);
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(initial);
@@ -130,7 +144,10 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
     if (root.current) keepSelectedInViewport(root.current);
   }, [selected, pane, expandedWorkspaces, expandedArchives]);
 
-  return <div ref={root} className="directory-tree-body" role="tree" aria-label="工作区与会话">
+  const sessionCount = groups.reduce((count, item) => count + item.sessions.length, 0);
+  return <div ref={root} className="directory-tree-body" role="tree" aria-label="机器、工作区与会话">
+    <MachineTreeRow machine={machine} machineChoices={machineChoices} groups={groups} sessionCount={sessionCount}
+      onMachine={onMachine} onSearch={onSearch} onCreate={onCreate}/>
     {groups.map(item => {
       const unique = Array.from(new Set(item.sessions.map(session => session.agent)));
       const recent = item.sessions.filter(session => !session.archived).sort((a, b) => b.at - a.at);
@@ -140,7 +157,7 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
       const isCurrent = item.key === group?.key;
       const label = `${item.name} · ${item.sessions.length} 个会话 · ${unique.length} 个智能体`;
       return <section key={item.key} className="workspace-tree-group">
-        <button type="button" role="treeitem" aria-level={1} className="workspace-label" title={item.machine.shown + ' · ' + item.cwd}
+        <button type="button" role="treeitem" aria-level={2} className="workspace-label" title={item.machine.shown + ' · ' + item.cwd}
           onClick={() => { onWorkspace(item); setExpandedWorkspaces(previous => { const next = new Set(previous); next.has(item.key) ? next.delete(item.key) : next.add(item.key); return next; }); }}
           aria-expanded={open} aria-current={isCurrent || undefined} data-workspace={item.cwd} data-machine={item.machine.id}>
           {open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}<WorkspaceIcon machine={item.machine}/>
@@ -150,7 +167,7 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
         {open && <div className="workspace-sessions-tree">
           {recent.map(session => <SessionEntry key={session.id} session={session} selected={session === selected} onPick={onPick}/>)}
           {archived.length > 0 && <>
-            <button type="button" role="treeitem" aria-level={2} className="archive-tree-row" aria-expanded={archiveOpen}
+            <button type="button" role="treeitem" aria-level={3} className="archive-tree-row" aria-expanded={archiveOpen}
               onClick={() => setExpandedArchives(previous => { const next = new Set(previous); next.has(item.key) ? next.delete(item.key) : next.add(item.key); return next; })}>
               {archiveOpen ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<Archive size={14}/><span>已归档</span><small>{archived.length} 个会话</small>
             </button>
@@ -191,21 +208,11 @@ function Details({selected, group, onImport, onOpen}: Pick<DirectoryProps, 'sele
 }
 
 export function Columns({groups, group, machine, machineChoices, selected, pane, onMachine, onSearch, onCreate, onWorkspace, onPick, onImport, onOpen}: DirectoryProps) {
-  const sessionCount = groups.reduce((count, item) => count + item.sessions.length, 0);
   return <div className="directory-columns">
     <ScrollArea className="directory-tree" viewportClassName="directory-viewport">
-      {machine && <div className="directory-machine-root">
-        <div className="directory-machine-main">
-          <PopupButton look="glass" label="机器" value={machine.id} choices={machineChoices}
-            className="directory-machine-selector" onPick={onMachine}/>
-          <small>{groups.length} 个工作区 · {sessionCount} 个会话</small>
-        </div>
-        <div className="directory-machine-actions">
-          <GlassCircle aria-label="搜索会话" onClick={onSearch}><Search size={18}/></GlassCircle>
-          <GlassCircle aria-label="新建会话" onClick={onCreate}><Plus size={19}/></GlassCircle>
-        </div>
-      </div>}
-      <WorkspaceTree groups={groups} group={group} selected={selected} pane={pane} onWorkspace={onWorkspace} onPick={onPick}/>
+      <WorkspaceTree groups={groups} group={group} machine={machine} machineChoices={machineChoices}
+        selected={selected} pane={pane} onMachine={onMachine} onSearch={onSearch} onCreate={onCreate}
+        onWorkspace={onWorkspace} onPick={onPick}/>
     </ScrollArea>
     <Details key={selected?.id ?? 'empty'} selected={selected} group={group} onImport={onImport} onOpen={onOpen}/>
   </div>;

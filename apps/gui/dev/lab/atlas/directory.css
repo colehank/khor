@@ -24,24 +24,27 @@
 }
 .directory-column-heading strong { color: var(--foreground); font-size: 13px; font-weight: 600; }
 .directory-column-heading small { font-size: 12px; font-variant-numeric: tabular-nums; }
-.directory-machine-root {
+.directory-machine-tree-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
-  padding: 0 0 10px;
+  padding: 9px 10px;
   margin-bottom: 4px;
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--background);
+  border-radius: 11px;
 }
-.directory-machine-main { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.directory-machine-tree-row > svg { color: var(--muted-foreground); }
 .directory-machine-selector { min-width: 0; }
-.directory-machine-main .directory-machine-selector { flex: 1; }
-.directory-machine-selector [data-popup-trigger] { width: 100%; justify-content: flex-start; }
-.directory-machine-main > small {
+.directory-machine-selector [data-popup-trigger] {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 32px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.directory-machine-tree-row > small {
   color: var(--muted-foreground);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -49,7 +52,7 @@
 }
 .directory-machine-actions { display: flex; align-items: center; gap: 6px; }
 
-.atlas :is(.workspace-label, .directory-entry, .archive-toggle, .archive-tree-row) {
+.atlas :is(.directory-machine-tree-row, .workspace-label, .directory-entry, .archive-toggle, .archive-tree-row) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -136,7 +139,7 @@
   min-height: 36px;
 }
 @media (hover: hover) {
-  .atlas :is(.workspace-label, .directory-entry, .archive-toggle, .archive-tree-row):hover {
+  .atlas :is(.directory-machine-tree-row, .workspace-label, .directory-entry, .archive-toggle, .archive-tree-row):hover {
     background: var(--fill);
     color: var(--foreground);
   }
