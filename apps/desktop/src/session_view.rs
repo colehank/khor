@@ -13,7 +13,9 @@ use gpui::{
 use khor_desktop::local_sessions::{
     InputOutcome, PendingReceipt, ReadFailure, SessionHandle, Transcript,
 };
-use khor_desktop::terminal_grid::{CellFlags, TerminalColor, TerminalEngine, new_engine};
+#[cfg(feature = "qa")]
+use khor_desktop::terminal_grid::{CellFlags, TerminalColor};
+use khor_desktop::terminal_grid::{TerminalEngine, new_engine};
 use khor_protocol::InputOffer;
 use raw::RawState;
 use std::time::{Duration, Instant};

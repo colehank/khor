@@ -17,6 +17,7 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 vte = "=0.15.0"
 alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f", default-features = false }
+ghostty-vt = { version = "0.9", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 khor-protocol = { path = "../../crates/protocol" }
@@ -30,6 +31,7 @@ tempfile = "3"
 
 [features]
 browser = ["khor-host/p2p", "dep:tokio", "dep:tempfile", "dep:url"]
+ghostty-vt = ["dep:ghostty-vt"]
 qa = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
 
 [target.'cfg(target_os = "macos")'.dependencies.image]

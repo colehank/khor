@@ -37,6 +37,11 @@ impl CellFlags {
         self.0 |= flag.0;
     }
 
+    #[cfg(feature = "ghostty-vt")]
+    pub(crate) fn insert_for_backend(&mut self, flag: Self) {
+        self.insert(flag);
+    }
+
     pub fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 != 0
     }
@@ -66,6 +71,7 @@ impl EventListener for Events {
     }
 }
 /// A visible cell from the mature backend, including combining marks and width.
+#[derive(Clone)]
 pub struct GridCell {
     pub text: String,
     pub width: usize,
@@ -94,8 +100,15 @@ pub trait TerminalEngine {
     fn dimensions(&self) -> (usize, usize);
 }
 
+#[cfg(not(feature = "ghostty-vt"))]
 pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
     Grid::new(columns, lines).map(|grid| Box::new(grid) as Box<dyn TerminalEngine>)
+}
+
+#[cfg(feature = "ghostty-vt")]
+pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
+    crate::ghostty_backend::GhosttyEngine::new(columns, lines)
+        .map(|engine| Box::new(engine) as Box<dyn TerminalEngine>)
 }
 pub struct Grid {
     terminal: Term<Events>,
