@@ -317,6 +317,8 @@ try:
         assert reply['_network']['after']['mode']=='peer_relay', reply
         log=root/f'process-{children.index(client)}.stderr'
         before_recovery_log=log.read_bytes()
+        read_cursor=reply['value']['next']
+        entered,release=runtime_gate.pause_operation('Read',cursor=read_cursor)
         # Keep both the direct middle path and the public Relay fallback
         # unavailable. Otherwise iroh can silently move the existing carrier
         # to the public Relay and the active-carrier recovery branch is never
@@ -327,14 +329,14 @@ try:
             try:
                 outcome['value']=act(
                     client,
-                    {'op':'write_ready'},
+                    {'op':'read','cursor':read_cursor},
                     within=5,
                 )
             except BaseException as error:
                 outcome['error']=error
         worker=threading.Thread(target=recover)
         worker.start()
-        time.sleep(.2)
+        wait(entered.is_set,within=4)
         middle.send_signal(signal.SIGINT)
         try: middle.wait(timeout=4)
         except subprocess.TimeoutExpired:
@@ -343,6 +345,8 @@ try:
         replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
         replacement_address=receive(replacement_middle)['addresses'][0]
         assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
+        wait(lambda:b'replacement_ready' in log.read_bytes(),within=4)
+        release.set()
         worker.join(timeout=6)
         if worker.is_alive(): raise TimeoutError('active recovery response missing')
         if 'error' in outcome: raise outcome['error']
