@@ -118,8 +118,10 @@ whole and block sending the preceding draft. Closing the window does not stop
 its Shell. Window drafts and view preferences are not persisted in this slice.
 
 The default text view uses mature `vte` syntax parsing and virtualized Unicode
-rows. “终端网格” uses the pinned Zed Alacritty backend on the **same existing PTY**,
-including cursor motion, alternate screens, wide characters and program colors.
+rows. “终端网格” currently uses the pinned Zed Alacritty backend on the **same existing PTY**,
+including cursor motion, alternate screens, wide characters and program colors. New
+terminal work follows [decision 0016](../decisions/0016-terminal-engine.md) and
+targets libghostty-vt behind the same engine boundary.
 It begins read-only. “取得控制权” explicitly requests the existing Host's bounded
 controller proof; another window cannot claim or resize that terminal while it
 is held. Only the current holder submits the real painted viewport's geometry.

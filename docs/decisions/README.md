@@ -45,3 +45,4 @@
 - [0014 · 委派、版本审批与原操作核实](0014-delegation-and-approval.md)（P5.2实现中）
 
 - [0015 · 按需浏览器与受权出口](0015-browser-egress.md)（P4.4实现中）
+- [0016 · libghostty-vt 作为终端状态机](0016-terminal-engine.md)（P4.5选型）
