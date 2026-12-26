@@ -339,10 +339,10 @@ try:
         try: middle.wait(timeout=4)
         except subprocess.TimeoutExpired:
             middle.kill(); middle.wait(timeout=3)
+        wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
         replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
         replacement_address=receive(replacement_middle)['addresses'][0]
         assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
-        wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
         worker.join(timeout=6)
         if worker.is_alive(): raise TimeoutError('active recovery response missing')
         if 'error' in outcome: raise outcome['error']
