@@ -42,6 +42,20 @@ const HANDOFF_OUTER_SLACK: Duration = Duration::from_millis(250);
 fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
     error.is::<Unresponsive>() || error.is::<tokio::time::error::Elapsed>()
 }
+
+fn active_recovery_action(action: &Action) -> Option<Action> {
+    match action {
+        Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
+        Action::Receipt { request } => Some(Action::Receipt {
+            request: request.clone(),
+        }),
+        Action::WriteReady => Some(Action::WriteReady),
+        // An Input has a side effect and must never be replayed after an
+        // active carrier may have accepted it. The write preflight is the
+        // safe boundary that can trigger a fresh candidate instead.
+        Action::Attach { .. } | Action::Input { .. } | Action::Detach | Action::KeepAlive => None,
+    }
+}
 impl TerminalClient {
     /// Consumes one foreground view and its explicit carrier choice. Strict
     /// Relay, direct-private and existing carrier clients cannot enable this.
@@ -147,10 +161,20 @@ impl FallbackTerminal {
     ) -> Result<Reply> {
         if let Some(flow) = self.active.as_mut() {
             let detach = matches!(action, Action::Detach);
-            let reply = flow
+            let result = flow
                 .client()
-                .act_observed(action, deadline, false, None, step)
-                .await?;
+                .act_observed(action.clone(), deadline, false, None, step)
+                .await;
+            let reply = match result {
+                Ok(reply) => reply,
+                Err(error)
+                    if active_recovery_action(&action).is_some()
+                        && recoverable_handoff_failure(error.as_ref()) =>
+                {
+                    return self.replace_active_candidate(action, deadline, error).await;
+                }
+                Err(error) => return Err(error),
+            };
             if detach && reply.ok {
                 // End the owned carrier immediately, not at the next CLI EOF.
                 drop(self.active.take());
@@ -293,6 +317,66 @@ impl FallbackTerminal {
         self.active = Some(candidate);
         Ok(reply)
     }
+
+    async fn replace_active_candidate(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        original: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Result<Reply> {
+        let Some(retry) = active_recovery_action(&action) else {
+            return Err(original);
+        };
+        let binding = match self.primary.recovery_binding() {
+            Ok(binding) => binding,
+            Err(_) => return Err(original),
+        };
+        let host = self.primary.host.clone();
+        let scope = peer_relay::Scope {
+            source: binding.subject.to_string(),
+            target: binding.target.to_string(),
+            session: binding.scope.session.clone(),
+            generation: binding.scope.generation.clone(),
+        };
+        drop(self.active.take());
+        eprintln!("{{\"peer_fallback\":{{\"stage\":\"active_path_failed\"}}}}");
+        let candidate = host.terminal_via_with_options(
+            &self.endpoint,
+            match self.plan.middle.parse() {
+                Ok(middle) => middle,
+                Err(_) => return Err(original),
+            },
+            match self.plan.hint.parse() {
+                Ok(hint) => hint,
+                Err(_) => return Err(original),
+            },
+            &self.plan.grant,
+            scope,
+            peer_relay::ConnectOptions::default(),
+        );
+        let mut candidate = match tokio::time::timeout_at(deadline.into(), candidate).await {
+            Ok(Ok(candidate)) => candidate,
+            Ok(Err(_)) | Err(_) => return Err(original),
+        };
+        eprintln!("{{\"peer_fallback\":{{\"stage\":\"replacement_ready\"}}}}");
+        let restored = match candidate
+            .client()
+            .restore_bound_view(&binding, deadline)
+            .await
+        {
+            Ok(restored) => restored,
+            Err(_) => return Err(original),
+        };
+        if !restored.ok {
+            return Ok(restored);
+        }
+        let reply = match candidate.client().act_within(retry, deadline, false).await {
+            Ok(reply) => reply,
+            Err(_) => return Err(original),
+        };
+        self.active = Some(candidate);
+        Ok(reply)
+    }
     pub async fn close(mut self) -> Result<()> {
         self.primary.close();
         match self.active.take() {
@@ -310,6 +394,33 @@ impl Drop for FallbackTerminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_recovery_only_replays_idempotent_actions() {
+        assert!(matches!(
+            active_recovery_action(&Action::Read { cursor: 7 }),
+            Some(Action::Read { cursor: 7 })
+        ));
+        assert!(matches!(
+            active_recovery_action(&Action::Receipt {
+                request: "42".into()
+            }),
+            Some(Action::Receipt { request }) if request == "42"
+        ));
+        assert!(matches!(
+            active_recovery_action(&Action::WriteReady),
+            Some(Action::WriteReady)
+        ));
+        assert!(
+            active_recovery_action(&Action::Input {
+                request: "43".into(),
+                bytes: b"echo unsafe\n".to_vec(),
+            })
+            .is_none()
+        );
+        assert!(active_recovery_action(&Action::Detach).is_none());
+        assert!(active_recovery_action(&Action::KeepAlive).is_none());
+    }
 
     #[test]
     fn only_unresponsive_or_outer_deadline_can_trigger_handoff() {
