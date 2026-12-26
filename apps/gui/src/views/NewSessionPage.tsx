@@ -1,4 +1,5 @@
 import {useFocusedPage} from "@/lib/focused-page";
+import {SegmentedControl} from '@/components/ui/segmented-control';
 import {ScrollArea} from '@/components/ScrollArea';
 import {AcpAgentSetup,EMPTY_ENVIRONMENT,type SessionEnvironment} from "@/views/AcpAgentSetup";
 import {agentPresentation,conversationLaunchAgents,conversationRecents} from '@/lib/acp-session';
@@ -62,14 +63,18 @@ export function NewSessionPage({
   machine: picked = '',
   dir: at = '',
   sidebar,
+  importAction,
+  active = true,
 }: {
+  active?: boolean;
+  importAction?: React.ReactNode;
   onCancel: () => void;
   onOpened: (id: string) => void;
   machine?: string;
   dir?: string;
   sidebar?:{pane:PaneWidth|null;narrow:boolean};
 }) {
-  useFocusedPage();
+  useFocusedPage(active);
   const here = useHereHosts(),
     wantsTerm = useSetting('session-form') === 'term';
   const [preferences, setPreferences] = useState(readNewSessionChoices);
@@ -250,7 +255,8 @@ export function NewSessionPage({
   }))];
   const choices = recentLaunchChoices(allChoices, conversationRecents(preferences.machines[machineId]?.recent ?? [],agents));
   const terminal=launch.kind==='shell';
-  const visibleChoices=sidebar?choices.filter(choice=>(choice.launch.kind==='shell')===terminal):choices;
+  const splitLaunch = !!sidebar || !!importAction;
+  const visibleChoices=splitLaunch?choices.filter(choice=>(choice.launch.kind==='shell')===terminal):choices;
   const selected = visibleChoices.find(c => c.id === launchId(launch));
   const launchReady = !!selected && !(launch.kind === 'shell' && launch.preset && (selected.launch.kind !== 'shell' || selected.launch.command !== launch.command));
   const command = launch.kind === 'shell' ? launch.command : '';
@@ -390,7 +396,7 @@ export function NewSessionPage({
   const startup=<div data-new-session-launch data-kind={launch.kind} data-selected={selected?.id} data-installed-agents={installed.length} className="min-w-0 flex-1">
     <ChoiceField label={gui.launch_method} value={launch.kind==='shell'?(explicitShell?selected?.label||launch.shell||'':command):selected?.label||(launch.kind==='agent'?launch.agent:'khor')}
       selected={selected?.id} options={visibleChoices} disabled={opening||!target} multiline={!sidebar} leadingIcon={selected?.icon} placeholder={gui.launch_shell_hint}
-      onPendingChange={setPending} onInput={explicitShell||sidebar&&!terminal?undefined:text=>pickLaunch({kind:'shell',command:text},false)}
+      onPendingChange={setPending} onInput={explicitShell||splitLaunch&&!terminal?undefined:text=>pickLaunch({kind:'shell',command:text},false)}
       onPick={id=>{const choice=visibleChoices.find(choice=>choice.id===id);if(choice)pickLaunch(choice.launch);}} onSubmit={create}
       actions={terminal?[...(command.trim()?[{id:'save-command',label:gui.launch_add,icon:<IconPlus/>,run:add}]:[]),{id:'manage',label:gui.launch_manage,icon:<IconGear/>,run:()=>setManage(true)}]:[]}/>
   </div>;
@@ -418,12 +424,22 @@ export function NewSessionPage({
       <div className="flex justify-end">{createButton}</div>
     </div>
   </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
-    <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room"><FormGrid data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
+    <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room">
+      {importAction && <header className="setup-title" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
+        <h1>{gui.new_session}</h1>
+        <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
+          mark={{'data-new-session-form-switch':true}}
+          options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
+          onChange={chooseForm}/>
+      </header>}
+      <FormGrid data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
       <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={pageMachines.map(connectionWord).join('\0')} devices={pageMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div>
       <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
       <FormLabel>{gui.launch_method}</FormLabel>{startup}
       <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel>{nameField}
-    </FormGrid>{context}<div className="flex justify-end gap-in"><Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></div>
+    </FormGrid>{context}<div className="flex items-center justify-end gap-in">
+        {importAction}
+        <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></div>
   </ScrollArea>}
 
   <Dialog open={!!edit} onOpenChange={on => {

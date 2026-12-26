@@ -43,6 +43,10 @@ if (query.has('bridge')) throw new Error('Lab does not connect to external API b
 if(query.has('environment')&&runtime.mode!=='frontend')throw new Error('Browser environments require frontend Lab');
 const preview=query.has('environment')?readPreview(JSON.parse(query.get('environment')!)):null;
 const scene = scenes[runtime.scene];
+const theme = preview?.theme ?? query.get('theme');
+const validTheme = theme && ['light', 'dark', 'auto'].includes(theme) ? theme : null;
+const atlas = runtime.mode === 'frontend' && !realData && runtime.scene === 'atlas';
+if (atlas) document.documentElement.dataset.sessionSetup = query.get('tab') === 'create' ? 'create' : 'atlas';
 const khorSession = runtime.scene==='khor'||query.get('khor')==='independent' ? independentKhorSession : undefined;
 const items = Number(query.get('items') ?? 5), machines = Number(query.get('machines') ?? 3);
 if (![2,3,5].includes(items) || ![0,1,3,6,60].includes(machines)) throw new Error('Lab data supports items=2/3/5 and machines=0/1/3/6/60');
@@ -57,7 +61,7 @@ if (runtime.mode === 'frontend') {
     // A real-data Lab must open on the landing itself. Restoring one of the
     // synthetic tabs here makes the first frame look like a production read
     // failure before the user has even opened the local import flow.
-    const active = realData ? null : (scene.session ?? sessionIds[0]);
+    const active = realData || atlas ? null : (scene.session ?? sessionIds[0]);
     const available = sessionIds.map(id=>id==='wide/all'&&khorSession?khorSession:runtime.scene==='dsh'&&id==='gui/codex-review'?'gui/dsh-review':id);
     const tabs = active === null ? [] : [active,...available.filter(id => id !== active)].slice(0,items);
     localStorage.setItem('khor.sessions.tabs', JSON.stringify({tabs,active}));
@@ -65,7 +69,7 @@ if (runtime.mode === 'frontend') {
     localStorage.setItem('khor.place', JSON.stringify({landing, screen: 'list'}));
   }
   const deviceRows=realData?await fetch('/__real_data/devices',{method:'POST',body:'{}'}).then(async response=>{if(!response.ok)throw new Error('Local reads unavailable');return await response.json() as DeviceRow[];}).catch(()=>[]):undefined;
-  const fixture = createLabFixture(true, {deviceRows,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
+  const fixture = createLabFixture(true, {deviceRows,atlas: atlas ? (await import('./atlas/catalog')).startCatalog : undefined,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
   // Exercise the normal streaming path over existing history. Hold the last
   // frame on request so the return button can be inspected at any time.
   const reply = query.get('reply');
@@ -75,7 +79,7 @@ if (runtime.mode === 'frontend') {
   }
   // Seed the data boundary before App's first settings read. A later
   // theme write can otherwise lose to the previous page's saved answer.
-  if(preview)fixture.request('set_config',{name:'theme',value:preview.theme});
+  if (validTheme && (preview || atlas)) fixture.request('set_config', {name:'theme',value:validTheme});
   if(query.get('notices')==='1'||query.get('notices')==='burst')noticeDriver={
     ready:()=>fixture.request('__ai_preview/notification-ready')===true,
     trigger:burst=>fixture.request('__ai_preview/notification',{burst}) as string[],
@@ -137,8 +141,7 @@ if (runtime.mode === 'frontend') {
   window.addEventListener('pagehide', () => fixture.dispose(), {once: true});
   if(query.get('history-metrics')==='1')void import('./history-metrics').then(module=>module.historyMetrics());
 }
-const theme = query.get('theme');
-if (theme && ['light', 'dark', 'auto'].includes(theme)) localStorage.setItem('khor.theme', theme);
+if (validTheme) localStorage.setItem('khor.theme', validTheme);
 // Enter through the actual list action; no alternative React tree, layout or gesture host.
 if (runtime.mode === 'frontend' && scene.row) {
   const enter = () => {

@@ -37,6 +37,7 @@ export default mergeConfig(sharedConfig, defineConfig({
   base: './',
   resolve: {alias: [
     {find: '@/lib/backend-context', replacement: fileURLToPath(new URL('./backend-context.ts', import.meta.url))},
+    {find: '@/lib/session-setup-lab', replacement: fileURLToPath(new URL('./atlas/Atlas.tsx', import.meta.url))},
     {find: '@/lib/join-network-lab', replacement: fileURLToPath(new URL('./join-network-sample.ts', import.meta.url))},
   ]},
   optimizeDeps: {entries: ['index.html']},

@@ -183,7 +183,7 @@ function sample(index: number): Frame[] {
   ];
 }
 
-export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRow[];origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
+export function createLabFixture(terminal = true, options: {atlas?:typeof import('./atlas/catalog').createCatalog;deviceRows?:DeviceRow[];origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
   const ids = defaultIds.map((id,index)=>index===4 ? options.khorSession??id : index===3&&options.dsh?'gui/dsh-review':id);
   const devices = options.deviceRows?structuredClone(options.deviceRows):labDevices(device,options.machines ?? 3);
   if (options.relayPaths) {
@@ -201,6 +201,11 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
   const imports = sessionImportFixture(devices.map(device=>device.id));
   const pairing = pairingFixture(devices, labDevices(device, 6));
   const navigation = navigationFixture(devices, options.origin ?? 'http://127.0.0.1:23776', options.content ?? false, options.items ?? 3, options.page ?? false);
+  const atlas = options.atlas?.(devices);
+  if (atlas) {
+    const folders = new Map(atlas.sessions.map(session => [session.workspace, session]));
+    for (const {machine, cwd} of folders.values()) navigation.request('mkdir', {machine: machine.id, path: cwd});
+  }
   const quota = labQuota(devices);
   let network = networkSettingsFixture();
   // Only Lab browser storage is touched; metadata comes from the native key table.
@@ -600,6 +605,20 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
         }
         return reply;
       }
+      if (atlas && !snapshotReaders.has(String(body.id))) {
+        const session = atlas.sessions.find(item => item.id === body.id);
+        if (session) {
+          const id = session.id;
+          importFrames.set(id, [
+            {...boot(), name: atlas.agents[session.agent]},
+            ...longHistoryFrames(session.turnCount - 1),
+            update('user_message_chunk', text(session.prompt)),
+            update('agent_message_chunk', text(session.answer)),
+            {kind: 'turn', stop: 'EndTurn'},
+          ]);
+          snapshotReaders.set(id, canonicalChatFixture({projectTurns:projectFixtureTurns, ids:[id], bindingPrefix:'import-fixture', takeFrames:()=>importFrames.get(id)?.splice(0) ?? []}));
+        }
+      }
       if(snapshotReaders.has(String(body.id))){
         const id=String(body.id);
         if(path==='session_content'){const observing=imports.rows().some(row=>row.id===id&&row.intent==='observe');return {kind:'available',binding:'import-fixture:'+id,following:observing,read_refresh:observing||undefined,capture:null};}
@@ -788,7 +807,18 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
             for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='observe'?'observe':'gui',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent!=='observe',hosted:imported.intent!=='observe',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
-            for(const session of createdSessions.values())rows.push({...rows[0],id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});
+            const template = rows[0];
+            if (atlas) rows.length = 0;
+            for(const session of createdSessions.values())rows.push({...template,id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});
+            if (atlas) {
+              for (const session of atlas.sessions) {
+                if (!session.imported) continue;
+                const {machine} = session;
+                rows.push({...template, id:session.id, title:session.title, category:session.agent, place:session.cwd,
+                  home:machine.name, execution_home:machine.id, observation_owner:machine.id, face:machine.face,
+                  imported:true, at_ms:session.at, pinned:false, word:'idle', unread:0, last:session.answer});
+              }
+            }
             const visible = notices.snapshot(devices.length ? rows : []);
             for (const row of visible) {
               Object.assign(row, sessionOverrides.get(row.id) ?? {});
@@ -808,7 +838,7 @@ export function createLabFixture(terminal = true, options: {deviceRows?:DeviceRo
 
             break;
           }
-          case 'session_recovery': answer = {id: body.id, home: device.id, current_run: 'fixture-live', next_attempt_epoch: null,
+          case 'session_recovery': answer = {id: body.id, home: atlas?.sessions.find(item => item.id === body.id)?.machine.id ?? device.id, current_run: 'fixture-live', next_attempt_epoch: null,
             execution: 'live', action: 'join', native: null, previous: null, reason: null}; break;
           case 'sync_now': answer = []; break;
           case 'day_strips': case 'page_icons': answer = {}; break;

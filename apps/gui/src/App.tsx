@@ -186,6 +186,7 @@ import { FIND_ALL, NarrowHead, SideHead, SideSeatsProvider, useSideSeats } from 
 import { SessionScreen } from "@/components/SessionBar";
 import { useShortcuts, useTabHost } from "@/lib/shortcuts";
 import { SessionImportReview } from "@/views/SessionImportReview";
+import { getSessionSetupLab } from "@/lib/session-setup-lab";
 import { SessionImportSidebar } from "@/views/SessionImportSidebar";
 import type {ImportPreview} from '@/lib/session-import-preview';
 import {importRowKey} from '@/lib/session-import';
@@ -219,6 +220,9 @@ type Landing = "sessions" | "devices" | "workspaces" | "browser" | "quota";
     machines. ⚠️ 墓碑 (STORE-BRIEF phase 5): a machine's `chat/<name>`
     conversation; that session kind is gone. */
 const isChatTab = (id: string | null): boolean => id === "wide/all";
+
+const ATLAS_TAB = 'new-tab:atlas';
+const CREATE_TAB = 'new-tab:create';
 
 /** What a road into 新建会话 knew (UX-45): the machine, the directory,
     and whether it was a workspace column's own ＋. */
@@ -604,6 +608,8 @@ export default function App() {
   const { tabs: openTabs, drop: dropTabs } = sessionTabs;
   const allSessionTabs=useAllSessionTabs();
   const selected = sessionTabs.active;
+  const [setup] = useState(getSessionSetupLab);
+  const [createAt, setCreateAt] = useState<NewTabAt>({});
   const [importing,setImporting]=useState(false);
   const [creating,setCreating]=useState<{key:string;at:NewTabAt;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}}|null>(null);
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
@@ -728,7 +734,7 @@ export default function App() {
       because what the list needs to know is 「something changed」 and
       not what: it re-reads a local table, which costs nothing. */
   const [wsAdded, setWsAdded] = useState(0);
-  /** Every creation entry configures the same sidebar with its known
+  /** Every creation entry passes along its known
       machine/directory/handoff. A workspace's inPlace road returns the
       admitted identity to that workspace after successful creation. */
   const openImportRef = useRef<() => void>(() => {});
@@ -1242,8 +1248,7 @@ export default function App() {
   const sessionActions: PaneAction[] = [
     // First, because opening a session is the pane's first act
     // (会话身份批B: 建 session 是第一动作).
-    // The shared plus menu separates creation from discovery. Both configure
-    // the sidebar; only admitted sessions receive content tabs.
+    // The shared plus menu separates creation from discovery.
     { key: "new", label: gui.new_session, onSelect: () => openNewTab() },
     { key: "import", label: gui.import_sessions, onSelect: () => openImportRef.current() },
   ];
@@ -1521,15 +1526,31 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, selected, landing, screen, narrow, hidden],
   );
-  /** Configuration belongs to the retained sidebar; only a created
-      session gets a content tab. Context and the cancellation road stay intact. */
+  const openSetup = (id: string) => {
+    setMorePage(null);
+    setLanding('sessions');
+    setScreen('detail');
+    sessionTabs.open(id);
+  };
+  const openedSetup = useRef(false);
+  useEffect(() => {
+    if (!setup || openedSetup.current) return;
+    openedSetup.current = true;
+    openSetup(setup.start === 'atlas' ? ATLAS_TAB : CREATE_TAB);
+  }, [setup]);
   const openNewTab = (at: NewTabAt = {}) => requestNavigation(() => {
+    if (setup) {
+      if (!openTabs.includes(CREATE_TAB)) setCreateAt(at);
+      openSetup(CREATE_TAB);
+      return;
+    }
     if(!creating||JSON.stringify(creating.at)!==JSON.stringify(at))setCreating({key:crypto.randomUUID(),at,from:{landing,screen,morePage,front:isNewTab(selected)?null:selected}});
     setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
     setMorePage(null);setLanding('sessions');setScreen('list');listPane.show(true);
   });
   openNewTabRef.current = openNewTab;
   openImportRef.current = () => requestNavigation(() => {
+    if (setup) return openSetup(ATLAS_TAB);
     setCreating(null);setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
   });
   const leaveCreation = () => {
@@ -1565,9 +1586,9 @@ export default function App() {
         if (isNewTab(id))
           return {
             id,
-            label: gui.new_tab,
+            label: id === ATLAS_TAB ? gui.import_sessions : id === CREATE_TAB ? gui.new_session : gui.new_tab,
             face: null,
-            mark: newTabKind(),
+            mark: id === ATLAS_TAB && setup ? setup.mark : newTabKind(),
             path: "",
             menu: [{ key: "close", label: gui.close_tab, run: () => sessionTabs.close(id) }],
           };
@@ -1678,7 +1699,7 @@ export default function App() {
           : { id, label: id, face: null, path: "", again };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [openTabs, rows, sessionRowOf, devices, side, actsVersion, noticesVersion, days, selected, rung, narrow, content.tabs, importPreview],
+    [openTabs, rows, sessionRowOf, devices, side, actsVersion, noticesVersion, days, selected, rung, narrow, content.tabs, importPreview, setup],
   );
   // The open tabs as rows to pick from — one switcher, written once,
   // whichever face asked for it (`BrowseLanding`'s rule). No `onNew`:
@@ -2590,7 +2611,10 @@ export default function App() {
   const sessionSide=sideShown&&selectedRow?<SessionContentColumn row={selectedRow} context={contentContext} faces={tabFaces}
     onSelectSession={selectContentSession} onCloseSession={closeSessionTab} onNewSession={()=>openNewTab()} boxRef={setDetailBox}/>:undefined;
 
-  const detail = sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
+  const setupSelected = setup && sessions && (selected === ATLAS_TAB || selected === CREATE_TAB);
+  const detail = setupSelected ? (
+    <div ref={setup.mount} className="setup-host" />
+  ) : sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
     <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
       <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
         <SessionImportReview key={importRowKey(importPreview.home,importPreview.row)} preview={importPreview}
@@ -2808,6 +2832,33 @@ export default function App() {
       }
     />
   ) : null;
+
+  const setupVisible = !!setupSelected && !hidden && !lock.locked && !switchingTabs && morePage === null && (!narrow || screen === 'detail');
+  const setupPages = setup && (openTabs.includes(ATLAS_TAB) || openTabs.includes(CREATE_TAB)) && setup.render(<>
+    {openTabs.includes(ATLAS_TAB) && <div className="setup-tab" hidden={selected !== ATLAS_TAB}>
+      <setup.Atlas
+        onNew={openNewTab}
+        onOpen={id => {
+          justOpened.current.set(id, Date.now());
+          sessionTabs.open(id);
+          setScreen('detail');
+        }}
+        onChange={removed => {
+          if (removed) sessionTabs.close(removed);
+          void refresh().catch(() => {});
+        }}/>
+    </div>}
+    {openTabs.includes(CREATE_TAB) && <div className="setup-tab" hidden={selected !== CREATE_TAB}>
+      <NewSessionPage machine={createAt.machine} dir={createAt.dir} active={selected === CREATE_TAB && setupVisible}
+        importAction={<button type="button" className="setup-import" onClick={() => openImportRef.current()}>{setup.importLabel}</button>}
+        onCancel={() => closeSessionTab(CREATE_TAB)}
+        onOpened={id => {
+          justOpened.current.set(id, Date.now());
+          sessionTabs.become(CREATE_TAB, id);
+          void refresh().catch(() => {});
+        }}/>
+    </div>}
+  </>);
 
   const emptyDetail = !narrow&&!detail ? <EmptyState data-sidebar-empty
     headline={landing==='workspaces'?gui.sidebar_empty_workspace:landing==='devices'?gui.page_choose_machine:gui.pick_a_session}
@@ -3726,6 +3777,7 @@ export default function App() {
           <StatusBar items={status.items} onDismiss={status.dismiss} />
         </div>
       )}
+      {setupPages}
       <div hidden ref={element=>contentDock.parkAt(element)}/>
       <SessionContentPane container={contentDock.host} content={content} session={contentScope?.session??selectedRow?.id??null} devices={devices} rows={rows}
         mobile={contentScope?.mobile??narrow} navigation={contentNavigation} sessionFaces={contentScope?.faces??tabFaces}
