@@ -29,9 +29,12 @@
 /* The unified import tab uses the same workspace tree as the session landing.
    Keep import selection in the page body instead of reviving the old sidebar
    list. */
-.session-import-directory { display:flex; flex-direction:column; gap:var(--gap-in); padding-block:var(--gap-in); }
+.session-import-directory { display:flex; flex-direction:column; gap:0; padding-block:var(--gap-in); }
 .session-import-directory-empty { display:grid; min-height:180px; place-items:center; color:var(--muted-foreground); }
-.session-import-workspace { overflow:hidden; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--background); }
+.session-import-directory > .session-import-workspace { overflow:hidden; border:1px solid var(--border); border-radius:0; background:var(--background); }
+.session-import-directory > .session-import-workspace:first-child { border-radius:var(--radius-lg) var(--radius-lg) 0 0; }
+.session-import-directory > .session-import-workspace:last-child { border-radius:0 0 var(--radius-lg) var(--radius-lg); }
+.session-import-directory > .session-import-workspace + .session-import-workspace { border-top:0; }
 .session-import-workspace-head { display:flex; width:100%; min-height:var(--glass-btn); align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; color:var(--foreground); background:transparent; }
 .session-import-workspace-head:hover { background:var(--fill); }
 .session-import-workspace-head svg { flex:none; color:var(--muted-foreground); }
@@ -78,9 +81,9 @@
 .session-import-peek-action:hover { background:var(--fill-strong); }
 .session-creation-new-card { display:flex; min-width:0; flex-direction:column; gap:var(--gap-group); padding:var(--gap-group); border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--fill); }
 .session-creation-new-kind { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:var(--gap-in); padding:var(--gap-in) var(--gap-row); border-bottom:1px solid var(--border); }
-.session-creation-new-card [data-form-grid] { padding:var(--gap-in); border:1px solid var(--border); border-radius:var(--radius-md); background:var(--background); }
+.session-creation-new-card [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:0; background:transparent; }
 .session-creation-new-context { display:flex; min-width:0; flex-direction:column; gap:var(--gap-in); }
-.session-creation-new-context > [data-form-grid] { padding:var(--gap-in); border:1px solid var(--border); border-radius:var(--radius-md); background:var(--background); }
+.session-creation-new-context > [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:0; background:transparent; }
 .session-creation-new-context > p { margin:0; padding-inline:var(--gap-in); }
 .session-creation-new-card [data-new-session-create] { min-width:var(--ctl-lg); }
 /* The creation tab owns the whole narrow surface. A route transition can

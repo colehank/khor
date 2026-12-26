@@ -453,7 +453,7 @@ export function NewSessionPage({
       <div className="flex justify-end">{createButton}</div>
     </div>
   </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
-    <div className={`${embedded?'w-full':'mx-auto w-full max-w-measure'} flex flex-col gap-group px-page pt-pane pb-nav-room`}>
+    <div className={`${embedded?'w-full':'mx-auto w-full max-w-measure'} flex flex-col gap-group px-page ${embedded?'pt-0':'pt-pane'} pb-nav-room`}>
       {!embedded && <header className="setup-title" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
         <h1>{gui.new_session}</h1>
         <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
