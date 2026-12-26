@@ -25,7 +25,7 @@
 .directory-column-heading strong { color: var(--foreground); font-size: 13px; font-weight: 600; }
 .directory-column-heading small { font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.atlas :is(.workspace-label, .directory-entry, .archive-toggle) {
+.atlas :is(.workspace-label, .directory-entry, .archive-toggle, .archive-tree-row) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -60,7 +60,7 @@
   overflow-wrap: anywhere;
 }
 .atlas :is(.directory-entry, .workspace-label) > svg { flex: none; color: var(--muted-foreground); }
-.atlas .workspace-label small, .atlas .agent-tree-row small {
+.atlas .workspace-label small, .atlas .archive-tree-row small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -84,11 +84,15 @@
 .workspace-agent-stack .atlas-icon { width: 15px; height: 15px; filter: grayscale(1); }
 .workspace-agents > small { font-size: 10px; }
 
-.workspace-agents-tree { margin: 0 0 8px 18px; border-left: 1px solid var(--border); padding-left: 8px; }
-.agent-tree-row {
+.workspace-sessions-tree { margin: 0 0 8px 18px; border-left: 1px solid var(--border); padding-left: 8px; }
+.workspace-sessions-tree .directory-entry { min-height: 35px; padding: 6px 8px; border-radius: 8px; gap: 8px; }
+.workspace-sessions-tree .directory-entry .atlas-icon { width: 16px; height: 16px; opacity: .72; }
+.workspace-sessions-tree .entry-name { font-size: 13px; }
+.workspace-sessions-tree .directory-entry small { font-size: 11px; }
+.archive-tree-row {
   display: grid;
   width: 100%;
-  grid-template-columns: 14px 20px minmax(0, 1fr) auto;
+  grid-template-columns: 14px 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: 7px;
   min-height: 34px;
@@ -96,18 +100,10 @@
   border-radius: 9px;
   text-align: start;
 }
-.agent-tree-row > svg:first-child { color: var(--muted-foreground); }
-.agent-tree-row > .atlas-icon { width: 18px; height: 18px; color: var(--muted-foreground); }
-.agent-tree-row > span:nth-child(3) { min-width: 0; }
-.agent-tree-row strong { display: block; font-size: 13px; font-weight: 500; }
-.agent-tree-row small { display: block; color: var(--muted-foreground); font-size: 11px; }
-.agent-tree-count { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
-.agent-tree-sessions { margin-left: 20px; }
-.agent-tree-sessions .directory-entry { min-height: 35px; padding: 6px 8px; border-radius: 8px; gap: 8px; }
-.agent-tree-sessions .directory-entry .atlas-icon { width: 16px; height: 16px; opacity: .72; }
-.agent-tree-sessions .entry-name { font-size: 13px; }
-.agent-tree-sessions .directory-entry small { font-size: 11px; }
-.archive-label { display: flex; align-items: center; gap: 5px; padding: 9px 8px 4px; color: var(--muted-foreground); font-size: 11px; }
+.archive-tree-row > svg { color: var(--muted-foreground); }
+.archive-tree-row > span { min-width: 0; font-size: 13px; font-weight: 500; }
+.archive-tree-row > small { color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.archive-tree-sessions { margin-left: 20px; }
 .atlas .archive-toggle {
   margin-block: 12px 4px;
   font-size: 13px;
@@ -116,13 +112,13 @@
   min-height: 36px;
 }
 @media (hover: hover) {
-  .atlas :is(.workspace-label, .directory-entry, .archive-toggle):hover {
+  .atlas :is(.workspace-label, .directory-entry, .archive-toggle, .archive-tree-row):hover {
     background: var(--fill);
     color: var(--foreground);
   }
 }
 @media (pointer: coarse) {
-  .atlas .archive-toggle { min-height: 44px; }
+  .atlas :is(.archive-toggle, .archive-tree-row) { min-height: 44px; }
 }
 .atlas :is(.workspace-label, .directory-entry)[aria-current] { background: var(--fill-strong); }
 

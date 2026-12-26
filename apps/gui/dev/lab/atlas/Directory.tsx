@@ -74,7 +74,7 @@ function SessionEntry({session, selected, onPick}: {
   const state = session.running ? '其他宿主运行中' : owned ? '已导入' : '可导入';
   const hint = [session.title, session.machine.shown, session.cwd, agent, ageText(session.days), sessionStats(session), state];
   if (session.archived) hint.push('已归档');
-  return <button type="button" role="treeitem" aria-level={3} className="directory-entry" data-session={session.id}
+  return <button type="button" role="treeitem" aria-level={2} className="directory-entry" data-session={session.id}
     title={hint.join(' · ')} aria-label={hint.join('，')} aria-current={selected || undefined}
     onClick={() => onPick(session)}>
     <SessionIcon agent={session.agent} kind={session.kind}/>
@@ -88,34 +88,11 @@ function SessionEntry({session, selected, onPick}: {
   </button>;
 }
 
-function AgentTree({agent, sessions, selected, expanded, onToggle, onPick}: {
-  agent: Agent;
-  sessions: CatalogSession[];
-  selected: CatalogSession | null;
-  expanded: boolean;
-  onToggle: () => void;
-  onPick: (session: CatalogSession) => void;
-}) {
-  const archived = sessions.filter(session => session.archived);
-  const recent = sessions.filter(session => !session.archived);
-  return <div className="agent-tree-group">
-    <button type="button" role="treeitem" aria-level={2} className="agent-tree-row" aria-expanded={expanded} onClick={onToggle}>
-      {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<AgentIcon agent={agent}/>
-      <span><strong>{agents[agent]}</strong><small>{sessions.length} 个会话</small></span>
-    </button>
-    {expanded && <div className="agent-tree-sessions">
-      {recent.map(session => <SessionEntry key={session.id} session={session} selected={session === selected} onPick={onPick}/>)}
-      {archived.length > 0 && <div className="archive-label"><Archive size={13}/>已归档 {archived.length}</div>}
-      {archived.map(session => <SessionEntry key={session.id} session={session} selected={session === selected} onPick={onPick}/>)}
-    </div>}
-  </div>;
-}
-
 function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pick<DirectoryProps, 'groups' | 'group' | 'selected' | 'pane' | 'onWorkspace' | 'onPick'>) {
   const root = useRef<HTMLDivElement>(null);
   const initial = useMemo(() => new Set(group ? [group.key] : groups.slice(0, 1).map(item => item.key)), [group, groups]);
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(initial);
-  const [expandedAgents, setExpandedAgents] = useState<Set<string>>(new Set());
+  const [expandedArchives, setExpandedArchives] = useState<Set<string>>(new Set());
 
   useLayoutEffect(() => {
     if (group && !expandedWorkspaces.has(group.key)) {
@@ -124,38 +101,41 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
   }, [group, expandedWorkspaces]);
   useLayoutEffect(() => {
     if (!selected) return;
-    const agentKey = selected.workspace + '::' + selected.agent;
     setExpandedWorkspaces(previous => previous.has(selected.workspace) ? previous : new Set(previous).add(selected.workspace));
-    setExpandedAgents(previous => previous.has(agentKey) ? previous : new Set(previous).add(agentKey));
+    if (selected.archived) setExpandedArchives(previous => previous.has(selected.workspace) ? previous : new Set(previous).add(selected.workspace));
   }, [selected]);
   useLayoutEffect(() => {
     root.current?.querySelector('[aria-current]')?.scrollIntoView({block: 'nearest'});
-  }, [selected, pane, expandedWorkspaces, expandedAgents]);
+  }, [selected, pane, expandedWorkspaces, expandedArchives]);
 
   return <div ref={root} className="directory-tree-body" role="tree" aria-label="工作区与会话">
     {groups.map(item => {
       const unique = Array.from(new Set(item.sessions.map(session => session.agent)));
-      const agentGroups = unique.map(agent => ({
-        agent,
-        sessions: item.sessions.filter(session => session.agent === agent).sort((a, b) => b.at - a.at),
-      }));
+      const recent = item.sessions.filter(session => !session.archived).sort((a, b) => b.at - a.at);
+      const archived = item.sessions.filter(session => session.archived).sort((a, b) => b.at - a.at);
       const open = expandedWorkspaces.has(item.key);
+      const archiveOpen = expandedArchives.has(item.key);
       const isCurrent = item.key === group?.key;
       const label = `${item.name} · ${item.sessions.length} 个会话 · ${unique.length} 个智能体`;
       return <section key={item.key} className="workspace-tree-group">
         <button type="button" role="treeitem" aria-level={1} className="workspace-label" title={item.machine.shown + ' · ' + item.cwd}
-          onClick={() => { onWorkspace(item); setExpandedWorkspaces(previous => { const next = new Set(previous); next.has(item.key) ? next.delete(item.key) : next.add(item.key); return next; }); }}
+          onClick={() => { onWorkspace(item); setExpandedWorkspaces(previous => previous.has(item.key) ? previous : new Set(previous).add(item.key)); }}
           aria-expanded={open} aria-current={isCurrent || undefined} data-workspace={item.cwd} data-machine={item.machine.id}>
           {open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}<WorkspaceIcon machine={item.machine}/>
           <span className="workspace-copy"><strong>{item.name}</strong><small>{item.machine.shown} · {item.cwd}</small></span>
           <span className="workspace-metrics"><b>{item.sessions.length} 个会话</b><AgentStack sessions={item.sessions} label={label}/></span>
         </button>
-        {open && <div className="workspace-agents-tree">
-          {agentGroups.map(({agent, sessions}) => {
-            const key = item.key + '::' + agent;
-            return <AgentTree key={key} agent={agent} sessions={sessions} selected={selected}
-              expanded={expandedAgents.has(key)} onToggle={() => setExpandedAgents(previous => { const next = new Set(previous); next.has(key) ? next.delete(key) : next.add(key); return next; })} onPick={onPick}/>;
-          })}
+        {open && <div className="workspace-sessions-tree">
+          {recent.map(session => <SessionEntry key={session.id} session={session} selected={session === selected} onPick={onPick}/>)}
+          {archived.length > 0 && <>
+            <button type="button" role="treeitem" aria-level={2} className="archive-tree-row" aria-expanded={archiveOpen}
+              onClick={() => setExpandedArchives(previous => { const next = new Set(previous); next.has(item.key) ? next.delete(item.key) : next.add(item.key); return next; })}>
+              {archiveOpen ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}<Archive size={14}/><span>已归档</span><small>{archived.length} 个会话</small>
+            </button>
+            {archiveOpen && <div className="archive-tree-sessions" role="group">
+              {archived.map(session => <SessionEntry key={session.id} session={session} selected={session === selected} onPick={onPick}/>)}
+            </div>}
+          </>}
         </div>}
       </section>;
     })}
@@ -166,7 +146,7 @@ function Details({selected, group, onImport, onOpen}: Pick<DirectoryProps, 'sele
   if (!selected) return <article className="atlas-detail atlas-detail-empty" aria-label="会话详情">
     <FolderOpen size={24}/>
     <strong>{group ? group.name : '选择一个会话'}</strong>
-    <p>{group ? `${group.sessions.length} 个会话 · ${new Set(group.sessions.map(session => session.agent)).size} 个智能体` : '从左侧工作区中展开智能体，再选择会话'}</p>
+    <p>{group ? `${group.sessions.length} 个会话 · ${new Set(group.sessions.map(session => session.agent)).size} 个智能体` : '从左侧打开工作区，再选择会话'}</p>
   </article>;
   const owned = selected.imported;
   return <article className="atlas-detail" aria-label="会话详情">
