@@ -97,7 +97,205 @@
 [data-session-creation-active] [data-session-bar],
 [data-session-creation-active] [data-statusbar] { display:none !important; }
 [data-session-creation-active] [data-screen="detail"] { display:flex; min-height:0; flex:1; flex-direction:column; }
+
+/* Atlas is a focused task page.  Keep the chrome quiet and let the content
+   establish the hierarchy.  The previous pass gave every control its own
+   capsule, which made the page read like a collection of floating widgets.
+   This layer uses one toolbar rule and one content measure, like a native
+   macOS preferences pane. */
+[data-session-creation-tab] {
+  min-width:0;
+  background:var(--background);
+}
+[data-session-creation-header] {
+  max-width:none;
+  padding-inline:max(var(--page-inset), var(--gap-group));
+  border-bottom:1px solid var(--border);
+  background:var(--background);
+}
+[data-session-creation-header] > :first-child {
+  min-width:0;
+  flex:1 1 auto;
+}
+[data-session-creation-header] > :last-child {
+  flex:none;
+}
+[data-session-creation-header] [data-popup-trigger],
+[data-session-creation-header] [data-segmented] {
+  min-height:var(--ctl-md);
+}
+[data-session-creation-header] [data-popup-trigger] {
+  max-width:min(28rem, 42vw);
+  padding-inline:var(--gap-in);
+  border-color:transparent;
+  background:transparent;
+}
+[data-session-creation-header] [data-popup-trigger]:hover {
+  background:var(--fill);
+}
+[data-session-creation-body] {
+  min-width:0;
+  overflow:auto;
+}
+[data-session-creation-heading] {
+  max-width:44rem;
+  padding-top:var(--gap-group);
+}
+[data-session-creation-heading] h1 {
+  color:var(--foreground);
+  font-size:var(--text-title-md);
+  font-weight:600;
+  letter-spacing:-.015em;
+}
+
+/* New session fields form one calm, centred column.  Labels stay in the
+   familiar macOS right-aligned column, while the fields never stretch to the
+   full window and create a large empty black slab on the right. */
+[data-new-session-page] [data-new-session-embedded-panel] {
+  width:min(100%, 44rem);
+  padding-top:var(--gap-group);
+  padding-bottom:calc(var(--gap-group) * 2);
+}
+[data-new-session-embedded-panel] .session-creation-new-card {
+  width:100%;
+}
+[data-new-session-embedded-kind] {
+  min-height:var(--ctl-lg);
+  padding-block:var(--gap-in);
+  border-top:1px solid var(--border);
+  border-bottom:1px solid var(--border);
+}
+[data-new-session-embedded-kind] > span {
+  color:var(--foreground);
+  font-weight:500;
+}
+[data-new-session-embedded-panel] [data-form-grid] {
+  padding-block:var(--gap-group);
+  row-gap:var(--gap-group);
+}
+[data-new-session-embedded-panel] [data-form-label] {
+  color:var(--muted-foreground);
+  font-size:var(--text-callout);
+}
+[data-new-session-embedded-panel] [data-form-grid] > :nth-child(2n) {
+  min-width:0;
+}
+[data-new-session-embedded-panel] [data-form-grid] > :nth-child(2n) :is(input,button,[data-popup-trigger],textarea) {
+  min-height:var(--ctl-lg);
+}
+[data-new-session-embedded-panel] .session-creation-new-context {
+  padding-top:var(--gap-in);
+  border-top:1px solid var(--border);
+}
+[data-new-session-embedded-panel] [data-new-session-create] {
+  min-width:6rem;
+  min-height:var(--ctl-lg);
+  margin-top:var(--gap-in);
+  border-radius:var(--radius-md);
+  font-weight:600;
+}
+
+/* The import tree is a Finder-like list.  Workspace names carry the group
+   rhythm, rows stay light, and the preview divider is the only strong edge. */
+.session-import-directory {
+  width:min(100%, 56rem);
+  margin-inline:auto;
+  gap:var(--gap-group);
+  padding:var(--gap-group) max(var(--page-inset), var(--gap-group)) calc(var(--gap-group) * 2);
+}
+.session-import-directory > .session-import-workspace {
+  overflow:hidden;
+  border:1px solid var(--border);
+  border-radius:var(--radius-lg);
+  background:transparent;
+}
+.session-import-directory > .session-import-workspace + .session-import-workspace {
+  border-top:1px solid var(--border);
+}
+.session-import-workspace-head {
+  min-height:calc(var(--ctl-lg) + var(--gap-in));
+  padding-inline:var(--gap-group);
+  background:var(--fill);
+}
+.session-import-workspace-head:hover {
+  background:var(--fill-strong);
+}
+.session-import-workspace-copy strong {
+  font-size:var(--text-body);
+  font-weight:600;
+}
+.session-import-workspace-copy small {
+  font-size:var(--text-caption);
+}
+.session-import-workspace-rows {
+  margin:0 0 7px 20px;
+  padding-left:8px;
+  border-left:1px solid var(--border);
+}
+.session-import-entry-main {
+  min-height:calc(var(--ctl-lg) + var(--gap-group));
+  padding:var(--gap-in) var(--gap-group);
+}
+.session-import-entry-main strong {
+  font-weight:500;
+}
+.session-import-entry-main small {
+  color:var(--muted-foreground);
+}
+.session-import-entry-state {
+  min-width:8.5rem;
+}
+.session-import-archive-head {
+  min-height:var(--ctl-lg);
+  padding-inline:var(--gap-group);
+  background:var(--background);
+}
+.session-import-archive-rows {
+  border-top:1px solid var(--border);
+}
+.session-import-peek {
+  background:var(--background);
+}
+.session-import-peek-head {
+  min-height:calc(var(--ctl-lg) + var(--gap-group));
+  padding:var(--gap-group) max(var(--page-inset), var(--gap-group));
+}
+.session-import-peek-body {
+  padding:calc(var(--gap-group) * 2) max(var(--page-inset), var(--gap-group));
+}
+.session-import-peek-action {
+  min-height:var(--ctl-lg);
+  margin:var(--gap-group) max(var(--page-inset), var(--gap-group));
+  border-radius:var(--radius-md);
+  background:var(--fill);
+}
+.session-import-peek-action:hover {
+  background:var(--fill-strong);
+}
 @media (max-width:800px) {
+  [data-session-creation-header] {
+    padding-inline:var(--gap-group);
+  }
+  [data-session-creation-body] {
+    overflow:auto;
+  }
+  [data-new-session-page] [data-new-session-embedded-panel] {
+    width:100%;
+    padding:var(--gap-group) var(--gap-group) calc(var(--gap-group) * 2);
+  }
+  [data-new-session-embedded-panel] [data-form-grid] {
+    padding-block:var(--gap-group);
+  }
+  .session-import-directory {
+    width:100%;
+    padding-inline:var(--gap-in);
+  }
+  .session-import-directory > .session-import-workspace {
+    border-radius:var(--radius-md);
+  }
+  .session-import-entry-state {
+    min-width:7rem;
+  }
   .session-creation-import-shell { flex-direction:column; }
   .session-creation-import-shell > [data-import-page] { min-height:0; height:auto; flex:1 1 0; }
   .session-import-entry-main { gap:var(--gap-row); padding-block:var(--gap-row); }
@@ -112,6 +310,17 @@
      phone widths keep machine and operation on one row. */
   [data-session-creation-header] { flex-wrap:wrap; }
   [data-session-creation-header] > :first-child { flex-basis:100%; }
+  [data-session-creation-header] > :last-child {
+    margin-left:auto;
+  }
+  [data-new-session-embedded-panel] [data-form-grid] {
+    grid-template-columns:minmax(0,1fr);
+  }
+  [data-new-session-embedded-panel] [data-form-label] {
+    grid-column:1 / -1;
+    margin-top:var(--gap-in);
+    text-align:start;
+  }
 }
 .session-directory-entry [data-face], .session-directory-entry [data-face-mark], .session-directory-entry > [data-mark-way] { flex:none; }
 .session-directory-preview { opacity:.8; }

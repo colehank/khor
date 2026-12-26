@@ -81,7 +81,9 @@ function ImportSessionPeek({preview,narrow,onClosePreview,onOpenPreview}:{previe
   const [failed,setFailed]=useState(false);
   useEffect(()=>{
     const onKeyDown=(event:KeyboardEvent)=>{
-      if(event.key!=='Escape')return;
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
+      const target=event.target as HTMLElement|null;
+      if(target?.closest('input,textarea,[contenteditable="true"],[role="combobox"],[role="dialog"],[role="menu"],[role="listbox"]'))return;
       event.preventDefault();
       onClosePreview();
     };
