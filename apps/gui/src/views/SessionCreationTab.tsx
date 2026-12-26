@@ -67,7 +67,7 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
         <SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}
           machine={selected} onMachineChange={onMachineChange} watchCatalog={watchCatalog} preview={preview}
           onCancel={onCancel} onPreview={onPreview} onSyncPreview={onSyncPreview} onImported={onImported}
-          onFailure={onFailure} onOpen={onOpen}/>
+          onFailure={onFailure} onOpen={onOpen} onClosePreview={onClearPreview}/>
         {preview&&<ImportSessionPeek preview={preview} narrow={narrow} onClosePreview={onClearPreview} onOpenPreview={onOpenPreview}/>}
       </div>}
       </div>
@@ -79,6 +79,15 @@ function ImportSessionPeek({preview,narrow,onClosePreview,onOpenPreview}:{previe
   const [message,setMessage]=useState('');
   const [loading,setLoading]=useState(false);
   const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    const onKeyDown=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape')return;
+      event.preventDefault();
+      onClosePreview();
+    };
+    window.addEventListener('keydown',onKeyDown);
+    return()=>window.removeEventListener('keydown',onKeyDown);
+  },[onClosePreview]);
   useEffect(()=>{
     let alive=true;
     setMessage('');setFailed(false);
@@ -104,7 +113,7 @@ function ImportSessionPeek({preview,narrow,onClosePreview,onOpenPreview}:{previe
     </div>
     <div className="session-import-peek-body">
       <h3>{gui.import_preview}</h3>
-      {preview.pending||loading?<p className="session-import-peek-muted">{gui.import_reading}</p>:failed?<p className="session-import-peek-muted">{gui.content_unreadable}</p>:<p>{message||gui.chat_empty}</p>}
+      {preview.pending||loading?<p className="session-import-peek-muted">{gui.import_reading}</p>:preview.issue?<p className="session-import-peek-muted">{preview.issue}</p>:failed?<p className="session-import-peek-muted">{gui.content_unreadable}</p>:<p>{message||gui.chat_empty}</p>}
     </div>
     {onOpenPreview&&<button type="button" className="session-import-peek-action" onClick={onOpenPreview}>{existing?'打开会话':gui.import_details}</button>}
   </aside>;
