@@ -108,8 +108,9 @@
   background:var(--background);
 }
 [data-session-creation-header] {
-  max-width:none;
-  padding-inline:max(var(--page-inset), var(--gap-group));
+  max-width:56rem;
+  margin-inline:auto;
+  padding-inline:0;
   border-bottom:1px solid var(--border);
   background:var(--background);
 }
@@ -135,19 +136,11 @@
 }
 [data-session-creation-body] {
   min-width:0;
-  overflow:auto;
+  /* NewSessionPage and the Atlas directory each own their single ScrollArea.
+     Keeping the task shell clipped prevents a second scroll owner from
+     stealing touch and trackpad gestures. */
+  overflow:hidden;
 }
-[data-session-creation-heading] {
-  max-width:44rem;
-  padding-top:var(--gap-group);
-}
-[data-session-creation-heading] h1 {
-  color:var(--foreground);
-  font-size:var(--text-title-md);
-  font-weight:600;
-  letter-spacing:-.015em;
-}
-
 /* New session fields form one calm, centred column.  Labels stay in the
    familiar macOS right-aligned column, while the fields never stretch to the
    full window and create a large empty black slab on the right. */
@@ -228,9 +221,9 @@
   font-size:var(--text-caption);
 }
 .session-import-workspace-rows {
-  margin:0 0 7px 20px;
-  padding-left:8px;
-  border-left:1px solid var(--border);
+  margin:0;
+  padding-left:0;
+  border-left:0;
 }
 .session-import-entry-main {
   min-height:calc(var(--ctl-lg) + var(--gap-group));
@@ -262,6 +255,7 @@
 }
 .session-import-peek-body {
   padding:calc(var(--gap-group) * 2) max(var(--page-inset), var(--gap-group));
+  scrollbar-gutter:stable;
 }
 .session-import-peek-action {
   min-height:var(--ctl-lg);
@@ -274,6 +268,7 @@
 }
 @media (max-width:800px) {
   [data-session-creation-header] {
+    max-width:none;
     padding-inline:var(--gap-group);
   }
   [data-session-creation-body] {

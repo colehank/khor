@@ -26,8 +26,8 @@ try{
   assert(await page.locator('.session-import-directory').count()===1,'import uses the workspace directory surface');
   assert(await page.locator('.session-import-agent-icons [data-import-agent-icon]').count()>0,'workspace rows expose agent icons');
   assert.match(await page.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'workspace summary shows session count');
-  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).borderLeftStyle),'solid','import sessions use a visible tree connector');
-  assert.notEqual(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','import sessions are indented below the workspace');
+  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).borderLeftStyle),'none','Atlas uses a quiet Finder-style group instead of a heavy tree connector');
+  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','Atlas rows align to the workspace group');
   assert.match(await page.locator('.session-import-entry-state').first().innerText(),/条消息 · /,'session rows show message and size metadata');
   assert.equal(await page.locator('[data-import-select]').count(),0,'Atlas rows keep import as an explicit preview action instead of an empty selection point');
   const firstTreeRow=page.locator('[data-import-row] [role="treeitem"]').first();
