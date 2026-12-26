@@ -270,7 +270,7 @@ try:
             # input above may legitimately complete over the native path, so
             # failing both paths at once would not exercise active recovery.
             mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16))
-            gate.wedged=False
+            gate.wedged=True
         else:
             fault()
             if case in ['native-unblock-observe','relay-unblock-observe']:
