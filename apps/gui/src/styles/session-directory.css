@@ -37,6 +37,11 @@
 .session-import-workspace-head svg { flex:none; color:var(--muted-foreground); }
 .session-import-workspace-head small { flex:none; color:var(--muted-foreground); font-size:var(--text-caption); }
 .session-import-workspace-rows { border-top:1px solid var(--border); }
+.session-import-archive-head { display:flex; width:100%; min-height:34px; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); color:var(--muted-foreground); text-align:left; }
+.session-import-archive-head:hover { background:var(--fill); color:var(--foreground); }
+.session-import-archive-head svg { flex:none; }
+.session-import-archive-head small { margin-left:auto; font-size:var(--text-caption); }
+.session-import-archive-rows { border-top:1px solid var(--border); background:color-mix(in oklab,var(--background) 94%,var(--muted-foreground)); }
 .session-import-entry { display:flex; min-width:0; align-items:stretch; border-bottom:1px solid var(--border); }
 .session-import-entry:last-child { border-bottom:0; }
 .session-import-entry.is-selected, .session-import-entry:hover { background:var(--fill); }

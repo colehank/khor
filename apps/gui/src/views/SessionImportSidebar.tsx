@@ -30,6 +30,9 @@ import '@/styles/session-directory.css';
 
 const why=(error:unknown)=>importFailure(error,undefined,gui.import_refresh_required);
 type Choice={home:string;row:ImportRow};
+const archivedImportRow=(row:ImportRow)=>row.reason==='stale'||(
+  !!row.updated_at&&Number.isFinite(Date.parse(row.updated_at))&&Date.now()-Date.parse(row.updated_at)>30*86400000
+);
 
 // Shell refreshes advance the clock. Only mounted timestamps need that tick,
 // even when the catalog contains thousands of sessions.
@@ -75,6 +78,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   useEffect(()=>{if(searching)searchField.current?.focus({preventScroll:true});},[searching]);
   const [arrange,setArrange]=useState<'workspace'|'recent'>('workspace');
   const [expandedWorkspaces,setExpandedWorkspaces]=useState<Set<string>>(new Set());
+  const [expandedArchives,setExpandedArchives]=useState<Set<string>>(new Set());
   const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
   // Preserve the list while checking an older snapshot. A slow provider
   // must not block rows already confirmed by another provider.
@@ -348,6 +352,28 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     return <div data-import-list className="session-import-directory" role="tree" aria-label={gui.import_title}>
       {workspaces.map(group=>{
         const open=expandedWorkspaces.has(group.cwd);
+        const recent=group.rows.filter(row=>!archivedImportRow(row));
+        const archived=group.rows.filter(archivedImportRow);
+        const archiveOpen=expandedArchives.has(group.cwd);
+        const renderRow=(row:ImportRow)=><>{/* Atlas session row */}
+          {(() => {
+            const sourceAgent=agentsById.get(row.agent);
+            const key=importRowKey(home!,row),pending=checking.has(row.agent);
+            const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
+            const selected=picked.has(key),existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
+            const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
+            return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
+              <button type="button" className="session-import-entry-main" onClick={()=>void showPreview(row)}>
+                <SessionFace face={face} word={null} kind="observe" category={row.agent} size="row"/>
+                <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
+                <span className="session-import-entry-state">{state}{row.updated_at&&<><br/><ImportAge at={Date.parse(row.updated_at)}/></>}</span>
+              </button>
+              <button type="button" data-import-select={key} aria-label={`${selected?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={selected}
+                disabled={action!=='import'||batch} onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
+                className={`session-import-entry-select${selected?' is-selected':''}`}><span>{selected?'✓':''}</span></button>
+            </div>;
+          })()}
+        </>;
         return <section key={group.cwd} className="session-import-workspace" data-import-workspace={group.cwd}>
           <button type="button" role="treeitem" aria-level={1} aria-expanded={open} className="session-import-workspace-head"
             onClick={()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
@@ -356,28 +382,19 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
             <small>{group.rows.length} 个会话</small>
           </button>
           {open&&<div className="session-import-workspace-rows" role="group">
-            {group.rows.map(row=>{
-              const sourceAgent=agentsById.get(row.agent);
-              const key=importRowKey(home!,row),pending=checking.has(row.agent);
-              const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
-              const selected=picked.has(key),existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
-              const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
-              return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
-                <button type="button" className="session-import-entry-main" onClick={()=>void showPreview(row)}>
-                  <SessionFace face={face} word={null} kind="observe" category={row.agent} size="row"/>
-                  <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
-                  <span className="session-import-entry-state">{state}{row.updated_at&&<><br/><ImportAge at={Date.parse(row.updated_at)}/></>}</span>
-                </button>
-                <button type="button" data-import-select={key} aria-label={`${selected?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={selected}
-                  disabled={action!=='import'||batch} onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
-                  className={`session-import-entry-select${selected?' is-selected':''}`}><span>{selected?'✓':''}</span></button>
-              </div>;
-            })}
+            {recent.map(renderRow)}
+            {archived.length>0&&<>
+              <button type="button" role="treeitem" aria-level={2} aria-expanded={archiveOpen} className="session-import-archive-head"
+                onClick={()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
+                {archiveOpen?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<span>已归档</span><small>{archived.length} 个会话</small>
+              </button>
+              {archiveOpen&&<div className="session-import-archive-rows">{archived.map(renderRow)}</div>}
+            </>}
           </div>}
         </section>;
       })}
     </div>;
-  },[workspaces,loading,empty,catalog,expandedWorkspaces,checking,home,admitted,previewKey,picked,batch,face,showPreview]);
+  },[workspaces,loading,empty,catalog,expandedWorkspaces,expandedArchives,checking,home,admitted,previewKey,picked,batch,face,showPreview]);
   const cancel=useCommittedCallback(onCancel),reload=useCommittedCallback(()=>{if(home)void refresh(home,true);}),submit=useCommittedCallback(()=>{void apply();});
   const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);onMachineChange?.(id);},[onMachineChange]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
@@ -407,7 +424,10 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     {importControls}
   </div>;
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    {embedded?importControls:headContent}
+    {/* The unified creation tab owns machine and mode in its shared header.
+        Its import body is the Atlas tree, without the legacy filter/actions
+        row that belonged to the former sidebar importer. */}
+    {!embedded&&headContent}
     <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
       <div className="mx-auto w-full max-w-measure pb-nav-room"><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
     </ScrollArea>

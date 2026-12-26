@@ -21,7 +21,7 @@ try{
   await page.locator('[data-import-page]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'import stays inside the same tab');
   assert.equal(await page.locator('[data-session-creation-header]').count(),1,'import keeps the shared header');
-  assert.equal(await page.locator('[data-import-controls]').count(),1,'import keeps its operation controls');
+  assert.equal(await page.locator('[data-import-controls]').count(),0,'import uses the Atlas body without legacy controls');
   assert.equal(await page.locator('[data-import-sidebar]').count(),0,'the old sidebar route is not mounted');
   assert(await page.locator('.session-import-directory').count()===1,'import uses the workspace directory surface');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
