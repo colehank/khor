@@ -2993,7 +2993,7 @@ export default function App() {
    * bar's 「‹」 is the way back to the list, which keeps both.
    */
   const inSession =
-    narrow && sessions && morePage === null && !switchingTabs && screen === "detail" && selected !== null && openTabs.length > 0;
+    narrow && sessions && morePage === null && !switchingTabs && screen === "detail" && selected !== null && openTabs.length > 0 && !creationSelected;
   /** …and a browsing page is the same screen (the redesign, 2026-10-02:
       the browser takes the session page's layout): no head, no landings'
       bar; the session bar at its foot. */
@@ -3564,7 +3564,7 @@ export default function App() {
           )}
           <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
             >
-          {!fullScreen && (!settingsOpen || screen === "list") && sideHead}
+          {!creationSelected && !fullScreen && (!settingsOpen || screen === "list") && sideHead}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
               the screen clear for macOS's three buttons; then the

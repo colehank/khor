@@ -12,7 +12,7 @@ import {ListPane} from '@/components/ListPane';
 import {SideSeat} from '@/components/SideHead';
 import {SideList,type SideRow} from '@/components/SideList';
 import {ScrollArea} from '@/components/ScrollArea';
-import {sessionKind,SessionFace} from '@/components/SessionFace';
+import {sessionKind} from '@/components/SessionFace';
 import {HeaderTitle} from '@/components/HeaderIdentity';
 import {Button} from '@/components/ui/button';
 import {IconCheck} from '@/components/icons';
@@ -389,9 +389,10 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
             const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
             const selected=picked.has(key),existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
             const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
+            const mark=sessionKind('observe',row.agent);
             return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
               <button type="button" className="session-import-entry-main" onClick={()=>void showPreview(row)}>
-                <SessionFace face={face} word={null} kind="observe" category={row.agent} size="row"/>
+                <span data-import-session-icon className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-6')}</span>
                 <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
                 <span className="session-import-entry-state"><span>{state}</span><small>{importRowStats(row)}</small></span>
               </button>

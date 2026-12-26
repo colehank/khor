@@ -21,7 +21,7 @@ import { ChoiceField, type ChoiceOption } from '@/components/ui/choice-field';
 import { Input } from '@/components/ui/input';
 import { FormGrid, FormLabel } from '@/components/ui/form-grid';
 import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { IconClose, IconSearch, IconGear, IconPencil, IconPlus, IconSessions } from '@/components/icons';
+import { IconClose, IconSearch, IconGear, IconPencil, IconPlus } from '@/components/icons';
 import { gui,speaking } from '@/gen/catalog';
 import { dropHandOff, peekHandOff } from '@/lib/composer-handoff';
 import {launchId, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
@@ -457,7 +457,7 @@ export function NewSessionPage({
       {embedded && <div data-new-session-embedded-kind className="flex min-w-0 justify-end" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
         <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
           mark={{'data-new-session-form-switch':true}}
-          options={[{key:'gui',label:gui.view_chat,icon:<IconSessions/>},{key:'terminal',label:gui.view_terminal,icon:sessionKind('shell',null).glyph('size-kind-mark')}]}
+          options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
           onChange={chooseForm}/>
       </div>}
       {embedded ? <section data-new-session-embedded-panel className="mx-auto flex w-full max-w-[860px] flex-col gap-group">

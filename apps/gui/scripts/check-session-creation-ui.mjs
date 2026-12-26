@@ -46,5 +46,28 @@ try{
   await page.locator('[data-session-creation-tab]').waitFor({state:'detached'});
   assert.equal(await page.locator('[data-session-creation-tab]').count(),0,'back closes the unified tab cleanly');
   assert.deepEqual(errors,[]);
+
+  // The phone uses the same creation tab. It must not inherit the ordinary
+  // session deck or the landing search header, which belong to session pages
+  // and made the mobile creation surface look like two screens stacked.
+  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const mobileErrors=[];mobile.on('pageerror',error=>mobileErrors.push(error.message));
+  try{
+    await mobile.goto(base);
+    await mobile.getByRole('button',{name:'新会话',exact:true}).click();
+    await mobile.locator('[data-session-creation-tab]').waitFor();
+    assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile creation does not mount the session deck');
+    assert.equal(await mobile.locator('[data-session-bar]').count(),0,'mobile creation has no legacy bottom bar');
+    // A route transition may retain the previous page in the inert underlay
+    // for its exit animation. Only the front screen is user-visible here.
+    assert.equal(await mobile.locator('[data-screen-front] [data-side-head]').count(),0,'mobile creation has no landing search header');
+    assert.match(await mobile.locator('[data-new-session-embedded-kind]').innerText(),/对话/,'mobile new mode keeps the readable kind labels');
+    await mobile.getByRole('radio',{name:'导入'}).click();
+    await mobile.locator('[data-import-page]').waitFor();
+    assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile import does not mount the session deck');
+    assert.equal(await mobile.locator('.session-import-session-icon').count()>0,true,'mobile import keeps compact session type marks');
+    assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
+    assert.deepEqual(mobileErrors,[]);
+  }finally{await mobile.close();}
   console.log('Session creation UI: unified new/import tab, shared machine, single plus route and cleanup passed');
 }finally{await browser.close();}

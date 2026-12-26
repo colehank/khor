@@ -61,6 +61,20 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
   if(await page.locator('[data-session-creation-tab]:visible').count()) assert(after.includes('new-tab:create'),'unified import lives in the new-session tab');
   else assert.deepEqual(after,before,'legacy import keeps its tab contract');
   assert.equal(await page.getByRole('dialog').count(),0);
+  // Atlas owns the import surface now. Keep this standalone check focused on
+  // the unified route instead of probing controls that were deliberately
+  // removed from the old sidebar shell.
+  if(await page.locator('[data-session-creation-tab]:visible').count()){
+    await page.locator('[data-import-page]:visible').waitFor();
+    await page.locator('[data-import-page]:visible [data-import-row]').first().waitFor();
+    assert.equal(await page.locator('[data-screen-front] [data-side-head]').count(),0,'Atlas import has no landing search header');
+    assert.equal(await page.locator('[data-session-screen]').count(),0,'Atlas import does not mount the session deck');
+    assert.equal(await page.locator('[data-session-bar]').count(),0,'Atlas import has no legacy bottom bar');
+    assert(await page.locator('.session-import-session-icon').count()>0,'Atlas import uses compact session type marks');
+    assert.match(await page.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'Atlas workspace summary keeps the count');
+    await page.screenshot({path:`${out}/${name}-atlas.png`});
+    assert.deepEqual(errors,[]);passed=true;return{name,width,passed,errors};
+  }
   const controls=await scope.evaluate(node=>[node.querySelector('[data-import-search-toggle]'),node.querySelector('[data-import-refresh]'),node.querySelector('[data-import-detect]'),node.querySelector('[data-import-machines]'),node.querySelector('[data-import-confirm]')].map(control=>control.getBoundingClientRect().height));
   assert(controls.every(height=>Math.abs(height-controls[0])<1),'search, machine/agent menus and Import share the same capsule height: '+controls);
 
