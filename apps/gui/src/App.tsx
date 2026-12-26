@@ -2602,7 +2602,10 @@ export default function App() {
     if(sessionCreation?.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
     setSessionCreation(null);sessionTabs.become(CREATE_TAB,id);void refresh().catch(()=>{});
   };
-  const detail = creationSelected ? (
+  // Keep the import discovery owner mounted while its ephemeral preview tab
+  // is selected. Its catalog revision effect resolves the preview, so
+  // unmounting it here would leave a permanent "正在查询" preview.
+  const creationTab = sessionCreation ? (
     <SessionCreationTab devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
       active={!hidden&&!lock.locked&&!switchingTabs&&morePage===null} pane={listPane} narrow={narrow}
       watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null}
@@ -2620,18 +2623,21 @@ export default function App() {
           sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
         }
       }}/>
-  ) : setupSelected ? (
+  ) : null;
+  const detail = setupSelected ? (
     <div ref={setup.mount} className="setup-host" />
   ) : sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
-    <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
-      <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
-        <SessionImportReview key={importRowKey(importPreview.home,importPreview.row)} preview={importPreview}
-          machine={devices.find(device=>device.id===importPreview.home)?.name}
-          onUpdate={value=>{if(importPreviewRef.current===importPreview)setImportPreview(value);}}
-          onOpen={id=>{if(importPreviewRef.current===importPreview){
-            justOpened.current.set(id,Date.now());sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
-          }}}/>
-      </SessionLinkScope>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
+        <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
+          <SessionImportReview key={importRowKey(importPreview.home,importPreview.row)} preview={importPreview}
+            machine={devices.find(device=>device.id===importPreview.home)?.name}
+            onUpdate={value=>{if(importPreviewRef.current===importPreview)setImportPreview(value);}}
+            onOpen={id=>{if(importPreviewRef.current===importPreview){
+              justOpened.current.set(id,Date.now());sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
+            }}}/>
+        </SessionLinkScope>
+      </div>
     </div>
   ) : sessions && selectedRow === null && isChatTab(selected) ? (
     // That conversation's page, before its row is back (UX-45).
@@ -2841,6 +2847,19 @@ export default function App() {
     />
   ) : null;
 
+  // Keep the creation surface in one stable React position while its preview
+  // tab is selected. Moving it between the visible pane and a hidden portal
+  // would reset search, grouping and selected rows every time the preview
+  // opens or closes.
+  const stableDetail = sessionCreation ? (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className={creationSelected ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
+        {creationTab}
+      </div>
+      {!creationSelected && detail}
+    </div>
+  ) : detail;
+
   const setupPages = setup && openTabs.includes(ATLAS_TAB) && setup.render(<>
     {openTabs.includes(ATLAS_TAB) && <div className="setup-tab" hidden={selected !== ATLAS_TAB}>
       <setup.Atlas
@@ -2857,7 +2876,7 @@ export default function App() {
     </div>}
   </>);
 
-  const emptyDetail = !narrow&&!detail ? <EmptyState data-sidebar-empty
+  const emptyDetail = !narrow&&!stableDetail ? <EmptyState data-sidebar-empty
     headline={landing==='workspaces'?gui.sidebar_empty_workspace:landing==='devices'?gui.page_choose_machine:gui.pick_a_session}
     action={folded?<Button data-sidebar-empty-open onClick={listPane.expand}>{menu.show_sidebar}</Button>:undefined}>
     {gui.sidebar_empty_hint}
@@ -2992,7 +3011,14 @@ export default function App() {
       // ＋ in the tabs sheet: a new tab, its page the choices (UX-45).
       onNew={() => openNewTab()}
       newLabel={gui.new_session}
-      onBack={() => setScreen("list")}
+      onBack={() => {
+        // An import preview is an ephemeral child of the unified creation
+        // tab. Returning from it must restore that tab on narrow screens,
+        // otherwise the mobile back gesture drops the user at the session
+        // list and loses the import form state.
+        if (selected === IMPORT_PREVIEW_TAB && sessionCreation) sessionTabs.focus(CREATE_TAB);
+        else setScreen("list");
+      }}
       caption={sessionStaleMessage}
       // ⚠️ 墓碑 (UX-31 → NOTICE-BRIEF, the owner 2026-10-08: 「别的会话
       // 不用提醒」): the window's foot hung under the pill here — what was
@@ -3000,7 +3026,7 @@ export default function App() {
       // lights say it; the pill says only what stops this session.
       away={placeSheet !== null && selectedRow !== null}
     >
-      {detail}
+      {stableDetail}
       {narrow && side.open && selectedRow && tabFaces.find(f => f.id === selectedRow.id) && <>
         <MobileContentSheet onClose={() => { (document.activeElement as HTMLElement | null)?.blur(); setSessionSide(selectedRow.id, { open: false }); }}>{ordinaryContentScope&&<SessionContentSeat dock={contentDock} scope={ordinaryContentScope}/>}</MobileContentSheet>
       </>}
@@ -3463,7 +3489,7 @@ export default function App() {
   const onLanding =
     morePage !== null || quotas || browses
       ? screen !== "detail"
-      : !(switchingTabs && openTabs.length > 0) && !(screen === "detail" && detail);
+      : !(switchingTabs && openTabs.length > 0) && !(screen === "detail" && stableDetail);
   const navShown = !switchingTabs && onLanding && focusedClaims.size===0;
 
   return (
@@ -3598,10 +3624,10 @@ export default function App() {
                   ? browsingLanding
                   : switchingTabs && openTabs.length > 0
                     ? tabSwitcher
-                    : screen === "detail" && detail
+                    : screen === "detail" && stableDetail
                       ? inSession
                         ? sessionScreen
-                        : detail
+                        : stableDetail
                       : list}
             </Fault>
           </div>
@@ -3721,11 +3747,11 @@ export default function App() {
                   caption={stale ? sessionStaleMessage : !side.open ? content.error : undefined}
 
                 >
-                  <Fault name="detail" reset={seamAt}>{detail??emptyDetail}</Fault>
+                  <Fault name="detail" reset={seamAt}>{stableDetail??emptyDetail}</Fault>
                 </SessionFrame>
               ) : (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {landing === "workspaces" && openWs !== null ? <div data-ws-region data-region data-region-kind="tabs" className="flex min-h-0 flex-1 flex-col"><Fault name="detail" reset={seamAt}>{detail??emptyDetail}</Fault></div> : <Region
+                  {landing === "workspaces" && openWs !== null ? <div data-ws-region data-region data-region-kind="tabs" className="flex min-h-0 flex-1 flex-col"><Fault name="detail" reset={seamAt}>{stableDetail??emptyDetail}</Fault></div> : <Region
                     kind={sessions ? "tabs" : "detail"}
                     title={pageTitle}
                     // The open machine's verbs, and nothing else: with
@@ -3745,7 +3771,7 @@ export default function App() {
                     caption={sessions ? sessionStaleMessage : staleMessage}
                   >
                     <Fault name="detail" reset={seamAt}>
-                      {detail??emptyDetail}
+                      {stableDetail??emptyDetail}
                     </Fault>
                   </Region>}
                 </div>

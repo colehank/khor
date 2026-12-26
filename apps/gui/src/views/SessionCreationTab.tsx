@@ -42,15 +42,16 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
   const selected=current?.id??machine;
   const language=speaking();
   const machineControl=current&&<ImportMachineControl language={language} machines={machines} home={selected} disabled={false} onPick={onMachineChange}/>;
-  return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    <header data-session-creation-header className="mx-auto flex min-w-0 w-full max-w-measure flex-none items-center gap-in px-page pt-pane pb-in">
+  const modeControl=<SegmentedControl appearance="glass" label={gui.new_session} value={mode} options={[
+    {key:'new',label:gui.new_session},
+    {key:'import',label:gui.import_sessions},
+  ]} onChange={onModeChange}/>;
+  return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
+    <header data-session-creation-header className={`mx-auto flex min-w-0 w-full max-w-measure flex-none items-center gap-in px-page pt-pane pb-in ${narrow?'flex-wrap':''}`}>
       <ImportBackControl language={language} disabled={false} onCancel={onCancel}/>
       <h1 className="min-w-0 flex-1 truncate text-title font-semibold">{gui.new_session}</h1>
       {machineControl}
-      <SegmentedControl appearance="glass" label={gui.new_session} value={mode} options={[
-        {key:'new',label:gui.new_session},
-        {key:'import',label:gui.import_sessions},
-      ]} onChange={onModeChange}/>
+      {narrow?<div className="flex basis-full justify-end">{modeControl}</div>:modeControl}
     </header>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {mode==='new'?<NewSessionPage embedded hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}
