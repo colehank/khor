@@ -1,3 +1,4 @@
+mod creation;
 use crate::appearance::*;
 use crate::session_view::SessionView;
 use gpui::{
@@ -11,7 +12,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-actions!(khor_desktop, [NewTask, RefreshNode, Quit]);
+actions!(khor_desktop, [NewTask, NewSession, RefreshNode, Quit]);
 
 #[derive(Clone, Copy)]
 enum SessionAttention {
@@ -64,6 +65,15 @@ struct Desktop {
     browser_error: bool,
     #[cfg(feature = "browser")]
     browser_opening: bool,
+    launchers: BTreeMap<
+        khor_desktop::local_sessions::create::CreationKind,
+        gpui::Entity<crate::session_create::View>,
+    >,
+    launch_open: Option<khor_desktop::local_sessions::create::CreationKind>,
+    launch_subscriptions: Vec<Subscription>,
+    task_sessions: BTreeMap<u64, Vec<SessionKey>>,
+    creation_paused: bool,
+    creation_returning: Option<SessionKey>,
     state: Workspace,
     source: Option<LocalSessions>,
     cursor: Option<DiscoveryCursor>,
@@ -191,6 +201,12 @@ impl Desktop {
             browser_error: false,
             #[cfg(feature = "browser")]
             browser_opening: false,
+            launchers: BTreeMap::new(),
+            launch_open: None,
+            launch_subscriptions: Vec::new(),
+            task_sessions: BTreeMap::new(),
+            creation_paused: false,
+            creation_returning: None,
             state: Workspace::default(),
             source: None,
             cursor: None,
@@ -260,6 +276,9 @@ impl Desktop {
                                             this.image = Some(image);
                                             this.glyph_pixels = None;
                                         }
+                                        this.command_serial = serial;
+                                        cx.notify();
+                                    } else if this.creation_qa(&command, window, cx) {
                                         this.command_serial = serial;
                                         cx.notify();
                                     } else if command
@@ -370,6 +389,10 @@ impl Desktop {
         })
     }
     fn retry_requested(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.creation_returning.is_some() {
+            self.return_from_creation(window, cx);
+            return;
+        }
         if self.request_retrying || self.requested.is_none() {
             return;
         }
@@ -522,6 +545,8 @@ impl Desktop {
         if !self.state.tasks.iter().any(|task| task.id == id) {
             return;
         }
+        self.close_creation(window, cx);
+        self.creation_returning = None;
         if let Some(view) = self
             .active_session
             .as_ref()
@@ -539,6 +564,11 @@ impl Desktop {
         cx.notify();
     }
     fn select_session(&mut self, key: SessionKey, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sessions.contains_key(&key) {
+            return;
+        }
+        self.close_creation(window, cx);
+        self.creation_returning = None;
         self.requested = None;
         self.select_verified_session(key, window, cx);
     }
@@ -776,7 +806,7 @@ impl Desktop {
                 TaskState::Finished(artifact) => Some(artifact.content.clone()),
                 _ => None,
             });
-            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
+            let snapshot = serde_json::json!({"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"creation":self.launch_open.and_then(|kind|self.launchers.get(&kind)).map(|view|view.read(cx).snapshot()),"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
             #[cfg(feature = "browser")]
             let snapshot = {
                 let mut snapshot = snapshot;
@@ -813,7 +843,8 @@ impl Desktop {
         .detach();
         cx.notify();
     }
-    fn choose_task(&mut self, cx: &mut Context<Self>) {
+    fn choose_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_creation(window, cx);
         let selected = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -866,6 +897,7 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_creation_layout(window, cx);
         let colors = Palette::system(window.appearance());
         let compact =
             f32::from(window.viewport_size().width) < LIST_WIDTH + LIST_MIN + GAP_ROW * 4.;
@@ -875,10 +907,16 @@ impl Render for Desktop {
         if self.state.connection != Connection::Loading
             && !self.state.refreshing
             && (self
-                .active_session
-                .as_ref()
-                .and_then(|key| self.views.get(key))
-                .is_some_and(|view| view.read(cx).snapshot(window, cx)["stream_confirmed"] == true)
+                .launch_open
+                .and_then(|kind| self.launchers.get(&kind))
+                .is_some_and(|view| view.read(cx).snapshot()["painted"] == true)
+                || self
+                    .active_session
+                    .as_ref()
+                    .and_then(|key| self.views.get(key))
+                    .is_some_and(|view| {
+                        view.read(cx).snapshot(window, cx)["stream_confirmed"] == true
+                    })
                 || self.state.tasks.iter().any(|task| {
                     Some(task.id) == self.state.active_task
                         && matches!(task.state, TaskState::Finished(_))
@@ -1015,6 +1053,48 @@ impl Render for Desktop {
                 .child(div().whitespace_normal().child(result))
                 .child(
                     div()
+                        .id("task-session-entry")
+                        .h(px(CONTROL))
+                        .flex()
+                        .items_center()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_creation(
+                                khor_desktop::local_sessions::create::CreationKind::Shell,
+                                window,
+                                cx,
+                            )
+                        }))
+                        .child("为任务新建会话"),
+                )
+                .children(
+                    self.task_sessions
+                        .get(&task.id)
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                        .map(|(number, key)| {
+                            let key = key.clone();
+                            let label = format!(
+                                "会话 {} · {}",
+                                number + 1,
+                                if key.native_id.is_some() {
+                                    "ACP"
+                                } else {
+                                    "Shell"
+                                }
+                            );
+                            div()
+                                .id(("task-session", number))
+                                .h(px(CONTROL))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select_session(key.clone(), window, cx)
+                                }))
+                                .child(label)
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .child(
+                    div()
                         .text_size(px(CAPTION))
                         .text_color(colors.muted)
                         .child("本机运行，关窗即清除"),
@@ -1086,13 +1166,16 @@ impl Render for Desktop {
             .text_color(colors.ink)
             .bg(colors.canvas)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &NewTask, _, cx| this.choose_task(cx)))
+            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.choose_task(window,cx)))
+            .on_action(cx.listener(|this,_:&NewSession,window,cx|this.open_creation(khor_desktop::local_sessions::create::CreationKind::Shell,window,cx)))
             .on_action(cx.listener(|this, _: &RefreshNode, window, cx| {
                 this.refresh(cx);
                 this.retry_requested(window, cx);
                 this.refresh_sessions(window, cx);
             }))
-            .child(
+            .child(if let Some(view)=self.launch_open.and_then(|kind|self.launchers.get(&kind)) {
+                div().w(px(if compact{f32::from(window.viewport_size().width)}else{LIST_WIDTH})).h_full().min_w_0().min_h_0().flex_none().border_r(px(HAIRLINE)).border_color(colors.hairline).child(view.clone()).into_any_element()
+            }else{
                 div()
                     .w(px(if compact { PANE_HEAD } else { LIST_WIDTH }))
                     .min_w(px(if compact { PANE_HEAD } else { LIST_MIN }))
@@ -1124,7 +1207,7 @@ impl Render for Desktop {
                                     .border(px(HAIRLINE))
                                     .border_color(colors.hairline)
                                     .hover(|s| s.bg(colors.fill))
-                                    .on_click(cx.listener(|this, _, _, cx| this.choose_task(cx)))
+                                    .on_click(cx.listener(|this, _, window, cx| this.choose_task(window,cx)))
                                     .child(if compact { "+" } else { "新建任务" }),
                             ),
                     )
@@ -1244,9 +1327,9 @@ impl Render for Desktop {
                             .border_t(px(HAIRLINE))
                             .border_color(colors.hairline)
                             .child(node_status),
-                    ),
-            )
-            .child(
+                    ).into_any_element()
+            })
+            .children(if compact&&self.launch_open.is_some(){None}else{Some(
                 div()
                     .flex_1()
                     .min_w(px(LIST_MIN))
@@ -1309,6 +1392,8 @@ impl Render for Desktop {
                                     None::<gpui::AnyElement>
                                 }
                             })
+                            .child(div().id("new-session").flex_none().h(px(CONTROL)).px(px(GAP_IN)).flex().items_center().hover(|style|style.bg(colors.fill))
+                                .on_click(cx.listener(|this,_,window,cx|this.open_creation(khor_desktop::local_sessions::create::CreationKind::Shell,window,cx))).child("会话"))
                             .child(
                                 div()
                                     .id("refresh-node")
@@ -1331,7 +1416,7 @@ impl Render for Desktop {
                         if let Some(view) = self
                             .active_session
                             .as_ref()
-                            .and_then(|key| self.views.get(key))
+                            .and_then(|key| self.views.get(key)).filter(|_|!self.creation_paused)
                         {
                             div()
                                 .flex_1()
@@ -1348,8 +1433,8 @@ impl Render for Desktop {
                                 .child(body)
                                 .into_any_element()
                         },
-                    ),
-            )
+                    )
+            )})
     }
 }
 pub fn run(options: Options) {
@@ -1359,17 +1444,22 @@ pub fn run(options: Options) {
             cx.set_window_appearance(Some(appearance));
         }
         crate::session_view::install(cx);
+        crate::session_create::install(cx);
         #[cfg(feature = "browser")]
         crate::browser_window::install(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewTask, None),
+            KeyBinding::new("cmd-shift-n", NewSession, None),
             KeyBinding::new("cmd-r", RefreshNode, None),
             KeyBinding::new("cmd-q", Quit, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus([
             Menu::new("Khor").items([MenuItem::action("退出 Khor", Quit)]),
-            Menu::new("文件").items([MenuItem::action("新建文本统计任务", NewTask)]),
+            Menu::new("文件").items([
+                MenuItem::action("新建文本统计任务", NewTask),
+                MenuItem::action("新建本机会话", NewSession),
+            ]),
             Menu::new("显示").items([MenuItem::action("刷新节点", RefreshNode)]),
         ]);
         cx.on_window_closed(|cx, _| {

@@ -11,6 +11,8 @@ mod macos;
 #[cfg(all(target_os = "macos", feature = "qa"))]
 mod qa;
 #[cfg(target_os = "macos")]
+mod session_create;
+#[cfg(target_os = "macos")]
 mod session_view;
 #[cfg(target_os = "macos")]
 fn main() {
