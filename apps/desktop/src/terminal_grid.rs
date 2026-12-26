@@ -86,6 +86,7 @@ pub struct GridSnapshot {
 /// Backend-neutral terminal state used by the desktop workbench.
 pub trait TerminalEngine {
     fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>>;
+    fn application_cursor(&self) -> bool;
     fn snapshot(&self) -> GridSnapshot;
     fn scroll(&mut self, lines: i32);
     fn scroll_to_bottom(&mut self);
@@ -219,6 +220,10 @@ impl Grid {
 impl TerminalEngine for Grid {
     fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>> {
         Grid::feed_in_epoch(self, bytes, authority)
+    }
+
+    fn application_cursor(&self) -> bool {
+        Grid::application_cursor(self)
     }
 
     fn snapshot(&self) -> GridSnapshot {
