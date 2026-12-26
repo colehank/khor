@@ -413,6 +413,11 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{notice}<span>{gui.import_refreshing}</span></div>;
     if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{notice}<span>{empty}</span></div>;
     const agentsById=new Map(catalog?.agents.map(item=>[item.agent,item]));
+    // Finder-style trees expose one tab stop. Keep the selected row focused
+    // while its workspace is visible, then fall back to the first workspace
+    // when the selected group is collapsed.
+    const visiblePreviewKey=previewKey&&workspaces.some(group=>expandedWorkspaces.has(group.cwd)&&group.rows.some(row=>importRowKey(home!,row)===previewKey))?previewKey:null;
+    const focusKey=visiblePreviewKey??(workspaces[0]?`workspace:${workspaces[0].cwd}`:null);
     return <div data-import-list className="session-import-directory" role="tree" aria-label={gui.import_title}>
       {notice}
       {workspaces.map(group=>{
@@ -422,8 +427,6 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
         const archived=group.rows.filter(archivedImportRow);
         const archiveOpen=expandedArchives.has(group.cwd);
         const agentIds=[...new Set(group.rows.map(row=>row.agent))];
-        const firstVisibleRow=recent[0]??archived[0];
-        const firstVisibleKey=firstVisibleRow?importRowKey(home!,firstVisibleRow):null;
         const renderRow=(row:ImportRow)=>{
             const sourceAgent=agentsById.get(row.agent);
             const key=importRowKey(home!,row),pending=checking.has(row.agent);
@@ -432,7 +435,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
             const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
             const mark=sessionKind('observe',row.agent);
             return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
-              <button type="button" role="treeitem" aria-level={3} aria-selected={previewKey===key} tabIndex={previewKey===key||(!previewKey&&key===firstVisibleKey)?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>void showPreview(row))} className="session-import-entry-main" onClick={()=>void showPreview(row)}>
+              <button type="button" role="treeitem" aria-level={3} aria-selected={previewKey===key} tabIndex={focusKey===key?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>void showPreview(row))} className="session-import-entry-main" onClick={()=>void showPreview(row)}>
                 <span data-import-session-icon className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-6')}</span>
                 <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
                 <span className="session-import-entry-state"><span>{state}</span><small>{importRowStats(row)}</small></span>
@@ -444,7 +447,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
           return <span key={agentId} data-import-agent-icon className="session-import-agent-icon" aria-hidden="true">{mark.glyph('size-4')}</span>;
         });
         return <section key={group.cwd} className="session-import-workspace" data-import-workspace={group.cwd}>
-          <button type="button" role="treeitem" aria-level={1} aria-expanded={open} tabIndex={0} onKeyDown={event=>importTreeRowKeyDown(event,()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;}))} className="session-import-workspace-head"
+          <button type="button" role="treeitem" aria-level={1} aria-expanded={open} tabIndex={focusKey===`workspace:${group.cwd}`?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;}))} className="session-import-workspace-head"
             onClick={()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
             {open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}<FolderOpen size={17}/>
             <span className="session-import-workspace-copy min-w-0 flex-1" title={group.cwd}><strong>{workspaceName}</strong><small>{group.cwd}</small></span>
@@ -453,7 +456,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
           {open&&<div className="session-import-workspace-rows" role="group">
             {recent.map(renderRow)}
             {archived.length>0&&<>
-              <button type="button" role="treeitem" aria-level={2} aria-expanded={archiveOpen} tabIndex={0} onKeyDown={event=>importTreeRowKeyDown(event,()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;}))} className="session-import-archive-head"
+              <button type="button" role="treeitem" aria-level={2} aria-expanded={archiveOpen} tabIndex={focusKey===`archive:${group.cwd}`?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;}))} className="session-import-archive-head"
                 onClick={()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
                 {archiveOpen?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<span>已归档</span><small>{archived.length} 个会话</small>
               </button>
