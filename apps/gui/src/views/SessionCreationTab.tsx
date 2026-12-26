@@ -38,7 +38,7 @@ export type SessionCreationTabProps={
  */
 export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onSyncPreview,onImported,onFailure,onOpen}:SessionCreationTabProps){
   const machines=useMemo(()=>devices.filter(device=>device.hosts&&!device.sponsor),[devices]);
-  const current=machines.find(device=>device.id===machine)||machines.find(device=>device.me)||machines[0]||null;
+  const current=machines.find(device=>device.id===machine||device.name===machine)||machines.find(device=>device.me)||machines[0]||null;
   const selected=current?.id??machine;
   const language=speaking();
   const machineControl=current&&<ImportMachineControl language={language} machines={machines} home={selected} disabled={false} onPick={onMachineChange}/>;

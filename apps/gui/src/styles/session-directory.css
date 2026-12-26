@@ -1,0 +1,33 @@
+.session-directory { display:flex; flex-direction:column; min-height:0; height:100%; background:var(--background); }
+.session-directory-toolbar { display:flex; align-items:center; gap:6px; min-height:var(--band-h); padding:6px 10px; border-bottom:1px solid var(--border); }
+.session-directory-machine { min-width:0; flex:1; }
+.session-directory-machine [data-popup-trigger] { min-height:32px; width:100%; justify-content:flex-start; border-color:transparent; background:transparent; box-shadow:none; padding-inline:4px; }
+.session-directory-search { display:flex; align-items:center; gap:6px; min-width:34px; width:34px; height:32px; padding:0 8px; overflow:hidden; border:1px solid var(--border); border-radius:999px; color:var(--muted-foreground); transition:width .16s ease; }
+.session-directory-search:focus-within { width:150px; color:var(--foreground); }
+.session-directory-search input { min-width:0; width:100%; border:0; outline:0; background:transparent; color:inherit; font-size:12px; }
+.session-directory-action { display:grid; place-items:center; width:32px; height:32px; flex:none; border:1px solid var(--border); border-radius:999px; color:var(--foreground); background:var(--fill); }
+.session-directory-action:hover { background:var(--fill-strong); }
+.session-directory-scroll { min-height:0; flex:1; }
+.session-directory-viewport { height:100%; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:8px; }
+.session-directory-tree { display:flex; flex-direction:column; gap:3px; }
+.session-directory-root, .session-directory-workspace-row, .session-directory-entry, .session-directory-archive { display:flex; align-items:center; gap:8px; width:100%; min-width:0; border-radius:9px; text-align:left; }
+.session-directory-root { min-height:38px; padding:6px 8px; color:var(--muted-foreground); }
+.session-directory-root > span, .session-directory-workspace-copy, .session-directory-entry-copy { min-width:0; flex:1; }
+.session-directory-root strong, .session-directory-root small, .session-directory-workspace-copy strong, .session-directory-workspace-copy small, .session-directory-entry-copy strong, .session-directory-entry-copy small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.session-directory-root strong, .session-directory-workspace-copy strong, .session-directory-entry-copy strong { color:var(--foreground); font-size:13px; font-weight:600; }
+.session-directory-root small, .session-directory-workspace-copy small, .session-directory-entry-copy small { color:var(--muted-foreground); font-size:11px; line-height:1.45; }
+.session-directory-workspace { min-width:0; }
+.session-directory-workspace-row { min-height:44px; padding:7px 8px; }
+.session-directory-workspace-row:hover, .session-directory-entry:hover, .session-directory-archive:hover { background:var(--fill); }
+.session-directory-workspace-row.is-open { background:var(--fill-strong); }
+.session-directory-folder { display:grid; place-items:center; width:24px; height:24px; color:var(--muted-foreground); }
+.session-directory-count { flex:none; max-width:132px; color:var(--muted-foreground); font-size:10px; text-align:right; white-space:nowrap; }
+.session-directory-sessions { margin:0 0 7px 20px; padding-left:8px; border-left:1px solid var(--border); }
+.session-directory-entry { min-height:42px; padding:6px 8px; }
+.session-directory-entry.is-selected { background:var(--fill-strong); }
+.session-directory-entry [data-face], .session-directory-entry [data-face-mark], .session-directory-entry > [data-mark-way] { flex:none; }
+.session-directory-preview { opacity:.8; }
+.session-directory-archive { min-height:34px; padding:5px 8px; color:var(--muted-foreground); }
+.session-directory-archive small { margin-left:auto; font-size:10px; }
+.session-directory-empty { display:grid; place-items:center; min-height:180px; color:var(--muted-foreground); font-size:13px; }
+@media (max-width:700px) { .session-directory-toolbar { padding-inline:8px; } .session-directory-search:focus-within { width:120px; } .session-directory-viewport { padding:6px; } .session-directory-count { display:none; } }

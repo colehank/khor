@@ -178,6 +178,7 @@ import { AddMachineDialog } from "@/views/AddMachine";
 import { AddMachineHint } from "@/views/PairDialogs";
 import { QuotaLanding } from "@/views/QuotaLanding";
 import { SessionsList } from "@/views/SessionsList";
+import { SessionDirectory } from "@/views/SessionDirectory";
 import { Region, RegionLead } from "@/components/Region";
 import { WINDOW_DRAG } from "@/components/shell";
 import { useKeptScroll } from "@/hooks/use-kept-scroll";
@@ -1963,7 +1964,8 @@ export default function App() {
       // Pull to refresh (the redesign): the rows and the machines asked
       // again. See `use-pull-refresh` for what it is not yet.
       onRefresh={refresh}
-      head={
+      scroll={!sessions}
+      head={sessions ? undefined : (
       <PaneBar
         seat="side"
         title={paneName}
@@ -2024,7 +2026,7 @@ export default function App() {
             : undefined
         }
       />
-      }
+      )}
     >
       <>
         {/* ⚠️ 墓碑 (2026-09-27): 「够不着本机的 khor」 stood here as a
@@ -2034,20 +2036,14 @@ export default function App() {
             caption` on the detail pages and the overviews, the tab
             strip's `tail` on 会话 with tabs open, and 额度's own Region. */}
         {sessions ? (
-          <SessionsList
+          <SessionDirectory
             rows={rows}
             devices={devices}
             loading={!rowsRead}
-            query={queries.sessions}
-            words={words.sessions}
             selected={selected}
             onSelect={onSelect}
-            onChildSession={openChildSession}
-            onPin={onPinSession}
-            onClose={onCloseSession}
-            pinFailed={pinFailed}
-            closeRefused={closeRefused}
-            rung={rung}
+            onNew={(at) => openNewTab(at)}
+            query={queries.sessions}
           />
         ) : landing === "workspaces" ? (
           <WorkspacesList
