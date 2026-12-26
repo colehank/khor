@@ -315,7 +315,11 @@ try:
         assert reply['_network']['after']['mode']=='peer_relay', reply
         log=root/f'process-{children.index(client)}.stderr'
         before_recovery_log=log.read_bytes()
-        gate.wedged=False
+        # Keep both the direct middle path and the public Relay fallback
+        # unavailable. Otherwise iroh can silently move the existing carrier
+        # to the public Relay and the active-carrier recovery branch is never
+        # exercised.
+        gate.wedged=True
         mapping[:8]=struct.pack('Q',4|(int(maddr.rsplit(':',1)[1])<<16))
         outcome={}
         def recover():
@@ -331,6 +335,7 @@ try:
         worker.start()
         wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
         mapping[:8]=struct.pack('Q',0)
+        gate.wedged=False
         worker.join(timeout=6)
         if worker.is_alive(): raise TimeoutError('active recovery response missing')
         if 'error' in outcome: raise outcome['error']
