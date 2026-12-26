@@ -40,7 +40,7 @@ function SessionSearch({sessions, onPick, onClose, onClear}: {
       </div>
       <div className="atlas-results">
         {results.map(session => <button type="button" key={session.id} title={session.machine.shown + ' · ' + session.cwd} onClick={() => onPick(session)}>
-          <SessionIcon agent={session.agent}/>
+          <SessionIcon agent={session.agent} kind={session.kind}/>
           <span>{session.title}<small>{session.machine.shown} · {session.project} · {ageText(session.days)}</small></span>
           {session.imported && <LockKeyhole aria-label="已导入" size={14}/>}
           {session.running && <Activity aria-label="其他宿主运行中" size={15}/>}
