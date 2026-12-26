@@ -70,7 +70,7 @@ jobs:
           done
           cargo build --locked --features peer-relay -p khor-network --example private-relay
           python3 tests/peer-relay/fallback_controls.py target/debug/khor-peer "$RUNNER_TEMP/terminal-lab/fallback-controls"
-          for mode in baseline fallback native-return relay-return healthy-slow ready-race unknown-input revoke cancel no-grant preflight-old-id conflicting-input preflight-then-input cancel-restored relay-unblock-observe native-unblock-observe healthy-500; do
+          for mode in baseline fallback native-return relay-return healthy-slow ready-race deadline-handoff unknown-input revoke cancel no-grant preflight-old-id conflicting-input preflight-then-input cancel-restored relay-unblock-observe native-unblock-observe healthy-500; do
             python3 tests/peer-relay/fallback.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay "$RUNNER_TEMP/terminal-lab/peer-relay-udp.so" "$RUNNER_TEMP/terminal-lab/fallback-$mode" "$mode"
           done
           python3 tests/catalog/verify.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host "$RUNNER_TEMP/terminal-lab/catalog"
