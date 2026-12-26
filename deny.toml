@@ -122,6 +122,18 @@ name = "ws_stream_wasm"
 version = "=0.7.5"
 allow = ["Unlicense"]
 
+# Ghostty VT's locked build chain; exact versions and composite licenses reviewed
+# with the libghostty-vt adapter. The runtime adapter itself is Apache-2.0.
+[[licenses.exceptions]]
+name = "aws-lc-rs"
+version = "=1.20.0"
+allow = ["Apache-2.0", "ISC"]
+
+[[licenses.exceptions]]
+name = "aws-lc-sys"
+version = "=0.48.0"
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "MIT-0"]
+
 # P4.1 fixed GPUI transitive dependency; exact version only. Decision 0009.
 [[licenses.exceptions]]
 name = "arrayref"
