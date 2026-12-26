@@ -26,6 +26,14 @@ Khor 的新终端视图统一以 **libghostty-vt** 作为终端状态机和解�
 4. 先在桌面 QA 视图双跑并比较快照，再接入 iOS 和 Android 的平台渲染层。
 5. 通过真机输入法、尺寸回包、替代屏、宽字符、异常回放和换网恢复验收后，删除 Alacritty 适配器。
 
+## 当前实现状态
+
+`TerminalEngine` 已经在桌面端接管渲染层的终端契约。`ghostty-vt` 适配器位于
+`apps/desktop/src/ghostty_backend.rs`，通过 `ghostty-vt` feature 编译，默认发行配置仍使用
+Alacritty 兼容实现。适配器已覆盖 VT 输入、Unicode、宽字符、替代屏、滚动、尺寸调整、光标模式和
+CPR 设备回包，并复用 Khor 的 authority epoch 规则。移动端渲染、双后端快照对照、输入法和真机验收
+仍然是后续迁移门槛。
+
 ## 验收
 
 - 同一组输入字节在两种实现中产生相同的可见网格、光标模式、替代屏状态和设备回包。
