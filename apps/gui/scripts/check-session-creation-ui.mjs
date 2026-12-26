@@ -24,9 +24,19 @@ try{
   assert.equal(await page.locator('[data-import-controls]').count(),0,'import uses the Atlas body without legacy controls');
   assert.equal(await page.locator('[data-import-sidebar]').count(),0,'the old sidebar route is not mounted');
   assert(await page.locator('.session-import-directory').count()===1,'import uses the workspace directory surface');
+  assert(await page.locator('.session-import-agent-icons [data-import-agent-icon]').count()>0,'workspace rows expose agent icons');
+  assert.match(await page.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'workspace summary shows session count');
+  assert.match(await page.locator('.session-import-entry-state').first().innerText(),/条消息 · /,'session rows show message and size metadata');
+  assert.equal(await page.locator('[data-import-select]').first().evaluate(e=>getComputedStyle(e).opacity),'0','selection affordance does not reserve a visible empty point');
+  const firstRow=page.locator('[data-import-row] .session-import-entry-main').first();
+  await firstRow.click();
+  await page.locator('[data-import-peek]').waitFor();
+  assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'selecting a session keeps the unified creation tab');
+  assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
+  assert.match(await page.locator('[data-import-peek]').innerText(),/最新消息/,'selection renders the latest-message peek');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
 
-  await page.getByRole('radio',{name:'新会话'}).click();
+  await page.getByRole('radio',{name:'新建'}).click();
   await page.locator('[data-new-session-form]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'new mode reuses the tab');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives switching back');

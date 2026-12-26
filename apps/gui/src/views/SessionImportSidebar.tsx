@@ -30,9 +30,23 @@ import '@/styles/session-directory.css';
 
 const why=(error:unknown)=>importFailure(error,undefined,gui.import_refresh_required);
 type Choice={home:string;row:ImportRow};
-const archivedImportRow=(row:ImportRow)=>row.reason==='stale'||(
+const archivedImportRow=(row:ImportRow)=>row.archived===true||row.reason==='stale'||(
   !!row.updated_at&&Number.isFinite(Date.parse(row.updated_at))&&Date.now()-Date.parse(row.updated_at)>30*86400000
 );
+
+/** Keep the directory's secondary facts compact and stable across rows. */
+const formatImportBytes=(bytes:bigint|number)=>{
+  const value=typeof bytes==='bigint'?Number(bytes):bytes;
+  if(value<1024)return `${value} B`;
+  if(value<1024*1024)return `${(value/1024).toFixed(1)} KB`;
+  if(value<1024*1024*1024)return `${(value/(1024*1024)).toFixed(1)} MB`;
+  return `${(value/(1024*1024*1024)).toFixed(1)} GB`;
+};
+const importRowStats=(row:ImportRow)=>{
+  const messages=row.message_count==null?'—':row.message_count.toLocaleString();
+  const size=row.size_bytes==null?'—':formatImportBytes(row.size_bytes);
+  return `${messages} 条消息 · ${size}`;
+};
 
 // Shell refreshes advance the clock. Only mounted timestamps need that tick,
 // even when the catalog contains thousands of sessions.
@@ -62,7 +76,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   machine?:string;onMachineChange?:(id:string)=>void;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onFailure:(key:string,issue:string)=>void;
-  onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen:(id:string)=>void;
+  onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen?:(id:string)=>void;
 }){
   useFocusedPage();
   const machines=useMemo(()=>devices.filter(machine=>machine.hosts&&!machine.sponsor),[devices]);
@@ -217,7 +231,19 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   const showPreview=useCommittedCallback((row:ImportRow)=>{
     if(!home||offline)return;
     const watching=row.legacy_readonly&&(row.execution==='live'||row.reason==='running_elsewhere');
-    if(row.existing_id&&(!row.legacy_readonly||watching)){onOpen(row.existing_id);return;}
+    // A row click is always a lightweight selection. Even an already
+    // imported Khor row first renders its latest-message peek. Opening the
+    // full conversation remains an explicit action from that peek.
+    if(row.existing_id&&(!row.legacy_readonly||watching)){
+      if(!fullPage||!embedded){onOpen?.(row.existing_id);return;}
+      const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
+      const key=importRowKey(home,row);
+      // Leave the revision unset so the catalog effect performs the bounded
+      // preview read instead of treating this click as an already-resolved
+      // selection.
+      onPreview({home,row,source:sourceAgent,id:key,locator:'',pending:true});
+      return;
+    }
     setError(null);
     const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
     const key=importRowKey(home,row);
@@ -356,8 +382,8 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
         const recent=group.rows.filter(row=>!archivedImportRow(row));
         const archived=group.rows.filter(archivedImportRow);
         const archiveOpen=expandedArchives.has(group.cwd);
-        const renderRow=(row:ImportRow)=><>{/* Atlas session row */}
-          {(() => {
+        const agentIds=[...new Set(group.rows.map(row=>row.agent))];
+        const renderRow=(row:ImportRow)=>{
             const sourceAgent=agentsById.get(row.agent);
             const key=importRowKey(home!,row),pending=checking.has(row.agent);
             const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
@@ -367,20 +393,23 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
               <button type="button" className="session-import-entry-main" onClick={()=>void showPreview(row)}>
                 <SessionFace face={face} word={null} kind="observe" category={row.agent} size="row"/>
                 <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
-                <span className="session-import-entry-state">{state}{row.updated_at&&<><br/><ImportAge at={Date.parse(row.updated_at)}/></>}</span>
+                <span className="session-import-entry-state"><span>{state}</span><small>{importRowStats(row)}</small></span>
               </button>
               <button type="button" data-import-select={key} aria-label={`${selected?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={selected}
                 disabled={action!=='import'||batch} onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
                 className={`session-import-entry-select${selected?' is-selected':''}`}><span>{selected?'✓':''}</span></button>
             </div>;
-          })()}
-        </>;
+        };
+        const agentIcons=agentIds.map(agentId=>{
+          const mark=sessionKind('observe',agentId);
+          return <span key={agentId} data-import-agent-icon className="session-import-agent-icon" aria-hidden="true">{mark.glyph('size-4')}</span>;
+        });
         return <section key={group.cwd} className="session-import-workspace" data-import-workspace={group.cwd}>
           <button type="button" role="treeitem" aria-level={1} aria-expanded={open} className="session-import-workspace-head"
             onClick={()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
             {open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}<FolderOpen size={17}/>
             <span className="session-import-workspace-copy min-w-0 flex-1" title={group.cwd}><strong>{workspaceName}</strong><small>{group.cwd}</small></span>
-            <small>{group.rows.length} 个会话</small>
+            <span className="session-import-workspace-summary"><small>{group.rows.length} 个会话</small><span className="session-import-agent-icons" aria-label={`${agentIds.length} 个智能体`}>{agentIcons}</span></span>
           </button>
           {open&&<div className="session-import-workspace-rows" role="group">
             {recent.map(renderRow)}

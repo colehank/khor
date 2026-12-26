@@ -78,6 +78,26 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<NativeSessions, Strin
     }
     Ok(sessions)
 }
+
+/// Cheap, local metadata for the Atlas directory. Bytes are exact from the
+/// provider file. Compressed stores may omit the message count rather than
+/// making discovery decompress every history eagerly.
+pub(crate) fn transcript_stats(
+    root: &Path,
+    native: &str,
+    id: &str,
+) -> Option<(Option<u64>, Option<u64>)> {
+    let path = match native {
+        "codex" => crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(root))
+            .rollout_path(id)?,
+        "claude" => crate::adaptor::claude::Claude::at(crate::adaptor::claude_home(root))
+            .transcript_path(id)
+            .map(|(path, _)| path)?,
+        "dsh" => crate::dsh_sessions::file_for_in(&crate::adaptor::dsh_home(root), id)?,
+        _ => return None,
+    };
+    Some(crate::adaptor::transcript_stats(&path))
+}
 /// Compare the recorded directory independently of native identity. Equal
 /// absolute spellings may still supply a title after the directory was removed.
 pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {

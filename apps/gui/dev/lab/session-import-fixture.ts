@@ -19,7 +19,12 @@ export function sessionImportFixture(homes:readonly string[]){
       {agent:'dsh',native_id:'dsh-history',title:'DeepSeek Harness 历史',cwd:'/preview/project',updated_at:null,intent:null,reason:'restore_unsupported'},
       {agent:'generic-acp',native_id:'generic-history',title:'自定义智能体历史',cwd:'/preview/project',updated_at:null,intent:'import',reason:null},
       {agent:'generic-acp',native_id:'unknown-owner',title:'占用状态未知',cwd:'/preview/project',updated_at:null,intent:null,reason:'owner_unknown'},
-    ] as const).map((row):ImportRow=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,legacy_readonly:false,takeover:row.intent==='import',preview:row.agent==='claude-acp'||row.agent==='codex-acp',...row}))
+    ] as const).map((row,index):ImportRow=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,legacy_readonly:false,takeover:row.intent==='import',preview:row.agent==='claude-acp'||row.agent==='codex-acp',
+      // The Lab fixture is deliberately concrete so the directory's metadata
+      // layout is testable without pretending a generic ACP source exposed it.
+      message_count:(index+1)*7 as unknown as bigint,
+      size_bytes:(24*1024+index*4096) as unknown as bigint,
+      ...row}))
   } satisfies ImportCatalog]));
   for(const home of homes){const id='observe/lab-watch-legacy-'+home.slice(0,12);catalogs.get(home)!.rows.find(row=>row.native_id==='legacy-readonly')!.existing_id=id;managed.set(JSON.stringify([home,'codex-acp','legacy-readonly']),{home,id,agent:'codex-acp',title:'旧版只读记录',intent:'observe'});}
   return {

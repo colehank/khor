@@ -611,7 +611,10 @@ export default function App() {
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
-    if(importPreview&&selected!==IMPORT_PREVIEW_TAB){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}
+    // The creation tab owns the lightweight inline peek. Keep it alive while
+    // that tab is selected, and only clear it when the user leaves the whole
+    // creation/review flow.
+    if(importPreview&&selected!==IMPORT_PREVIEW_TAB&&selected!==CREATE_TAB){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}
   },[selected,importPreview,sessionTabs.close]);
   onScreen.current = (id) =>
     document.visibilityState === "visible" && windowFocused && !lock.locked && morePage === null && !switchingTabs &&
@@ -2618,10 +2621,21 @@ export default function App() {
     <SessionCreationTab devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
       active={!hidden&&!lock.locked&&!switchingTabs&&morePage===null} pane={listPane} narrow={narrow}
       watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null}
-      preview={selected===IMPORT_PREVIEW_TAB?importPreview:null}
+      // Keep the selected row in the creation tab's inline peek. The review
+      // tab, when explicitly opened, reuses the same preview object.
+      preview={importPreview}
       onModeChange={mode=>setSessionCreation(previous=>previous?{...previous,mode}:previous)}
       onMachineChange={changeCreationMachine} onCancel={leaveCreation} onOpened={onCreated}
-      onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
+      // Selecting a discovered session stays inside the unified creation tab.
+      // The full review is an explicit action from its inline peek panel.
+      onPreview={preview=>{setImportPreview(preview);sessionTabs.focus(CREATE_TAB);setScreen('detail');}}
+      onOpenPreview={()=>{
+        const current=importPreviewRef.current;
+        if(!current)return;
+        const existing=current.row.existing_id&&!current.row.legacy_readonly?current.row.existing_id:null;
+        if(existing){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(existing);setScreen('detail');return;}
+        sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');
+      }}
       onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
       onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
       onFailure={(key,issue)=>setImportPreview(current=>current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}

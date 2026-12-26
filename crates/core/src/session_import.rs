@@ -129,6 +129,19 @@ pub struct ImportRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub preview: Option<bool>,
+    /// The external provider archived this history. Archived rows remain
+    /// discoverable so the import surface can place them in its archive group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub archived: Option<bool>,
+    /// Public user/agent message count when the source can provide it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message_count: Option<u64>,
+    /// Source history file size in bytes when it is locally observable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size_bytes: Option<u64>,
 }
 
 // Compact MessagePack encodes a derived struct by position. Older owners
@@ -183,7 +196,7 @@ named_catalog_row!(
         execution,
         existing_id
     ],
-    [preview_on_demand, takeover, legacy_readonly, preview]
+    [preview_on_demand, takeover, legacy_readonly, preview, archived, message_count, size_bytes]
 );
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]

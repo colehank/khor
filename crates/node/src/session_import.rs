@@ -564,12 +564,12 @@ impl Node {
                     legacy_readonly: Some(false),
                     takeover: Some(false),
                     preview_on_demand: None,
+                    archived: Some(false),
+                    message_count: None,
+                    size_bytes: None,
                 });
             }
             for row in snapshot.catalog.sessions {
-                if row.archived == Some(true) {
-                    continue;
-                }
                 let source = (signature.clone(), row.id.clone());
                 if sources
                     .get(&source)
@@ -668,6 +668,9 @@ impl Node {
                     intent = None;
                     reason = Some("identity_conflict".into());
                 }
+                let (message_count, size_bytes) = native_history_agent(spec)
+                    .and_then(|native| stored::transcript_stats(self.root(), native, &row.id))
+                    .unwrap_or((None, None));
                 let candidate = ImportRow {
                     agent: agent.clone(),
                     preview: Some(!conflict && (caps.read || provider.is_some())),
@@ -684,6 +687,9 @@ impl Node {
                     reason,
                     execution: Some(execution),
                     existing_id: existing_id.filter(|_| !conflict),
+                    archived: row.archived,
+                    message_count,
+                    size_bytes,
                 };
                 if let Some((index, at)) = sources.get_mut(&source) {
                     out.rows[*index] = candidate;
@@ -1121,7 +1127,9 @@ mod tests {
             ))
             .unwrap();
         let catalog = node.import_catalog_here().unwrap();
-        assert_eq!(catalog.rows.len(), 2);
+        // Archived native histories remain discoverable so Atlas can place
+        // them under its collapsed 已归档 group.
+        assert_eq!(catalog.rows.len(), 3);
         let other = catalog
             .rows
             .iter()

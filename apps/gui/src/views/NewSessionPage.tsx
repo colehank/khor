@@ -21,7 +21,7 @@ import { ChoiceField, type ChoiceOption } from '@/components/ui/choice-field';
 import { Input } from '@/components/ui/input';
 import { FormGrid, FormLabel } from '@/components/ui/form-grid';
 import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { IconClose, IconSearch, IconGear, IconPencil, IconPlus } from '@/components/icons';
+import { IconClose, IconSearch, IconGear, IconPencil, IconPlus, IconSessions } from '@/components/icons';
 import { gui,speaking } from '@/gen/catalog';
 import { dropHandOff, peekHandOff } from '@/lib/composer-handoff';
 import {launchId, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
@@ -427,6 +427,12 @@ export function NewSessionPage({
     {error&&<p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
   </>;
   const machineField=<div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={sidebarMachines.map(connectionWord).join('\0')} devices={sidebarMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div>;
+  const pageFields=<FormGrid data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
+    {!hideMachine && <><FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={pageMachines.map(connectionWord).join('\0')} devices={pageMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div></>}
+    <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
+    <FormLabel>{gui.launch_method}</FormLabel>{startup}
+    <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel>{nameField}
+  </FormGrid>;
   const header=<SideSeat><SessionCreationHeader terminal={terminal} opening={opening} title={gui.new_session} backLabel={gui.back} kindLabel={gui.new_session_kind} terminalLabel={gui.view_terminal} chatLabel={gui.view_chat}
     onCancel={cancelForm} onFormChange={chooseForm} onIntent={keepLaunchIntent}/></SideSeat>;
   return <>
@@ -440,7 +446,7 @@ export function NewSessionPage({
       <div className="flex justify-end">{createButton}</div>
     </div>
   </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
-    <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room">
+    <div className={`${embedded?'w-full':'mx-auto w-full max-w-measure'} flex flex-col gap-group px-page pt-pane pb-nav-room`}>
       {!embedded && <header className="setup-title" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
         <h1>{gui.new_session}</h1>
         <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
@@ -448,13 +454,17 @@ export function NewSessionPage({
           options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
           onChange={chooseForm}/>
       </header>}
-      <FormGrid data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
-      {!hideMachine && <><FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={pageMachines.map(connectionWord).join('\0')} devices={pageMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div></>}
-      <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
-      <FormLabel>{gui.launch_method}</FormLabel>{startup}
-      <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel>{nameField}
-    </FormGrid>{context}<div className="flex items-center justify-end gap-in">
-        {!embedded && <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>}{createButton}</div></div>
+      {embedded && <div data-new-session-embedded-kind className="flex min-w-0 justify-end" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
+        <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
+          mark={{'data-new-session-form-switch':true}}
+          options={[{key:'gui',label:gui.view_chat,icon:<IconSessions/>},{key:'terminal',label:gui.view_terminal,icon:sessionKind('shell',null).glyph('size-kind-mark')}]}
+          onChange={chooseForm}/>
+      </div>}
+      {embedded ? <section data-new-session-embedded-panel className="mx-auto flex w-full max-w-[860px] flex-col gap-group">
+        <div className="session-creation-new-card">{pageFields}<div className="session-creation-new-context">{context}</div><div className="flex items-center justify-end gap-in">{createButton}</div></div>
+      </section> : <>{pageFields}{context}<div className="flex items-center justify-end gap-in">
+        <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></>}
+    </div>
   </ScrollArea>}
 
   <Dialog open={!!edit} onOpenChange={on => {

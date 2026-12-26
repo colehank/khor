@@ -20,6 +20,7 @@
 //! fresh ([`CRASH_GRACE`]); a crash from days ago is history too.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,6 +46,47 @@ pub(crate) fn modified_at(path: &Path) -> Option<String> {
     jiff::Timestamp::from_millisecond(millis.try_into().ok()?)
         .ok()
         .map(|at| at.to_string())
+}
+
+/// Cheap metadata for native history rows. Count only public user and agent
+/// records, never tool or reasoning events. Compressed stores still expose
+/// exact bytes but leave the count unknown rather than forcing decompression
+/// during discovery.
+pub(crate) fn transcript_stats(path: &Path) -> (Option<u64>, Option<u64>) {
+    let size = std::fs::metadata(path).ok().map(|meta| meta.len());
+    if path.extension().and_then(|ext| ext.to_str()) == Some("zst") {
+        return (None, size);
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return (None, size);
+    };
+    let mut count = 0u64;
+    let mut complete = true;
+    for (index, line) in BufReader::new(file).lines().enumerate() {
+        if index >= 2_000_000 {
+            complete = false;
+            break;
+        }
+        let Ok(line) = line else {
+            complete = false;
+            break;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let public = match value["type"].as_str() {
+            Some("user") | Some("assistant") | Some("user/message") | Some("assistant/message") => true,
+            Some("event_msg") => matches!(
+                value["payload"]["type"].as_str(),
+                Some("user_message" | "agent_message")
+            ),
+            _ => false,
+        };
+        if public {
+            count = count.saturating_add(1);
+        }
+    }
+    (complete.then_some(count), size)
 }
 
 /// How long a crashed session stays in the list.
@@ -1097,6 +1139,19 @@ pub(crate) fn read_text(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_stats_counts_public_messages_and_keeps_exact_bytes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut writer = std::fs::File::create(file.path()).unwrap();
+        use std::io::Write as _;
+        writeln!(writer, r#"{{"type":"user","message":"hello"}}"#).unwrap();
+        writeln!(writer, r#"{{"type":"tool_use","name":"read"}}"#).unwrap();
+        writeln!(writer, r#"{{"type":"event_msg","payload":{{"type":"agent_message"}}}}"#).unwrap();
+        let (count, bytes) = transcript_stats(file.path());
+        assert_eq!(count, Some(2));
+        assert_eq!(bytes, Some(std::fs::metadata(file.path()).unwrap().len()));
+    }
 
     /// T-35: the account's home is the user database's. A directory that
     /// is not it is never the real home — whatever `$HOME` says, which a
