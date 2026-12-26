@@ -105,7 +105,8 @@ try:
     with path.open('r+b') as file:mapping=mmap.mmap(file.fileno(),24)
     client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path)))
     attached=receive(client);assert attached['ok']
-    assert any(p['selected'] and p['kind']==('relay' if case=='relay-return' else 'ip') for p in attached['_network']['after']['paths'])
+    expected_initial_kind = 'relay' if case=='relay-return' else ('peer_relay' if case=='active-recovery' else 'ip')
+    assert any(p['selected'] and p['kind']==expected_initial_kind for p in attached['_network']['after']['paths'])
     original_metadata=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
     caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
     reply,_=act(client,{'op':'read','cursor':0});assert reply['ok']
