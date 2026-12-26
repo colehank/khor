@@ -313,7 +313,11 @@ try:
         old_connections=gate.connection_count
         gate.wedged=False
         gate.drop_existing_before=gate.connection_count
-        replacement, replacement_elapsed=act(client,{'op':'read','cursor':0},within=5)
+        replacement, replacement_elapsed=act(
+            client,
+            {'op':'read','cursor':reply['value']['next']},
+            within=5,
+        )
         assert replacement['ok'] and replacement_elapsed<5000
         assert gate.connection_count>old_connections, {
             'old_connections':old_connections,
