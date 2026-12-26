@@ -109,28 +109,29 @@ function Atlas({onNew, onOpen, onChange}: AtlasProps) {
     if (searching) setSearching(false);
     else back();
   }}>
-    <header className="atlas-head">
-      {pane !== 'folders' && <div className="atlas-title">
+    {pane !== 'folders' && <header className="atlas-head">
+      <div className="atlas-title">
         <GlassCircle className="atlas-back"
           aria-label={pane === 'detail' ? '返回会话列表' : '返回工作区'} onClick={back}>
           <ChevronLeft size={20}/>
         </GlassCircle>
         {group && <div className="atlas-workspace-title">
           <h1>{group.name}</h1>
-          <p title={group.cwd}>{!machine && <span>{group.machine.shown} ·</span>} {group.sessions.length} 个会话</p>
+          <p title={group.cwd}>{group.machine.shown} · {group.sessions.length} 个会话</p>
         </div>}
-      </div>}
+      </div>
       <div className="atlas-actions">
         <GlassCircle aria-label="搜索会话" aria-expanded={searching} onClick={() => setSearching(true)}>
           <Search size={19}/>
         </GlassCircle>
         <GlassCircle aria-label="新建会话" onClick={createSession}><Plus size={20}/></GlassCircle>
       </div>
-    </header>
+    </header>}
     <span className="sr-only" aria-live="polite">{groups.length} 个工作区，{scope.length} 个会话</span>
     <div className="atlas-content">
       {groups.length ? <Columns groups={groups} group={group} selected={current} pane={pane}
         machine={currentMachine} machineChoices={machineChoices} onMachine={pickMachine}
+        onSearch={() => setSearching(true)} onCreate={createSession}
         onWorkspace={item => {setWorkspaceKey(item.key); setSelected(null); setPane('folders');}}
         onPick={showSession} onImport={toggleImport} onOpen={onOpen}/>
         : <div className="atlas-empty">

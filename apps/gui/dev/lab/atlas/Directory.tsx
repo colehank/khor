@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Archive, ChevronDown, ChevronRight, FolderOpen, LockKeyhole, Sparkle } from 'lucide-react';
+import { Activity, Archive, ChevronDown, ChevronRight, FolderOpen, LockKeyhole, Plus, Search, Sparkle } from 'lucide-react';
 import type { DeviceRow } from '@/api';
 import { sessionMark } from '@/components/BrandIcons';
 import { FaceMark } from '@/components/FaceMark';
@@ -7,6 +7,7 @@ import { workspaceKind } from '@/components/SessionFace';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Button } from '@/components/ui/button';
 import { PopupButton, type PopupChoice } from '@/components/ui/popup-button';
+import { GlassCircle } from '@/components/Glass';
 import { agents, ageText, type Agent, type CatalogSession, type SessionKind, type Workspace } from './catalog';
 
 export type Pane = 'folders' | 'sessions' | 'detail';
@@ -19,6 +20,8 @@ type DirectoryProps = {
   selected: CatalogSession | null;
   pane: Pane;
   onMachine: (id: string) => void;
+  onSearch: () => void;
+  onCreate: () => void;
   onWorkspace: (group: Workspace) => void;
   onPick: (session: CatalogSession) => void;
   onImport: (session: CatalogSession) => void;
@@ -187,14 +190,20 @@ function Details({selected, group, onImport, onOpen}: Pick<DirectoryProps, 'sele
   </article>;
 }
 
-export function Columns({groups, group, machine, machineChoices, selected, pane, onMachine, onWorkspace, onPick, onImport, onOpen}: DirectoryProps) {
+export function Columns({groups, group, machine, machineChoices, selected, pane, onMachine, onSearch, onCreate, onWorkspace, onPick, onImport, onOpen}: DirectoryProps) {
   const sessionCount = groups.reduce((count, item) => count + item.sessions.length, 0);
   return <div className="directory-columns">
     <ScrollArea className="directory-tree" viewportClassName="directory-viewport">
       {machine && <div className="directory-machine-root">
-        <PopupButton look="glass" label="机器" value={machine.id} choices={machineChoices}
-          className="directory-machine-selector" onPick={onMachine}/>
-        <small>{groups.length} 个工作区 · {sessionCount} 个会话</small>
+        <div className="directory-machine-main">
+          <PopupButton look="glass" label="机器" value={machine.id} choices={machineChoices}
+            className="directory-machine-selector" onPick={onMachine}/>
+          <small>{groups.length} 个工作区 · {sessionCount} 个会话</small>
+        </div>
+        <div className="directory-machine-actions">
+          <GlassCircle aria-label="搜索会话" onClick={onSearch}><Search size={18}/></GlassCircle>
+          <GlassCircle aria-label="新建会话" onClick={onCreate}><Plus size={19}/></GlassCircle>
+        </div>
       </div>}
       <WorkspaceTree groups={groups} group={group} selected={selected} pane={pane} onWorkspace={onWorkspace} onPick={onPick}/>
     </ScrollArea>
