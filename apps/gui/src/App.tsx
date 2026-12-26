@@ -2617,6 +2617,12 @@ export default function App() {
   // Keep the import discovery owner mounted while its ephemeral preview tab
   // is selected. Its catalog revision effect resolves the preview, so
   // unmounting it here would leave a permanent "正在查询" preview.
+  const closeImportPreview = () => {
+    setImportPreview(null);
+    sessionTabs.close(IMPORT_PREVIEW_TAB);
+    sessionTabs.focus(CREATE_TAB);
+    setScreen("detail");
+  };
   const creationTab = sessionCreation ? (
     <SessionCreationTab devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
       active={!hidden&&!lock.locked&&!switchingTabs&&morePage===null} pane={listPane} narrow={narrow}
@@ -3039,7 +3045,7 @@ export default function App() {
         // tab. Returning from it must restore that tab on narrow screens,
         // otherwise the mobile back gesture drops the user at the session
         // list and loses the import form state.
-        if (selected === IMPORT_PREVIEW_TAB && sessionCreation) sessionTabs.focus(CREATE_TAB);
+        if (selected === IMPORT_PREVIEW_TAB && sessionCreation) closeImportPreview();
         else setScreen("list");
       }}
       caption={sessionStaleMessage}
@@ -3088,7 +3094,9 @@ export default function App() {
       ? null
       : morePage
         ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
-        : landing === "devices" && fileBack
+        : selected === IMPORT_PREVIEW_TAB && sessionCreation
+          ? closeImportPreview
+          : landing === "devices" && fileBack
           ? fileBack.go
           : () => setScreen("list");
   const swipeBack: (() => void) | null = narrow ? pageBack : null;
