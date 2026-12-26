@@ -12,7 +12,7 @@ try{
   await page.locator('[data-session-creation-tab]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'plus opens one unified creation tab');
   assert.equal(await page.locator('[data-session-creation-header]').count(),1,'creation tab has one shared header');
-  assert.equal(await page.getByRole('button',{name:'返回',exact:true}).count(),0,'a top-level creation tab has no second back control');
+  assert.equal(await page.getByRole('button',{name:'返回',exact:true}).isVisible(),false,'desktop creation keeps the tab close as its exit control');
   assert.equal(await page.locator('[data-new-item]').count(),0,'plus does not open a second new/import menu');
 
   const machine=page.locator('[data-session-creation-header] [data-import-machines]');
@@ -69,8 +69,11 @@ try{
     await mobile.getByRole('radio',{name:'导入'}).click();
     await mobile.locator('[data-import-page]').waitFor();
     assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile import does not mount the session deck');
+    assert.equal(await mobile.getByRole('button',{name:'返回',exact:true}).count(),1,'mobile creation keeps a return affordance');
     assert.equal(await mobile.locator('.session-import-session-icon').count()>0,true,'mobile import keeps compact session type marks');
     assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
+    await mobile.getByRole('button',{name:'返回',exact:true}).click();
+    await mobile.locator('[data-session-creation-tab]').waitFor({state:'detached'});
     assert.deepEqual(mobileErrors,[]);
   }finally{await mobile.close();}
   console.log('Session creation UI: unified new/import tab, shared machine, single plus route and cleanup passed');

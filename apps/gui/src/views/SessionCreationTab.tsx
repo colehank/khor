@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import type {DeviceRow} from '@/api';
 import {SegmentedControl} from '@/components/ui/segmented-control';
-import {ImportMachineControl} from '@/views/SessionImportControls';
+import {ImportBackControl,ImportMachineControl} from '@/views/SessionImportControls';
 import {NewSessionPage} from '@/views/NewSessionPage';
 import {SessionImportSidebar} from '@/views/SessionImportSidebar';
 import {readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
@@ -50,7 +50,10 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
     <header data-session-creation-header className="mx-auto flex min-w-0 w-full max-w-[860px] flex-none items-center justify-between gap-group px-page pt-pane pb-in">
-      <div className="min-w-0 flex-1">{machineControl}</div>
+      <div className="flex min-w-0 flex-1 items-center gap-in">
+        <span className="inline-flex flex-none md:hidden"><ImportBackControl language={language} disabled={false} onCancel={onCancel}/></span>
+        <div className="min-w-0 flex-1">{machineControl}</div>
+      </div>
       <div className="flex min-w-0 flex-none justify-end">{modeControl}</div>
     </header>
     <div data-session-creation-body className="flex min-h-0 min-w-0 flex-1 flex-col">
