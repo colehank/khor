@@ -24,6 +24,23 @@
 }
 .directory-column-heading strong { color: var(--foreground); font-size: 13px; font-weight: 600; }
 .directory-column-heading small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.directory-machine-root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.directory-machine-selector { min-width: 0; }
+.directory-machine-selector [data-popup-trigger] { width: 100%; justify-content: flex-start; }
+.directory-machine-root > small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 .atlas :is(.workspace-label, .directory-entry, .archive-toggle, .archive-tree-row) {
   display: flex;

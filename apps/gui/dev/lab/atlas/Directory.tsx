@@ -1,10 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Archive, ChevronDown, ChevronRight, FolderOpen, LockKeyhole, Sparkle } from 'lucide-react';
+import type { DeviceRow } from '@/api';
 import { sessionMark } from '@/components/BrandIcons';
 import { FaceMark } from '@/components/FaceMark';
 import { workspaceKind } from '@/components/SessionFace';
 import { ScrollArea } from '@/components/ScrollArea';
 import { Button } from '@/components/ui/button';
+import { PopupButton, type PopupChoice } from '@/components/ui/popup-button';
 import { agents, ageText, type Agent, type CatalogSession, type SessionKind, type Workspace } from './catalog';
 
 export type Pane = 'folders' | 'sessions' | 'detail';
@@ -12,8 +14,11 @@ export type Pane = 'folders' | 'sessions' | 'detail';
 type DirectoryProps = {
   groups: Workspace[];
   group?: Workspace;
+  machine?: DeviceRow;
+  machineChoices: PopupChoice[];
   selected: CatalogSession | null;
   pane: Pane;
+  onMachine: (id: string) => void;
   onWorkspace: (group: Workspace) => void;
   onPick: (session: CatalogSession) => void;
   onImport: (session: CatalogSession) => void;
@@ -182,10 +187,15 @@ function Details({selected, group, onImport, onOpen}: Pick<DirectoryProps, 'sele
   </article>;
 }
 
-export function Columns({groups, group, selected, pane, onWorkspace, onPick, onImport, onOpen}: DirectoryProps) {
+export function Columns({groups, group, machine, machineChoices, selected, pane, onMachine, onWorkspace, onPick, onImport, onOpen}: DirectoryProps) {
+  const sessionCount = groups.reduce((count, item) => count + item.sessions.length, 0);
   return <div className="directory-columns">
     <ScrollArea className="directory-tree" viewportClassName="directory-viewport">
-      <div className="directory-column-heading"><strong>工作区</strong><small>{groups.length}</small></div>
+      {machine && <div className="directory-machine-root">
+        <PopupButton look="glass" label="机器" value={machine.id} choices={machineChoices}
+          className="directory-machine-selector" onPick={onMachine}/>
+        <small>{groups.length} 个工作区 · {sessionCount} 个会话</small>
+      </div>}
       <WorkspaceTree groups={groups} group={group} selected={selected} pane={pane} onWorkspace={onWorkspace} onPick={onPick}/>
     </ScrollArea>
     <Details key={selected?.id ?? 'empty'} selected={selected} group={group} onImport={onImport} onOpen={onOpen}/>
