@@ -610,6 +610,7 @@ export default function App() {
   const selected = sessionTabs.active;
   const [setup] = useState(getSessionSetupLab);
   const [createAt, setCreateAt] = useState<NewTabAt>({});
+  const [setupNewMode, setSetupNewMode] = useState<"new" | "import">("new");
   const [importing,setImporting]=useState(false);
   const [creating,setCreating]=useState<{key:string;at:NewTabAt;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}}|null>(null);
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
@@ -1540,6 +1541,7 @@ export default function App() {
   }, [setup]);
   const openNewTab = (at: NewTabAt = {}) => requestNavigation(() => {
     if (setup) {
+      setSetupNewMode("new");
       if (!openTabs.includes(CREATE_TAB)) setCreateAt(at);
       openSetup(CREATE_TAB);
       return;
@@ -1550,7 +1552,10 @@ export default function App() {
   });
   openNewTabRef.current = openNewTab;
   openImportRef.current = () => requestNavigation(() => {
-    if (setup) return openSetup(ATLAS_TAB);
+    if (setup) {
+      setSetupNewMode("import");
+      return openSetup(CREATE_TAB);
+    }
     setCreating(null);setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
   });
   const leaveCreation = () => {
@@ -1586,7 +1591,7 @@ export default function App() {
         if (isNewTab(id))
           return {
             id,
-            label: id === ATLAS_TAB ? gui.import_sessions : id === CREATE_TAB ? gui.new_session : gui.new_tab,
+            label: id === ATLAS_TAB ? gui.machine_sessions : id === CREATE_TAB ? gui.new_session : gui.new_tab,
             face: null,
             mark: id === ATLAS_TAB && setup ? setup.mark : newTabKind(),
             path: "",
@@ -2834,6 +2839,22 @@ export default function App() {
   ) : null;
 
   const setupVisible = !!setupSelected && !hidden && !lock.locked && !switchingTabs && morePage === null && (!narrow || screen === 'detail');
+  const unifiedImportPage = <SessionImportSidebar fullPage devices={devices} pane={listPane} narrow={narrow}
+    watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null&&setupVisible}
+    preview={selected===IMPORT_PREVIEW_TAB?importPreview:null}
+    onCancel={()=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);setSetupNewMode("new");}}
+    onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
+    onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
+    onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
+    onFailure={(key,issue)=>setImportPreview(current=>
+      current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
+    onImported={(choice,id)=>{
+      justOpened.current.set(id,Date.now());
+      const preview=importPreviewRef.current;
+      if(preview&&importRowKey(preview.home,preview.row)===importRowKey(choice.home,choice.row)){
+        sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
+      }
+    }}/>
   const setupPages = setup && (openTabs.includes(ATLAS_TAB) || openTabs.includes(CREATE_TAB)) && setup.render(<>
     {openTabs.includes(ATLAS_TAB) && <div className="setup-tab" hidden={selected !== ATLAS_TAB}>
       <setup.Atlas
@@ -2849,14 +2870,14 @@ export default function App() {
         }}/>
     </div>}
     {openTabs.includes(CREATE_TAB) && <div className="setup-tab" hidden={selected !== CREATE_TAB}>
-      <NewSessionPage machine={createAt.machine} dir={createAt.dir} active={selected === CREATE_TAB && setupVisible}
-        importAction={<button type="button" className="setup-import" onClick={() => openImportRef.current()}>{setup.importLabel}</button>}
+      {setupNewMode === "import" ? unifiedImportPage : <NewSessionPage machine={createAt.machine} dir={createAt.dir} active={selected === CREATE_TAB && setupVisible}
+        importAction={<button type="button" className="setup-import" onClick={() => setSetupNewMode("import")}>{setup.importLabel}</button>}
         onCancel={() => closeSessionTab(CREATE_TAB)}
         onOpened={id => {
           justOpened.current.set(id, Date.now());
           sessionTabs.become(CREATE_TAB, id);
           void refresh().catch(() => {});
-        }}/>
+        }}/>}
     </div>}
   </>);
 

@@ -11,6 +11,7 @@ import {importMachineAway} from '@/components/ImportPicker';
 import {ListPane} from '@/components/ListPane';
 import {SideSeat} from '@/components/SideHead';
 import {SideList,type SideRow} from '@/components/SideList';
+import {ScrollArea} from '@/components/ScrollArea';
 import {sessionKind} from '@/components/SessionFace';
 import {HeaderTitle} from '@/components/HeaderIdentity';
 import {Button} from '@/components/ui/button';
@@ -51,8 +52,8 @@ function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
   return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onSyncPreview,onImported,onFailure,onOpen}:{
-  devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;
+export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false}:{
+  devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;fullPage?:boolean;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onFailure:(key:string,issue:string)=>void;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen:(id:string)=>void;
@@ -332,7 +333,9 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);},[]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
   const searchKey=useCommittedCallback((event:KeyboardEvent<HTMLInputElement>)=>{if(!imeKey(event)&&event.key==='Escape'){event.preventDefault();if(query)setQuery('');else setSearching(false);}});
-  const head=<SideSeat><div data-import-header className="flex min-w-0 w-full flex-col gap-in py-in">
+  const headContent=<div data-import-header className={fullPage
+    ? "mx-auto flex min-w-0 w-full max-w-measure flex-col gap-in px-page pt-pane pb-in"
+    : "flex min-w-0 w-full flex-col gap-in py-in"}>
     <div className="flex min-w-0 items-center gap-in">
       <ImportBackControl language={language} disabled={batch} onCancel={cancel}/>
       <div className="min-w-0 flex-1"><HeaderTitle title={gui.import_title}>{gui.import_title}</HeaderTitle></div>
@@ -348,7 +351,14 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     </div>
     {picked.size>eligible.length&&!batch&&!refreshing&&<div className="flex items-center gap-in text-caption text-muted-foreground"><span className="min-w-0 flex-1">{gui.import_selection_unavailable}</span><Button size="sm" variant="ghost" onClick={()=>setPicked(new Map())}>{gui.import_clear_selection}</Button></div>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
-  </div></SideSeat>;
+  </div>;
+  if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+    {headContent}
+    <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
+      <div className="mx-auto w-full max-w-measure pb-nav-room"><ImportClock.Provider value={Date.now()}>{list}</ImportClock.Provider></div>
+    </ScrollArea>
+  </div>;
+  const head=<SideSeat>{headContent}</SideSeat>;
   return <ListPane mark="data-import-sidebar" name={gui.import_title} pane={pane} narrow={narrow} seat="side" head={head}
     onRefresh={home&&!offline?()=>refresh(home,true):undefined} seam={{'data-list-seam':''}}>
     <ImportClock.Provider value={Date.now()}>{list}</ImportClock.Provider>
