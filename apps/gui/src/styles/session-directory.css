@@ -77,6 +77,7 @@
 .session-import-peek-action { flex:none; margin:var(--gap-group); padding:var(--gap-in) var(--gap-group); border:1px solid var(--border); border-radius:var(--radius-md); color:var(--foreground); background:var(--fill); font-size:var(--text-body); text-align:center; }
 .session-import-peek-action:hover { background:var(--fill-strong); }
 .session-creation-new-card { display:flex; min-width:0; flex-direction:column; gap:var(--gap-group); padding:var(--gap-group); border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--fill); }
+.session-creation-new-kind { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:var(--gap-in); padding:var(--gap-in) var(--gap-row); border-bottom:1px solid var(--border); }
 .session-creation-new-card [data-form-grid] { padding:var(--gap-in); border:1px solid var(--border); border-radius:var(--radius-md); background:var(--background); }
 .session-creation-new-context { display:flex; min-width:0; flex-direction:column; gap:var(--gap-in); }
 .session-creation-new-context > [data-form-grid] { padding:var(--gap-in); border:1px solid var(--border); border-radius:var(--radius-md); background:var(--background); }
@@ -95,6 +96,12 @@
   .session-import-workspace-summary > small { display:block; }
   .session-import-peek { min-width:0; width:100%; max-height:38vh; border-top:1px solid var(--border); border-left:0; }
   .session-import-peek.is-narrow { max-height:42vh; }
+}
+@media (max-width:360px) {
+  /* Keep the machine identity readable on the smallest phones. The normal
+     phone widths keep machine and operation on one row. */
+  [data-session-creation-header] { flex-wrap:wrap; }
+  [data-session-creation-header] > :first-child { flex-basis:100%; }
 }
 .session-directory-entry [data-face], .session-directory-entry [data-face-mark], .session-directory-entry > [data-mark-way] { flex:none; }
 .session-directory-preview { opacity:.8; }

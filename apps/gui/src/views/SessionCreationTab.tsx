@@ -49,9 +49,9 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-    <header data-session-creation-header className={`flex min-w-0 w-full flex-none items-center justify-between gap-in px-page pt-pane pb-in ${narrow?'flex-wrap':''}`}>
+    <header data-session-creation-header className="flex min-w-0 w-full flex-none items-center justify-between gap-group px-page pt-pane pb-in">
       <div className="min-w-0 flex-1">{machineControl}</div>
-      <div className={narrow?'flex basis-full justify-end':'flex-none'}>{modeControl}</div>
+      <div className="flex min-w-0 flex-none justify-end">{modeControl}</div>
     </header>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {mode==='new'?<NewSessionPage embedded hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<div className="flex min-h-0 min-w-0 flex-1">

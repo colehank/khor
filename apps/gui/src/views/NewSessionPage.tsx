@@ -419,6 +419,13 @@ export function NewSessionPage({
   const nameField=<SessionNameField value={name} disabled={opening} placeholder={gui.new_session_name_hint} onValueChange={setName} onSubmit={submit}/>;
   const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
     loading={opening} onMouseDown={event=>event.preventDefault()} onClick={create}>{gui.create}</Button>;
+  const embeddedKind=embedded&&<div data-new-session-embedded-kind className="session-creation-new-kind" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
+    <span className="text-callout text-muted-foreground">{gui.new_session_kind}</span>
+    <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
+      mark={{'data-new-session-form-switch':true}}
+      options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
+      onChange={chooseForm}/>
+  </div>;
   const context=<>
     {launch.kind==='khor'&&target?.hosts&&<FormGrid stacked={!!sidebar} data-new-khor-setup><KhorSessionSetup key={target.id} machine={target.id} disabled={opening} onChange={setKhorSelection}/></FormGrid>}
     {handed&&launch.kind==='agent'&&<p data-new-session-handed className="min-w-0 truncate text-callout text-muted-foreground" title={handed}>{gui.new_session_handed} · {handed}</p>}
@@ -454,14 +461,8 @@ export function NewSessionPage({
           options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
           onChange={chooseForm}/>
       </header>}
-      {embedded && <div data-new-session-embedded-kind className="flex min-w-0 justify-end" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
-        <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
-          mark={{'data-new-session-form-switch':true}}
-          options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
-          onChange={chooseForm}/>
-      </div>}
       {embedded ? <section data-new-session-embedded-panel className="mx-auto flex w-full max-w-[860px] flex-col gap-group">
-        <div className="session-creation-new-card">{pageFields}<div className="session-creation-new-context">{context}</div><div className="flex items-center justify-end gap-in">{createButton}</div></div>
+        <div className="session-creation-new-card">{embeddedKind}{pageFields}<div className="session-creation-new-context">{context}</div><div className="flex items-center justify-end gap-in">{createButton}</div></div>
       </section> : <>{pageFields}{context}<div className="flex items-center justify-end gap-in">
         <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></>}
     </div>
