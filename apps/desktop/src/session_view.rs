@@ -13,7 +13,7 @@ use gpui::{
 use khor_desktop::local_sessions::{
     InputOutcome, PendingReceipt, ReadFailure, SessionHandle, Transcript,
 };
-use khor_desktop::terminal_grid::Grid;
+use khor_desktop::terminal_grid::{CellFlags, TerminalColor, TerminalEngine, new_engine};
 use khor_protocol::InputOffer;
 use raw::RawState;
 use std::time::{Duration, Instant};
@@ -47,7 +47,7 @@ pub struct SessionView {
     )>,
     records_open: bool,
     transcript: Transcript,
-    grid: Option<Grid>,
+    grid: Option<Box<dyn TerminalEngine>>,
     grid_cursor: u64,
     grid_geometry: Option<(usize, usize)>,
     grid_epoch: u64,
@@ -305,10 +305,6 @@ impl SessionView {
     }
     #[cfg(feature = "qa")]
     fn update_grid_report(&mut self) {
-        use alacritty_terminal::{
-            term::cell::Flags,
-            vte::ansi::{Color, NamedColor},
-        };
         self.grid_report = self.grid.as_ref().map(|grid| {
             let snapshot = grid.snapshot();
             let mut nonblank = 0; let mut wide = 0; let mut styled = 0; let mut cursor = None;
@@ -317,7 +313,7 @@ impl SessionView {
                 for cell in cells {
                     nonblank += usize::from(!cell.text.trim().is_empty());
                     wide += usize::from(cell.width == 2);
-                    styled += usize::from(cell.foreground != Color::Named(NamedColor::Foreground) || cell.background != Color::Named(NamedColor::Background) || cell.flags.contains(Flags::INVERSE));
+                    styled += usize::from(cell.foreground != TerminalColor::Foreground || cell.background != TerminalColor::Background || cell.flags.contains(CellFlags::INVERSE));
                     if cell.cursor { cursor = Some((column, row)); }
                     column += cell.width;
                 }
@@ -414,7 +410,7 @@ impl SessionView {
                             usize::from(info.geometry.columns),
                             usize::from(info.geometry.rows),
                         );
-                        let Some(mut grid) = Grid::new(dimensions.0, dimensions.1) else {
+                        let Some(mut grid) = new_engine(dimensions.0, dimensions.1) else {
                             this.notice = "当前终端尺寸不支持网格，保留文本（至少2列、1行）";
                             cx.notify();
                             return;
@@ -476,7 +472,7 @@ impl SessionView {
                         );
                         if this.grid_geometry != Some(dimensions) {
                             this.grid_geometry = Some(dimensions);
-                            this.grid = Grid::new(dimensions.0, dimensions.1).map(|mut grid| {
+                            this.grid = new_engine(dimensions.0, dimensions.1).map(|mut grid| {
                                 grid.feed_in_epoch(this.transcript.raw_bytes(), None);
                                 grid
                             });
@@ -670,7 +666,7 @@ impl SessionView {
                                     {
                                         if output.start > this.grid_cursor {
                                             let (columns, rows) = grid.dimensions();
-                                            if let Some(replacement) = Grid::new(columns, rows) {
+                                            if let Some(replacement) = new_engine(columns, rows) {
                                                 *grid = replacement;
                                             }
                                             this.grid_cursor = output.start;
