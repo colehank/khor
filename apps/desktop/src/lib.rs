@@ -4,7 +4,7 @@ use khor_workbench::{Artifact, Task};
 use std::{fs::File, io::Read, path::Path, time::SystemTime};
 #[cfg(all(unix, feature = "browser"))]
 pub mod browser_client;
-#[cfg(feature = "ghostty-vt")]
+#[cfg(all(feature = "ghostty-vt", target_os = "macos"))]
 pub mod ghostty_backend;
 #[cfg(unix)]
 pub mod local_sessions;
