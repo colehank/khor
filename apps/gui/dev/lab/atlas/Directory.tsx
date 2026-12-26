@@ -95,10 +95,9 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
   const [expandedArchives, setExpandedArchives] = useState<Set<string>>(new Set());
 
   useLayoutEffect(() => {
-    if (group && !expandedWorkspaces.has(group.key)) {
-      setExpandedWorkspaces(previous => new Set(previous).add(group.key));
-    }
-  }, [group, expandedWorkspaces]);
+    if (!group) return;
+    setExpandedWorkspaces(previous => previous.has(group.key) ? previous : new Set(previous).add(group.key));
+  }, [group?.key]);
   useLayoutEffect(() => {
     if (!selected) return;
     setExpandedWorkspaces(previous => previous.has(selected.workspace) ? previous : new Set(previous).add(selected.workspace));
@@ -119,7 +118,7 @@ function WorkspaceTree({groups, group, selected, pane, onWorkspace, onPick}: Pic
       const label = `${item.name} · ${item.sessions.length} 个会话 · ${unique.length} 个智能体`;
       return <section key={item.key} className="workspace-tree-group">
         <button type="button" role="treeitem" aria-level={1} className="workspace-label" title={item.machine.shown + ' · ' + item.cwd}
-          onClick={() => { onWorkspace(item); setExpandedWorkspaces(previous => previous.has(item.key) ? previous : new Set(previous).add(item.key)); }}
+          onClick={() => { onWorkspace(item); setExpandedWorkspaces(previous => { const next = new Set(previous); next.has(item.key) ? next.delete(item.key) : next.add(item.key); return next; }); }}
           aria-expanded={open} aria-current={isCurrent || undefined} data-workspace={item.cwd} data-machine={item.machine.id}>
           {open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}<WorkspaceIcon machine={item.machine}/>
           <span className="workspace-copy"><strong>{item.name}</strong><small>{item.machine.shown} · {item.cwd}</small></span>
