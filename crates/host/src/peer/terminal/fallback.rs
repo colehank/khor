@@ -40,7 +40,9 @@ const HANDOFF_OUTER_SLACK: Duration = Duration::from_millis(250);
 /// authenticated candidate reached Ready and the original operation is still
 /// outstanding. It also keeps the original request from being replayed.
 fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
-    error.is::<Unresponsive>() || error.is::<tokio::time::error::Elapsed>()
+    error.is::<Unresponsive>()
+        || error.is::<tokio::time::error::Elapsed>()
+        || khor_network::p2p::is_transport_failure(error)
 }
 
 fn active_recovery_action(action: &Action) -> Option<Action> {

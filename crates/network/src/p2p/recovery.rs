@@ -35,6 +35,32 @@ pub enum Exchange {
     Reply(Vec<u8>),
     Unresponsive,
 }
+
+/// Returns whether an exchange failed because its authenticated transport or
+/// stream became unusable. Business and protocol validation errors stay out of
+/// this set so callers can replace a stale carrier without replaying a request
+/// after an application-level rejection.
+pub fn is_transport_failure(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        classify_error(error),
+        "quic_transport_error"
+            | "quic_connection_id_limit"
+            | "quic_protocol_violation"
+            | "quic_no_viable_path"
+            | "peer_quic_connection_id_limit"
+            | "peer_quic_protocol_violation"
+            | "peer_quic_no_viable_path"
+            | "quic_peer_transport_closed"
+            | "quic_stateless_reset"
+            | "quic_idle_timeout"
+            | "quic_local_closed"
+            | "quic_connection_ids_exhausted"
+            | "stream_reset_by_peer"
+            | "read_stream_closed"
+            | "stream_stopped_by_peer"
+            | "write_stream_closed"
+    )
+}
 /// Per-operation, local-only coordination for an explicitly selected fallback.
 /// Progress invalidates every prior handoff request; this never grants authority.
 #[derive(Clone)]
