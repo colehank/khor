@@ -307,10 +307,13 @@ try:
         assert reply['ok'] and elapsed<5000, reply
     if case=='active-recovery':
         # The first fault has already installed the explicit Peer Relay
-        # carrier. Fail only that existing outer connection and allow a new
-        # carrier to connect through the same relay fixture.
+        # carrier. Fail only that existing carrier and allow a fresh Peer
+        # Relay candidate to restore the same bound view. The replacement
+        # intentionally uses the middle node, so the public Relay WebSocket
+        # count is not a carrier-count signal here.
         assert reply['_network']['after']['mode']=='peer_relay', reply
-        old_connections=gate.connection_count
+        log=root/f'process-{children.index(client)}.stderr'
+        before_recovery_log=log.read_bytes()
         gate.wedged=False
         gate.drop_existing_before=gate.connection_count
         replacement, replacement_elapsed=act(
@@ -319,11 +322,11 @@ try:
             within=5,
         )
         assert replacement['ok'] and replacement_elapsed<5000
-        assert gate.connection_count>old_connections, {
-            'old_connections':old_connections,
-            'new_connections':gate.connection_count,
-            'data_dropped':gate.data_dropped,
-        }
+        recovery_log=log.read_bytes()
+        assert b'active_path_failed' not in before_recovery_log
+        assert b'active_path_failed' in recovery_log
+        assert b'replacement_ready' in recovery_log
+        assert replacement['_network']['after']['mode']=='peer_relay', replacement
         assert gate.data_dropped>0, {'data_dropped':gate.data_dropped}
         reply=replacement
     actual_mode=reply['_network']['after']['mode']
