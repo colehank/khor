@@ -187,10 +187,9 @@ import { SessionScreen } from "@/components/SessionBar";
 import { useShortcuts, useTabHost } from "@/lib/shortcuts";
 import { SessionImportReview } from "@/views/SessionImportReview";
 import { getSessionSetupLab } from "@/lib/session-setup-lab";
-import { SessionImportSidebar } from "@/views/SessionImportSidebar";
 import type {ImportPreview} from '@/lib/session-import-preview';
 import {importRowKey} from '@/lib/session-import';
-import { NewSessionPage } from "@/views/NewSessionPage";
+import { SessionCreationTab, type SessionCreationMode } from "@/views/SessionCreationTab";
 import { MachineChat,retainKhorPromptTokens } from "@/views/MachineChat";
 import { sessionKind, newTabKind } from "@/components/SessionFace";
 
@@ -228,10 +227,8 @@ const CREATE_TAB = 'new-tab:create';
     and whether it was a workspace column's own ＋. */
 type NewTabAt = { machine?: string; dir?: string; inPlace?: boolean };
 
-/** Which of the "+" dialogs is up, if any. `tell` left on 2026-09-06:
-    leaving a line is the wizard's first kind (`NewSessionPage`), one door
-    for every kind of session; `new` left on 2026-10-07 (UX-45): 新建会话
-    is a new tab's page. */
+/** Which of the "+" dialogs is up, if any. Session creation itself is a
+    single tab whose body switches between new and import. */
 type PlusDialog = "add" | "add-ticket" | "add-ssh" | "ws-add" | null;
 
 /** How long the quit waits, after the last unsaved file's write was
@@ -609,10 +606,8 @@ export default function App() {
   const allSessionTabs=useAllSessionTabs();
   const selected = sessionTabs.active;
   const [setup] = useState(getSessionSetupLab);
-  const [createAt, setCreateAt] = useState<NewTabAt>({});
-  const [setupNewMode, setSetupNewMode] = useState<"new" | "import">("new");
-  const [importing,setImporting]=useState(false);
-  const [creating,setCreating]=useState<{key:string;at:NewTabAt;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}}|null>(null);
+  const [sessionCreation,setSessionCreation]=useState<{mode:SessionCreationMode;at:NewTabAt;machine:string;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}|null}|null>(null);
+  const closeCreationRef=useRef<()=>void>(()=>{});
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
@@ -798,7 +793,8 @@ export default function App() {
   const settingsOpen=morePage!==null&&morePage!=="me";
   useEffect(()=>{
     if(landing==='sessions'&&morePage===null)return;
-    setImporting(false);setCreating(null);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
+    setSessionCreation(null);setImportPreview(null);
+    sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.close(CREATE_TAB);
   },[landing,morePage,sessionTabs.close]);
   const settingsBack=useRef<(()=>void)|null>(null);
   const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
@@ -1247,11 +1243,9 @@ export default function App() {
   );
 
   const sessionActions: PaneAction[] = [
-    // First, because opening a session is the pane's first act
-    // (会话身份批B: 建 session 是第一动作).
-    // The shared plus menu separates creation from discovery.
+    // The plus button has one destination. Import is selected inside the
+    // unified 新会话 tab so a second navigation path cannot drift again.
     { key: "new", label: gui.new_session, onSelect: () => openNewTab() },
-    { key: "import", label: gui.import_sessions, onSelect: () => openImportRef.current() },
   ];
   const deviceActions: PaneAction[] = [
     { key: "khor", label: gui.add_khor_host, afterClose: true, onSelect: () => setDialog("add-ticket") },
@@ -1537,34 +1531,33 @@ export default function App() {
   useEffect(() => {
     if (!setup || openedSetup.current) return;
     openedSetup.current = true;
-    openSetup(setup.start === 'atlas' ? ATLAS_TAB : CREATE_TAB);
-  }, [setup]);
-  const openNewTab = (at: NewTabAt = {}) => requestNavigation(() => {
-    if (setup) {
-      setSetupNewMode("new");
-      if (!openTabs.includes(CREATE_TAB)) setCreateAt(at);
+    if (setup.start === 'atlas') openSetup(ATLAS_TAB);
+    else {
+      setSessionCreation({mode:'new',at:{},machine:'',from:null});
       openSetup(CREATE_TAB);
-      return;
     }
-    if(!creating||JSON.stringify(creating.at)!==JSON.stringify(at))setCreating({key:crypto.randomUUID(),at,from:{landing,screen,morePage,front:isNewTab(selected)?null:selected}});
-    setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
-    setMorePage(null);setLanding('sessions');setScreen('list');listPane.show(true);
+  }, [setup]);
+  const openSessionSetup = (mode:SessionCreationMode,at:NewTabAt = {}) => requestNavigation(() => {
+    const from={landing,screen,morePage,front:isNewTab(selected)?null:selected};
+    setSessionCreation(previous => previous
+      ? {...previous,mode,at:Object.keys(at).length?{...previous.at,...at}:previous.at,machine:at.machine??previous.machine}
+      : {mode,at,machine:at.machine??'',from});
+    setMorePage(null);setLanding('sessions');setScreen('detail');sessionTabs.open(CREATE_TAB);
   });
+  const openNewTab = (at: NewTabAt = {}) => openSessionSetup('new',at);
   openNewTabRef.current = openNewTab;
-  openImportRef.current = () => requestNavigation(() => {
-    if (setup) {
-      setSetupNewMode("import");
-      return openSetup(CREATE_TAB);
-    }
-    setCreating(null);setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
-  });
+  openImportRef.current = () => openSessionSetup('import');
   const leaveCreation = () => {
-    if(!creating)return;const {from,at}=creating;setCreating(null);
+    const state=sessionCreation;if(!state)return;
+    const {from,at}=state;setSessionCreation(null);setImportPreview(null);
+    sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.close(CREATE_TAB);
+    if(!from){setLanding('sessions');setScreen('list');return;}
     if(at.inPlace)setWsBack(true);
     if(from.front&&openTabs.includes(from.front))sessionTabs.focus(from.front);
     setLanding(from.landing);setMorePage(from.morePage);
     setScreen(from.front||from.landing!=='sessions'?from.screen:'list');
   };
+  closeCreationRef.current=leaveCreation;
   // A repeated session press toggles its group and side together, retaining content.
   const sessionTabsFocused = !narrow && side.open && side.seat === "workspace";
   const previousContentGroup=useRef({id:selected,open:sessionTabsFocused});
@@ -1595,7 +1588,7 @@ export default function App() {
             face: null,
             mark: id === ATLAS_TAB && setup ? setup.mark : newTabKind(),
             path: "",
-            menu: [{ key: "close", label: gui.close_tab, run: () => sessionTabs.close(id) }],
+            menu: [{ key: "close", label: gui.close_tab, run: () => id === CREATE_TAB ? closeCreationRef.current() : sessionTabs.close(id) }],
           };
         const r = sessionRowOf(id);
         const child = delegatedSessionRef(id);
@@ -1959,27 +1952,7 @@ export default function App() {
     };
   }, []);
 
-  const list = sessions&&creating ? <NewSessionPage key={creating.key} sidebar={{pane:listPane,narrow}}
-    machine={creating.at.machine} dir={creating.at.dir} onCancel={leaveCreation} onOpened={id=>{
-      justOpened.current.set(id,Date.now());
-      if(creating.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
-      setCreating(null);sessionTabs.open(id);setScreen('detail');
-    }}/>:sessions&&importing ? <SessionImportSidebar devices={devices} pane={listPane} narrow={narrow}
-    watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null&&(!narrow||screen==='list')}
-    preview={selected===IMPORT_PREVIEW_TAB?importPreview:null}
-    onCancel={()=>{setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}}
-    onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
-    onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
-    onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
-    onFailure={(key,issue)=>setImportPreview(current=>
-      current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
-    onImported={(choice,id)=>{
-      justOpened.current.set(id,Date.now());
-      const preview=importPreviewRef.current;
-      if(preview&&importRowKey(preview.home,preview.row)===importRowKey(choice.home,choice.row)){
-        sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
-      }
-    }}/>: (
+  const list = (
     <ListPane
       mark="data-list"
       name={paneName}
@@ -2608,7 +2581,11 @@ export default function App() {
     if(selected)hideSessionContent(selected);
     hideSessionContent(id);sessionTabs.focus(id);setScreen("detail");
   };
-  const closeSessionTab=(id:string)=>{if(openTabs.length===1)setScreen("list");sessionTabs.close(id);};
+  const closeSessionTab=(id:string)=>{
+    if(id===CREATE_TAB){closeCreationRef.current();return;}
+    if(openTabs.length===1)setScreen("list");
+    sessionTabs.close(id);
+  };
   const ordinaryContentScope=selectedRow?{
     session:selectedRow.id,mobile:narrow,faces:tabFaces,onSelectSession:selectContentSession,
     onCloseSession:closeSessionTab,onNewSession:()=>openNewTab(),onClose:()=>hideSessionContent(selectedRow.id),
@@ -2616,8 +2593,34 @@ export default function App() {
   const sessionSide=sideShown&&selectedRow?<SessionContentColumn row={selectedRow} context={contentContext} faces={tabFaces}
     onSelectSession={selectContentSession} onCloseSession={closeSessionTab} onNewSession={()=>openNewTab()} boxRef={setDetailBox}/>:undefined;
 
-  const setupSelected = setup && sessions && (selected === ATLAS_TAB || selected === CREATE_TAB);
-  const detail = setupSelected ? (
+  const setupSelected = setup && sessions && selected === ATLAS_TAB;
+  const creationSelected = sessions && selected === CREATE_TAB && sessionCreation !== null;
+  const creationMachine = sessionCreation?.machine || sessionCreation?.at.machine || devices.find(device=>device.me&&device.hosts)?.id || devices.find(device=>device.hosts&&!device.sponsor)?.id || '';
+  const changeCreationMachine = (machine:string) => setSessionCreation(previous => previous ? {...previous,machine,at:{...previous.at,machine}} : previous);
+  const onCreated = (id:string) => {
+    justOpened.current.set(id,Date.now());
+    if(sessionCreation?.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
+    setSessionCreation(null);sessionTabs.become(CREATE_TAB,id);void refresh().catch(()=>{});
+  };
+  const detail = creationSelected ? (
+    <SessionCreationTab devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
+      active={!hidden&&!lock.locked&&!switchingTabs&&morePage===null} pane={listPane} narrow={narrow}
+      watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null}
+      preview={selected===IMPORT_PREVIEW_TAB?importPreview:null}
+      onModeChange={mode=>setSessionCreation(previous=>previous?{...previous,mode}:previous)}
+      onMachineChange={changeCreationMachine} onCancel={leaveCreation} onOpened={onCreated}
+      onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
+      onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
+      onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
+      onFailure={(key,issue)=>setImportPreview(current=>current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
+      onImported={(choice,id)=>{
+        justOpened.current.set(id,Date.now());
+        const preview=importPreviewRef.current;
+        if(preview&&importRowKey(preview.home,preview.row)===importRowKey(choice.home,choice.row)){
+          sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
+        }
+      }}/>
+  ) : setupSelected ? (
     <div ref={setup.mount} className="setup-host" />
   ) : sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
     <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
@@ -2838,24 +2841,7 @@ export default function App() {
     />
   ) : null;
 
-  const setupVisible = !!setupSelected && !hidden && !lock.locked && !switchingTabs && morePage === null && (!narrow || screen === 'detail');
-  const unifiedImportPage = <SessionImportSidebar fullPage devices={devices} pane={listPane} narrow={narrow}
-    watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null&&setupVisible}
-    preview={selected===IMPORT_PREVIEW_TAB?importPreview:null}
-    onCancel={()=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);setSetupNewMode("new");}}
-    onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
-    onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
-    onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
-    onFailure={(key,issue)=>setImportPreview(current=>
-      current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
-    onImported={(choice,id)=>{
-      justOpened.current.set(id,Date.now());
-      const preview=importPreviewRef.current;
-      if(preview&&importRowKey(preview.home,preview.row)===importRowKey(choice.home,choice.row)){
-        sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
-      }
-    }}/>
-  const setupPages = setup && (openTabs.includes(ATLAS_TAB) || openTabs.includes(CREATE_TAB)) && setup.render(<>
+  const setupPages = setup && openTabs.includes(ATLAS_TAB) && setup.render(<>
     {openTabs.includes(ATLAS_TAB) && <div className="setup-tab" hidden={selected !== ATLAS_TAB}>
       <setup.Atlas
         onNew={openNewTab}
@@ -2868,16 +2854,6 @@ export default function App() {
           if (removed) sessionTabs.close(removed);
           void refresh().catch(() => {});
         }}/>
-    </div>}
-    {openTabs.includes(CREATE_TAB) && <div className="setup-tab" hidden={selected !== CREATE_TAB}>
-      {setupNewMode === "import" ? unifiedImportPage : <NewSessionPage machine={createAt.machine} dir={createAt.dir} active={selected === CREATE_TAB && setupVisible}
-        importAction={<button type="button" className="setup-import" onClick={() => setSetupNewMode("import")}>{setup.importLabel}</button>}
-        onCancel={() => closeSessionTab(CREATE_TAB)}
-        onOpened={id => {
-          justOpened.current.set(id, Date.now());
-          sessionTabs.become(CREATE_TAB, id);
-          void refresh().catch(() => {});
-        }}/>}
     </div>}
   </>);
 
@@ -2905,8 +2881,7 @@ export default function App() {
         }}
         onKeep={() => setQuitting(null)}
       />
-      {/* ⚠️ 墓碑 (UX-45): the 新建会话 dialog. Every road opens a new tab
-          whose page asks the same (`NewSessionPage`). */}
+      {/* ⚠️ 墓碑 (UX-45): the unified 新建会话 tab owns both new and import. */}
       {/* 「+」 on the workspace pane. **The picker validates nothing and
           this is where the validating happens**: `wsAdd` probes the
           path on that machine and refuses in that machine's own words,
@@ -3422,13 +3397,8 @@ export default function App() {
    * - A file uncovers nothing here: its listing is the machine page's
    *   own, under the file (`MachineFiles`), and only the file moves.
    */
-  // Setup is one retained owner. Its real view becomes the back-swipe
-  // destination; rendering `list` again here would mount a fresh discovery
-  // and expose different filters, picks and scroll position under the finger.
-  const retainedSetup=sessions&&(importing||creating!==null)&&morePage===null;
-  const setupUnder=retainedSetup&&screen!=="list"&&!switchingTabs;
   const under: ReactNode =
-    !narrow || swipeBack === null || swipesFile || settingsOpen || setupUnder
+    !narrow || swipeBack === null || swipesFile || settingsOpen
       ? null
       : switchingTabs
         ? (
@@ -3543,17 +3513,9 @@ export default function App() {
               </SideSeatsProvider></FocusedPageProvider>
             </div>
           )}
-          {retainedSetup&&<div data-session-setup-narrow-seat data-nav-host data-screen-under={setupUnder||undefined}
-            data-leaving={setupUnder&&leaving||undefined}
-            inert={screen!=="list"||switchingTabs||undefined} aria-hidden={screen!=="list"||switchingTabs||undefined}
-            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-background",setupUnder&&"absolute inset-0 pt-safe-top")}
-            style={switchingTabs?{display:'none'}:undefined}>
-            {sideHead}
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">{list}</div>
-          </div>}
           <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
-            style={retainedSetup&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}>
-          {!retainedSetup && !fullScreen && (!settingsOpen || screen === "list") && sideHead}
+            >
+          {!fullScreen && (!settingsOpen || screen === "list") && sideHead}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
               the screen clear for macOS's three buttons; then the
@@ -3573,7 +3535,6 @@ export default function App() {
             // ⚠️ 墓碑 (UX-30): `ref={setDetailBox}` — the day's axis was this
             // screen's; it is the pill sheet's now (`SessionPlaceSheet`).
             className="min-h-0 flex-1 overflow-hidden"
-            style={sessions&&(importing||creating)&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}
           >
             {/* A browsing landing is one screen either way — it has no
                 list screen to be the other half of a pair, so `screen`
@@ -3641,7 +3602,7 @@ export default function App() {
                       ? inSession
                         ? sessionScreen
                         : detail
-                      : sessions&&(importing||creating)?null:list}
+                      : list}
             </Fault>
           </div>
           </div>

@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+
+const base=process.env.CREATION_BASE??'http://127.0.0.1:25001/?theme=dark&scene=atlas&items=5';
+const browser=await chromium.launch({channel:'chrome',headless:true});
+const page=await browser.newPage({viewport:{width:1280,height:850}});
+const errors=[];page.on('pageerror',error=>errors.push(error.message));
+try{
+  await page.goto(base);
+  const plus=page.getByRole('button',{name:'新会话',exact:true}).filter({visible:true}).first();
+  await plus.click();
+  await page.locator('[data-session-creation-tab]').waitFor();
+  assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'plus opens one unified creation tab');
+  assert.equal(await page.locator('[data-session-creation-header]').count(),1,'creation tab has one shared header');
+  assert.equal(await page.locator('[data-new-item]').count(),0,'plus does not open a second new/import menu');
+
+  const machine=page.locator('[data-session-creation-header] [data-import-machines]');
+  const selectedBefore=await machine.getAttribute('aria-label');
+  await page.getByRole('radio',{name:'导入'}).click();
+  await page.locator('[data-import-page]').waitFor();
+  assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'import stays inside the same tab');
+  assert.equal(await page.locator('[data-session-creation-header]').count(),1,'import keeps the shared header');
+  assert.equal(await page.locator('[data-import-controls]').count(),1,'import keeps its operation controls');
+  assert.equal(await page.locator('[data-import-sidebar]').count(),0,'the old sidebar route is not mounted');
+  assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
+
+  await page.getByRole('radio',{name:'新会话'}).click();
+  await page.locator('[data-new-session-form]').waitFor();
+  assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'new mode reuses the tab');
+  assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives switching back');
+  await page.getByRole('button',{name:'返回',exact:true}).filter({visible:true}).first().click();
+  await page.locator('[data-session-creation-tab]').waitFor({state:'detached'});
+  assert.equal(await page.locator('[data-session-creation-tab]').count(),0,'back closes the unified tab cleanly');
+  assert.deepEqual(errors,[]);
+  console.log('Session creation UI: unified new/import tab, shared machine, single plus route and cleanup passed');
+}finally{await browser.close();}

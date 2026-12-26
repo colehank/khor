@@ -2,7 +2,7 @@ import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
 import {importFailure} from '@/lib/session-import-feedback';
 import {isImportApplying,markImportApplying} from '@/lib/session-import-progress';
 import {useFocusedPage} from "@/lib/focused-page";
-/** Discovery stays in the sidebar. Reading owns one ephemeral content tab. */
+/** Discovery owns the import operation surface. Reading owns one ephemeral content tab. */
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
 import {ImportBackControl,ImportMachineControl,ImportAgentControl,ImportSearchControl,ImportQueryField,ImportArrangementControl,ImportActionControls} from '@/views/SessionImportControls';
@@ -52,8 +52,9 @@ function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
   return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false}:{
-  devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;fullPage?:boolean;
+export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange}:{
+  devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;fullPage?:boolean;embedded?:boolean;
+  machine?:string;onMachineChange?:(id:string)=>void;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onFailure:(key:string,issue:string)=>void;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onImported:(choice:Choice,id:string)=>void;onOpen:(id:string)=>void;
@@ -61,7 +62,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   useFocusedPage();
   const machines=useMemo(()=>devices.filter(machine=>machine.hosts&&!machine.sponsor),[devices]);
   const [machine,setMachine]=useState<string|null>(null);
-  const home=machine??machines.find(device=>device.me)?.id??machines[0]?.id??null;
+  const home=(controlledMachine||machine||machines.find(device=>device.me)?.id||machines[0]?.id)||null;
   const device=machines.find(device=>device.id===home);
   const offline=!!home&&(!device||!!importMachineAway(device));
   const [sources,setSources]=useState<Record<string,ImportSource>>({});
@@ -330,17 +331,12 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
       label={group=>group} empty={empty} none={gui.no_matches} mark={{'data-import-list':''}}/>;
   },[ordered,catalog,checking,home,failures,face,previewKey,message,showPreview,picked,batch,loading,filtered,empty,language]);
   const cancel=useCommittedCallback(onCancel),reload=useCommittedCallback(()=>{if(home)void refresh(home,true);}),submit=useCommittedCallback(()=>{void apply();});
-  const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);},[]);
+  const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);onMachineChange?.(id);},[onMachineChange]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
   const searchKey=useCommittedCallback((event:KeyboardEvent<HTMLInputElement>)=>{if(!imeKey(event)&&event.key==='Escape'){event.preventDefault();if(query)setQuery('');else setSearching(false);}});
-  const headContent=<div data-import-header className={fullPage
-    ? "mx-auto flex min-w-0 w-full max-w-measure flex-col gap-in px-page pt-pane pb-in"
+  const importControls=<div data-import-controls className={fullPage
+    ? "mx-auto flex min-w-0 w-full max-w-measure flex-col gap-in px-page pb-in"
     : "flex min-w-0 w-full flex-col gap-in py-in"}>
-    <div className="flex min-w-0 items-center gap-in">
-      <ImportBackControl language={language} disabled={batch} onCancel={cancel}/>
-      <div className="min-w-0 flex-1"><HeaderTitle title={gui.import_title}>{gui.import_title}</HeaderTitle></div>
-      <div className="min-w-0 max-w-1/2"><ImportMachineControl language={language} machines={machines} home={home??''} disabled={batch} onPick={pickMachine}/></div>
-    </div>
     <div className="flex min-w-0 items-center gap-in">
       <div className="min-w-0 flex-1">{searching?<ImportQueryField ref={searchField} data-import-field aria-label={gui.import_search} placeholder={gui.import_search} value={query} onValueChange={setQuery} onKeyDown={searchKey}/>:<ImportAgentControl language={language} agents={agents} agent={agent} identified={identified} refreshing={refreshing} disabled={!home||offline||batch} onPick={setAgent}/>}</div>
       <ImportSearchControl language={language} searching={searching} onToggle={toggleSearch}/>
@@ -352,8 +348,18 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     {picked.size>eligible.length&&!batch&&!refreshing&&<div className="flex items-center gap-in text-caption text-muted-foreground"><span className="min-w-0 flex-1">{gui.import_selection_unavailable}</span><Button size="sm" variant="ghost" onClick={()=>setPicked(new Map())}>{gui.import_clear_selection}</Button></div>}
     {error&&<p role="alert" className="text-callout text-destructive">{error}</p>}
   </div>;
+  const headContent=<div data-import-header className={fullPage
+    ? "mx-auto flex min-w-0 w-full max-w-measure flex-col gap-in px-page pt-pane pb-in"
+    : "flex min-w-0 w-full flex-col gap-in py-in"}>
+    <div className="flex min-w-0 items-center gap-in">
+      <ImportBackControl language={language} disabled={batch} onCancel={cancel}/>
+      <div className="min-w-0 flex-1"><HeaderTitle title={gui.import_title}>{gui.import_title}</HeaderTitle></div>
+      <div className="min-w-0 max-w-1/2"><ImportMachineControl language={language} machines={machines} home={home??''} disabled={batch} onPick={pickMachine}/></div>
+    </div>
+    {importControls}
+  </div>;
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    {headContent}
+    {embedded?importControls:headContent}
     <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
       <div className="mx-auto w-full max-w-measure pb-nav-room"><ImportClock.Provider value={Date.now()}>{list}</ImportClock.Provider></div>
     </ScrollArea>

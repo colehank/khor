@@ -64,10 +64,18 @@ export function NewSessionPage({
   dir: at = '',
   sidebar,
   importAction,
+  embedded = false,
+  hideMachine = false,
+  machineValue,
+  onMachineChange,
   active = true,
 }: {
   active?: boolean;
   importAction?: React.ReactNode;
+  embedded?: boolean;
+  hideMachine?: boolean;
+  machineValue?: string;
+  onMachineChange?: (machine: string) => void;
   onCancel: () => void;
   onOpened: (id: string) => void;
   machine?: string;
@@ -79,7 +87,7 @@ export function NewSessionPage({
     wantsTerm = useSetting('session-form') === 'term';
   const [preferences, setPreferences] = useState(readNewSessionChoices);
   const [devices, setDevices] = useState<DeviceRow[]>([]),
-    [machine, setMachine] = useState(picked || preferences.machine),
+    [machine, setMachine] = useState(machineValue || picked || preferences.machine),
     [paths, setPaths] = useState<Record<string, string>>({});
   const [known, setKnown] = useState<AgentRow[]>([]),
     [presets, setPresets] = useState<LaunchPreset[]>([]);
@@ -129,7 +137,7 @@ export function NewSessionPage({
     setDevices([]);
     setInstalled([]);
     setLaunchesLoaded(false);
-    setMachine(picked || restored.machine);
+    setMachine(machineValue || picked || restored.machine);
     setPaths({});
     setName('');
     setEnvironment(EMPTY_ENVIRONMENT);
@@ -272,6 +280,7 @@ export function NewSessionPage({
     if (!target) return;
     const next = remember(target.id);
     setMachine(target.id);
+    onMachineChange?.(target.id);
     setInstalled([]);
     launchTouched.current=false;
     setLaunch(next.machines[target.id]?.launch??preferredLaunch(wantsTerm,[]));
@@ -284,6 +293,13 @@ export function NewSessionPage({
     },error=>{if(epoch===generation.current)why(error);});
     setEnvironment(EMPTY_ENVIRONMENT); setContextValid(true);
   };
+  useEffect(() => {
+    if (!machineValue || !devices.length || machineValue === machine) return;
+    pickMachine(machineValue);
+    // `pickMachine` owns the inventory reset and launch refresh. The parent
+    // changes this value from the unified session tab header.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machineValue, devices]);
   const pickLaunch = (launch: Launch, used = true) => {
     launchTouched.current=true;
     setLaunch(launch);
@@ -425,7 +441,7 @@ export function NewSessionPage({
     </div>
   </ListPane>:<ScrollArea data-new-session-page viewportClassName="h-full min-h-0" className="h-full min-h-0 min-w-0 flex-1" bar="var(--band-h)">
     <div className="mx-auto flex w-full max-w-measure flex-col gap-group px-page pt-pane pb-nav-room">
-      {importAction && <header className="setup-title" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
+      {!embedded && <header className="setup-title" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
         <h1>{gui.new_session}</h1>
         <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
           mark={{'data-new-session-form-switch':true}}
@@ -433,13 +449,12 @@ export function NewSessionPage({
           onChange={chooseForm}/>
       </header>}
       <FormGrid data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
-      <FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={pageMachines.map(connectionWord).join('\0')} devices={pageMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div>
+      {!hideMachine && <><FormLabel>{gui.new_session_machine}</FormLabel><div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={pageMachines.map(connectionWord).join('\0')} devices={pageMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div></>}
       <FormLabel>{gui.new_session_dir}</FormLabel><div className="min-w-0">{directoryField}{directoryNote}</div>
       <FormLabel>{gui.launch_method}</FormLabel>{startup}
       <FormLabel htmlFor="new-session-name">{gui.new_session_name}</FormLabel>{nameField}
     </FormGrid>{context}<div className="flex items-center justify-end gap-in">
-        {importAction}
-        <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></div>
+        {!embedded && <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>}{createButton}</div></div>
   </ScrollArea>}
 
   <Dialog open={!!edit} onOpenChange={on => {
