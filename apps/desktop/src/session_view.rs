@@ -32,6 +32,13 @@ enum StreamState {
     Ended,
     Revoked,
 }
+const TRANSIENT_READ_NOTICE: &str = "会话读取暂时不可用，内容已保留；正在重试";
+
+fn read_retry_delay(failures: u8) -> Duration {
+    let shift = failures.saturating_sub(1).min(5);
+    Duration::from_millis(250u64 << shift)
+}
+
 #[derive(Clone)]
 struct Pending {
     receipt: PendingReceipt,
@@ -86,6 +93,8 @@ pub struct SessionView {
     query_round: u32,
     next_query: Option<Instant>,
     reading: bool,
+    read_failures: u8,
+    read_after: Instant,
     active: bool,
     polling: bool,
     epoch: u64,
@@ -174,6 +183,8 @@ impl SessionView {
             query_round: 0,
             next_query: None,
             reading: false,
+            read_failures: 0,
+            read_after: Instant::now(),
             active: false,
             polling: false,
             epoch: 0,
@@ -296,6 +307,8 @@ impl SessionView {
         self.offer = None;
         self.pending = None;
         self.discarded = None;
+        self.read_failures = 0;
+        self.read_after = Instant::now();
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window)
             || self.raw_input.read(cx).focus_handle(cx).is_focused(window);
         self.input.update(cx, |input, cx| input.clear(window, cx));
@@ -625,7 +638,7 @@ impl SessionView {
             })
             .detach();
         }
-        if !self.reading && self.stream != StreamState::Ended {
+        if !self.reading && self.stream != StreamState::Ended && Instant::now() >= self.read_after {
             self.reading = true;
             let handle = self.handle.clone();
             let cursor = self.transcript.cursor;
@@ -649,6 +662,11 @@ impl SessionView {
                         let mut changed = false;
                         match result {
                             Ok(outputs) => {
+                                this.read_failures = 0;
+                                this.read_after = Instant::now();
+                                if this.notice == TRANSIENT_READ_NOTICE {
+                                    this.notice = "";
+                                }
                                 let maximum = this
                                     .list_scroll
                                     .0
@@ -726,6 +744,10 @@ impl SessionView {
                                 }
                             }
                             Err(_) => {
+                                this.read_failures = this.read_failures.saturating_add(1);
+                                this.read_after =
+                                    Instant::now() + read_retry_delay(this.read_failures);
+                                this.notice = TRANSIENT_READ_NOTICE;
                                 this.stream = if this.host_exited {
                                     StreamState::Draining
                                 } else {
@@ -1350,4 +1372,19 @@ pub fn install(cx: &mut App) {
         SubmitInput,
         Some("ShellLineInput"),
     )]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_retry_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn transient_read_backoff_is_bounded_and_exponential() {
+        assert_eq!(read_retry_delay(0), Duration::from_millis(250));
+        assert_eq!(read_retry_delay(1), Duration::from_millis(250));
+        assert_eq!(read_retry_delay(2), Duration::from_millis(500));
+        assert_eq!(read_retry_delay(6), Duration::from_secs(8));
+        assert_eq!(read_retry_delay(u8::MAX), Duration::from_secs(8));
+    }
 }
