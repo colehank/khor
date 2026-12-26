@@ -101,7 +101,15 @@ try:
     bg=call(peer,'forward-allow',b,'target',config('target.json',dict(source=aid,middle=mid,session=session['id'],generation=session['generation'])),60000)[0]['grant']
     mg=call(peer,'forward-allow',m,'middle',config('middle.json',dict(source=aid,target=bid,target_hint=baddr,target_grant=bg,session=session['id'],generation=session['generation'])),60000)[0]['grant']
     fallback=config('fallback.json',dict(enabled=True,middle=mid,hint=maddr,grant='missing-grant' if case=='no-grant' else mg))
-    path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',(4|(int(baddr.rsplit(':',1)[1])<<16)) if case=='relay-return' else 0,0,0))
+    # Active-recovery must begin with a real, installed Peer Relay carrier.
+    # Block the native target path before the first business request so the
+    # explicit fallback cannot accidentally complete over direct transport and
+    # leave the later stale-carrier step exercising the cold-candidate branch.
+    initial_udp_fault = case == 'active-recovery'
+    path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',
+        (4|(int(baddr.rsplit(':',1)[1])<<16))
+        if case=='relay-return' or initial_udp_fault else 0,
+        0,0))
     with path.open('r+b') as file:mapping=mmap.mmap(file.fileno(),24)
     client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path)))
     attached=receive(client);assert attached['ok']
@@ -109,6 +117,12 @@ try:
     original_metadata=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
     caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
     reply,_=act(client,{'op':'read','cursor':0});assert reply['ok']
+    if initial_udp_fault:
+        # The first request must have installed the explicit fallback carrier.
+        # Keep this assertion close to setup so a future fixture change cannot
+        # silently turn the active-carrier regression into a cold-start test.
+        initial_log=(root/f'process-{children.index(client)}.stderr').read_bytes()
+        assert b'restored_original_binding' in initial_log, initial_log
     assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
     effect=root/'effect'
     command={'op':'input','request':'1','bytes':list(f"printf X >> '{effect}'\n".encode())}
