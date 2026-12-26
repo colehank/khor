@@ -45,8 +45,12 @@ const preview=query.has('environment')?readPreview(JSON.parse(query.get('environ
 const scene = scenes[runtime.scene];
 const theme = preview?.theme ?? query.get('theme');
 const validTheme = theme && ['light', 'dark', 'auto'].includes(theme) ? theme : null;
+// `atlas` used to mount the Lab-only directory adapter. The production shell
+// now owns the machine → workspace → session directory, so the Lab scene must
+// exercise that same path. Keep the query name for existing links and checks,
+// but only open the unified creation tab when explicitly requested.
 const atlas = runtime.mode === 'frontend' && !realData && runtime.scene === 'atlas';
-if (atlas) document.documentElement.dataset.sessionSetup = query.get('tab') === 'create' ? 'create' : 'atlas';
+if (atlas && query.get('tab') === 'create') document.documentElement.dataset.sessionSetup = 'create';
 const khorSession = runtime.scene==='khor'||query.get('khor')==='independent' ? independentKhorSession : undefined;
 const items = Number(query.get('items') ?? 5), machines = Number(query.get('machines') ?? 3);
 if (![2,3,5].includes(items) || ![0,1,3,6,60].includes(machines)) throw new Error('Lab data supports items=2/3/5 and machines=0/1/3/6/60');
@@ -69,7 +73,7 @@ if (runtime.mode === 'frontend') {
     localStorage.setItem('khor.place', JSON.stringify({landing, screen: 'list'}));
   }
   const deviceRows=realData?await fetch('/__real_data/devices',{method:'POST',body:'{}'}).then(async response=>{if(!response.ok)throw new Error('Local reads unavailable');return await response.json() as DeviceRow[];}).catch(()=>[]):undefined;
-  const fixture = createLabFixture(true, {deviceRows,atlas: atlas ? (await import('./atlas/catalog')).startCatalog : undefined,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
+  const fixture = createLabFixture(true, {deviceRows,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
   // Exercise the normal streaming path over existing history. Hold the last
   // frame on request so the return button can be inspected at any time.
   const reply = query.get('reply');
