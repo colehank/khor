@@ -12,6 +12,8 @@ try{
   await page.locator('[data-session-creation-tab]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'plus opens one unified creation tab');
   assert.equal(await page.locator('[data-session-creation-header]').count(),1,'creation tab has one shared header');
+  assert.equal(await page.locator('[data-session-creation-body]').evaluate(node=>getComputedStyle(node).overflow),'hidden','creation shell does not become a second scroll owner');
+  assert.equal(await page.locator('[data-session-creation-body]').evaluate(node=>getComputedStyle(node).overscrollBehavior),'contain','creation shell contains scroll chaining');
   assert.equal(await page.getByRole('button',{name:'返回',exact:true}).isVisible(),false,'desktop creation keeps the tab close as its exit control');
   assert.equal(await page.locator('[data-new-item]').count(),0,'plus does not open a second new/import menu');
 
@@ -30,6 +32,7 @@ try{
   assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','Atlas rows align to the workspace group');
   assert.match(await page.locator('.session-import-entry-state').first().innerText(),/条消息 · /,'session rows show message and size metadata');
   assert.equal(await page.locator('[data-import-select]').count(),0,'Atlas rows keep import as an explicit preview action instead of an empty selection point');
+  assert.equal(await page.locator('[role="tree"] [role="treeitem"][tabindex="0"]').count(),1,'Atlas tree exposes one roving keyboard tab stop');
   const firstTreeRow=page.locator('[data-import-row] [role="treeitem"]').first();
   await firstTreeRow.focus();await firstTreeRow.press('ArrowDown');
   assert.equal(await page.locator('[data-import-row] [role="treeitem"]').nth(1).evaluate(node=>node===document.activeElement),true,'tree rows support keyboard navigation');
@@ -62,6 +65,8 @@ try{
     await mobile.goto(base);
     await mobile.getByRole('button',{name:'新会话',exact:true}).click();
     await mobile.locator('[data-session-creation-tab]').waitFor();
+    assert.equal(await mobile.locator('[data-session-creation-body]').evaluate(node=>getComputedStyle(node).overflow),'hidden','mobile creation keeps one scroll owner');
+    assert.equal(await mobile.locator('[data-session-creation-body]').evaluate(node=>getComputedStyle(node).overscrollBehavior),'contain','mobile creation contains scroll chaining');
     assert.equal(await mobile.locator('[data-session-creation-active]').count(),1,'mobile creation marks its own surface');
     assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile creation does not mount the session deck');
     assert.equal(await mobile.locator('[data-session-bar]').count(),0,'mobile creation has no legacy bottom bar');

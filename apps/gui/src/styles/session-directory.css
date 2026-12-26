@@ -140,6 +140,7 @@
      Keeping the task shell clipped prevents a second scroll owner from
      stealing touch and trackpad gestures. */
   overflow:hidden;
+  overscroll-behavior:contain;
 }
 /* New session fields form one calm, centred column.  Labels stay in the
    familiar macOS right-aligned column, while the fields never stretch to the
@@ -270,9 +271,6 @@
   [data-session-creation-header] {
     max-width:none;
     padding-inline:var(--gap-group);
-  }
-  [data-session-creation-body] {
-    overflow:auto;
   }
   [data-new-session-page] [data-new-session-embedded-panel] {
     width:100%;
