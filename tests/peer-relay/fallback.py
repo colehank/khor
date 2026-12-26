@@ -309,12 +309,18 @@ try:
         # The first fault has already installed the explicit Peer Relay
         # carrier. Fail only that existing outer connection and allow a new
         # carrier to connect through the same relay fixture.
+        assert reply['_network']['after']['mode']=='peer_relay', reply
+        old_connections=gate.connection_count
         gate.wedged=False
         gate.drop_existing_before=gate.connection_count
         replacement, replacement_elapsed=act(client,{'op':'read','cursor':0},within=5)
         assert replacement['ok'] and replacement_elapsed<5000
-        observed=(root/f'process-{children.index(client)}.stderr').read_bytes()
-        assert b'active_path_failed' in observed and b'replacement_ready' in observed
+        assert gate.connection_count>old_connections, {
+            'old_connections':old_connections,
+            'new_connections':gate.connection_count,
+            'data_dropped':gate.data_dropped,
+        }
+        assert gate.data_dropped>0, {'data_dropped':gate.data_dropped}
         reply=replacement
     actual_mode=reply['_network']['after']['mode']
     native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case in ['native-unblock-observe','relay-unblock-observe'] and actual_mode=='auto_direct_relay')
