@@ -31,10 +31,8 @@
    list. */
 .session-import-directory { display:flex; flex-direction:column; gap:0; padding-block:var(--gap-in); }
 .session-import-directory-empty { display:grid; min-height:180px; place-items:center; color:var(--muted-foreground); }
-.session-import-directory > .session-import-workspace { overflow:hidden; border:1px solid var(--border); border-radius:0; background:var(--background); }
-.session-import-directory > .session-import-workspace:first-child { border-radius:var(--radius-lg) var(--radius-lg) 0 0; }
-.session-import-directory > .session-import-workspace:last-child { border-radius:0 0 var(--radius-lg) var(--radius-lg); }
-.session-import-directory > .session-import-workspace + .session-import-workspace { border-top:0; }
+.session-import-directory > .session-import-workspace { overflow:hidden; border:0; border-radius:0; background:transparent; }
+.session-import-directory > .session-import-workspace + .session-import-workspace { border-top:1px solid var(--border); }
 .session-import-workspace-head { display:flex; width:100%; min-height:var(--glass-btn); align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; color:var(--foreground); background:transparent; }
 .session-import-workspace-head:hover { background:var(--fill); }
 .session-import-workspace-head svg { flex:none; color:var(--muted-foreground); }
@@ -79,13 +77,15 @@
 .session-import-peek-muted { color:var(--muted-foreground) !important; }
 .session-import-peek-action { flex:none; margin:var(--gap-group); padding:var(--gap-in) var(--gap-group); border:1px solid var(--border); border-radius:var(--radius-md); color:var(--foreground); background:var(--fill); font-size:var(--text-body); text-align:center; }
 .session-import-peek-action:hover { background:var(--fill-strong); }
-.session-creation-new-card { display:flex; min-width:0; flex-direction:column; gap:var(--gap-group); padding:var(--gap-group); border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--fill); }
-.session-creation-new-kind { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:var(--gap-in); padding:var(--gap-in) var(--gap-row); border-bottom:1px solid var(--border); }
+.session-creation-new-card { display:flex; min-width:0; flex-direction:column; gap:0; padding:0; border:0; border-radius:0; background:transparent; }
+.session-creation-new-kind { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:var(--gap-in); padding:var(--gap-in) 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
 .session-creation-new-card [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:0; background:transparent; }
+.session-creation-new-card > [data-form-grid] { border-bottom:1px solid var(--border); }
 .session-creation-new-context { display:flex; min-width:0; flex-direction:column; gap:var(--gap-in); }
 .session-creation-new-context > [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:0; background:transparent; }
 .session-creation-new-context > p { margin:0; padding-inline:var(--gap-in); }
 .session-creation-new-card [data-new-session-create] { min-width:var(--ctl-lg); }
+.session-creation-new-card > .flex.items-center { padding-top:var(--gap-group); }
 /* The creation tab owns the whole narrow surface. A route transition can
    retain an inert session underlay for one frame, so keep the old deck from
    painting through the unified page while that tab is active. */
