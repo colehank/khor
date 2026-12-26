@@ -35,6 +35,9 @@
 .session-import-workspace-head { display:flex; width:100%; min-height:var(--glass-btn); align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; color:var(--foreground); background:transparent; }
 .session-import-workspace-head:hover { background:var(--fill); }
 .session-import-workspace-head svg { flex:none; color:var(--muted-foreground); }
+.session-import-workspace-copy { display:flex; min-width:0; flex-direction:column; gap:2px; }
+.session-import-workspace-copy strong { font-size:var(--text-body); font-weight:500; line-height:1.35; }
+.session-import-workspace-copy small { overflow:hidden; color:var(--muted-foreground); font-size:var(--text-caption); line-height:1.35; text-overflow:ellipsis; white-space:nowrap; }
 .session-import-workspace-head small { flex:none; color:var(--muted-foreground); font-size:var(--text-caption); }
 .session-import-workspace-rows { border-top:1px solid var(--border); }
 .session-import-archive-head { display:flex; width:100%; min-height:34px; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); color:var(--muted-foreground); text-align:left; }

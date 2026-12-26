@@ -352,6 +352,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     return <div data-import-list className="session-import-directory" role="tree" aria-label={gui.import_title}>
       {workspaces.map(group=>{
         const open=expandedWorkspaces.has(group.cwd);
+        const workspaceName=group.cwd.split('/').filter(Boolean).at(-1)||group.cwd;
         const recent=group.rows.filter(row=>!archivedImportRow(row));
         const archived=group.rows.filter(archivedImportRow);
         const archiveOpen=expandedArchives.has(group.cwd);
@@ -378,7 +379,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
           <button type="button" role="treeitem" aria-level={1} aria-expanded={open} className="session-import-workspace-head"
             onClick={()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
             {open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}<FolderOpen size={17}/>
-            <span className="min-w-0 flex-1 truncate" title={group.cwd}>{group.cwd}</span>
+            <span className="session-import-workspace-copy min-w-0 flex-1" title={group.cwd}><strong>{workspaceName}</strong><small>{group.cwd}</small></span>
             <small>{group.rows.length} 个会话</small>
           </button>
           {open&&<div className="session-import-workspace-rows" role="group">
@@ -429,7 +430,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
         row that belonged to the former sidebar importer. */}
     {!embedded&&headContent}
     <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
-      <div className="mx-auto w-full max-w-measure pb-nav-room"><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
+      <div className={`${embedded?'w-full':'mx-auto w-full max-w-measure'} pb-nav-room`}><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
     </ScrollArea>
   </div>;
   const head=<SideSeat>{headContent}</SideSeat>;
