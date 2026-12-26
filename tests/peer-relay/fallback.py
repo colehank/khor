@@ -309,25 +309,38 @@ try:
         # The first fault has already installed the explicit Peer Relay
         # carrier. Fail only that existing carrier and allow a fresh Peer
         # Relay candidate to restore the same bound view. The replacement
-        # intentionally uses the middle node, so the public Relay WebSocket
-        # count is not a carrier-count signal here.
+        # intentionally uses the middle node. Fault the middle's UDP port,
+        # then reopen it only after the active carrier reports failure so the
+        # replacement can use the same relay without masking the handoff.
         assert reply['_network']['after']['mode']=='peer_relay', reply
         log=root/f'process-{children.index(client)}.stderr'
         before_recovery_log=log.read_bytes()
         gate.wedged=False
-        gate.drop_existing_before=gate.connection_count
-        replacement, replacement_elapsed=act(
-            client,
-            {'op':'read','cursor':reply['value']['next']},
-            within=5,
-        )
+        mapping[:8]=struct.pack('Q',4|(int(maddr.rsplit(':',1)[1])<<16))
+        outcome={}
+        def recover():
+            try:
+                outcome['value']=act(
+                    client,
+                    {'op':'read','cursor':reply['value']['next']},
+                    within=5,
+                )
+            except BaseException as error:
+                outcome['error']=error
+        worker=threading.Thread(target=recover)
+        worker.start()
+        wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
+        mapping[:8]=struct.pack('Q',0)
+        worker.join(timeout=6)
+        if worker.is_alive(): raise TimeoutError('active recovery response missing')
+        if 'error' in outcome: raise outcome['error']
+        replacement, replacement_elapsed=outcome['value']
         assert replacement['ok'] and replacement_elapsed<5000
         recovery_log=log.read_bytes()
         assert b'active_path_failed' not in before_recovery_log
         assert b'active_path_failed' in recovery_log
         assert b'replacement_ready' in recovery_log
         assert replacement['_network']['after']['mode']=='peer_relay', replacement
-        assert gate.data_dropped>0, {'data_dropped':gate.data_dropped}
         reply=replacement
     actual_mode=reply['_network']['after']['mode']
     native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case in ['native-unblock-observe','relay-unblock-observe'] and actual_mode=='auto_direct_relay')
