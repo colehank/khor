@@ -204,18 +204,28 @@ struct DeviceState {
 type DeviceGate = Arc<Mutex<DeviceState>>;
 struct Outbound {
     endpoint: Endpoint,
-    permit: Option<OwnedSemaphorePermit>,
+    permit: std::sync::Mutex<Option<OwnedSemaphorePermit>>,
 }
 impl Drop for Outbound {
     fn drop(&mut self) {
         // Closing endpoints retain their slot until bounded shutdown completes.
         let endpoint = self.endpoint.clone();
-        let permit = self.permit.take();
+        let permit = self.permit.get_mut().ok().and_then(Option::take);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
                 let _permit = permit;
                 let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
             });
+        }
+    }
+}
+impl Outbound {
+    /// Release isolation capacity as soon as this generation is retired.
+    /// Endpoint shutdown is bounded separately and the owner is no longer
+    /// reachable from device state after retirement.
+    fn release_slot(&self) {
+        if let Ok(mut permit) = self.permit.lock() {
+            permit.take();
         }
     }
 }
@@ -314,11 +324,11 @@ impl DirectEndpoint {
             state.changed = true;
             state.isolated.take()
         };
-        // Dropping an Outbound starts a bounded asynchronous close while its
-        // semaphore permit remains held. Active recovery needs that permit for
-        // the replacement generation, so finish the old endpoint shutdown
-        // before returning to the redial path.
+        // Retiring an Outbound must free the slot before the replacement dial.
+        // Endpoint shutdown is still awaited, but cannot consume the next
+        // generation's isolation capacity.
         if let Some(owner) = owner {
+            owner.release_slot();
             let _ = tokio::time::timeout(WITHIN, owner.endpoint.close()).await;
         }
         Ok(())
@@ -671,7 +681,7 @@ impl DirectEndpoint {
         let endpoint = build(self.endpoint.secret_key().clone(), bind, hints, false).await?;
         let owner = Arc::new(Outbound {
             endpoint,
-            permit: Some(permit),
+            permit: std::sync::Mutex::new(Some(permit)),
         });
         {
             let mut tracked = self
