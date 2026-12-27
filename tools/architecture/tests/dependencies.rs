@@ -29,6 +29,7 @@ const RULES: &[(&str, &[&str])] = &[
         ],
     ),
     ("khor-text-stats", &["khor-runtime"]),
+    ("khor-markdown-export", &["khor-runtime"]),
     (
         "khor-cli",
         &["khor-host", "khor-workbench", "khor-text-stats"],
