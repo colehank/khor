@@ -46,6 +46,13 @@ impl PackageManifest {
         }
         Ok(())
     }
+
+    /// Parse and validate an untrusted manifest without loading any package code.
+    pub fn from_json(bytes: &[u8]) -> Result<Self, Error> {
+        let package: Self = serde_json::from_slice(bytes).map_err(|_| Error::Corrupt)?;
+        package.validate()?;
+        Ok(package)
+    }
 }
 
 #[derive(Debug)]
@@ -96,6 +103,15 @@ impl Catalog {
         Ok(())
     }
 
+    /// Install only the validated metadata from an untrusted manifest.
+    ///
+    /// This method never loads, executes, or grants a package capability.
+    pub fn install_manifest(&self, bytes: &[u8]) -> Result<PackageManifest, Error> {
+        let package = PackageManifest::from_json(bytes)?;
+        self.install(&package)?;
+        Ok(package)
+    }
+
     pub fn upgrade(&self, package: &PackageManifest) -> Result<(), Error> {
         package.validate()?;
         let target = self.package_dir(&package.id)?;
@@ -119,6 +135,39 @@ impl Catalog {
         Ok(true)
     }
 
+    /// Discover installed metadata in deterministic identifier order.
+    ///
+    /// Hidden install staging directories are ignored. Any visible package
+    /// entry must be a real directory with a regular, non-symlink manifest.
+    /// Discovery remains metadata-only and does not load executable code.
+    pub fn discover(&self) -> Result<Vec<PackageManifest>, Error> {
+        let Some(root_metadata) = symlink_metadata(&self.root)? else {
+            return Ok(Vec::new());
+        };
+        if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+            return Err(Error::Corrupt);
+        }
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().ok_or(Error::Corrupt)?;
+            if name.starts_with('.') {
+                continue;
+            }
+            let metadata = entry.file_type()?;
+            if metadata.is_symlink() || !metadata.is_dir() {
+                return Err(Error::Corrupt);
+            }
+            validate_id(name)?;
+            ids.push(name.to_owned());
+        }
+        ids.sort_unstable();
+        ids.into_iter()
+            .map(|id| self.read(&id)?.ok_or(Error::Corrupt))
+            .collect()
+    }
+
     pub fn read(&self, id: &str) -> Result<Option<PackageManifest>, Error> {
         validate_id(id)?;
         let target = self.package_dir(id)?;
@@ -126,14 +175,24 @@ impl Catalog {
             return Ok(None);
         }
         let metadata = fs::symlink_metadata(&target)?;
-        if !metadata.is_dir() {
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(Error::Corrupt);
         }
-        let bytes = fs::read(target.join(MANIFEST))?;
-        let package: PackageManifest =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Corrupt)?;
-        package.validate().map_err(|_| Error::Corrupt)?;
-        Ok(Some(package))
+        let manifest = target.join(MANIFEST);
+        let manifest_metadata = fs::symlink_metadata(&manifest).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                Error::Corrupt
+            } else {
+                Error::Io(error)
+            }
+        })?;
+        if manifest_metadata.file_type().is_symlink() || !manifest_metadata.is_file() {
+            return Err(Error::Corrupt);
+        }
+        let bytes = fs::read(manifest)?;
+        PackageManifest::from_json(&bytes)
+            .map(Some)
+            .map_err(|_| Error::Corrupt)
     }
 
     fn ensure_root(&self) -> Result<(), Error> {
@@ -271,5 +330,64 @@ mod tests {
             catalog.upgrade(&package("1.0.0")),
             Err(Error::Downgrade)
         ));
+    }
+
+    #[test]
+    fn discovers_metadata_in_stable_order_without_loading_code() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Catalog::at(root.path().join("packages"));
+        let mut first = package("1.0.0");
+        first.id = "zeta".into();
+        let mut second = package("2.0.0");
+        second.id = "alpha".into();
+        catalog.install(&first).unwrap();
+        catalog.install(&second).unwrap();
+
+        let discovered = catalog.discover().unwrap();
+        assert_eq!(
+            discovered
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            vec!["alpha", "zeta"]
+        );
+    }
+
+    #[test]
+    fn validates_untrusted_manifest_bytes_before_creating_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Catalog::at(root.path().join("packages"));
+        assert!(matches!(
+            catalog.install_manifest(br#"{"id":"bad"}"#),
+            Err(Error::Corrupt)
+        ));
+        assert!(!root.path().join("packages").exists());
+
+        let package = package("1.0.0");
+        let bytes = serde_json::to_vec(&package).unwrap();
+        assert_eq!(catalog.install_manifest(&bytes).unwrap(), package);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_manifest_symlinks_during_read_and_discovery() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Catalog::at(root.path().join("packages"));
+        let package = package("1.0.0");
+        catalog.install(&package).unwrap();
+        let outside = root.path().join("outside.json");
+        std::fs::write(&outside, serde_json::to_vec(&package).unwrap()).unwrap();
+        let manifest = root
+            .path()
+            .join("packages")
+            .join(&package.id)
+            .join(MANIFEST);
+        std::fs::remove_file(&manifest).unwrap();
+        symlink(&outside, &manifest).unwrap();
+
+        assert!(matches!(catalog.read(&package.id), Err(Error::Corrupt)));
+        assert!(matches!(catalog.discover(), Err(Error::Corrupt)));
     }
 }

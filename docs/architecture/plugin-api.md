@@ -72,3 +72,18 @@ The catalog boundary is covered by:
 ```sh
 cargo test -p khor-runtime -p khor-markdown-export --locked
 ```
+
+`Catalog::install_manifest` is the untrusted-bytes boundary. It parses one
+`manifest.json`, rejects unknown fields, invalid identifiers, unsupported API
+versions and malformed semantic versions before creating the package
+directory. `Catalog::discover` returns only direct package directories in
+stable identifier order. It ignores hidden staging entries and rejects a
+package directory or manifest that is a symlink, so a catalog cannot follow a
+package path outside its root while discovering metadata. These operations
+never load, execute or authorize package code. A package becomes executable
+only when a trusted Host explicitly registers a built-in implementation and
+applies its normal Trust checks.
+
+The catalog is therefore a metadata and installation boundary, not a package
+market or a dynamic loader. Signature verification, third-party process
+isolation and distribution remain separate follow-up work.
