@@ -2,16 +2,54 @@
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, btree_map::Entry};
 
+/// Version of the narrow trusted-plugin contract.
+pub const PLUGIN_API_VERSION: u16 = 1;
+
+/// Stable inventory metadata for a trusted plugin registration.
+///
+/// This is deliberately smaller than a general extension SDK. It identifies
+/// the implementation and its capabilities without granting it transport,
+/// identity, filesystem or process access.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PluginManifest {
+    pub id: &'static str,
+    pub version: &'static str,
+    pub api_version: u16,
+    pub capabilities: &'static [&'static str],
+}
+
+impl PluginManifest {
+    pub const fn compatible(self) -> bool {
+        self.api_version == PLUGIN_API_VERSION
+    }
+}
+
 /// The first small extension point exercises text operations only.
 pub trait TextPlugin: Default + 'static {
     const CAPABILITY: &'static str;
+    const VERSION: &'static str = "0.1.0";
+
+    fn manifest() -> PluginManifest {
+        PluginManifest {
+            id: Self::CAPABILITY,
+            version: Self::VERSION,
+            api_version: PLUGIN_API_VERSION,
+            capabilities: &[Self::CAPABILITY],
+        }
+    }
+
     fn run(&self, input: &str) -> String;
 }
 
 type Handler = Box<dyn Fn(&str) -> String>;
 
+struct Registered {
+    manifest: PluginManifest,
+    handler: Handler,
+}
+
 pub struct Registry<K> {
-    handlers: BTreeMap<K, Handler>,
+    handlers: BTreeMap<K, Registered>,
 }
 
 impl<K> Default for Registry<K> {
@@ -25,11 +63,18 @@ impl<K> Default for Registry<K> {
 impl<K: Ord> Registry<K> {
     /// Never overwrite an existing registration or its live state.
     pub fn register<P: TextPlugin>(&mut self, key: K) -> bool {
+        let manifest = P::manifest();
+        if !manifest.compatible() {
+            return false;
+        }
         let Entry::Vacant(slot) = self.handlers.entry(key) else {
             return false;
         };
         let instance = LazyCell::new(P::default);
-        slot.insert(Box::new(move |input| instance.run(input)));
+        slot.insert(Registered {
+            manifest,
+            handler: Box::new(move |input| instance.run(input)),
+        });
         true
     }
 
@@ -41,8 +86,14 @@ impl<K: Ord> Registry<K> {
         self.handlers.contains_key(key)
     }
 
+    pub fn manifest(&self, key: &K) -> Option<PluginManifest> {
+        self.handlers.get(key).map(|registered| registered.manifest)
+    }
+
     pub fn invoke(&self, key: &K, input: &str) -> Option<String> {
-        self.handlers.get(key).map(|run| run(input))
+        self.handlers
+            .get(key)
+            .map(|registered| (registered.handler)(input))
     }
 }
 
@@ -88,5 +139,48 @@ mod tests {
         drop(registry);
         assert_eq!(STARTS.load(Ordering::Relaxed), 1);
         assert_eq!(DROPS.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn incompatible_manifest_is_rejected_before_initialization() {
+        #[derive(Default)]
+        struct Incompatible;
+        impl TextPlugin for Incompatible {
+            const CAPABILITY: &'static str = "incompatible";
+            fn manifest() -> PluginManifest {
+                PluginManifest {
+                    id: Self::CAPABILITY,
+                    version: "9.0.0",
+                    api_version: PLUGIN_API_VERSION + 1,
+                    capabilities: &[Self::CAPABILITY],
+                }
+            }
+            fn run(&self, input: &str) -> String {
+                input.to_owned()
+            }
+        }
+
+        let mut registry = Registry::default();
+        assert!(!registry.register::<Incompatible>("incompatible"));
+        assert!(registry.keys().next().is_none());
+    }
+
+    #[test]
+    fn manifest_is_available_without_starting_the_plugin() {
+        #[derive(Default)]
+        struct Described;
+        impl TextPlugin for Described {
+            const CAPABILITY: &'static str = "described";
+            const VERSION: &'static str = "2.3.4";
+            fn run(&self, input: &str) -> String {
+                input.to_owned()
+            }
+        }
+
+        let manifest = Described::manifest();
+        assert_eq!(manifest.id, "described");
+        assert_eq!(manifest.version, "2.3.4");
+        assert_eq!(manifest.api_version, PLUGIN_API_VERSION);
+        assert!(manifest.compatible());
     }
 }
