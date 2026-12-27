@@ -1,0 +1,219 @@
+//! Shared mobile workbench state.
+//!
+//! This crate is platform-neutral. iOS and Android adapters own lifecycle,
+//! native text input, touch gestures and transport wiring. The shared state
+//! deliberately depends only on the backend-neutral `khor-terminal` contract
+//! so a mobile renderer can use libghostty-vt without owning a PTY or identity.
+
+use khor_terminal::{GridSnapshot, TerminalEngine};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lifecycle {
+    Foreground,
+    Background,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchAction {
+    ScrollLines(i32),
+    ScrollToBottom,
+    Resize { columns: usize, lines: usize },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MobileSnapshot {
+    pub lifecycle: Lifecycle,
+    pub attached: bool,
+    pub authority: Option<u64>,
+    pub columns: usize,
+    pub lines: usize,
+    pub grid: GridSnapshot,
+}
+
+/// Shared state for an active mobile terminal view.
+///
+/// The platform adapter decides when to attach or detach the view and how to
+/// send text input. This type only gates output and gestures by lifecycle and
+/// keeps the selected authority visible to the renderer.
+pub struct MobileTerminal<E> {
+    engine: E,
+    lifecycle: Lifecycle,
+    authority: Option<u64>,
+}
+
+impl<E: TerminalEngine> MobileTerminal<E> {
+    pub fn new(engine: E) -> Self {
+        Self {
+            engine,
+            lifecycle: Lifecycle::Foreground,
+            authority: None,
+        }
+    }
+
+    pub fn lifecycle(&self) -> Lifecycle {
+        self.lifecycle
+    }
+
+    pub fn authority(&self) -> Option<u64> {
+        self.authority
+    }
+
+    pub fn set_lifecycle(&mut self, lifecycle: Lifecycle) {
+        self.lifecycle = lifecycle;
+    }
+
+    /// Attach the already-authenticated terminal authority for this view.
+    pub fn attach(&mut self, authority: u64) {
+        self.authority = Some(authority);
+    }
+
+    pub fn detach(&mut self) {
+        self.authority = None;
+    }
+
+    /// Feed terminal output only while the view is attached and foregrounded.
+    /// The returned bytes are backend-generated replies that the transport
+    /// adapter may send to the owning session.
+    pub fn feed_output(&mut self, bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+        if self.lifecycle != Lifecycle::Foreground || self.authority.is_none() {
+            return None;
+        }
+        Some(self.engine.feed_in_epoch(bytes, self.authority))
+    }
+
+    pub fn apply_touch(&mut self, action: TouchAction) -> bool {
+        if self.lifecycle != Lifecycle::Foreground || self.authority.is_none() {
+            return false;
+        }
+        match action {
+            TouchAction::ScrollLines(lines) => self.engine.scroll(lines),
+            TouchAction::ScrollToBottom => self.engine.scroll_to_bottom(),
+            TouchAction::Resize { columns, lines } => return self.engine.resize(columns, lines),
+        }
+        true
+    }
+
+    pub fn snapshot(&self) -> MobileSnapshot {
+        let (columns, lines) = self.engine.dimensions();
+        MobileSnapshot {
+            lifecycle: self.lifecycle,
+            attached: self.authority.is_some(),
+            authority: self.authority,
+            columns,
+            lines,
+            grid: self.engine.snapshot(),
+        }
+    }
+
+    pub fn engine(&self) -> &E {
+        &self.engine
+    }
+
+    pub fn engine_mut(&mut self) -> &mut E {
+        &mut self.engine
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use khor_terminal::{CellFlags, GridCell, TerminalColor};
+
+    #[derive(Clone)]
+    struct Fixture {
+        grid: GridSnapshot,
+        dimensions: (usize, usize),
+        fed: Vec<(Vec<u8>, Option<u64>)>,
+        scrolls: Vec<i32>,
+        bottom: usize,
+        resizes: Vec<(usize, usize)>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                grid: GridSnapshot {
+                    rows: vec![vec![GridCell {
+                        text: "x".into(),
+                        width: 1,
+                        foreground: TerminalColor::Foreground,
+                        background: TerminalColor::Background,
+                        flags: CellFlags::default(),
+                        cursor: true,
+                    }]],
+                    columns: 1,
+                    display_offset: 0,
+                    alternate_screen: false,
+                    application_cursor: false,
+                    bracketed_paste: false,
+                },
+                dimensions: (1, 1),
+                fed: Vec::new(),
+                scrolls: Vec::new(),
+                bottom: 0,
+                resizes: Vec::new(),
+            }
+        }
+    }
+
+    impl TerminalEngine for Fixture {
+        fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>> {
+            self.fed.push((bytes.to_vec(), authority));
+            vec![b"reply".to_vec()]
+        }
+        fn application_cursor(&self) -> bool {
+            self.grid.application_cursor
+        }
+        fn snapshot(&self) -> GridSnapshot {
+            self.grid.clone()
+        }
+        fn scroll(&mut self, lines: i32) {
+            self.scrolls.push(lines);
+        }
+        fn scroll_to_bottom(&mut self) {
+            self.bottom += 1;
+        }
+        fn resize(&mut self, columns: usize, lines: usize) -> bool {
+            self.dimensions = (columns, lines);
+            self.resizes.push((columns, lines));
+            true
+        }
+        fn dimensions(&self) -> (usize, usize) {
+            self.dimensions
+        }
+    }
+
+    #[test]
+    fn lifecycle_gates_output_and_touch_without_losing_authority() {
+        let mut view = MobileTerminal::new(Fixture::new());
+        assert!(view.feed_output(b"before").is_none());
+        assert!(!view.apply_touch(TouchAction::ScrollLines(2)));
+        view.attach(7);
+        assert_eq!(
+            view.feed_output(b"foreground"),
+            Some(vec![b"reply".to_vec()])
+        );
+        assert!(view.apply_touch(TouchAction::Resize {
+            columns: 80,
+            lines: 24
+        }));
+        view.set_lifecycle(Lifecycle::Background);
+        assert!(view.feed_output(b"background").is_none());
+        assert!(!view.apply_touch(TouchAction::ScrollToBottom));
+        assert_eq!(view.authority(), Some(7));
+        view.set_lifecycle(Lifecycle::Foreground);
+        assert_eq!(view.feed_output(b"resumed"), Some(vec![b"reply".to_vec()]));
+    }
+
+    #[test]
+    fn detach_hides_authority_and_snapshot_keeps_renderer_contract() {
+        let mut view = MobileTerminal::new(Fixture::new());
+        view.attach(11);
+        view.detach();
+        let snapshot = view.snapshot();
+        assert!(!snapshot.attached);
+        assert_eq!(snapshot.authority, None);
+        assert_eq!((snapshot.columns, snapshot.lines), (1, 1));
+        assert_eq!(snapshot.grid.rows[0][0].text, "x");
+    }
+}

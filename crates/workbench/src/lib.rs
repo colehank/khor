@@ -3,6 +3,7 @@ use khor_resource_graph::{ResourceGraph, Scope};
 pub mod browser;
 #[cfg(feature = "durable")]
 pub mod durable;
+pub mod editor;
 pub mod routing;
 
 pub struct Task {
