@@ -11,6 +11,10 @@ cargo build --locked -p khor-cli --features tasks --bin khor-task
 khor-task init "$DATA"
 khor-task serve "$DATA" 127.0.0.1:0
 khor-task call "$VISITOR_DATA" 127.0.0.1:0 "$HOME_DEVICE" "$HOME_HINT" "$PRIVATE_ACTION"
+# read a run from another paired device, optionally including one exact artifact body
+khor-task result "$VISITOR_DATA" 127.0.0.1:0 "$HOME_DEVICE" "$HOME_HINT" "$TASK_JSON" "$RUN_ID" [ARTIFACT_INDEX]
+# reconcile the original in-flight receipt without submitting a new operation
+khor-task takeover "$VISITOR_DATA" 127.0.0.1:0 "$HOME_DEVICE" "$HOME_HINT" "$TASK_JSON" "$RUN_ID"
 khor-task admin "$DATA" "$PRIVATE_ACTION"
 ```
 
@@ -21,6 +25,8 @@ khor-task admin "$DATA" "$PRIVATE_ACTION"
 ## 动作与恢复
 
 操作文件的 `op` 为 `info`、`submit`、`lookup`、`inspect`、`revise`、`start`、`run`、`run_lookup`、`reconcile`、`abandon` 或 `body`。本机owner另有 `progress_access`、`body_access`、`body_grant`。Serde拒绝未知字段，目标Task引用必须同时匹配node、store generation与task。
+
+`result` 是跨设备工作台使用的只读便捷入口。它先按完整 `TaskRef` 和 Run ID 读取摘要，只有调用者明确给出结果数组中的 `ARTIFACT_INDEX` 时才按服务端返回的完整 `ArtifactRef` 再读正文。它不会接受调用者自造的 artifact ID，也不会在 Run 未确认时继续取正文。`takeover` 是恢复入口的用户语义别名，底层只发送 `reconcile`，核实原操作保留的 receipt，不会重新派发 HTTP 请求或创建新的 Run。二者均复用已配对的 QUIC Host 权限，正文仍受独立 `body_access`/`body_grant` 控制。
 
 `submit`保存私有goal、criteria、input和execution，返回Task引用及进度。`definition.input.bytes`最多16KiB；可执行输入是以下JSON的UTF-8字节，`route`为原 `routes` 返回的完整固定选择：
 
@@ -44,7 +50,7 @@ khor-task admin "$DATA" "$PRIVATE_ACTION"
 
 `body_grant`只对一个精确Artifact版本、当前配对主体与当前写者代次授权，最多一天。Host取单调floor与highwater时钟；本次运行的墙钟回拨不能复活已过期授权，重启使旧显式授权失效。`body_access`改变固定宽度的正文策略代次，使旧显式授权整体失效；撤销单个显式授权只删除。进度撤权不暗中撤正文，正文授权也不打开进度。
 
-CLI操作中的`ttl_seconds`是相对请求值；Host取当前整秒并加TTL，存为绝对截止`until`（Unix秒）。向下取整可能使实际剩余时间比填写值少不足一秒，持久写入、排队与RPC还会消耗剩余时间。读取时`now >= until`即拒绝，不因写盘慢或客户端未收到答复而延长。当前桌面尚无成果正文授权界面。
+CLI操作中的`ttl_seconds`是相对请求值；Host取当前整秒并加TTL，存为绝对截止`until`（Unix秒）。向下取整可能使实际剩余时间比填写值少不足一秒，持久写入、排队与RPC还会消耗剩余时间。读取时`now >= until`即拒绝，不因写盘慢或客户端未收到答复而延长。当前桌面尚无成果正文授权界面。CLI 的 `result`/`takeover` 先提供跨端工作台所需的可复核入口，桌面接入必须复用同一动作与权限契约，不能绕过 Host 直接读 redb。
 
 ## 约束与检查
 
