@@ -293,26 +293,13 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
     }
     async fn wait(state: &mut watch::Receiver<State>, condition: impl Fn(&State) -> bool) {
-        // The lifecycle matrix runs 12 fault/retry combinations on shared CI
-        // runners. Keep the assertion bounded while allowing scheduler
-        // contention to deliver the management event before declaring a
-        // missing transition.
-        tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::time::timeout(Duration::from_secs(5), async {
             while !condition(&state.borrow()) {
                 state.changed().await.unwrap();
             }
         })
         .await
-        .unwrap_or_else(|_| {
-            let current = state.borrow();
-            panic!(
-                "lifecycle state wait timed out: problem={:?} content={:?} url={} transport={}",
-                current.problem,
-                current.content,
-                current.url,
-                current.transport.is_some()
-            )
-        });
+        .unwrap();
     }
     async fn emit(io: &mut tokio::net::unix::OwnedWriteHalf, value: Value) {
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
@@ -343,7 +330,10 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                 observed.lock().unwrap().push(value);
                 ready(&mut io, &"a".repeat(64)).await;
                 lost.await.unwrap();
-                if matches!(failure, "access_blocked" | "unconfirmed" | "timed_out") {
+                if matches!(
+                    failure,
+                    "access_blocked" | "unconfirmed" | "timed_out" | "scope_changed"
+                ) {
                     io.write_all(format!("{}\n", json!({"active":0,"last":failure})).as_bytes())
                         .await
                         .unwrap();
