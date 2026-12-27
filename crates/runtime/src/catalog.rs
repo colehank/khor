@@ -115,6 +115,12 @@ impl Catalog {
         Ok(package)
     }
 
+    /// Install a package from a local manifest file. The source must be a
+    /// regular, non-symlink file and is bounded before parsing.
+    pub fn install_manifest_file(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
+        self.install_manifest(&read_manifest_file(path.as_ref())?)
+    }
+
     /// Install a package-local helper declaration after the package metadata
     /// exists. The declaration is metadata only and never starts a process.
     pub fn install_helper_manifest(&self, id: &str, bytes: &[u8]) -> Result<HelperManifest, Error> {
@@ -129,6 +135,15 @@ impl Catalog {
         }
         sync_directory(&target)?;
         Ok(helper)
+    }
+
+    /// Install a package-local helper declaration from a bounded local file.
+    pub fn install_helper_manifest_file(
+        &self,
+        id: &str,
+        path: impl AsRef<Path>,
+    ) -> Result<HelperManifest, Error> {
+        self.install_helper_manifest(id, &read_manifest_file(path.as_ref())?)
     }
 
     /// Read the package-local helper declaration without executing it.
@@ -198,6 +213,13 @@ impl Catalog {
         write_manifest(&target.join(MANIFEST), package)?;
         sync_directory(&target)?;
         Ok(())
+    }
+
+    /// Upgrade package metadata from a bounded local manifest file.
+    pub fn upgrade_manifest_file(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
+        let package = PackageManifest::from_json(&read_manifest_file(path.as_ref())?)?;
+        self.upgrade(&package)?;
+        Ok(package)
     }
 
     pub fn uninstall(&self, id: &str) -> Result<bool, Error> {
@@ -334,6 +356,19 @@ fn write_helper_manifest(path: &Path, helper: &HelperManifest) -> Result<(), Err
     drop(file);
     fs::rename(temporary, path)?;
     Ok(())
+}
+
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
+
+fn read_manifest_file(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(Error::Io)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::Corrupt);
+    }
+    if metadata.len() > MAX_MANIFEST_BYTES {
+        return Err(Error::Corrupt);
+    }
+    Ok(fs::read(path)?)
 }
 
 fn map_helper_error(error: HelperError) -> Error {
@@ -495,5 +530,36 @@ mod tests {
 
         assert!(matches!(catalog.read(&package.id), Err(Error::Corrupt)));
         assert!(matches!(catalog.discover(), Err(Error::Corrupt)));
+    }
+
+    #[test]
+    fn file_manifest_api_is_bounded_and_rejects_symlink_sources() {
+        use std::io::Write;
+
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Catalog::at(root.path().join("packages"));
+        let package = package("1.0.0");
+        let manifest = root.path().join("manifest.json");
+        fs::write(&manifest, serde_json::to_vec(&package).unwrap()).unwrap();
+        assert_eq!(catalog.install_manifest_file(&manifest).unwrap(), package);
+
+        let mut oversized = fs::File::create(root.path().join("oversized.json")).unwrap();
+        oversized.write_all(&vec![b'x'; 256 * 1024 + 1]).unwrap();
+        assert!(matches!(
+            Catalog::at(root.path().join("other"))
+                .install_manifest_file(root.path().join("oversized.json")),
+            Err(Error::Corrupt)
+        ));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = root.path().join("manifest-link.json");
+            symlink(&manifest, &link).unwrap();
+            assert!(matches!(
+                Catalog::at(root.path().join("linked")).install_manifest_file(link),
+                Err(Error::Corrupt)
+            ));
+        }
     }
 }
