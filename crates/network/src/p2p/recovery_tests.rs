@@ -19,6 +19,22 @@ fn failure_classes_follow_native_types_without_peer_reason_text() {
     );
 }
 
+#[test]
+fn transport_failure_classifier_excludes_business_errors() {
+    use iroh::endpoint::{ConnectionError, ReadError, ReadToEndError};
+    let error = ReadToEndError::Read(ReadError::ConnectionLost(ConnectionError::LocallyClosed));
+    assert!(super::recovery::is_transport_failure(&error));
+    assert!(!super::recovery::is_transport_failure(
+        &ReadToEndError::TooLong
+    ));
+    assert!(!super::recovery::is_transport_failure(
+        &std::io::Error::other("terminal response identity mismatch")
+    ));
+    assert!(super::recovery::is_transport_failure(
+        &std::io::Error::other("connection violated auto_direct_relay allowed routes")
+    ));
+}
+
 struct Fixture {
     _directory: tempfile::TempDir,
     relay: Server,

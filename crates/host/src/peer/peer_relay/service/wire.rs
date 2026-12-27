@@ -119,6 +119,13 @@ impl RelayedTerminal {
     pub(crate) fn client_ref(&self) -> &terminal::TerminalClient {
         &self.client
     }
+    /// The carrier's inner terminal connection intentionally has no native
+    /// recovery state. Expose a clone of the authenticated outer leg so the
+    /// active-carrier controller can hand off as soon as that leg closes
+    /// instead of waiting for the business request deadline.
+    pub(crate) fn outer_connection(&self) -> Connection {
+        self.outer.clone()
+    }
     pub fn client(&mut self) -> &mut terminal::TerminalClient {
         &mut self.client
     }
@@ -186,18 +193,35 @@ impl PeerHost {
         epoch: &str,
         until: Instant,
     ) -> Result<()> {
+        let mut consecutive_slow_checks = 0u8;
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if Instant::now() >= until {
                 return error("forwarding expired");
             }
-            let (_, current, _) = tokio::time::timeout(
+            match tokio::time::timeout(
                 Duration::from_millis(500),
                 self.forwarding_grant(actor, hello),
             )
-            .await??;
-            if current != epoch {
-                return error("forwarding gateway changed");
+            .await
+            {
+                Ok(result) => {
+                    let (_, current, _) = result?;
+                    if current != epoch {
+                        return error("forwarding gateway changed");
+                    }
+                    consecutive_slow_checks = 0;
+                }
+                // A single slow disk read must not tear down an otherwise
+                // authenticated carrier. Repeated timeouts fail closed when
+                // authorization can no longer be checked, while the absolute
+                // grant deadline remains the upper bound.
+                Err(_) => {
+                    consecutive_slow_checks = consecutive_slow_checks.saturating_add(1);
+                    if consecutive_slow_checks >= 2 {
+                        return error("forwarding authorization check timed out");
+                    }
+                }
             }
         }
     }

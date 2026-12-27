@@ -23,7 +23,7 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
-if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500']:
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
     raise ValueError('unknown fallback fixture')
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
@@ -97,18 +97,41 @@ try:
     call(peer,'grant-terminal',b,gateway_runtime,aid,sibling['id'],'write')
     healthy=launch([peer,'terminal',a,'127.0.0.1:0',bid,baddr,sibling['id'],sibling['generation'],'healthy-sibling-view','write']);assert receive(healthy)['ok']
     middle=launch([peer,'serve-peer-relay',m,'127.0.0.1:0']);maddr=receive(middle)['addresses'][0]
+    middle_bind='127.0.0.1:%d' % int(maddr.rsplit(':',1)[1])
     bg=call(peer,'forward-allow',b,'target',config('target.json',dict(source=aid,middle=mid,session=session['id'],generation=session['generation'])),60000)[0]['grant']
     mg=call(peer,'forward-allow',m,'middle',config('middle.json',dict(source=aid,target=bid,target_hint=baddr,target_grant=bg,session=session['id'],generation=session['generation'])),60000)[0]['grant']
     fallback=config('fallback.json',dict(enabled=True,middle=mid,hint=maddr,grant='missing-grant' if case=='no-grant' else mg))
-    path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',(4|(int(baddr.rsplit(':',1)[1])<<16)) if case=='relay-return' else 0,0,0))
+    # Active-recovery must begin with a real, installed Peer Relay carrier.
+    # Block the native target path before the first business request so the
+    # explicit fallback cannot accidentally complete over direct transport and
+    # leave the later stale-carrier step exercising the cold-candidate branch.
+    initial_udp_fault = case == 'active-recovery'
+    path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',
+        (4|(int(baddr.rsplit(':',1)[1])<<16)) if case=='relay-return' else 0,
+        0,0))
     with path.open('r+b') as file:mapping=mmap.mmap(file.fileno(),24)
     client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path)))
     attached=receive(client);assert attached['ok']
     assert any(p['selected'] and p['kind']==('relay' if case=='relay-return' else 'ip') for p in attached['_network']['after']['paths'])
     original_metadata=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
     caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
+    if initial_udp_fault:
+        # Let attach establish the native path. The first business operation
+        # must then be the deterministic handoff trigger. Disable the public
+        # Relay as well so native auto-repair cannot win the race and leave a
+        # cold candidate in place of the active Peer Relay carrier.
+        mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16))
+        gate.wedged=True
     reply,_=act(client,{'op':'read','cursor':0});assert reply['ok']
-    assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
+    if initial_udp_fault:
+        # The first request must have installed the explicit fallback carrier.
+        # Keep this assertion close to setup so a future fixture change cannot
+        # silently turn the active-carrier regression into a cold-start test.
+        initial_log=(root/f'process-{children.index(client)}.stderr').read_bytes()
+        assert b'restored_original_binding' in initial_log, initial_log
+        assert reply['_network']['after']['mode']=='peer_relay', reply
+    if not initial_udp_fault:
+        assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
     effect=root/'effect'
     command={'op':'input','request':'1','bytes':list(f"printf X >> '{effect}'\n".encode())}
     def fault():
@@ -265,6 +288,12 @@ try:
         elif case=='healthy-slow':
             runtime_gate.pause=('Read',None)
             timer=threading.Timer(.8,runtime_gate.release.set);timer.start()
+        elif case == 'active-recovery':
+            # Establish an active Peer Relay carrier first.  The initial
+            # input above may legitimately complete over the native path, so
+            # failing both paths at once would not exercise active recovery.
+            mapping[:8]=struct.pack('Q',4|(int(baddr.rsplit(':',1)[1])<<16))
+            gate.wedged=True
         else:
             fault()
             if case in ['native-unblock-observe','relay-unblock-observe']:
@@ -299,6 +328,64 @@ try:
         if case not in ['native-return','ready-race','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
         if case in ['native-unblock-observe','relay-return','relay-unblock-observe','healthy-slow','ready-race']:timer.join(timeout=1)
         assert reply['ok'] and elapsed<5000, reply
+    if case=='active-recovery':
+        # The first fault has already installed the explicit Peer Relay
+        # carrier. Fail only that existing carrier and allow a fresh Peer
+        # Relay candidate to restore the same bound view. The replacement
+        # intentionally uses the middle node. Stop that relay process after
+        # the active carrier is in use, then restart it on the same address.
+        # This models a stale relay endpoint more faithfully than dropping an
+        # arbitrary UDP destination from the client process.
+        assert reply['_network']['after']['mode']=='peer_relay', reply
+        log=root/f'process-{children.index(client)}.stderr'
+        before_recovery_log=log.read_bytes()
+        read_cursor=reply['value']['next']
+        entered,release=runtime_gate.pause_operation('Read',cursor=read_cursor)
+        # Keep both the direct middle path and the public Relay fallback
+        # unavailable. Otherwise iroh can silently move the existing carrier
+        # to the public Relay and the active-carrier recovery branch is never
+        # exercised.
+        gate.wedged=True
+        outcome={}
+        def recover():
+            try:
+                outcome['value']=act(
+                    client,
+                    {'op':'read','cursor':read_cursor},
+                    within=5,
+                )
+            except BaseException as error:
+                outcome['error']=error
+        worker=threading.Thread(target=recover)
+        worker.start()
+        wait(entered.is_set,within=4)
+        middle.send_signal(signal.SIGINT)
+        try: middle.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            middle.kill(); middle.wait(timeout=3)
+        try:
+            wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
+        except TimeoutError as error:
+            raise AssertionError(f'active carrier failure was not classified: {log.read_bytes()!r}') from error
+        replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
+        replacement_address=receive(replacement_middle)['addresses'][0]
+        assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
+        # Candidate setup still runs under the original five-second business
+        # budget. Allow a little scheduler slack while waiting for its marker,
+        # then let the response assertion enforce that hard budget.
+        wait(lambda:b'replacement_ready' in log.read_bytes(),within=8)
+        release.set()
+        worker.join(timeout=6)
+        if worker.is_alive(): raise TimeoutError('active recovery response missing')
+        if 'error' in outcome: raise outcome['error']
+        replacement, replacement_elapsed=outcome['value']
+        assert replacement['ok'] and replacement_elapsed<5000
+        recovery_log=log.read_bytes()
+        assert b'active_path_failed' not in before_recovery_log
+        assert b'active_path_failed' in recovery_log
+        assert b'replacement_ready' in recovery_log
+        assert replacement['_network']['after']['mode']=='peer_relay', replacement
+        reply=replacement
     actual_mode=reply['_network']['after']['mode']
     native_won=case in ['native-return','relay-return','healthy-slow','ready-race'] or (case in ['native-unblock-observe','relay-unblock-observe'] and actual_mode=='auto_direct_relay')
     if native_won:

@@ -1498,6 +1498,34 @@ impl TerminalClient {
         observer: Option<&khor_network::p2p::RecoveryObserver>,
         step: ClientStep,
     ) -> Result<Reply> {
+        self.act_observed_mode(action, deadline, foreground, observer, step, true)
+            .await
+    }
+    /// The outer Peer Relay fallback owns carrier replacement. Avoid an inner
+    /// redial here so a failed active carrier is surfaced to that controller
+    /// as `Unresponsive` instead of being converted into a lower-level dial
+    /// error after retrying the stale route.
+    #[cfg(feature = "peer-relay")]
+    async fn act_observed_without_redial(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        step: ClientStep,
+    ) -> Result<Reply> {
+        self.act_observed_mode(action, deadline, foreground, observer, step, false)
+            .await
+    }
+    async fn act_observed_mode(
+        &mut self,
+        action: Action,
+        deadline: Instant,
+        foreground: bool,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        step: ClientStep,
+        allow_redial: bool,
+    ) -> Result<Reply> {
         if matches!(action, Action::Attach { .. }) {
             return error("use attach for a new view");
         }
@@ -1526,6 +1554,7 @@ impl TerminalClient {
                     },
                     deadline,
                     observer,
+                    allow_redial,
                 )
                 .await?;
             self.writable = ready.ok && self.write_view && ready.value["writable"] == true;
@@ -1564,6 +1593,7 @@ impl TerminalClient {
                 },
                 deadline,
                 observer,
+                allow_redial,
             )
             .await?;
         if !reply.ok {
@@ -1590,6 +1620,7 @@ impl TerminalClient {
         request: Request,
         deadline: Instant,
         observer: Option<&khor_network::p2p::RecoveryObserver>,
+        allow_redial: bool,
     ) -> Result<Reply> {
         let retry = match &request.action {
             Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
@@ -1600,11 +1631,14 @@ impl TerminalClient {
             _ => None,
         };
         let scope = request.scope.clone();
-        let result = self.exchange_observed(request, deadline, observer).await;
+        let result = self
+            .exchange_observed(request, deadline, observer, !allow_redial)
+            .await;
         let Err(failure) = &result else {
             return result;
         };
-        if observer.is_some()
+        if !allow_redial
+            || observer.is_some()
             || !self.recovery_version
             || !failure.is::<Unresponsive>()
             || retry.is_none()
@@ -1674,44 +1708,59 @@ impl TerminalClient {
         }
         self.writable = false;
         self.phase = "restore";
-        let reply = self
-            .exchange(
-                Request {
-                    version: VERSION,
-                    scope: binding.scope.clone(),
-                    grant: Some(binding.grant.clone()),
-                    action: Action::Attach {
-                        write: binding.write_view,
-                        resume: binding.write_view,
+        // A retired carrier can need a short window to unregister its writer.
+        // Keep that handoff retry bounded independently of the outer request
+        // deadline so malformed or stale bindings fail promptly.
+        let retry_until = deadline.min(Instant::now() + Duration::from_millis(250));
+        loop {
+            let reply = self
+                .exchange(
+                    Request {
+                        version: VERSION,
+                        scope: binding.scope.clone(),
+                        grant: Some(binding.grant.clone()),
+                        action: Action::Attach {
+                            write: binding.write_view,
+                            resume: binding.write_view,
+                        },
+                        within_ms: 5000,
+                        resume_epoch: binding.write_epoch.clone(),
+                        progress: false,
+                        renew: None,
                     },
-                    within_ms: 5000,
-                    resume_epoch: binding.write_epoch.clone(),
-                    progress: false,
-                    renew: None,
-                },
-                deadline,
-            )
-            .await?;
-        if reply.ok {
-            let epoch = binding.check_reply(&reply)?;
-            self.scope = Some(binding.scope.clone());
-            self.grant = Some(binding.grant.clone());
-            self.write_view = binding.write_view;
-            self.writable = binding.writable && binding.write_view;
-            self.recovery_version = true;
-            self.write_epoch = epoch;
+                    deadline,
+                )
+                .await?;
+            if reply.ok {
+                let epoch = binding.check_reply(&reply)?;
+                self.scope = Some(binding.scope.clone());
+                self.grant = Some(binding.grant.clone());
+                self.write_view = binding.write_view;
+                self.writable = binding.writable && binding.write_view;
+                self.recovery_version = true;
+                self.write_epoch = epoch;
+                return Ok(reply);
+            }
+            if !binding.write_view || Instant::now() >= retry_until {
+                return Ok(reply);
+            }
+            // The retired carrier may still be unregistering its writer on
+            // the target. Attach/resume is idempotent and carries no user
+            // input, so retry within the original request budget rather than
+            // turning this short cleanup window into a failed recovery.
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        Ok(reply)
     }
 
     async fn exchange(&self, request: Request, deadline: Instant) -> Result<Reply> {
-        self.exchange_observed(request, deadline, None).await
+        self.exchange_observed(request, deadline, None, false).await
     }
     async fn exchange_observed(
         &self,
         mut request: Request,
         deadline: Instant,
         observer: Option<&khor_network::p2p::RecoveryObserver>,
+        handoff_on_stall: bool,
     ) -> Result<Reply> {
         let started = Instant::now();
         tokio::time::timeout_at(deadline.into(), async {
@@ -1749,6 +1798,7 @@ impl TerminalClient {
                     request.progress,
                     || self.host.authorize(peer),
                     observer,
+                    handoff_on_stall,
                 )
                 .await?
             {

@@ -6,7 +6,9 @@ mod recovery;
 #[cfg(test)]
 mod recovery_tests;
 mod reprobe;
-pub use recovery::{DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot};
+pub use recovery::{
+    DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot, is_transport_failure,
+};
 mod store;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
@@ -202,18 +204,29 @@ struct DeviceState {
 type DeviceGate = Arc<Mutex<DeviceState>>;
 struct Outbound {
     endpoint: Endpoint,
-    permit: Option<OwnedSemaphorePermit>,
+    permit: std::sync::Mutex<Option<OwnedSemaphorePermit>>,
 }
 impl Drop for Outbound {
     fn drop(&mut self) {
         // Closing endpoints retain their slot until bounded shutdown completes.
         let endpoint = self.endpoint.clone();
-        let permit = self.permit.take();
+        let permit = self.permit.get_mut().ok().and_then(Option::take);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
                 let _permit = permit;
                 let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
             });
+        }
+    }
+}
+impl Outbound {
+    /// Release isolation capacity as soon as this generation is retired.
+    /// Endpoint shutdown is bounded separately and the owner is no longer
+    /// reachable from device state after retirement.
+    #[cfg(feature = "peer-relay")]
+    fn release_slot(&self) {
+        if let Ok(mut permit) = self.permit.lock() {
+            permit.take();
         }
     }
 }
@@ -300,6 +313,29 @@ impl DirectEndpoint {
         } else {
             self.connect_for(peer, address, PEER_RELAY_ALPN).await
         }
+    }
+    /// Forget the isolated transport generation for a peer after its active
+    /// carrier has failed. The next dial must build a fresh endpoint instead
+    /// of reusing a stale route whose outer connection has already closed.
+    #[cfg(feature = "peer-relay")]
+    pub async fn reset_peer_relay_route(&self, peer: DeviceId) -> Result<()> {
+        let device = self.device(peer)?;
+        let owner = {
+            let mut state = device.lock().await;
+            state.changed = true;
+            state.isolated.take()
+        };
+        // Retiring an Outbound must free the slot before the replacement dial.
+        // Endpoint shutdown runs independently and cannot consume the next
+        // generation's isolation capacity or its business deadline.
+        if let Some(owner) = owner {
+            owner.release_slot();
+            let endpoint = owner.endpoint.clone();
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
+            });
+        }
+        Ok(())
     }
     pub async fn bind(identity: &Identity, bind: SocketAddr) -> Result<Self> {
         Self::bind_with(identity, Address::Ip(bind), NetworkConfig::default()).await
@@ -649,7 +685,7 @@ impl DirectEndpoint {
         let endpoint = build(self.endpoint.secret_key().clone(), bind, hints, false).await?;
         let owner = Arc::new(Outbound {
             endpoint,
-            permit: Some(permit),
+            permit: std::sync::Mutex::new(Some(permit)),
         });
         {
             let mut tracked = self
