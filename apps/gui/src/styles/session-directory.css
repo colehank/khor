@@ -83,7 +83,7 @@
 .session-import-peek-action:hover { background:var(--fill-strong); }
 .session-creation-import-shell { display:flex; min-height:0; min-width:0; flex:1; }
 .session-creation-new-card { display:flex; min-width:0; flex-direction:column; gap:0; padding:0; border:0; border-radius:0; background:transparent; }
-.session-creation-new-kind { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:var(--gap-in); padding:var(--gap-in) 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+.session-creation-new-kind { display:grid; grid-template-columns:minmax(7em,max-content) minmax(0,1fr); min-width:0; align-items:center; column-gap:var(--gap-row); padding:var(--gap-in) 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
 .session-creation-new-card [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:0; background:transparent; }
 .session-creation-new-card > [data-form-grid] { border-bottom:0; }
 .session-creation-new-context { display:flex; min-width:0; flex-direction:column; gap:var(--gap-in); }
@@ -109,23 +109,16 @@
   background:var(--background);
 }
 [data-session-creation-header] {
-  max-width:56rem;
+  max-width:44rem;
   margin-inline:auto;
   padding-inline:0;
   background:var(--background);
 }
-[data-session-creation-header] .session-creation-header-leading { gap:var(--gap-group); }
-[data-session-creation-header] .session-creation-header-machine { min-width:0; flex:1 1 auto; max-width:min(22rem,38vw); }
+[data-session-creation-header] .session-creation-header-leading { min-width:0; gap:var(--gap-in); }
+[data-session-creation-header] .session-creation-header-machine { min-width:0; flex:none; max-width:min(22rem,38vw); }
 [data-session-creation-header] .session-creation-header-machine [data-popup-button] { width:max-content; max-width:100%; }
 [data-session-creation-header] .session-creation-header-machine [data-popup-trigger] { min-height:var(--ctl-md); width:max-content; max-width:100%; padding-inline:var(--gap-group); overflow:visible; }
 [data-session-creation-header] .session-creation-header-action { min-width:4.5rem; }
-[data-session-creation-header] > :first-child {
-  min-width:0;
-  flex:1 1 auto;
-}
-[data-session-creation-header] > :last-child {
-  flex:none;
-}
 [data-session-creation-header] [data-popup-trigger],
 [data-session-creation-header] [data-segmented] {
   min-height:var(--ctl-md);
@@ -166,6 +159,10 @@
 [data-new-session-embedded-kind] > span {
   color:var(--foreground);
   font-weight:500;
+  text-align:right;
+}
+[data-new-session-embedded-kind] > [data-segmented] {
+  justify-self:start;
 }
 [data-new-session-embedded-panel] [data-form-grid] {
   padding-block:var(--gap-group);
@@ -196,7 +193,7 @@
 /* The import tree is a Finder-like list.  Workspace names carry the group
    rhythm, rows stay light, and the preview divider is the only strong edge. */
 .session-import-directory {
-  width:min(100%, 56rem);
+  width:min(100%, 44rem);
   margin-inline:auto;
   gap:var(--gap-in);
   padding:var(--gap-group) max(var(--page-inset), var(--gap-group)) calc(var(--gap-group) * 2);
@@ -281,7 +278,7 @@
     padding-inline:var(--gap-group);
   }
   [data-session-creation-header] .session-creation-header-leading { gap:var(--gap-in); }
-  [data-session-creation-header] .session-creation-header-machine { min-width:8rem; max-width:none; }
+  [data-session-creation-header] .session-creation-header-machine { min-width:8rem; max-width:none; flex:1 1 auto; }
   [data-session-creation-header] .session-creation-header-mode { width:5.5rem; }
   [data-new-session-page] [data-new-session-embedded-panel] {
     width:100%;
@@ -312,11 +309,8 @@
 @media (max-width:360px) {
   /* Keep the machine identity readable on the smallest phones. The normal
      phone widths keep machine and operation on one row. */
-  [data-session-creation-header] { flex-wrap:wrap; }
-  [data-session-creation-header] > :first-child { flex-basis:100%; }
-  [data-session-creation-header] > :last-child {
-    margin-left:auto;
-  }
+  [data-session-creation-header] .session-creation-header-leading { flex-wrap:wrap; }
+  [data-session-creation-header] .session-creation-header-machine { flex-basis:100%; order:-1; }
   [data-new-session-embedded-panel] [data-form-grid] {
     grid-template-columns:minmax(0,1fr);
   }

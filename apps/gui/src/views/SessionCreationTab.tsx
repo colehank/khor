@@ -51,13 +51,13 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-    <header data-session-creation-header className="mx-auto flex min-w-0 w-full max-w-[860px] flex-none items-center justify-between gap-group px-page pt-pane pb-in">
+    <header data-session-creation-header className="mx-auto grid min-w-0 w-full max-w-[44rem] flex-none grid-cols-[minmax(0,1fr)_auto] items-center gap-group px-page pt-pane pb-in">
       <div className="session-creation-header-leading flex min-w-0 flex-1 items-center gap-in">
         <span className="inline-flex flex-none md:hidden"><ImportBackControl language={language} disabled={false} onCancel={onCancel}/></span>
         <div className="session-creation-header-machine min-w-0">{machineControl}</div>
         {modeControl}
       </div>
-      <div ref={setHeaderActionTarget} className="session-creation-header-action flex min-w-0 flex-none justify-end" />
+      <div ref={setHeaderActionTarget} className="session-creation-header-action flex min-w-0 flex-none justify-self-end" />
     </header>
     <div data-session-creation-body className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">

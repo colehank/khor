@@ -510,7 +510,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     {importControls}
   </div>;
   const headerAction=embedded&&headerActionTarget?createPortal(
-    <Button data-import-confirm variant={canImport?'primary':'default'} size="auto" disabled={!canImport} loading={batch} onClick={submit}>
+    <Button data-import-confirm variant={canImport?'primary':'default'} size="auto" className={!canImport?'invisible':''} disabled={!canImport} loading={batch} onClick={submit}>
       {gui.import_sessions}
     </Button>,headerActionTarget):null;
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
