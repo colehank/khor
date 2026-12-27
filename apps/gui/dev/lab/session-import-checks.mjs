@@ -68,8 +68,8 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.locator('[data-import-page]:visible').waitFor();
     await page.locator('[data-import-page]:visible [data-import-row]').first().waitFor();
     assert.equal(await page.locator('[data-screen-front] [data-side-head]').count(),0,'Atlas import has no landing search header');
-    assert.equal(await page.locator('[data-session-screen]').count(),0,'Atlas import does not mount the session deck');
-    assert.equal(await page.locator('[data-session-bar]').count(),0,'Atlas import has no legacy bottom bar');
+    assert.equal(await page.locator('[data-session-screen]').count(),width<600?1:0,width<600?'Atlas import reuses the session deck':'desktop Atlas keeps the wide shell');
+    assert.equal(await page.locator('[data-session-bar]').count(),width<600?1:0,width<600?'Atlas import reuses the existing bottom bar':'desktop Atlas has no narrow session bar');
     assert(await page.locator('.session-import-session-icon').count()>0,'Atlas import uses compact session type marks');
     assert.match(await page.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'Atlas workspace summary keeps the count');
     await page.screenshot({path:`${out}/${name}-atlas.png`});

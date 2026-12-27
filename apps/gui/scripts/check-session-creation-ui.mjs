@@ -38,10 +38,9 @@ try{
   assert.equal(await page.locator('[data-import-row] [role="treeitem"]').nth(1).evaluate(node=>node===document.activeElement),true,'tree rows support keyboard navigation');
   const firstRow=page.locator('[data-import-row]').filter({hasText:'可导入'}).locator('.session-import-entry-main').first();
   await firstRow.click();
-  await page.locator('[data-import-peek]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'selecting a session keeps the unified creation tab');
   assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
-  assert.match(await page.locator('[data-import-peek]').innerText(),/只读预览/,'selection renders the latest-message peek');
+  assert.equal(await page.locator('[data-import-peek]').count(),0,'selection does not create a second preview panel');
   assert.equal(await page.locator('[data-import-confirm]').isEnabled(),true,'previewing an importable row enables the top action');
   assert.equal((await page.locator('[data-import-confirm]').innerText()).trim(),'导入','top action follows the current preview row without a batch count');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
@@ -58,9 +57,8 @@ try{
   assert.equal(await page.locator('[data-session-creation-tab]').count(),0,'back closes the unified tab cleanly');
   assert.deepEqual(errors,[]);
 
-  // The phone uses the same creation tab. It must not inherit the ordinary
-  // session deck or the landing search header, which belong to session pages
-  // and made the mobile creation surface look like two screens stacked.
+  // The phone uses the same creation tab and the existing session deck. The
+  // preview occupies its under seat instead of adding another panel.
   const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const mobileErrors=[];mobile.on('pageerror',error=>mobileErrors.push(error.message));
   try{
@@ -70,24 +68,23 @@ try{
     assert.equal(await mobile.locator('[data-session-creation-body]').evaluate(node=>getComputedStyle(node).overflow),'hidden','mobile creation keeps one scroll owner');
     assert.equal(await mobile.locator('[data-session-creation-body]').evaluate(node=>getComputedStyle(node).overscrollBehavior),'contain','mobile creation contains scroll chaining');
     assert.equal(await mobile.locator('[data-session-creation-active]').count(),1,'mobile creation marks its own surface');
-    assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile creation does not mount the session deck');
-    assert.equal(await mobile.locator('[data-session-bar]').count(),0,'mobile creation has no legacy bottom bar');
+    assert.equal(await mobile.locator('[data-session-screen]').count(),1,'mobile creation reuses the session screen');
+    assert.equal(await mobile.locator('[data-session-bar]').count(),1,'mobile creation reuses the existing bottom bar');
     // A route transition may retain the previous page in the inert underlay
     // for its exit animation. Only the front screen is user-visible here.
     assert.equal(await mobile.locator('[data-screen-front] [data-side-head]').count(),0,'mobile creation has no landing search header');
     assert.match(await mobile.locator('[data-new-session-embedded-kind]').innerText(),/对话/,'mobile new mode keeps the readable kind labels');
     await mobile.getByRole('radio',{name:'导入'}).click();
     await mobile.locator('[data-import-page]').waitFor();
-    assert.equal(await mobile.locator('[data-session-screen]').count(),0,'mobile import does not mount the session deck');
+    assert.equal(await mobile.locator('[data-session-screen]').count(),1,'mobile import keeps the existing session deck');
     assert.equal(await mobile.getByRole('button',{name:'返回',exact:true}).count(),1,'mobile creation keeps a return affordance');
     assert.equal(await mobile.locator('.session-import-session-icon').count()>0,true,'mobile import keeps compact session type marks');
     assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
     await mobile.locator('[data-import-row] .session-import-entry-main').first().click();
-    await mobile.locator('[data-import-peek]:visible').waitFor();
+    await mobile.locator('[data-import-preview-bar]:visible').waitFor();
     assert(await mobile.locator('[data-import-page]:visible').boundingBox().then(box=>!!box&&box.width>300),'mobile peek keeps the import tree mounted');
-    await mobile.locator('[data-import-peek-back] button').click();
-    await mobile.locator('[data-import-peek]').waitFor({state:'detached'});
-    assert(await mobile.locator('[data-import-page]:visible').isVisible(),'mobile peek back returns to the tree');
+    assert.equal(await mobile.locator('[data-import-peek]').count(),0,'mobile selection does not create a second preview panel');
+    assert(await mobile.locator('[data-import-preview-bar]:visible').innerText().then(text=>text.trim().length>0),'existing bottom bar shows the selected latest message');
     await mobile.getByRole('button',{name:'返回',exact:true}).click();
     await mobile.locator('[data-session-creation-tab]').waitFor({state:'detached'});
     assert.deepEqual(mobileErrors,[]);

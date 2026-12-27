@@ -1,11 +1,12 @@
 import {useEffect,useMemo,useState} from 'react';
 import type {DeviceRow} from '@/api';
 import {SegmentedControl} from '@/components/ui/segmented-control';
-import {ImportBackControl,ImportMachineControl} from '@/views/SessionImportControls';
+import {ImportMachineControl} from '@/views/SessionImportControls';
 import {NewSessionPage} from '@/views/NewSessionPage';
 import {SessionImportSidebar} from '@/views/SessionImportSidebar';
 import {readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {SessionFace} from '@/components/SessionFace';
+import {BarSeat,useInBar} from '@/components/SessionBar';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {gui,menu,speaking} from '@/gen/catalog';
 import {agoOf} from '@/words';
@@ -51,12 +52,11 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-    <header data-session-creation-header className="mx-auto grid min-w-0 w-full max-w-[44rem] flex-none grid-cols-[minmax(0,1fr)_auto] items-center gap-group px-page pt-pane pb-in">
-      <div className="session-creation-header-leading flex min-w-0 flex-1 items-center gap-in">
-        <span className="inline-flex flex-none md:hidden"><ImportBackControl language={language} disabled={false} onCancel={onCancel}/></span>
+    <header data-session-creation-header className="mx-auto grid min-w-0 w-full max-w-[44rem] flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-group px-page pt-pane pb-in">
+      <div className="session-creation-header-machine-wrap flex min-w-0 items-center gap-in justify-self-start">
         <div className="session-creation-header-machine min-w-0">{machineControl}</div>
-        {modeControl}
       </div>
+      <div className="session-creation-header-mode flex min-w-0 justify-self-center">{modeControl}</div>
       <div ref={setHeaderActionTarget} className="session-creation-header-action flex min-w-0 flex-none justify-self-end" />
     </header>
     <div data-session-creation-body className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -66,14 +66,15 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
           machine={selected} onMachineChange={onMachineChange} watchCatalog={watchCatalog} preview={preview}
           onCancel={onCancel} onPreview={onPreview} onSyncPreview={onSyncPreview} onImported={onImported}
           onFailure={onFailure} onOpen={onOpen} onClosePreview={onClearPreview} headerActionTarget={headerActionTarget}/>
-        {preview&&<ImportSessionPeek preview={preview} narrow={narrow} onClosePreview={onClearPreview}/>}
+        {preview&&<ImportSessionPreviewBar preview={preview} onClosePreview={onClearPreview}/>}
       </div>}
       </div>
     </div>
   </div>;
 }
 
-function ImportSessionPeek({preview,narrow,onClosePreview}:{preview:ImportPreview;narrow:boolean;onClosePreview:()=>void}){
+function ImportSessionPreviewBar({preview,onClosePreview}:{preview:ImportPreview;onClosePreview:()=>void}){
+  const inBar=useInBar();
   const [message,setMessage]=useState('');
   const [loading,setLoading]=useState(false);
   const [failed,setFailed]=useState(false);
@@ -91,28 +92,26 @@ function ImportSessionPeek({preview,narrow,onClosePreview}:{preview:ImportPrevie
   useEffect(()=>{
     let alive=true;
     setMessage('');setFailed(false);
-    if(preview.pending||!preview.locator){setLoading(false);return;}
+    if(!inBar||preview.pending||!preview.locator){setLoading(false);return;}
     setLoading(true);
     const controller=new AbortController();
     void readImportMessage(preview,controller.signal).then(value=>{
       if(alive)setMessage(value);
     },()=>{if(alive)setFailed(true);}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;controller.abort();};
-  },[preview]);
+  },[inBar,preview]);
   const updatedAt=preview.row.updated_at?Date.parse(preview.row.updated_at):NaN;
   const updated=Number.isFinite(updatedAt)?agoOf(Math.max(0,Date.now()-updatedAt)):'';
-  return <aside data-import-peek className={`session-import-peek${narrow?' is-narrow':''}`} aria-label={gui.import_preview}>
-    <div className="session-import-peek-head">
-      {narrow&&<span data-import-peek-back className="flex-none"><ImportBackControl language={speaking()} disabled={false} onCancel={onClosePreview}/></span>}
-      <div className="session-import-peek-identity">
-        <SessionFace face={null} word={null} kind="observe" category={preview.row.agent} size="head"/>
-        <div className="min-w-0"><strong title={preview.row.title}>{preview.row.title}</strong><small>{preview.row.agent}{updated&&` · ${updated}`}</small></div>
+  if(!inBar)return null;
+  const latest=preview.pending||loading?gui.import_reading:preview.issue?preview.issue:failed?gui.content_unreadable:message||gui.chat_empty;
+  return <BarSeat at="under">
+    <div data-import-preview-bar aria-label={gui.import_preview} className="session-import-preview-bar">
+      <SessionFace face={null} word={null} kind="observe" category={preview.row.agent} size="head"/>
+      <div className="session-import-preview-copy">
+        <div className="session-import-preview-title" title={preview.row.title}>{preview.row.title}</div>
+        <div className="session-import-preview-message">{latest}</div>
       </div>
-      <span className="session-import-peek-state">{preview.pending?gui.import_refreshing:gui.import_preview}</span>
+      <span className="session-import-preview-meta">{preview.pending?gui.import_refreshing:updated||gui.import_preview}</span>
     </div>
-    <div className="session-import-peek-body">
-      <h3>{gui.import_preview}</h3>
-      {preview.pending||loading?<p className="session-import-peek-muted">{gui.import_reading}</p>:preview.issue?<p className="session-import-peek-muted">{preview.issue}</p>:failed?<p className="session-import-peek-muted">{gui.content_unreadable}</p>:<p>{message||gui.chat_empty}</p>}
-    </div>
-  </aside>;
+  </BarSeat>;
 }

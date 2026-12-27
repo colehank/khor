@@ -611,7 +611,7 @@ export default function App() {
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
-    // The creation tab owns the lightweight inline peek. Keep it alive while
+    // The creation tab owns the lightweight bottom-bar preview. Keep it alive while
     // that tab is selected, and only clear it when the user leaves the whole
     // creation/review flow.
     if(importPreview&&selected!==IMPORT_PREVIEW_TAB&&selected!==CREATE_TAB){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}
@@ -2996,7 +2996,7 @@ export default function App() {
    * bar's 「‹」 is the way back to the list, which keeps both.
    */
   const inSession =
-    narrow && sessions && morePage === null && !switchingTabs && screen === "detail" && selected !== null && openTabs.length > 0 && !creationSelected;
+    narrow && sessions && morePage === null && !switchingTabs && screen === "detail" && selected !== null && openTabs.length > 0;
   /** …and a browsing page is the same screen (the redesign, 2026-10-02:
       the browser takes the session page's layout): no head, no landings'
       bar; the session bar at its foot. */
