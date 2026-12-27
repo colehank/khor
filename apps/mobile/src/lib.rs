@@ -16,6 +16,18 @@ pub enum Lifecycle {
     Background,
 }
 
+/// The capability held by a mobile view for its attached session.
+///
+/// `Observe` permits rendering and local navigation while blocking user input,
+/// remote resize and terminal-generated replies. `Control` is required for
+/// operations that can mutate the remote PTY. The host must authorize this
+/// capability independently before passing it to the adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileAccess {
+    Observe,
+    Control,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchAction {
     ScrollLines(i32),

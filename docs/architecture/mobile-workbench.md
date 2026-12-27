@@ -4,20 +4,26 @@
 reuses `khor-terminal::TerminalEngine` and exposes lifecycle, authority,
 terminal output, touch scrolling and resize as a small state contract. The
 `MobileAdapter<E, T>` layer adds the native binding boundary. `E` is the
-backend-neutral terminal engine and `T` implements `MobileTransport`, whose
-only writes are authority-tagged input and resize messages.
+backend-neutral terminal engine and `T` implements `MobileTransport`. User
+input and resize are authority-tagged writes. Terminal-generated responses
+use the separate `send_response` channel, so a native bridge can route DSR or
+mode replies to the session host instead of treating them as user input.
 
 The shared core deliberately does not create a PTY, identity, network endpoint
 or authorization. Platform adapters still need to provide native text input,
 libghostty-vt integration, lifecycle callbacks, and Khor transport attachment.
 A background view stops consuming output and touch actions while retaining the
 selected authority so the adapter can reconnect explicitly on foreground. A
-detached view clears its authority and closes the transport. Remote output is
-allowed to produce terminal replies only while the view is foregrounded and
-attached, which keeps platform callbacks from writing through a stale view.
+detached view clears its authority and closes the transport. `MobileAccess::Control`
+is required for user input, remote resize and terminal-generated responses.
+`MobileAccess::Observe` still renders and permits local scrolling, but emits
+no remote writes or terminal responses. The host must authorize that capability
+before setting it on the adapter. This keeps a read-only share from becoming a
+second terminal responder or writing through a stale view.
 
 The package has compileable unit tests for foreground/background gating,
-authority visibility, resize, renderer snapshots and the transport boundary.
+authority visibility, resize, renderer snapshots, response-channel separation,
+read-only observation and the transport boundary.
 These are not iOS or Android device results. P4.5 still needs native Swift and
 Kotlin adapters, libghostty-vt/complete view integration, input method/scroll
 checks, lock-screen recovery, Wi-Fi/5G switching and real-device energy
