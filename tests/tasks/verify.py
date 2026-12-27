@@ -107,8 +107,15 @@ def verify(route_bin, task_bin, interposer, parent):
         gate = root / 'commit-gate'
         env = dict(os.environ, LD_PRELOAD=str(interposer), KHOR_ROUTE_TEST_ROOT=str(b),
                    KHOR_ROUTE_TEST_GATE=str(gate), KHOR_ROUTE_TEST_MODE='complete')
+        # Keep D in B's pairing record before the routing service starts.
+        # The explicit route grant is issued after startup below.
+        d = root / 'd'
+        did = run(route_bin, 'init', d)['id']
+        run(route_bin, 'pair', d, bid)
+        run(route_bin, 'pair', b, did)
         bp, baddr = serve(task_bin,b,env=env)
         grants()
+        run(route_bin, 'grant-route', b, 'route', did, 60000)
         generation = confirmed({'op':'info'})['identity']['generation']
         task = submit('original-task','/maximum')
         Path(str(gate)+'.armed').touch(mode=0o600)
@@ -119,12 +126,34 @@ def verify(route_bin, task_bin, interposer, parent):
         bp.kill(); bp.wait(timeout=8)
         bp, resumed = serve(task_bin,b,baddr)
         assert resumed == baddr
+        # Starting a routing service fences its previous route grants. Re-issue
+        # D's explicit route grant before the cross-device read below.
+        run(route_bin, 'grant-route', b, 'route', did, 60000)
         assert confirmed({'op':'lookup','request':'original-task'})['task'] == task
         original = confirmed({'op':'run_lookup','task':task,'request':'original-run'})
         assert original['id'] == accepted['run']['id'] and original['phase'] == 'needs_reconciliation'
         restored = confirmed({'op':'reconcile','task':task,'run':original['id']})
         assert restored['phase'] == 'completed' and restored['input_version'] == original['input_version']
         reference = restored['artifacts'][0]['reference']
+        # A second device can inspect the same completed run and fetch only the
+        # exact artifact reference granted to it. Both operations are read-only
+        # and must not create another business request.
+        task_ref = json.dumps({'node': bid, 'store': generation, 'task': task['task']}, separators=(',', ':'))
+        # Progress visibility is an owner-controlled capability. Verify the
+        # paired reader is denied while revoked, then exercise the positive
+        # path after the owner explicitly re-enables it.
+        confirmed({'op':'progress_access','task':task,'allowed':False}, True)
+        blocked = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
+        assert blocked['run']['state'] == 'denied', blocked
+        confirmed({'op':'progress_access','task':task,'allowed':True}, True)
+        confirmed({'op':'body_grant','reference':reference,'device':did,'ttl_seconds':30}, True)
+        cross_device = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'], '0')
+        assert cross_device['run']['state'] == 'confirmed', cross_device
+        assert cross_device['body']['state'] == 'confirmed', cross_device
+        assert base64.b64decode(cross_device['body']['value']['bytes_base64']) == b'\xff' * 32768
+        takeover = run(task_bin, 'takeover', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
+        assert takeover['state'] == 'confirmed' and takeover['value']['phase'] == 'completed', takeover
+        assert counts == ['/maximum']
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
         private = confirmed({'op':'body','reference':reference},True)
         assert base64.b64decode(private['bytes_base64']) == b'\xff' * 32768

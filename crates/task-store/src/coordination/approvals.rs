@@ -79,8 +79,8 @@ impl Store {
         }
         let row = manifest_row(&coord, &decision.manifest)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        self.manifest_observer(&records, &coord, &row, principal, context.now)?;
-        let source_current = match self.current_manifest(&records, &coord, &row, context) {
+        self.manifest_observer(&records, &meta, &coord, &row, principal, context.now)?;
+        let source_current = match self.current_manifest(&records, &meta, &coord, &row, context) {
             Ok(()) => true,
             Err(Error::NotVisible | Error::NotReady | Error::Conflict) => false,
             Err(error) => return Err(error),
@@ -166,7 +166,7 @@ impl Store {
         let mut header = self.coordination_header(&meta)?;
         let mut coord = open_coord(&tx)?;
         let row = manifest_row(&coord, &request.manifest)?;
-        self.current_manifest(&records, &coord, &row, context)?;
+        self.current_manifest(&records, &meta, &coord, &row, context)?;
         let grant = if self.is_owner(principal) {
             None
         } else {
@@ -256,11 +256,12 @@ impl Store {
         self.coordination_header(&meta)?;
         let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        self.approval_in(&records, &coord, principal, id, context)
+        self.approval_in(&records, &meta, &coord, principal, id, context)
     }
     pub(super) fn approval_in(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         coord: &impl ReadableTable<&'static str, &'static [u8]>,
         principal: &Principal,
         id: &str,
@@ -268,8 +269,8 @@ impl Store {
     ) -> Result<ApprovalDecision, Error> {
         let decision = read_decision(coord, id)?;
         let row = manifest_row(coord, &decision.manifest)?;
-        self.manifest_observer(records, coord, &row, principal, context.now)?;
-        let source_current = match self.current_manifest(records, coord, &row, context) {
+        self.manifest_observer(records, meta, coord, &row, principal, context.now)?;
+        let source_current = match self.current_manifest(records, meta, coord, &row, context) {
             Ok(()) => true,
             Err(Error::NotVisible | Error::NotReady | Error::Conflict) => false,
             Err(error) => return Err(error),
@@ -304,6 +305,7 @@ impl Store {
     pub(super) fn manifest_observer(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         coord: &impl ReadableTable<&'static str, &'static [u8]>,
         row: &ManifestRow,
         principal: &Principal,
@@ -313,7 +315,7 @@ impl Store {
             return Ok(());
         }
         if row.manifest.binding.initiator == *principal {
-            self.head(records, principal, &row.manifest.binding.task)?;
+            self.head(records, meta, principal, &row.manifest.binding.task)?;
             return Ok(());
         }
         if read_grant(coord, &row.manifest.id, principal)?

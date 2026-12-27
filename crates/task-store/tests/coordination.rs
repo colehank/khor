@@ -173,6 +173,8 @@ fn explicit_activation_separate_approver_rights_and_original_request_queries() {
         .approve_manifest(&f.approver, &ctx, &decision)
         .unwrap();
     assert!(accepted.applied && accepted.decision.applicable);
+    // Approval alone does not grant progress or artifact body access. The
+    // owner must explicitly enable progress visibility for this paired viewer.
     assert!(matches!(
         f.store.inspect(&f.approver, &f.task),
         Err(Error::NotVisible)

@@ -40,8 +40,9 @@ impl Store {
         }
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let evidence = self.evidence(&records, reference)?;
-        let head = self.head(&records, administrator, &reference.task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let evidence = self.evidence(&records, &meta, reference)?;
+        let head = self.head(&records, &meta, administrator, &reference.task)?;
         let record = self.run_record(&records, &head, &evidence.artifact.run)?;
         let definition = self.definition(&records, &reference.task, record.run.task_revision)?;
         if definition.input_version()?.as_ref() != Some(&record.run.input_version) {
@@ -76,7 +77,8 @@ impl Store {
         let result = fingerprint(&("task-result-v1", outputs))?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         let mut record = self.run_record(&records, &head, run)?;
         if record.authority != authority {
             return Err(Error::NotVisible);
@@ -94,7 +96,6 @@ impl Store {
         ) {
             return Err(Error::NotReady);
         }
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         budget.reserved = budget
             .reserved
@@ -169,19 +170,28 @@ impl Store {
         self.check_ref(&reference.task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         Ok(self
-            .body_in(&records, principal, reference, current_authority, now)?
+            .body_in(
+                &records,
+                &meta,
+                principal,
+                reference,
+                current_authority,
+                now,
+            )?
             .0)
     }
     pub(super) fn body_in(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         principal: &Principal,
         reference: &ArtifactRef,
         current_authority: Option<&str>,
         now: u64,
     ) -> Result<(Vec<u8>, String), Error> {
-        let evidence = self.evidence(records, reference)?;
+        let evidence = self.evidence(records, meta, reference)?;
         let original = evidence.original_access == 1
             && evidence.creator == *principal
             && current_authority == Some(evidence.authority.as_str());
@@ -253,10 +263,10 @@ impl Store {
         }
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let mut evidence = self.evidence(&records, reference)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let mut evidence = self.evidence(&records, &meta, reference)?;
         evidence.original_access = u8::from(original_allowed);
         evidence.policy = new_id()?;
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         put(
             &mut records,
@@ -291,9 +301,9 @@ impl Store {
         }
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let evidence = self.evidence(&records, reference)?;
-        let key = grant_key(principal, reference)?;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let evidence = self.evidence(&records, &meta, reference)?;
+        let key = grant_key(principal, reference)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         if let Some(until) = until {
             put(
@@ -326,6 +336,7 @@ impl Store {
     fn evidence(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         reference: &ArtifactRef,
     ) -> Result<Evidence, Error> {
         if !valid_id(&reference.artifact) || !valid_digest(&reference.version) {
@@ -341,7 +352,7 @@ impl Store {
         {
             return Err(Error::Corrupt);
         }
-        let head = self.load_head(records, &reference.task)?;
+        let head = self.load_head(records, meta, &reference.task)?;
         if head.task != reference.task || head.creator != evidence.creator {
             return Err(Error::Corrupt);
         }

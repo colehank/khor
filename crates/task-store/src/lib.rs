@@ -62,6 +62,12 @@ struct Head {
     revision: u64,
     input_version: Option<String>,
     view: bool,
+    // A legacy/newly submitted task starts creator-only while retaining the
+    // historical `view=true` bit. This marker records that the owner explicitly
+    // changed progress visibility and is required before paired viewers are let
+    // through. Missing fields in old rows stay creator-only by default.
+    #[serde(skip, default)]
+    explicit_view: u8,
     creation: String,
     creation_fingerprint: String,
     runs: u64,
@@ -237,11 +243,12 @@ impl Store {
         let expected = fingerprint(&("task-submission-v1", principal, definition))?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         if let Some(index) = get::<RequestIndex>(&records, &key)? {
             if index.fingerprint != expected {
                 return Err(Error::Conflict);
             }
-            let head = self.head(&records, principal, &index.task)?;
+            let head = self.head(&records, &meta, principal, &index.task)?;
             if head.creation != key || head.creation_fingerprint != index.fingerprint {
                 return Err(Error::Corrupt);
             }
@@ -252,7 +259,6 @@ impl Store {
                 progress,
             });
         }
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         if budget.tasks >= TASKS {
             return Err(Error::Capacity);
@@ -268,6 +274,7 @@ impl Store {
             revision: 1,
             input_version: definition.input_version()?,
             view: true,
+            explicit_view: 0,
             creation: key.clone(),
             creation_fingerprint: expected.clone(),
             runs: 0,
@@ -313,11 +320,12 @@ impl Store {
         }
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let key = format!("submit:{}", fingerprint(&(principal, request))?);
         let Some(index) = get::<RequestIndex>(&records, &key)? else {
             return Ok(None);
         };
-        let head = self.head(&records, principal, &index.task)?;
+        let head = self.head(&records, &meta, principal, &index.task)?;
         if head.creation != key || head.creation_fingerprint != index.fingerprint {
             return Err(Error::Corrupt);
         }
@@ -333,9 +341,19 @@ impl Store {
         self.check_ref(task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         let definition = self.definition(&records, task, head.revision)?;
         self.progress_with_runs(&records, &head, &definition)
+    }
+    /// Return the immutable creator identity for Host admission fencing.
+    /// Callers must still perform the operation-specific visibility check.
+    pub fn task_creator(&self, task: &TaskRef) -> Result<Principal, Error> {
+        self.check_ref(task)?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        Ok(self.load_head(&records, &meta, task)?.creator)
     }
     pub fn revise(
         &self,
@@ -355,7 +373,8 @@ impl Store {
         let expected = fingerprint(&("task-edit-v1", expected_revision, definition))?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let mut head = self.head(&records, principal, task)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let mut head = self.head(&records, &meta, principal, task)?;
         if let Some(index) = get::<RequestIndex>(&records, &key)? {
             if index.fingerprint != expected || index.task != *task {
                 return Err(Error::Conflict);
@@ -372,7 +391,6 @@ impl Store {
         if head.revision >= MAX_REVISIONS {
             return Err(Error::Capacity);
         }
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         head.revision += 1;
         head.input_version = definition.input_version()?;
@@ -418,7 +436,8 @@ impl Store {
         self.check_ref(task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         if revision == 0 || revision > head.revision {
             return Err(Error::NotVisible);
         }
@@ -438,16 +457,23 @@ impl Store {
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let key = format!("task:{}", task.task);
-        let mut head = self.load_head(&records, task)?;
-        let previous = head.view;
-        head.view = allowed;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let mut head = self.load_head(&records, &meta, task)?;
+        let previous = head.view;
+        let previous_explicit = head.explicit_view != 0;
+        head.view = allowed;
+        head.explicit_view = 1;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
-        if previous != allowed {
-            budget.control_bytes = if allowed {
-                budget.control_bytes.checked_sub(1)
-            } else {
+        // Only an explicitly revoked row consumes control-reserve space. The
+        // creator-only default (`view=true, explicit_view=0`) is compact,
+        // while each explicit false transition reserves one fixed byte.
+        let previous_control = previous_explicit && !previous;
+        let current_control = head.explicit_view != 0 && !head.view;
+        if previous_control != current_control {
+            budget.control_bytes = if current_control {
                 budget.control_bytes.checked_add(1)
+            } else {
+                budget.control_bytes.checked_sub(1)
             }
             .ok_or(Error::Corrupt)?;
         }
@@ -456,7 +482,10 @@ impl Store {
         }
         let limit = data_limit(&budget)?;
         put_with_limit(&mut records, &mut budget, &key, &head, limit)?;
-        if previous != allowed {
+        let marker = serde_json::to_vec(&head.explicit_view).map_err(|_| Error::Invalid)?;
+        meta.insert(visibility_key(task).as_str(), marker.as_slice())
+            .map_err(|_| Error::Storage)?;
+        if previous != allowed || !previous_explicit {
             coordination::invalidate_task(&tx, &meta, &mut budget, task, &head.creator)?;
         }
         save_budget(&mut meta, &budget)?;
@@ -468,11 +497,14 @@ impl Store {
     fn head(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         principal: &Principal,
         task: &TaskRef,
     ) -> Result<Head, Error> {
-        let head = self.load_head(records, task)?;
-        if (head.creator != *principal || !head.view) && !self.is_owner(principal) {
+        let head = self.load_head(records, meta, task)?;
+        if !self.is_owner(principal)
+            && (!head.view || (head.explicit_view == 0 && head.creator != *principal))
+        {
             return Err(Error::NotVisible);
         }
         Ok(head)
@@ -480,10 +512,13 @@ impl Store {
     fn load_head(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         task: &TaskRef,
     ) -> Result<Head, Error> {
         self.check_ref(task)?;
-        let head: Head = get(records, &format!("task:{}", task.task))?.ok_or(Error::NotVisible)?;
+        let mut head: Head =
+            get(records, &format!("task:{}", task.task))?.ok_or(Error::NotVisible)?;
+        head.explicit_view = get(meta, &visibility_key(task))?.unwrap_or(0);
         if head.task != *task
             || head.revision == 0
             || head.revision > MAX_REVISIONS
@@ -492,6 +527,7 @@ impl Store {
             || head.latest_run.as_ref().is_some_and(|s| !valid_id(s))
             || head.creator.validate().is_err()
             || !valid_digest(&head.creation_fingerprint)
+            || head.explicit_view > 1
             || !head
                 .creation
                 .strip_prefix("submit:")
@@ -529,6 +565,9 @@ fn database_error(error: redb::DatabaseError) -> Error {
         redb::DatabaseError::DatabaseAlreadyOpen => Error::Busy,
         _ => Error::Storage,
     }
+}
+fn visibility_key(task: &TaskRef) -> String {
+    format!("task-visibility:{}", task.task)
 }
 fn new_id() -> Result<String, Error> {
     let mut bytes = [0; 32];
@@ -634,4 +673,27 @@ fn insert_meta(
     meta.insert(key, bytes.as_slice())
         .map_err(|_| Error::Storage)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::Head;
+
+    #[test]
+    fn legacy_head_without_explicit_visibility_stays_creator_only() {
+        let value = serde_json::json!({
+            "task": {"node":"node","store":"store","task":"task"},
+            "creator": {"device":"creator","admission":"admission"},
+            "revision": 1,
+            "input_version": null,
+            "view": true,
+            "creation": "submit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "creation_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "runs": 0,
+            "latest_run": null
+        });
+        let head: Head = serde_json::from_value(value).expect("legacy head remains readable");
+        assert!(head.view);
+        assert_eq!(head.explicit_view, 0);
+    }
 }

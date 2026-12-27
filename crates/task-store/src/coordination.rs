@@ -93,8 +93,8 @@ impl Store {
             return Err(Error::Corrupt);
         }
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        self.manifest_observer(&records, &coord, &row, principal, context.now)?;
-        let applicable = match self.current_manifest(&records, &coord, &row, context) {
+        self.manifest_observer(&records, &meta, &coord, &row, principal, context.now)?;
+        let applicable = match self.current_manifest(&records, &meta, &coord, &row, context) {
             Ok(()) => true,
             Err(Error::NotVisible | Error::NotReady | Error::Conflict) => false,
             Err(error) => return Err(error),
@@ -176,7 +176,8 @@ impl Store {
             .ok_or(Error::NotVisible)?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, &request.task)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, &request.task)?;
         if head.creator != *principal {
             return Err(Error::NotVisible);
         }
@@ -195,12 +196,12 @@ impl Store {
         }
         let (bytes, body_proof) = self.body_in(
             &records,
+            &meta,
             principal,
             &request.artifact,
             context.body_authority,
             context.now,
         )?;
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut header = self.coordination_header(&meta)?;
         let mut coord = open_coord(&tx)?;
         let key = format!("prepare:{}", fingerprint(&(principal, &request.request))?);
@@ -217,7 +218,7 @@ impl Store {
             {
                 return Err(Error::Corrupt);
             }
-            self.current_manifest(&records, &coord, &row, context)?;
+            self.current_manifest(&records, &meta, &coord, &row, context)?;
             return Ok(ManifestSubmission {
                 applied: false,
                 manifest: row.manifest,
@@ -333,8 +334,8 @@ impl Store {
         let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
         let row = manifest_row(&coord, id)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        self.manifest_observer(&records, &coord, &row, principal, context.now)?;
-        match self.current_manifest(&records, &coord, &row, context) {
+        self.manifest_observer(&records, &meta, &coord, &row, principal, context.now)?;
+        match self.current_manifest(&records, &meta, &coord, &row, context) {
             Ok(()) => Ok(true),
             Err(Error::NotVisible | Error::NotReady | Error::Conflict) => Ok(false),
             Err(error) => Err(error),
@@ -367,6 +368,7 @@ impl Store {
     fn current_manifest(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
         coord: &impl ReadableTable<&'static str, &'static [u8]>,
         row: &ManifestRow,
         context: &ApprovalContext<'_>,
@@ -381,7 +383,7 @@ impl Store {
         {
             return Err(Error::NotVisible);
         }
-        let head = self.head(records, context.actor, &binding.task)?;
+        let head = self.head(records, meta, context.actor, &binding.task)?;
         if head.creator != *context.actor {
             return Err(Error::NotVisible);
         }
@@ -409,6 +411,7 @@ impl Store {
         validate_fence(&task_fence)?;
         let (bytes, proof) = self.body_in(
             records,
+            meta,
             context.actor,
             &binding.artifact,
             context.body_authority,

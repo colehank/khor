@@ -49,7 +49,8 @@ impl Store {
         }
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         let key = format!("run-request:{}", fingerprint(&(principal, task, request))?);
         let Some(index) = get::<RunIndex>(&records, &key)? else {
             return Ok(None);
@@ -80,7 +81,8 @@ impl Store {
         self.check_ref(task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         if revision == 0 || revision > head.revision {
             return Err(Error::NotVisible);
         }
@@ -98,7 +100,8 @@ impl Store {
         self.check_ref(task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         let record = self.run_record(&records, &head, run)?;
         if !matches!(
             record.run.phase,
@@ -136,7 +139,8 @@ impl Store {
         let expected = fingerprint(&("run-request-v1", expected_revision, operation))?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let mut head = self.head(&records, principal, task)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let mut head = self.head(&records, &meta, principal, task)?;
         if head.creator != *principal {
             return Err(Error::NotVisible);
         }
@@ -185,7 +189,6 @@ impl Store {
         if get::<RunIndex>(&records, &operation_key)?.is_some() {
             return Err(Error::Conflict);
         }
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         budget.reserved = budget
             .reserved
@@ -258,7 +261,8 @@ impl Store {
         }
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         let mut record = self.run_record(&records, &head, run)?;
         if record.creator != *principal {
             return Err(Error::NotVisible);
@@ -275,7 +279,6 @@ impl Store {
         }
         record.run.phase = RunPhase::Working;
         record.epoch = self.epoch;
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         save_active(&mut records, &mut budget, &mut record)?;
         save_budget(&mut meta, &budget)?;
@@ -302,7 +305,8 @@ impl Store {
         self.check_ref(task)?;
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         Ok(self.run_summary(self.run_record(&records, &head, run)?))
     }
 
@@ -334,7 +338,8 @@ impl Store {
         self.check_ref(task)?;
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, principal, task)?;
+        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
         let mut record = self.run_record(&records, &head, run)?;
         if abandon && record.run.phase != RunPhase::Pending {
             return Err(Error::AlreadyClaimed);
@@ -347,7 +352,6 @@ impl Store {
         {
             return Err(Error::NotReady);
         }
-        let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         if abandon {
             budget.reserved = budget

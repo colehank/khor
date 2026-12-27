@@ -140,12 +140,9 @@ fn task_identity_and_progress_access_are_not_capabilities_for_other_principals()
         .task;
     let mut foreign = actor.clone();
     foreign.admission = "new-admission".into();
-    assert!(matches!(
-        store.inspect(&foreign, &task),
-        Err(Error::NotVisible)
-    ));
-    foreign = actor.clone();
-    foreign.device = "another".into();
+    // A newly submitted task retains the old view bit but is creator-only
+    // until the owner explicitly shares progress.
+    assert_eq!(store.inspect(&actor, &task).unwrap().task, task);
     assert!(matches!(
         store.inspect(&foreign, &task),
         Err(Error::NotVisible)
@@ -169,8 +166,35 @@ fn task_identity_and_progress_access_are_not_capabilities_for_other_principals()
         store.inspect(&actor, &task),
         Err(Error::NotVisible)
     ));
+    assert!(matches!(
+        store.inspect(&foreign, &task),
+        Err(Error::NotVisible)
+    ));
+    foreign.device = "another".into();
+    assert!(matches!(
+        store.inspect(&foreign, &task),
+        Err(Error::NotVisible)
+    ));
     store.set_progress_access(&owner, &task, true).unwrap();
     assert_eq!(store.inspect(&actor, &task).unwrap().task, task);
+    // A paired non-creator is admitted by Host and can inspect only after the
+    // owner explicitly enables progress visibility. The task identity alone
+    // remains insufficient while the flag is disabled above.
+    let viewer = Principal {
+        device: "viewer-device".into(),
+        admission: "viewer-admission".into(),
+    };
+    assert_eq!(store.inspect(&viewer, &task).unwrap().task, task);
+    // The explicit visibility marker is persisted in META, so an old-style
+    // Head row remains readable while the grant survives a writer restart.
+    store.close().unwrap();
+    let reopened = Store::open(&path, "owner").unwrap();
+    assert_eq!(reopened.inspect(&viewer, &task).unwrap().task, task);
+    reopened.set_progress_access(&owner, &task, false).unwrap();
+    assert!(matches!(
+        reopened.inspect(&viewer, &task),
+        Err(Error::NotVisible)
+    ));
 }
 
 #[test]
