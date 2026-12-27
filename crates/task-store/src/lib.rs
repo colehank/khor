@@ -67,7 +67,7 @@ struct Head {
     // changed progress visibility and is required before paired viewers are let
     // through. Missing fields in old rows stay creator-only by default.
     #[serde(default)]
-    explicit_view: bool,
+    explicit_view: u8,
     creation: String,
     creation_fingerprint: String,
     runs: u64,
@@ -274,7 +274,7 @@ impl Store {
             revision: 1,
             input_version: definition.input_version()?,
             view: true,
-            explicit_view: false,
+            explicit_view: 0,
             creation: key.clone(),
             creation_fingerprint: expected.clone(),
             runs: 0,
@@ -447,16 +447,16 @@ impl Store {
         let key = format!("task:{}", task.task);
         let mut head = self.load_head(&records, task)?;
         let previous = head.view;
-        let previous_explicit = head.explicit_view;
+        let previous_explicit = head.explicit_view != 0;
         head.view = allowed;
-        head.explicit_view = true;
+        head.explicit_view = 1;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         // Only an explicitly revoked row consumes control-reserve space. The
-        // creator-only default (`view=true, explicit_view=false`) is compact,
+        // creator-only default (`view=true, explicit_view=0`) is compact,
         // while each explicit false transition reserves one fixed byte.
         let previous_control = !previous;
-        let current_control = head.explicit_view && !head.view;
+        let current_control = head.explicit_view != 0 && !head.view;
         if previous_control != current_control {
             budget.control_bytes = if current_control {
                 budget.control_bytes.checked_add(1)
@@ -487,7 +487,7 @@ impl Store {
     ) -> Result<Head, Error> {
         let head = self.load_head(records, task)?;
         if !self.is_owner(principal)
-            && (!head.view || (!head.explicit_view && head.creator != *principal))
+            && (!head.view || (head.explicit_view == 0 && head.creator != *principal))
         {
             return Err(Error::NotVisible);
         }
@@ -508,6 +508,7 @@ impl Store {
             || head.latest_run.as_ref().is_some_and(|s| !valid_id(s))
             || head.creator.validate().is_err()
             || !valid_digest(&head.creation_fingerprint)
+            || head.explicit_view > 1
             || !head
                 .creation
                 .strip_prefix("submit:")
@@ -671,6 +672,6 @@ mod visibility_tests {
         });
         let head: Head = serde_json::from_value(value).expect("legacy head remains readable");
         assert!(head.view);
-        assert!(!head.explicit_view);
+        assert_eq!(head.explicit_view, 0);
     }
 }
