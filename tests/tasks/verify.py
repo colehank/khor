@@ -107,9 +107,8 @@ def verify(route_bin, task_bin, interposer, parent):
         gate = root / 'commit-gate'
         env = dict(os.environ, LD_PRELOAD=str(interposer), KHOR_ROUTE_TEST_ROOT=str(b),
                    KHOR_ROUTE_TEST_GATE=str(gate), KHOR_ROUTE_TEST_MODE='complete')
-        # Pair the result reader before B starts its routing service. The
-        # service snapshots its routing/identity epoch at startup, while the
-        # explicit route grant is issued after startup below.
+        # Keep D in B's pairing record before the routing service starts.
+        # The explicit route grant is issued after startup below.
         d = root / 'd'
         did = run(route_bin, 'init', d)['id']
         run(route_bin, 'pair', d, bid)
