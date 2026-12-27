@@ -161,12 +161,23 @@ impl FallbackTerminal {
         deadline: Instant,
         step: ClientStep,
     ) -> Result<Reply> {
-        if let Some(flow) = self.active.as_mut() {
+        if self.active.is_some() {
             let detach = matches!(action, Action::Detach);
-            let result = flow
-                .client()
-                .act_observed_without_redial(action.clone(), deadline, false, None, step)
-                .await;
+            let result = {
+                let flow = self.active.as_mut().expect("active carrier disappeared");
+                let outer = flow.outer_connection();
+                let operation = flow
+                    .client()
+                    .act_observed_without_redial(action.clone(), deadline, false, None, step);
+                tokio::pin!(operation);
+                let carrier_closed = outer.closed();
+                tokio::pin!(carrier_closed);
+                tokio::select! {
+                    biased;
+                    result = &mut operation => result,
+                    _ = &mut carrier_closed => Err(Box::new(Unresponsive) as _),
+                }
+            };
             let reply = match result {
                 Ok(reply) => reply,
                 Err(error)

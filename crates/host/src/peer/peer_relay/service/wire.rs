@@ -119,6 +119,13 @@ impl RelayedTerminal {
     pub(crate) fn client_ref(&self) -> &terminal::TerminalClient {
         &self.client
     }
+    /// The carrier's inner terminal connection intentionally has no native
+    /// recovery state. Expose a clone of the authenticated outer leg so the
+    /// active-carrier controller can hand off as soon as that leg closes
+    /// instead of waiting for the business request deadline.
+    pub(crate) fn outer_connection(&self) -> Connection {
+        self.outer.clone()
+    }
     pub fn client(&mut self) -> &mut terminal::TerminalClient {
         &mut self.client
     }
