@@ -1132,6 +1132,29 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "peer-relay")]
+    #[tokio::test]
+    async fn peer_relay_reset_advances_route_generation_before_replacement() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let caller = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
+        let peer = PrivateStore::initialize(&directory.path().join("peer"))?.identity()?;
+        let endpoint = DirectEndpoint::bind(&caller, "127.0.0.1:0".parse()?).await?;
+        let gate = endpoint.device(peer.id())?;
+        {
+            let mut state = gate.lock().await;
+            state.address = Some(Address::Ip("127.0.0.1:9".parse()?));
+            state.route_generation = 4;
+            state.changed = false;
+        }
+        endpoint.reset_peer_relay_route(peer.id()).await?;
+        let state = gate.lock().await;
+        assert_eq!(state.route_generation, 5);
+        assert!(state.changed);
+        drop(state);
+        endpoint.close().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn isolation_capacity_evicts_only_idle_real_tls_channels() -> Result<()> {
         let directory = tempfile::tempdir()?;
