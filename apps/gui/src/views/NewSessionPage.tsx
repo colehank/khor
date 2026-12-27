@@ -8,6 +8,7 @@ import {KhorSessionSetup, type KhorModelSelection} from '@/views/KhorSessionSetu
 // New session: the target, its current directory, and what to run. The same
 // sidebar configures it; only a successful creation opens a content tab.
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
+import {createPortal} from 'react-dom';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
 import {SessionCreationHeader,SessionDirectoryField,SessionMachineField,SessionNameField} from '@/views/NewSessionFields';
 import { agentAsk, agentFleet, fetchLs, makeDir, agents as fetchAgents, agentsKnown, agentsKnownTaken, fetchDevices, launchPresets, saveLaunchPreset, deleteLaunchPreset, openShell, openSession, khorAgent, registerKnownAgent, type AgentFleet, type AgentRow, type DeviceRow, type KnownAgent, type LaunchPreset } from '@/api';
@@ -69,8 +70,10 @@ export function NewSessionPage({
   machineValue,
   onMachineChange,
   active = true,
+  headerActionTarget,
 }: {
   active?: boolean;
+  headerActionTarget?: HTMLElement|null;
   importAction?: React.ReactNode;
   embedded?: boolean;
   hideMachine?: boolean;
@@ -419,6 +422,7 @@ export function NewSessionPage({
   const nameField=<SessionNameField value={name} disabled={opening} placeholder={gui.new_session_name_hint} onValueChange={setName} onSubmit={submit}/>;
   const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
     loading={opening} onMouseDown={event=>event.preventDefault()} onClick={create}>{gui.create}</Button>;
+  const headerCreate=embedded&&headerActionTarget?createPortal(createButton,headerActionTarget):null;
   const embeddedKind=embedded&&<div data-new-session-embedded-kind className="session-creation-new-kind" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
     <span className="text-callout text-muted-foreground">{gui.new_session_kind}</span>
     <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
@@ -443,6 +447,7 @@ export function NewSessionPage({
   const header=<SideSeat><SessionCreationHeader terminal={terminal} opening={opening} title={gui.new_session} backLabel={gui.back} kindLabel={gui.new_session_kind} terminalLabel={gui.view_terminal} chatLabel={gui.view_chat}
     onCancel={cancelForm} onFormChange={chooseForm} onIntent={keepLaunchIntent}/></SideSeat>;
   return <>
+  {headerCreate}
   {sidebar?<ListPane mark="data-new-session-sidebar" name={gui.new_session} pane={sidebar.pane} narrow={sidebar.narrow} seat="side" head={header} seam={{'data-list-seam':''}}>
     <div data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent} className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">
       <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_machine}</span>{machineField}</div>
@@ -462,7 +467,7 @@ export function NewSessionPage({
           onChange={chooseForm}/>
       </header>}
       {embedded ? <section data-new-session-embedded-panel className="mx-auto flex w-full max-w-[860px] flex-col gap-group">
-        <div className="session-creation-new-card">{embeddedKind}{pageFields}<div className="session-creation-new-context">{context}</div><div className="flex items-center justify-end gap-in">{createButton}</div></div>
+        <div className="session-creation-new-card">{embeddedKind}{pageFields}<div className="session-creation-new-context">{context}</div>{!embedded&&<div className="flex items-center justify-end gap-in">{createButton}</div>}</div>
       </section> : <>{pageFields}{context}<div className="flex items-center justify-end gap-in">
         <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></>}
     </div>

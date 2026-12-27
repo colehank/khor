@@ -4,6 +4,7 @@ import {isImportApplying,markImportApplying} from '@/lib/session-import-progress
 import {useFocusedPage} from "@/lib/focused-page";
 /** Discovery owns the import operation surface. Reading owns one ephemeral content tab. */
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
+import {createPortal} from 'react-dom';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
 import {ImportBackControl,ImportMachineControl,ImportAgentControl,ImportSearchControl,ImportQueryField,ImportArrangementControl,ImportActionControls} from '@/views/SessionImportControls';
 import {agentFleet,sessionImport,type DeviceRow,type ImportCatalog,type ImportRow} from '@/api';
@@ -105,9 +106,10 @@ function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
   return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onClosePreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange}:{
+export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onClosePreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange,headerActionTarget}:{
   devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;fullPage?:boolean;embedded?:boolean;
   machine?:string;onMachineChange?:(id:string)=>void;
+  headerActionTarget?:HTMLElement|null;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onFailure:(key:string,issue:string)=>void;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onClosePreview?:()=>void;onImported:(choice:Choice,id:string)=>void;onOpen?:(id:string)=>void;
@@ -499,11 +501,16 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     </div>
     {importControls}
   </div>;
+  const headerAction=embedded&&headerActionTarget?createPortal(
+    <Button data-import-confirm variant="primary" size="auto" disabled={!canImport} loading={batch} onClick={submit}>
+      {imported>0&&picked.size===0?<span role="status">{gui.import_completed_count(imported)}</span>:gui.import_selected_count(eligible.length)}
+    </Button>,headerActionTarget):null;
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
     {/* The unified creation tab owns machine and mode in its shared header.
         Its import body is the Atlas tree, without the legacy filter/actions
         row that belonged to the former sidebar importer. */}
     {!embedded&&headContent}
+    {headerAction}
     <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
       <div className={`${embedded?'w-full':'mx-auto w-full max-w-measure'} pb-nav-room`}><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
     </ScrollArea>

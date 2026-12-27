@@ -41,30 +41,32 @@ export type SessionCreationTabProps={
  * navigation path with its own machine selection.
  */
 export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onClearPreview,onSyncPreview,onImported,onFailure,onOpen,onOpenPreview}:SessionCreationTabProps){
+  const [headerActionTarget,setHeaderActionTarget]=useState<HTMLDivElement|null>(null);
   const machines=useMemo(()=>devices.filter(device=>device.hosts&&!device.sponsor),[devices]);
   const current=machines.find(device=>device.id===machine||device.name===machine)||machines.find(device=>device.me)||machines[0]||null;
   const selected=current?.id??machine;
   const language=speaking();
   const machineControl=current&&<ImportMachineControl language={language} machines={machines} home={selected} disabled={false} onPick={onMachineChange}/>;
-  const modeControl=<SegmentedControl className="w-32 shrink-0 md:w-auto" appearance="glass" label={gui.new_session} value={mode} options={[
+  const modeControl=<SegmentedControl className="w-24 shrink-0 md:w-auto" appearance="glass" label={gui.new_session} value={mode} options={[
     {key:'new',label:menu.new},
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
     <header data-session-creation-header className="mx-auto flex min-w-0 w-full max-w-[860px] flex-none items-center justify-between gap-group px-page pt-pane pb-in">
-      <div className="flex min-w-0 flex-1 items-center gap-in">
+      <div className="session-creation-header-leading flex min-w-0 flex-1 items-center gap-in">
         <span className="inline-flex flex-none md:hidden"><ImportBackControl language={language} disabled={false} onCancel={onCancel}/></span>
-        <div className="min-w-0 flex-1">{machineControl}</div>
+        <div className="session-creation-header-machine min-w-0">{machineControl}</div>
+        {modeControl}
       </div>
-      <div className="flex min-w-0 flex-none justify-end">{modeControl}</div>
+      <div ref={setHeaderActionTarget} className="session-creation-header-action flex min-w-0 flex-none justify-end" />
     </header>
     <div data-session-creation-body className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {mode==='new'?<NewSessionPage embedded hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<div className={`session-creation-import-shell flex min-h-0 min-w-0 flex-1${narrow?' is-narrow':''}`}>
+      {mode==='new'?<NewSessionPage embedded headerActionTarget={headerActionTarget} hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<div className={`session-creation-import-shell flex min-h-0 min-w-0 flex-1${narrow?' is-narrow':''}`}>
         <SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}
           machine={selected} onMachineChange={onMachineChange} watchCatalog={watchCatalog} preview={preview}
           onCancel={onCancel} onPreview={onPreview} onSyncPreview={onSyncPreview} onImported={onImported}
-          onFailure={onFailure} onOpen={onOpen} onClosePreview={onClearPreview}/>
+          onFailure={onFailure} onOpen={onOpen} onClosePreview={onClearPreview} headerActionTarget={headerActionTarget}/>
         {preview&&<ImportSessionPeek preview={preview} narrow={narrow} onClosePreview={onClearPreview} onOpenPreview={onOpenPreview}/>}
       </div>}
       </div>
