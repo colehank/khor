@@ -73,16 +73,7 @@ for line in sys.stdin:
             }
         })
         .await
-        .unwrap_or_else(|_| {
-            let current = state.borrow();
-            panic!(
-                "state wait timed out: problem={:?} content={:?} url={} transport={}",
-                current.problem,
-                current.content,
-                current.url,
-                current.transport.is_some()
-            )
-        });
+        .unwrap();
     }
     wait(&mut state, |s| {
         s.problem == Some(Problem::RendererUnavailable)
@@ -312,7 +303,16 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
             }
         })
         .await
-        .unwrap();
+        .unwrap_or_else(|_| {
+            let current = state.borrow();
+            panic!(
+                "lifecycle state wait timed out: problem={:?} content={:?} url={} transport={}",
+                current.problem,
+                current.content,
+                current.url,
+                current.transport.is_some()
+            )
+        });
     }
     async fn emit(io: &mut tokio::net::unix::OwnedWriteHalf, value: Value) {
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
