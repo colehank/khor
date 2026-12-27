@@ -7,6 +7,9 @@
 
 use khor_terminal::{GridSnapshot, TerminalEngine};
 
+mod adapter;
+pub use adapter::{MobileAdapter, MobileTransport};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lifecycle {
     Foreground,
