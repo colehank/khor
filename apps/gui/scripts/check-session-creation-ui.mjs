@@ -41,6 +41,8 @@ try{
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'selecting a session keeps the unified creation tab');
   assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
   assert.equal(await page.locator('[data-import-peek]').count(),0,'selection does not create a second preview panel');
+  await page.locator('[data-import-preview-bar]:visible').waitFor();
+  assert.equal(await page.locator('[data-import-preview-bar]:visible').count(),1,'desktop selection shows the latest-message preview at the Atlas footer');
   assert.equal(await page.locator('[data-import-confirm]').isEnabled(),true,'previewing an importable row enables the top action');
   assert.equal((await page.locator('[data-import-confirm]').innerText()).trim(),'导入','top action follows the current preview row without a batch count');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
@@ -82,6 +84,7 @@ try{
     assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
     await mobile.locator('[data-import-row] .session-import-entry-main').first().click();
     await mobile.locator('[data-import-preview-bar]:visible').waitFor();
+    assert.equal(await mobile.locator('[data-session-bar-under] [data-import-preview-bar]:visible').count(),1,'mobile selection seats the preview in Khor bottom bar');
     assert(await mobile.locator('[data-import-page]:visible').boundingBox().then(box=>!!box&&box.width>300),'mobile peek keeps the import tree mounted');
     assert.equal(await mobile.locator('[data-import-peek]').count(),0,'mobile selection does not create a second preview panel');
     assert(await mobile.locator('[data-import-preview-bar]:visible').innerText().then(text=>text.trim().length>0),'existing bottom bar shows the selected latest message');

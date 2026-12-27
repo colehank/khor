@@ -6,7 +6,7 @@ import {NewSessionPage} from '@/views/NewSessionPage';
 import {SessionImportSidebar} from '@/views/SessionImportSidebar';
 import {readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {SessionFace} from '@/components/SessionFace';
-import {BarSeat,useInBar} from '@/components/SessionBar';
+import {BarSeat} from '@/components/SessionBar';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {gui,menu,speaking} from '@/gen/catalog';
 import {agoOf} from '@/words';
@@ -74,7 +74,6 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
 }
 
 function ImportSessionPreviewBar({preview,onClosePreview}:{preview:ImportPreview;onClosePreview:()=>void}){
-  const inBar=useInBar();
   const [message,setMessage]=useState('');
   const [loading,setLoading]=useState(false);
   const [failed,setFailed]=useState(false);
@@ -92,17 +91,16 @@ function ImportSessionPreviewBar({preview,onClosePreview}:{preview:ImportPreview
   useEffect(()=>{
     let alive=true;
     setMessage('');setFailed(false);
-    if(!inBar||preview.pending||!preview.locator){setLoading(false);return;}
+    if(preview.pending||!preview.locator){setLoading(false);return;}
     setLoading(true);
     const controller=new AbortController();
     void readImportMessage(preview,controller.signal).then(value=>{
       if(alive)setMessage(value);
     },()=>{if(alive)setFailed(true);}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;controller.abort();};
-  },[inBar,preview]);
+  },[preview]);
   const updatedAt=preview.row.updated_at?Date.parse(preview.row.updated_at):NaN;
   const updated=Number.isFinite(updatedAt)?agoOf(Math.max(0,Date.now()-updatedAt)):'';
-  if(!inBar)return null;
   const latest=preview.pending||loading?gui.import_reading:preview.issue?preview.issue:failed?gui.content_unreadable:message||gui.chat_empty;
   return <BarSeat at="under">
     <div data-import-preview-bar aria-label={gui.import_preview} className="session-import-preview-bar">
