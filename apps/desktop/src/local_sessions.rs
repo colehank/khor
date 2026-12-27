@@ -298,6 +298,15 @@ fn same_endpoint(left: &Endpoint, right: &Endpoint) -> bool {
         && left.generation == right.generation
 }
 impl SessionHandle {
+    /// Re-read the current authority for the same session identity.
+    ///
+    /// A retired handle never becomes valid again. Read-only views may ask the
+    /// owning source for a fresh handle when the session host is replaced or
+    /// its observation binding rotates. Write paths keep their original handle
+    /// and therefore continue to fail closed until explicitly reopened.
+    pub fn reattach(&self) -> Result<SessionHandle> {
+        self.source.attach(&self.authority.id)
+    }
     pub fn key(&self) -> SessionKey {
         SessionKey {
             source: LocalSourceKey {
@@ -862,6 +871,24 @@ mod tests {
         assert_eq!(handle.confirm(), Err(ReadFailure::Revoked));
         khor_protocol::save(&path, &session).unwrap();
         assert_eq!(handle.confirm(), Err(ReadFailure::Revoked));
+    }
+    #[test]
+    fn a_read_view_can_reattach_to_a_replaced_session_without_reviving_old_handle() {
+        let (directory, source, session) = fixture();
+        let old = source.attach(&session.id).unwrap();
+        let path = directory.path().join("sessions/session-one/session.json");
+        let mut changed = session.clone();
+        changed.generation = "generation-two".into();
+        changed.endpoint.generation = changed.generation.clone();
+        changed.endpoint.cookie = "replacement-source".into();
+        khor_protocol::save(&path, &changed).unwrap();
+
+        assert_eq!(old.confirm(), Err(ReadFailure::Revoked));
+        let fresh = old.reattach().unwrap();
+        assert_eq!(fresh.key().generation, "generation-two");
+        assert_eq!(fresh.confirm(), Ok(()));
+        assert_eq!(old.confirm(), Err(ReadFailure::Revoked));
+        drop(directory);
     }
     #[test]
     fn confirmed_permission_withdrawal_retires_the_bound_root() {
