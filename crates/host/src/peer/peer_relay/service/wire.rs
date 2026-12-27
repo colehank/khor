@@ -193,6 +193,7 @@ impl PeerHost {
         epoch: &str,
         until: Instant,
     ) -> Result<()> {
+        let mut consecutive_slow_checks = 0u8;
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if Instant::now() >= until {
@@ -209,11 +210,18 @@ impl PeerHost {
                     if current != epoch {
                         return error("forwarding gateway changed");
                     }
+                    consecutive_slow_checks = 0;
                 }
                 // A single slow disk read must not tear down an otherwise
-                // authenticated carrier. The absolute grant deadline remains
-                // the upper bound, and the next check will observe revocation.
-                Err(_) => continue,
+                // authenticated carrier. Repeated timeouts fail closed when
+                // authorization can no longer be checked, while the absolute
+                // grant deadline remains the upper bound.
+                Err(_) => {
+                    consecutive_slow_checks = consecutive_slow_checks.saturating_add(1);
+                    if consecutive_slow_checks >= 2 {
+                        return error("forwarding authorization check timed out");
+                    }
+                }
             }
         }
     }
