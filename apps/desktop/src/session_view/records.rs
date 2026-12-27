@@ -17,6 +17,11 @@ use std::sync::{
 };
 use std::time::Duration;
 type Result<T> = std::result::Result<T, ReadFailure>;
+
+fn replacement_reply_ready(reloading: bool, reply: &Result<CliObservationReadReply>) -> bool {
+    reloading && reply.is_ok()
+}
+
 struct Fetched {
     handle: CliReadHandle,
     reader: String,
@@ -245,7 +250,7 @@ impl RecordsView {
                                 cx.notify();
                                 return;
                             }
-                            if this.reloading {
+                            if replacement_reply_ready(this.reloading, &reply) {
                                 this.stream = None;
                                 this.reloading = false;
                             }
@@ -474,5 +479,26 @@ impl Render for RecordsView {
                             .child("重新读取来源"),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authority_reload_keeps_snapshot_until_first_success() {
+        assert!(!replacement_reply_ready(
+            false,
+            &Ok(CliObservationReadReply::ReaderClosed)
+        ));
+        assert!(!replacement_reply_ready(
+            true,
+            &Err(ReadFailure::Unconfirmed)
+        ));
+        assert!(replacement_reply_ready(
+            true,
+            &Ok(CliObservationReadReply::ReaderClosed)
+        ));
     }
 }
