@@ -21,6 +21,12 @@ registry rejects a manifest whose `api_version` is not the current
 `PLUGIN_API_VERSION`, before lazy initialization. A registered manifest can be
 read without invoking the plugin.
 
+`Registry::revoke` is the explicit local kill switch. It removes the
+registration before returning and drops the lazily-created plugin instance, so
+subsequent invocations return no capability. Revocation does not grant a new
+capability or alter Trust records. A remote or third-party extension still
+needs an outer process boundary and an explicit Host authorization policy.
+
 The manifest contains no device identity, credential, path, process handle,
 network address or arbitrary permission. Authorization remains in Trust and
 Host. A capability appearing in a manifest is an inventory fact, not a grant.
@@ -29,8 +35,8 @@ Host. A capability appearing in a manifest is an inventory fact, not a grant.
 
 `plugins/text-stats` is the independent example. It reports its package version
 through the manifest and remains a small Core dependency. The Runtime tests
-cover both accepted metadata and rejection of an incompatible API version
-without starting the plugin.
+cover accepted metadata, rejection of an incompatible API version without
+starting the plugin, and immediate local revocation with instance cleanup.
 
 ```sh
 cargo test -p khor-runtime -p khor-host -p khor-text-stats --locked

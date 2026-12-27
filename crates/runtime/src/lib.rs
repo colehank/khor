@@ -86,6 +86,14 @@ impl<K: Ord> Registry<K> {
         self.handlers.contains_key(key)
     }
 
+    /// Revoke one registration and drop its live instance immediately.
+    ///
+    /// Revocation is local to this registry. It removes the capability before
+    /// returning, so a later invocation cannot reach the retired handler.
+    pub fn revoke(&mut self, key: &K) -> bool {
+        self.handlers.remove(key).is_some()
+    }
+
     pub fn manifest(&self, key: &K) -> Option<PluginManifest> {
         self.handlers.get(key).map(|registered| registered.manifest)
     }
@@ -182,5 +190,40 @@ mod tests {
         assert_eq!(manifest.version, "2.3.4");
         assert_eq!(manifest.api_version, PLUGIN_API_VERSION);
         assert!(manifest.compatible());
+    }
+
+    #[test]
+    fn revocation_removes_capability_and_drops_the_live_instance() {
+        static DROPS: AtomicUsize = AtomicUsize::new(0);
+        struct Revocable;
+        impl Drop for Revocable {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        impl Default for Revocable {
+            fn default() -> Self {
+                Self
+            }
+        }
+        impl TextPlugin for Revocable {
+            const CAPABILITY: &'static str = "revocable";
+            fn run(&self, input: &str) -> String {
+                input.to_owned()
+            }
+        }
+
+        DROPS.store(0, Ordering::Relaxed);
+        let mut registry = Registry::default();
+        assert!(registry.register::<Revocable>("revocable"));
+        assert_eq!(
+            registry.invoke(&"revocable", "before").as_deref(),
+            Some("before")
+        );
+        assert!(registry.revoke(&"revocable"));
+        assert!(!registry.contains(&"revocable"));
+        assert!(registry.invoke(&"revocable", "after").is_none());
+        assert_eq!(DROPS.load(Ordering::Relaxed), 1);
+        assert!(!registry.revoke(&"revocable"));
     }
 }
