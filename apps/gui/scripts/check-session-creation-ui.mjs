@@ -36,12 +36,14 @@ try{
   const firstTreeRow=page.locator('[data-import-row] [role="treeitem"]').first();
   await firstTreeRow.focus();await firstTreeRow.press('ArrowDown');
   assert.equal(await page.locator('[data-import-row] [role="treeitem"]').nth(1).evaluate(node=>node===document.activeElement),true,'tree rows support keyboard navigation');
-  const firstRow=page.locator('[data-import-row] .session-import-entry-main').first();
+  const firstRow=page.locator('[data-import-row]').filter({hasText:'可导入'}).locator('.session-import-entry-main').first();
   await firstRow.click();
   await page.locator('[data-import-peek]').waitFor();
   assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'selecting a session keeps the unified creation tab');
   assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
   assert.match(await page.locator('[data-import-peek]').innerText(),/只读预览/,'selection renders the latest-message peek');
+  assert.equal(await page.locator('[data-import-confirm]').isEnabled(),true,'previewing an importable row enables the top action');
+  assert.match(await page.locator('[data-import-confirm]').innerText(),/导入 1/,'top action follows the current preview row');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
 
   await page.getByRole('radio',{name:'新建'}).click();

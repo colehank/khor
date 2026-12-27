@@ -440,8 +440,16 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
             const existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
             const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
             const mark=sessionKind('observe',row.agent);
+            const openRow=()=>{
+              // Atlas uses the current preview as the single import selection.
+              // This keeps the Finder row clean while making the top-right
+              // action immediately reflect the item being inspected.
+              setPicked(action==='import'&&!existing?new Map([[key,{home:home!,row}]]):new Map());
+              setImported(0);
+              void showPreview(row);
+            };
             return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
-              <button type="button" role="treeitem" aria-level={3} aria-selected={previewKey===key} tabIndex={focusKey===key?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>void showPreview(row))} className="session-import-entry-main" onClick={()=>void showPreview(row)}>
+              <button type="button" role="treeitem" aria-level={3} aria-selected={previewKey===key} tabIndex={focusKey===key?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,openRow)} className="session-import-entry-main" onClick={openRow}>
                 <span data-import-session-icon className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-6')}</span>
                 <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
                 <span className="session-import-entry-state"><span>{state}</span><small>{importRowStats(row)}</small></span>
