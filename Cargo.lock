@@ -3888,7 +3888,9 @@ dependencies = [
  "khor-text-stats",
  "khor-workbench",
  "libc",
+ "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

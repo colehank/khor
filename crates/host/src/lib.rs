@@ -9,6 +9,17 @@ use khor_workbench::{Executor, TaskError};
 
 pub use khor_resource_graph::Scope;
 
+/// Local package administration exposed through the composition root.
+///
+/// Keeping the catalog behind this facade prevents application crates from
+/// depending on the runtime implementation layer directly. It also gives
+/// future hosts a stable place to add policy or audit hooks around package
+/// lifecycle operations.
+pub mod package {
+    pub use khor_runtime::catalog::Catalog;
+    pub use khor_runtime::helper::{HelperOutput, HelperPolicy};
+}
+
 /// Local administration of an execution node. Only a Client is given to the Workbench.
 pub struct Node {
     id: String,

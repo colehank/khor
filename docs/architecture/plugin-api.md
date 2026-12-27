@@ -126,3 +126,30 @@ libraries, execute package code during discovery, provide a package market, or
 pretend that permission names are an operating-system sandbox. A future Host
 authorization layer must map the declared names to real Trust grants before
 exposing a helper to a remote node.
+
+## Local author CLI
+
+The `khor-cli` binary exposes the same boundary without requiring an extension
+author to compile Khor or link against an in-process plugin registry. The
+commands operate on a local catalog only. `--root PATH` selects the catalog,
+and `KHOR_PACKAGE_ROOT` supplies the default when present. Otherwise the
+default is `~/.khor/packages`.
+
+```sh
+khor-cli --root ./catalog package install package.json
+khor-cli --root ./catalog helper install author.local helper.json
+khor-cli --root ./catalog package list
+khor-cli --root ./catalog helper inspect author.local
+khor-cli --root ./catalog helper run author.local request.json \
+  --allow package.read --timeout-ms 1000 \
+  --max-output-bytes 65536 --max-memory-bytes 16777216
+khor-cli --root ./catalog helper revoke author.local
+khor-cli --root ./catalog package upgrade package-1.1.0.json
+khor-cli --root ./catalog package uninstall author.local
+```
+
+Package and helper source files must be regular, non-symlink files and are
+bounded to 256 KiB before parsing. Commands emit deterministic JSON records so
+an audit log can capture the manifest, selected policy and lifecycle result.
+The CLI does not add a download path or a dynamic loader. `plugin` is accepted
+as an alias for `package` to keep the local author vocabulary explicit.
