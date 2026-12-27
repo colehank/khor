@@ -213,6 +213,32 @@ mod tests {
         );
     }
     #[test]
+    fn continuous_attach_preserves_confirmed_content_during_authority_reload() {
+        let mut stream = CliStream::new(binding());
+        let first = stream.attach(false);
+        assert_eq!(
+            stream.apply(first, page(2, 0, &["before"])),
+            Advance::Changed
+        );
+        let replacement = stream.attach(true);
+        assert!(stream.visible);
+        assert!(!stream.confirmed);
+        assert_eq!(stream.records().count(), 1);
+        assert_eq!(stream.apply(first, page(2, 1, &["late"])), Advance::Ignored);
+        assert!(stream.records().any(|record| matches!(
+            record,
+            CliTranscriptEvent::Message { text, .. } if text == "before"
+        )));
+        assert_eq!(
+            stream.apply(replacement, page(3, 0, &["after"])),
+            Advance::Changed
+        );
+        assert!(stream.records().any(|record| matches!(
+            record,
+            CliTranscriptEvent::Message { text, .. } if text == "after"
+        )));
+    }
+    #[test]
     fn a_confirmed_other_binding_clears_only_this_observers_window() {
         let mut stream = CliStream::new(binding());
         let epoch = stream.attach(false);

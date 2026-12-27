@@ -100,6 +100,11 @@ authority. A full scan removes only independently confirmed withdrawn records,
 never an unseen record from an incomplete scan. At most 16 view entities are
 cached; drafts and unresolved input protect a view from automatic eviction.
 
+When a temporary identity or authorization change requires reattaching a
+records view, the last confirmed records remain visible with a non-blocking
+status notice. The replacement stream is installed only after its first complete
+reply. A confirmed withdrawal still clears and retires the affected view.
+
 Writer readiness is independently refreshed from the Host and expires after
 750ms without a new confirmation, measured conservatively from query start.
 Output and readiness each have at most one in-flight request per view; output
