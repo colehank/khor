@@ -177,16 +177,44 @@ impl PeerHost {
             return error("use the explicit terminal or forwarding-only entry");
         }
         let owner = Arc::new(self.store.peer_relay_gateway_lock()?);
-        let epoch = khor_protocol::token()?;
-        let now = millis()?;
-        self.edit_forwarding(|record| {
-            record.forwarding = Some(Record {
-                epoch: epoch.clone(),
-                clock: now,
-                grants: Vec::new(),
-            });
-            Ok(())
-        })?;
+        // Starting the service after a process restart must not revoke every
+        // still-valid forwarding grant. The explicit `forward-reset` command
+        // remains the owner-controlled fencing operation for suspend, clock
+        // correction, or an intentional trust reset.
+        let (epoch, now) = match self.store.read_record::<PairRecord>()? {
+            Some(record) => match record.forwarding {
+                Some(ref forwarding) => {
+                    record.validate(self.id)?;
+                    (forwarding.epoch.clone(), forwarding.clock)
+                }
+                None => {
+                    let epoch = khor_protocol::token()?;
+                    let now = millis()?;
+                    self.edit_forwarding(|record| {
+                        record.forwarding = Some(Record {
+                            epoch: epoch.clone(),
+                            clock: now,
+                            grants: Vec::new(),
+                        });
+                        Ok(())
+                    })?;
+                    (epoch, now)
+                }
+            },
+            None => {
+                let epoch = khor_protocol::token()?;
+                let now = millis()?;
+                self.edit_forwarding(|record| {
+                    record.forwarding = Some(Record {
+                        epoch: epoch.clone(),
+                        clock: now,
+                        grants: Vec::new(),
+                    });
+                    Ok(())
+                })?;
+                (epoch, now)
+            }
+        };
         self.forwarding = Some(Arc::new(Gateway {
             checks: check_io::CheckIo::new(owner.clone())?,
             _owner: owner,
@@ -472,6 +500,26 @@ mod tests {
             host.store.peer_relay_gateway_lock().is_err(),
             "reset released the unique service owner"
         );
+    }
+    #[test]
+    fn restarting_forwarding_service_preserves_epoch() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("peer");
+        let first = PeerHost::initialize(&path)
+            .unwrap()
+            .with_peer_relay()
+            .unwrap();
+        let record: PairRecord = first.store.read_record().unwrap().unwrap();
+        let epoch = record.forwarding.as_ref().unwrap().epoch.clone();
+        drop(first);
+
+        let second = PeerHost::initialize(&path)
+            .unwrap()
+            .with_peer_relay()
+            .unwrap();
+        let record: PairRecord = second.store.read_record().unwrap().unwrap();
+        assert_eq!(record.forwarding.as_ref().unwrap().epoch, epoch);
+        assert!(second.store.peer_relay_gateway_lock().is_err());
     }
     #[test]
     fn all_sessions_and_handles_share_eight_slots_and_reclaim_closed_owners() {
