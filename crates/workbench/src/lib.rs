@@ -4,6 +4,7 @@ pub mod browser;
 #[cfg(feature = "durable")]
 pub mod durable;
 pub mod editor;
+pub mod git;
 pub mod routing;
 
 pub struct Task {
