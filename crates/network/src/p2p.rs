@@ -196,7 +196,13 @@ impl OpenedConnection {
 
 #[derive(Default)]
 struct DeviceState {
-    address: Option<SocketAddr>,
+    /// Last authenticated route hint. It is an enum so relay-only recovery
+    /// cannot accidentally fall through an IP-only path.
+    address: Option<Address>,
+    /// Monotonic local generation. Every endpoint change or explicit
+    /// invalidation advances it before a replacement dial is allowed.
+    route_generation: u64,
+    /// A stale marker consumed only after a fresh carrier authenticates.
     changed: bool,
     isolated: Option<Arc<Outbound>>,
     reprobe: reprobe::Activity,
@@ -223,7 +229,6 @@ impl Outbound {
     /// Release isolation capacity as soon as this generation is retired.
     /// Endpoint shutdown is bounded separately and the owner is no longer
     /// reachable from device state after retirement.
-    #[cfg(feature = "peer-relay")]
     fn release_slot(&self) {
         if let Ok(mut permit) = self.permit.lock() {
             permit.take();
@@ -233,6 +238,7 @@ impl Outbound {
 
 pub struct DirectEndpoint {
     config: NetworkConfig,
+    bind: Address,
     endpoint: Endpoint,
     hints: MemoryLookup,
     devices: std::sync::Mutex<BTreeMap<DeviceId, DeviceGate>>,
@@ -322,6 +328,7 @@ impl DirectEndpoint {
         let device = self.device(peer)?;
         let owner = {
             let mut state = device.lock().await;
+            state.route_generation = state.route_generation.wrapping_add(1);
             state.changed = true;
             state.isolated.take()
         };
@@ -358,6 +365,7 @@ impl DirectEndpoint {
             build_with_until(identity.key(), bind, hints.clone(), true, &config, deadline).await?;
         Ok(Self {
             config,
+            bind,
             endpoint,
             hints,
             devices: Default::default(),
@@ -504,9 +512,15 @@ impl DirectEndpoint {
     async fn dial_relay(&self, peer: DeviceId, alpn: &'static [u8]) -> Result<OpenedConnection> {
         tokio::time::timeout(WITHIN, async {
             let device = self.device(peer)?;
-            let _gate = device.lock().await;
+            let mut generation = device.lock().await;
             if self.closed.load(Ordering::Acquire) || self.endpoint.is_closed() {
                 return error("endpoint closed");
+            }
+            if generation.address != Some(Address::Relay) {
+                generation.route_generation = generation.route_generation.wrapping_add(1);
+                generation.changed = generation.address.is_some();
+                generation.address = Some(Address::Relay);
+                generation.isolated.take();
             }
             let url = self
                 .config
@@ -523,6 +537,7 @@ impl DirectEndpoint {
                 return error("relay endpoint closed or peer identity mismatch");
             }
             self.config.check_connection(&connection)?;
+            generation.changed = false;
             Ok(OpenedConnection {
                 delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
@@ -536,7 +551,20 @@ impl DirectEndpoint {
                     recoveries: 0,
                     probe_attempts: 0,
                 },
-                recovery: None,
+                recovery: Some(recovery::Recovery {
+                    endpoint: self.endpoint.clone(),
+                    device: device.clone(),
+                    probes: self.probes.clone(),
+                    closed: self.closed.clone(),
+                    alpn,
+                    bind: self.bind,
+                    isolation_slots: self.isolation_slots.clone(),
+                    active_requests: Arc::new(AtomicU64::new(0)),
+                    active_started: Arc::new(AtomicU64::new(0)),
+                    stage: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+                    attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    recent: Arc::new(std::sync::Mutex::new(None)),
+                }),
                 config: self.config.clone(),
             })
         })
@@ -563,9 +591,10 @@ impl DirectEndpoint {
             if self.closed.load(Ordering::Acquire) || self.endpoint.is_closed() {
                 return error("endpoint closed");
             }
-            if generation.address != Some(address) {
+            if generation.address != Some(Address::Ip(address)) {
+                generation.route_generation = generation.route_generation.wrapping_add(1);
                 generation.changed = generation.address.is_some();
-                generation.address = Some(address);
+                generation.address = Some(Address::Ip(address));
                 generation.isolated.take(); // A live Client keeps its own lease.
             }
             let mut hint = EndpointAddr::new(peer).with_ip_addr(address);
@@ -644,8 +673,10 @@ impl DirectEndpoint {
                 _owner: owner,
                 transport,
                 recovery: self.config.automatic().then(|| recovery::Recovery {
-                    endpoint: self.endpoint.clone(), hints: self.hints.clone(), device: device.clone(),
+                    endpoint: self.endpoint.clone(), device: device.clone(),
                     probes: self.probes.clone(), closed: self.closed.clone(), alpn,
+                    bind: self.bind,
+                    isolation_slots: self.isolation_slots.clone(),
                     active_requests: Arc::new(AtomicU64::new(0)), active_started: Arc::new(AtomicU64::new(0)),
                     stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
                 }),
@@ -1044,7 +1075,7 @@ mod tests {
         let silent = std::net::UdpSocket::bind("127.0.0.1:0")?;
         silent.set_nonblocking(true)?;
         let old_address = silent.local_addr()?;
-        caller.device(server.id())?.lock().await.address = Some(old_address);
+        caller.device(server.id())?.lock().await.address = Some(Address::Ip(old_address));
         let primary = caller.endpoint.clone();
         let stale_hint = EndpointAddr::new(server.id()).with_ip_addr(old_address);
         let pending = tokio::spawn(async move { primary.connect(stale_hint, ALPN).await });
@@ -1076,6 +1107,14 @@ mod tests {
             "clean dial required the primary dial to return first"
         );
         assert_eq!(client.remote_id(), server.id());
+        let gate = caller.device(server.id())?;
+        let state = gate.lock().await;
+        assert_eq!(state.address, Some(Address::Ip(server.addresses()[0])));
+        assert!(
+            state.route_generation >= 1,
+            "new endpoint did not advance route generation"
+        );
+        drop(state);
         let (mut send, mut recv) = client.open_bi().await?;
         send.write_all(b"one authenticated request").await?;
         send.finish()?;
@@ -1090,6 +1129,29 @@ mod tests {
         caller.close().await;
         server.close().await;
         serving.await??;
+        Ok(())
+    }
+
+    #[cfg(feature = "peer-relay")]
+    #[tokio::test]
+    async fn peer_relay_reset_advances_route_generation_before_replacement() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let caller = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
+        let peer = PrivateStore::initialize(&directory.path().join("peer"))?.identity()?;
+        let endpoint = DirectEndpoint::bind(&caller, "127.0.0.1:0".parse()?).await?;
+        let gate = endpoint.device(peer.id())?;
+        {
+            let mut state = gate.lock().await;
+            state.address = Some(Address::Ip("127.0.0.1:9".parse()?));
+            state.route_generation = 4;
+            state.changed = false;
+        }
+        endpoint.reset_peer_relay_route(peer.id()).await?;
+        let state = gate.lock().await;
+        assert_eq!(state.route_generation, 5);
+        assert!(state.changed);
+        drop(state);
+        endpoint.close().await;
         Ok(())
     }
 
@@ -1129,7 +1191,8 @@ mod tests {
             main.devices.lock().unwrap().insert(
                 hint.id,
                 Arc::new(Mutex::new(DeviceState {
-                    address: Some(*hint.ip_addrs().next().unwrap()),
+                    address: Some(Address::Ip(*hint.ip_addrs().next().unwrap())),
+                    route_generation: 0,
                     changed: true,
                     isolated: Some(owner.clone()),
                     reprobe: Default::default(),

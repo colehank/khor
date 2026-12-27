@@ -8,11 +8,14 @@ use std::{
 #[derive(Clone)]
 pub(super) struct Recovery {
     pub endpoint: Endpoint,
-    pub hints: MemoryLookup,
     pub device: DeviceGate,
     pub probes: Arc<Semaphore>,
     pub closed: Arc<AtomicBool>,
     pub alpn: &'static [u8],
+    /// The original bind policy is retained so a recovery carrier can be
+    /// created without consulting the primary endpoint's route cache.
+    pub bind: Address,
+    pub isolation_slots: Arc<Semaphore>,
     pub attempts: Arc<AtomicU64>,
     pub active_requests: Arc<AtomicU64>,
     pub active_started: Arc<AtomicU64>,
@@ -575,39 +578,53 @@ impl OpenedConnection {
             if recovery.closed.load(Ordering::Acquire) {
                 return error("endpoint closed");
             }
+            let route = state.address.ok_or("peer route hint missing")?;
+            // Retire both the route generation and its owner before dialing.
+            // A failed outer connection must never keep its old MemoryLookup
+            // carrier eligible for the replacement.
+            state.route_generation = state.route_generation.wrapping_add(1);
+            let recovery_generation = state.route_generation;
+            state.changed = true;
+            let stale_owner = state.isolated.take();
+            drop(state);
             self.connection
                 .close(1u32.into(), b"unresponsive business transport");
             let mut paths = self.connection.paths_stream();
             if paths.wait_any(|_| false).await.is_some() {
                 return error("connection did not close");
             }
-            let address = state.address.ok_or("peer IP hint missing")?;
-            let hint = EndpointAddr::new(self.remote_id())
-                .with_ip_addr(address)
-                .with_relay_url(
-                    self.config
-                        .relay_url()
-                        .ok_or("relay not configured")?
-                        .clone(),
-                );
-            recovery.hints.set_endpoint_info(hint.clone());
-            let connection = recovery.endpoint.connect(hint, recovery.alpn).await?;
+            if let Some(owner) = stale_owner {
+                owner.release_slot();
+                let endpoint = owner.endpoint.clone();
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
+                });
+            }
+            let (connection, owner) = recovery
+                .fresh_dial(self.remote_id(), route, &self.config, deadline)
+                .await?;
             if recovery.closed.load(Ordering::Acquire) || connection.remote_id() != self.remote_id()
             {
                 connection.close(1u32.into(), b"closed or identity changed");
                 return error("recovery closed or identity mismatch");
             }
             self.config.check_connection(&connection)?;
-            state.isolated.take();
+            let mut state = recovery.device.lock().await;
+            if state.route_generation != recovery_generation {
+                connection.close(1u32.into(), b"route generation superseded");
+                return error("route generation superseded during recovery");
+            }
+            state.isolated = Some(owner.clone());
             state.changed = false;
+            let local_addresses = owner.endpoint.bound_sockets();
             Ok(Self {
                 delivery_progress: AtomicU64::new(0),
                 connection,
-                _owner: None,
+                _owner: Some(owner),
                 transport: TransportInfo {
                     address_discovery: None,
-                    isolated: false,
-                    local_addresses: recovery.endpoint.bound_sockets(),
+                    isolated: true,
+                    local_addresses,
                     mode: self.config.mode(),
                     paths: vec![],
                     recoveries: self.transport.recoveries.saturating_add(1),
@@ -621,6 +638,56 @@ impl OpenedConnection {
     }
 }
 impl Recovery {
+    async fn fresh_dial(
+        &self,
+        peer: DeviceId,
+        route: Address,
+        config: &NetworkConfig,
+        deadline: tokio::time::Instant,
+    ) -> Result<(Connection, Arc<Outbound>)> {
+        let permit = self
+            .isolation_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| std::io::Error::other("fresh recovery carrier capacity reached"))?;
+        let bind = match self.bind {
+            Address::Relay => Address::Relay,
+            Address::Ip(mut bind) => {
+                bind.set_port(0);
+                Address::Ip(bind)
+            }
+        };
+        let hint = match route {
+            Address::Relay => EndpointAddr::new(peer)
+                .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone()),
+            Address::Ip(address) => {
+                let mut hint = EndpointAddr::new(peer).with_ip_addr(address);
+                if config.automatic() {
+                    hint = hint
+                        .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone());
+                }
+                hint
+            }
+        };
+        let hints = MemoryLookup::default();
+        hints.set_endpoint_info(hint.clone());
+        let endpoint = build_with_until(
+            self.endpoint.secret_key().clone(),
+            bind,
+            hints,
+            false,
+            config,
+            deadline,
+        )
+        .await?;
+        let owner = Arc::new(Outbound {
+            endpoint,
+            permit: std::sync::Mutex::new(Some(permit)),
+        });
+        let connection = connect_native(&owner.endpoint, hint, self.alpn, config).await?;
+        Ok((connection, owner))
+    }
+
     async fn probe(
         &self,
         original: &OpenedConnection,
@@ -640,7 +707,7 @@ impl Recovery {
             ._owner
             .as_ref()
             .map_or(&self.endpoint, |owner| &owner.endpoint);
-        let Some(address) = state.address else {
+        let Some(Address::Ip(address)) = state.address else {
             return Probe::Unavailable;
         };
         let mut hint = EndpointAddr::new(original.remote_id()).with_ip_addr(address);
