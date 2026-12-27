@@ -107,6 +107,21 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/browser/host_view.py --route "$ROUTE" \
 
 `SHORT_PRIVATE_LAB` 必须是当前用户的 0700 私有目录；macOS Unix socket 路径有限，夹具要求根路径短于 65 字节。浏览器包对明确的 HTTP 网页使用 WebContent ATS 许可；HTTPS 保留系统 TLS 信任，自签名证书只在私有 fixture delegate 内校验。未测量原生 RSS／能耗／长稳，不据此声称性能预算通过。
 
+## 工作台表面适配（生产切片）
+
+`khor_workbench::browser::BrowserSurface` 是原生内容适配器与工作台之间的
+无网络状态契约。它持有当前 `Page` 和导航票据，统一处理导航、位置、网络、内容
+和关闭事件，并把旧票据事件交给 `Page` 的代次检查。它不创建身份、Endpoint、
+租约或代理，也不执行任何重试。
+
+Desktop 的 `BrowserClient` 已通过 `BrowserSurface` 驱动所有页面状态变化；GPUI
+`BrowserWindow` 继续负责地址编辑、明确的本机／借网出口选择、状态展示和用户触发
+的 Open／Retry／Focus／Close。未来的移动端或其他渲染器可以复用同一表面契约，
+而无需依赖 GPUI 或复制迟到事件防护。
+
+这只是生产接入切片。真实 WebView 生命周期、物理多机借网、移动端原生适配、换网
+和能耗验收仍未完成，不能把 headless surface 测试当作完整 P4.4 交付。
+
 ## 应用侧租约持有者（内部 API）
 
 Desktop 的可选 `browser` feature 提供 `browser_client::BrowserClient`，普通构建不开启。调用方明确给定 local 或 `BrowserOpen`、URL、已有 Host 的私有目录、私有临时缓存及可信原生 helper；它不创建身份、Endpoint 或 Node。每个打开视图按需启动一个线程，最多四个视图；命令队列四条、状态只保留最新快照。Drop 取消租约和 helper，子进程回收后才释放视图容量。
