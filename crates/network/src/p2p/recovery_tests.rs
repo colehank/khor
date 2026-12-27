@@ -289,13 +289,77 @@ async fn same_connection_healthy_stream_prevents_path_failure_guess() -> Result<
 async fn strict_relay_activity_has_no_direct_probe_or_ip_socket() -> Result<()> {
     let (fixture, connection) = Fixture::start_mode("relay_only").await?;
     assert!(fixture.caller.addresses().is_empty());
-    assert!(connection.recovery.is_none());
+    // Relay-only connections still receive stale-route recovery, but the
+    // recovery probe remains strict and cannot invent a direct IP route.
+    assert!(connection.recovery.is_some());
     let before = connection.stats().frame_tx.reach_out;
     for _ in 0..32 {
         connection.reprobe_after_activity(tokio::time::Instant::now() + WITHIN);
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(connection.stats().frame_tx.reach_out, before);
+    fixture.close(&connection).await
+}
+
+#[tokio::test]
+async fn relay_redial_retires_the_old_route_and_uses_a_fresh_carrier() -> Result<()> {
+    let (fixture, connection) = Fixture::start_mode("relay_only").await?;
+    let peer = connection.remote_id();
+    let before = fixture.caller.device(peer)?.lock().await.route_generation;
+
+    let replacement = connection
+        .redial_until(tokio::time::Instant::now() + WITHIN)
+        .await?;
+    let gate = fixture.caller.device(peer)?;
+    let state = gate.lock().await;
+    assert!(
+        state.route_generation > before,
+        "redial did not invalidate the route generation"
+    );
+    assert!(!state.changed, "fresh relay carrier remained marked stale");
+    assert!(
+        replacement._owner.is_some(),
+        "redial reused the primary endpoint"
+    );
+    assert!(replacement.paths().iter().any(|path| {
+        path.is_selected() && matches!(path.remote_addr(), iroh::TransportAddr::Relay(_))
+    }));
+    drop(state);
+    fixture.close(&replacement).await
+}
+
+#[tokio::test]
+async fn redial_is_blocked_after_local_endpoint_revocation() -> Result<()> {
+    let (fixture, connection) = Fixture::start_mode("relay_only").await?;
+    connection
+        .recovery
+        .as_ref()
+        .ok_or("recovery missing")?
+        .closed
+        .store(true, Ordering::Release);
+    let error = match connection
+        .redial_until(tokio::time::Instant::now() + WITHIN)
+        .await
+    {
+        Ok(_) => return error("revoked endpoint was allowed to redial"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("endpoint closed"));
+    fixture.close(&connection).await
+}
+
+#[tokio::test]
+async fn redial_reports_an_offline_peer_without_reusing_the_old_carrier() -> Result<()> {
+    let (fixture, connection) = Fixture::start_mode("relay_only").await?;
+    fixture.serving.close().await;
+    let error = match connection
+        .redial_until(tokio::time::Instant::now() + WITHIN)
+        .await
+    {
+        Ok(_) => return error("offline peer unexpectedly redialed"),
+        Err(error) => error,
+    };
+    assert!(!error.to_string().is_empty());
     fixture.close(&connection).await
 }
 
