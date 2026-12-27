@@ -5,7 +5,7 @@
 //! engine and the authenticated authority together, so a backgrounded or
 //! detached view cannot write to the remote session accidentally.
 
-use crate::{Lifecycle, MobileSnapshot, MobileTerminal, TouchAction};
+use crate::{Lifecycle, MobileAccess, MobileSnapshot, MobileTerminal, TouchAction};
 use khor_terminal::TerminalEngine;
 
 /// The small transport surface required by a native mobile view.
@@ -17,6 +17,12 @@ pub trait MobileTransport {
     type Error;
 
     fn send_input(&mut self, authority: u64, bytes: &[u8]) -> Result<(), Self::Error>;
+
+    /// Send a terminal-generated response, such as a DSR or mode query reply.
+    ///
+    /// This is a separate semantic channel from user input. Native transports
+    /// must route responses to the session host that owns terminal answering.
+    fn send_response(&mut self, authority: u64, bytes: &[u8]) -> Result<(), Self::Error>;
 
     fn send_resize(
         &mut self,
@@ -32,6 +38,7 @@ pub trait MobileTransport {
 pub struct MobileAdapter<E, T> {
     terminal: MobileTerminal<E>,
     transport: T,
+    access: MobileAccess,
 }
 
 impl<E, T> MobileAdapter<E, T>
@@ -43,6 +50,7 @@ where
         Self {
             terminal: MobileTerminal::new(engine),
             transport,
+            access: MobileAccess::Control,
         }
     }
 
@@ -52,6 +60,17 @@ where
 
     pub fn authority(&self) -> Option<u64> {
         self.terminal.authority()
+    }
+
+    pub fn access(&self) -> MobileAccess {
+        self.access
+    }
+
+    /// Change the locally enforced capability after the host has authorized it.
+    /// Observe mode keeps rendering and local scrolling, but never writes input,
+    /// resize messages or terminal-generated responses to the remote session.
+    pub fn set_access(&mut self, access: MobileAccess) {
+        self.access = access;
     }
 
     /// Attach an authority to this view. Replacing an existing authority
@@ -88,8 +107,10 @@ where
             .terminal
             .authority()
             .expect("feed_output returned replies without an authority");
-        for reply in replies {
-            self.transport.send_input(authority, &reply)?;
+        if self.access == MobileAccess::Control {
+            for reply in replies {
+                self.transport.send_response(authority, &reply)?;
+            }
         }
         Ok(true)
     }
@@ -100,6 +121,9 @@ where
             return Ok(false);
         };
         if self.terminal.lifecycle() != Lifecycle::Foreground {
+            return Ok(false);
+        }
+        if self.access != MobileAccess::Control {
             return Ok(false);
         }
         self.transport.send_input(authority, bytes)?;
@@ -117,6 +141,9 @@ where
             return Ok(false);
         }
         if let Some((columns, lines)) = resize {
+            if self.access != MobileAccess::Control {
+                return Ok(true);
+            }
             let authority = self
                 .terminal
                 .authority()
@@ -198,6 +225,7 @@ mod tests {
     #[derive(Default)]
     struct Transport {
         inputs: Vec<(u64, Vec<u8>)>,
+        responses: Vec<(u64, Vec<u8>)>,
         resizes: Vec<(u64, usize, usize)>,
         closed: bool,
         close_count: usize,
@@ -208,6 +236,11 @@ mod tests {
 
         fn send_input(&mut self, authority: u64, bytes: &[u8]) -> Result<(), Self::Error> {
             self.inputs.push((authority, bytes.to_vec()));
+            Ok(())
+        }
+
+        fn send_response(&mut self, authority: u64, bytes: &[u8]) -> Result<(), Self::Error> {
+            self.responses.push((authority, bytes.to_vec()));
             Ok(())
         }
 
@@ -241,10 +274,8 @@ mod tests {
         adapter.detach();
         assert!(!adapter.send_input(b"detached").unwrap());
         assert!(adapter.transport().closed);
-        assert_eq!(
-            adapter.transport().inputs,
-            vec![(7, b"input".to_vec()), (7, b"reply".to_vec())]
-        );
+        assert_eq!(adapter.transport().inputs, vec![(7, b"input".to_vec())]);
+        assert_eq!(adapter.transport().responses, vec![(7, b"reply".to_vec())]);
     }
 
     #[test]
@@ -281,5 +312,29 @@ mod tests {
         adapter.attach(9);
         assert_eq!(adapter.authority(), Some(9));
         assert_eq!(adapter.transport().close_count, 1);
+    }
+
+    #[test]
+    fn observer_renders_without_writing_or_answering() {
+        let mut adapter = MobileAdapter::new(Engine::new(), Transport::default());
+        adapter.attach(11);
+        adapter.set_access(MobileAccess::Observe);
+        assert_eq!(adapter.access(), MobileAccess::Observe);
+        assert!(adapter.feed_output(b"output").unwrap());
+        assert!(!adapter.send_input(b"blocked").unwrap());
+        assert!(
+            adapter
+                .apply_touch(TouchAction::Resize {
+                    columns: 100,
+                    lines: 30,
+                })
+                .unwrap()
+        );
+        assert!(adapter.apply_touch(TouchAction::ScrollLines(2)).unwrap());
+        assert!(adapter.transport().inputs.is_empty());
+        assert!(adapter.transport().responses.is_empty());
+        assert!(adapter.transport().resizes.is_empty());
+        assert_eq!(adapter.snapshot().columns, 100);
+        assert_eq!(adapter.snapshot().lines, 30);
     }
 }
