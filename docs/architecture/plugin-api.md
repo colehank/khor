@@ -56,9 +56,19 @@ caller has already selected and authorized, then returns a deterministic
 fenced Markdown document. It has no direct access to paths, devices, Trust,
 transport, processes or credentials. The registry still initializes it lazily.
 
-This package is a capability implementation, not a catalog or a dynamic
-installer. Independent-directory install, version selection, upgrade,
-uninstall and signature verification require a loader/catalog boundary and are
-not claimed by this package. Until that boundary exists, registration remains
-an explicit host decision and a workspace build is the reproducible delivery
-mechanism.
+This package is a capability implementation, while `khor_runtime::catalog`
+provides the independent-directory package metadata boundary. Version
+selection, install, upgrade and uninstall are covered there. Signature
+verification and dynamic code loading remain separate concerns. The catalog uses
+an independent directory, atomically publishes a manifest on install and
+upgrade, rejects path traversal, incompatible API versions and non-monotonic
+upgrades, and removes the package on uninstall. It still never loads
+executable code or grants a capability. Registration remains an explicit Host
+decision, and signature verification plus a dynamic loader remain separate
+future boundaries.
+
+The catalog boundary is covered by:
+
+```sh
+cargo test -p khor-runtime -p khor-markdown-export --locked
+```
