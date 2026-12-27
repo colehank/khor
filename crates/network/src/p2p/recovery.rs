@@ -583,6 +583,7 @@ impl OpenedConnection {
             // A failed outer connection must never keep its old MemoryLookup
             // carrier eligible for the replacement.
             state.route_generation = state.route_generation.wrapping_add(1);
+            let recovery_generation = state.route_generation;
             state.changed = true;
             let stale_owner = state.isolated.take();
             drop(state);
@@ -609,6 +610,10 @@ impl OpenedConnection {
             }
             self.config.check_connection(&connection)?;
             let mut state = recovery.device.lock().await;
+            if state.route_generation != recovery_generation {
+                connection.close(1u32.into(), b"route generation superseded");
+                return error("route generation superseded during recovery");
+            }
             state.isolated = Some(owner.clone());
             state.changed = false;
             let local_addresses = owner.endpoint.bound_sockets();
