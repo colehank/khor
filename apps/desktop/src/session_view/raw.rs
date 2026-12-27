@@ -762,9 +762,11 @@ mod tests {
     }
     #[test]
     fn busy_input_is_not_discardable_or_resumable() {
-        let mut state = RawState::default();
-        state.bytes = 4;
-        state.busy = true;
+        let mut state = RawState {
+            bytes: 4,
+            busy: true,
+            ..RawState::default()
+        };
         assert!(!state.discardable());
         assert!(!state.can_resume());
         assert!(state.unfinished());
