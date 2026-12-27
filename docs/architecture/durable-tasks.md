@@ -46,7 +46,7 @@ khor-task admin "$DATA" "$PRIVATE_ACTION"
 
 成果正文以有界原始字节保存，线上的正文使用base64。HTTP结果包含正文成果和一份独立HTTP状态报告；不保存完整HTTP头。每份成果的摘要绑定原Run、Task revision、input version、类型及实际字节，不能套在新输入上。一次执行完成只使当前版本显示 `results_available`，不宣称整个目标已经验收。
 
-进度不含goal、criteria、输入、命令、路径或敏感参数；它只包含引用、版本、状态与成果摘要。新建任务和缺少新字段的旧记录都保持 creator-only，历史 `view=true` 不会单独变成公开共享。owner 通过 `progress_access=true` 才会写入显式共享标记，让已通过 Host pairing admission 的 viewer 读取进度；`false` 撤销所有非-owner（包括原 creator）的进度读取。该兼容标记与旧 `view` 位分开保存，旧 JSON 缺字段按关闭共享处理。正文权限独立校验：原资源授权撤销、重授或Host换代后，保留私有成果但不将旧正文释放给新授权。恢复可从严格绑定原actor/admission摘要、授权摘要、路由、相对路径和操作号的旧journal归档证据；此私有接口不改变原路由回执权限。
+进度不含goal、criteria、输入、命令、路径或敏感参数；它只包含引用、版本、状态与成果摘要。新建任务和缺少新字段的旧记录都保持 creator-only，历史 `view=true` 不会单独变成公开共享。owner 通过 `progress_access=true` 才会写入显式共享标记，让已通过 Host pairing admission 的 viewer 读取进度；`false` 撤销所有非-owner（包括原 creator）的进度读取。该兼容标记与旧 `view` 位分开保存在 `task_meta_v1` 的独立记录中，旧 Head JSON 和旧 writer 都可继续读取，缺少 marker 按关闭共享处理。正文权限独立校验：原资源授权撤销、重授或Host换代后，保留私有成果但不将旧正文释放给新授权。恢复可从严格绑定原actor/admission摘要、授权摘要、路由、相对路径和操作号的旧journal归档证据；此私有接口不改变原路由回执权限。
 
 `body_grant`只对一个精确Artifact版本、当前配对主体与当前写者代次授权，最多一天。Host取单调floor与highwater时钟；本次运行的墙钟回拨不能复活已过期授权，重启使旧显式授权失效。`body_access`改变固定宽度的正文策略代次，使旧显式授权整体失效；撤销单个显式授权只删除。进度撤权不暗中撤正文，正文授权也不打开进度。
 
