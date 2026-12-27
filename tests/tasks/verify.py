@@ -125,6 +125,24 @@ def verify(route_bin, task_bin, interposer, parent):
         restored = confirmed({'op':'reconcile','task':task,'run':original['id']})
         assert restored['phase'] == 'completed' and restored['input_version'] == original['input_version']
         reference = restored['artifacts'][0]['reference']
+        # A second device can inspect the same completed run and fetch only the
+        # exact artifact reference granted to it. Both operations are read-only
+        # and must not create another business request.
+        d = root / 'd'
+        did = run(route_bin, 'init', d)['id']
+        run(route_bin, 'pair', d, bid)
+        run(route_bin, 'pair', b, did)
+        run(route_bin, 'grant-route', b, 'route', did, 60000)
+        task_ref = json.dumps({'node': bid, 'store': generation, 'task': task}, separators=(',', ':'))
+        confirmed({'op':'progress_access','task':task,'device':did,'allowed':True}, True)
+        confirmed({'op':'body_grant','reference':reference,'device':did,'ttl_seconds':30}, True)
+        cross_device = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'], '0')
+        assert cross_device['run']['state'] == 'confirmed', cross_device
+        assert cross_device['body']['state'] == 'confirmed', cross_device
+        assert base64.b64decode(cross_device['body']['value']['bytes_base64']) == b'\xff' * 32768
+        takeover = run(task_bin, 'takeover', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
+        assert takeover['state'] == 'confirmed' and takeover['value']['phase'] == 'completed', takeover
+        assert counts == ['/maximum']
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
         private = confirmed({'op':'body','reference':reference},True)
         assert base64.b64decode(private['bytes_base64']) == b'\xff' * 32768
