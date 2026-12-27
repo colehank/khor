@@ -282,6 +282,10 @@ impl FallbackTerminal {
         let Ok(Some((mut candidate, revision))) = ready else {
             return operation.await;
         };
+        // Keep the handoff observable without exposing identities, grants, or
+        // addresses. The recovery fixture uses this fixed local marker to
+        // release its deterministic fault at the Ready boundary.
+        eprintln!("{{\"peer_fallback\":{{\"stage\":\"candidate_ready\"}}}}");
         signal.request_handoff(revision);
         let mut restored_progress = signal.subscribe();
         let cancel_candidate = async {
@@ -321,6 +325,7 @@ impl FallbackTerminal {
         if !restored.ok {
             return Ok(restored);
         }
+        eprintln!("{{\"peer_fallback\":{{\"stage\":\"restored_original_binding\"}}}}");
         let reply = candidate
             .client()
             .act_within(retry, handoff_deadline, false)
@@ -369,6 +374,7 @@ impl FallbackTerminal {
         // the expired business deadline through redial and restore.
         let handoff_deadline = Instant::now() + HANDOFF_GRACE;
         drop(self.active.take());
+        eprintln!("{{\"peer_fallback\":{{\"stage\":\"active_path_failed\"}}}}");
         // The failed carrier may have left the DirectEndpoint's isolated
         // generation alive. Drop that generation before redialing, otherwise
         // the replacement can reuse the same stale outer route indefinitely.
@@ -404,6 +410,7 @@ impl FallbackTerminal {
                 return Err(original);
             }
         };
+        eprintln!("{{\"peer_fallback\":{{\"stage\":\"replacement_ready\"}}}}");
         let restored = match candidate
             .client()
             .restore_bound_view(&binding, handoff_deadline)
