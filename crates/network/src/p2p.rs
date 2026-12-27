@@ -309,9 +309,18 @@ impl DirectEndpoint {
     #[cfg(feature = "peer-relay")]
     pub async fn reset_peer_relay_route(&self, peer: DeviceId) -> Result<()> {
         let device = self.device(peer)?;
-        let mut state = device.lock().await;
-        state.isolated.take();
-        state.changed = true;
+        let owner = {
+            let mut state = device.lock().await;
+            state.changed = true;
+            state.isolated.take()
+        };
+        // Dropping an Outbound starts a bounded asynchronous close while its
+        // semaphore permit remains held. Active recovery needs that permit for
+        // the replacement generation, so finish the old endpoint shutdown
+        // before returning to the redial path.
+        if let Some(owner) = owner {
+            let _ = tokio::time::timeout(WITHIN, owner.endpoint.close()).await;
+        }
         Ok(())
     }
     pub async fn bind(identity: &Identity, bind: SocketAddr) -> Result<Self> {
