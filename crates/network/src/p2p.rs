@@ -223,6 +223,7 @@ impl Outbound {
     /// Release isolation capacity as soon as this generation is retired.
     /// Endpoint shutdown is bounded separately and the owner is no longer
     /// reachable from device state after retirement.
+    #[cfg(feature = "peer-relay")]
     fn release_slot(&self) {
         if let Ok(mut permit) = self.permit.lock() {
             permit.take();
