@@ -287,8 +287,8 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
         io.read_exact(&mut body).await.unwrap();
         serde_json::from_slice(&body).unwrap()
     }
-    async fn ready(io: &mut UnixStream) {
-        let value = json!({"scope":"a".repeat(64),"credentials":{"address":"127.0.0.1:18888","authority":"fixture.test:8080","username":"khor-browser","password":"isolated-fixture-only"}});
+    async fn ready(io: &mut UnixStream, scope: &str) {
+        let value = json!({"scope":scope,"credentials":{"address":"127.0.0.1:18888","authority":"fixture.test:8080","username":"khor-browser","password":"isolated-fixture-only"}});
         io.write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: khor-browser-view-v1\r\n\r\n").await.unwrap();
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
     }
@@ -310,6 +310,7 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
         "unconfirmed",
         "timed_out",
         "native_unconfirmed",
+        "scope_changed",
     ] {
         for retry in [false, true] {
             let root = tempfile::tempdir().unwrap();
@@ -327,7 +328,7 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                 let (mut io, _) = manager.accept().await.unwrap();
                 let value = request(&mut io).await;
                 observed.lock().unwrap().push(value);
-                ready(&mut io).await;
+                ready(&mut io, &"a".repeat(64)).await;
                 lost.await.unwrap();
                 if matches!(failure, "access_blocked" | "unconfirmed" | "timed_out") {
                     io.write_all(format!("{}\n", json!({"active":0,"last":failure})).as_bytes())
@@ -348,7 +349,8 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                     let (mut io, _) = manager.accept().await.unwrap();
                     let value = request(&mut io).await;
                     observed.lock().unwrap().push(value);
-                    ready(&mut io).await;
+                    let scope = if failure == "scope_changed" { "b" } else { "a" };
+                    ready(&mut io, &scope.repeat(64)).await;
                     kept.push(io);
                     assert!(kept.len() <= 2);
                 }
@@ -425,31 +427,61 @@ while True:
             }
             if retry {
                 client.command(Command::Retry).unwrap();
-                let next = tokio::time::timeout(Duration::from_secs(5), output.next())
+                if failure == "scope_changed" {
+                    // The old authorization scope is pinned to the selected
+                    // exit. A changed scope must reject Retry and never mount
+                    // a route under a new grant without user re-selection.
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(200), output.next())
+                            .await
+                            .is_err()
+                    );
+                    let seen = calls.lock().unwrap();
+                    assert_eq!(seen.len(), 2);
+                    assert_eq!(seen[1]["original_scope"], "a".repeat(64));
+                    drop(seen);
+                    // No renderer mount was issued, so close the client at
+                    // the management boundary rather than faking a page
+                    // close for the stale ticket.
+                    let _ = tokio::time::timeout(Duration::from_secs(1), release).await;
+                    drop(client);
+                    serving.abort();
+                    let _ = serving.await;
+                    tokio::time::timeout(WAIT, async {
+                        while VIEWS.load(Ordering::Acquire) != 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
                     .await
-                    .unwrap()
                     .unwrap();
-                assert_eq!(next["action"], "mount");
-                assert_eq!(next["url"], "http://fixture.test:8080/start");
-                assert_ne!(next["ticket"], old);
-                for event in stale {
-                    emit(&mut writer, event).await;
+                    continue;
+                } else {
+                    let next = tokio::time::timeout(Duration::from_secs(5), output.next())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(next["action"], "mount");
+                    assert_eq!(next["url"], "http://fixture.test:8080/start");
+                    assert_ne!(next["ticket"], old);
+                    for event in stale {
+                        emit(&mut writer, event).await;
+                    }
+                    emit(
+                        &mut writer,
+                        json!({"event":"loaded","ticket":next["ticket"]}),
+                    )
+                    .await;
+                    wait(&mut state, |s| {
+                        s.content == Content::Ready && s.problem.is_none()
+                    })
+                    .await;
+                    assert_eq!(state.borrow().url, "http://fixture.test:8080/start");
+                    emit(
+                        &mut writer,
+                        json!({"event":"closed","ticket":next["ticket"]}),
+                    )
+                    .await;
                 }
-                emit(
-                    &mut writer,
-                    json!({"event":"loaded","ticket":next["ticket"]}),
-                )
-                .await;
-                wait(&mut state, |s| {
-                    s.content == Content::Ready && s.problem.is_none()
-                })
-                .await;
-                assert_eq!(state.borrow().url, "http://fixture.test:8080/start");
-                emit(
-                    &mut writer,
-                    json!({"event":"closed","ticket":next["ticket"]}),
-                )
-                .await;
             } else {
                 emit(&mut writer, json!({"event":"closed","ticket":old})).await;
             }

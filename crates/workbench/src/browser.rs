@@ -94,6 +94,14 @@ impl BrowserSurface {
         true
     }
 
+    /// Rebind the current page to a freshly authorized exit without changing
+    /// its committed URL.  This is the recovery operation for a lost borrowed
+    /// route.  It creates a new navigation ticket so renderer events from the
+    /// failed route cannot be accepted by the replacement route.
+    pub fn reconnect(&mut self, exit: Exit) -> bool {
+        self.navigate(self.page.url().into(), exit)
+    }
+
     pub fn close(&mut self) {
         self.page.close();
     }
@@ -129,6 +137,23 @@ mod surface_tests {
         assert_ne!(&old, surface.navigation());
         assert!(!surface.page.observe_content(&old, Content::Blank));
         assert!(surface.observe_content(Content::Blank));
+    }
+
+    #[test]
+    fn surface_reconnect_rebinds_scope_and_retires_old_ticket() {
+        let mut surface = BrowserSurface::open(
+            "view".into(),
+            "https://fixture/start".into(),
+            borrowed("old-scope"),
+        )
+        .unwrap();
+        let old = surface.navigation().clone();
+        assert!(surface.reconnect(borrowed("new-scope")));
+        assert_eq!(surface.page().url(), "https://fixture/start");
+        assert_eq!(surface.exit(), &borrowed("new-scope"));
+        assert_ne!(&old, surface.navigation());
+        assert!(!surface.page.observe_content(&old, Content::Ready));
+        assert!(surface.observe_content(Content::Ready));
     }
 
     #[test]

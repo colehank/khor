@@ -186,10 +186,27 @@ async fn lease(
     match &mut configuration.selection {
         Selection::Local => Ok(None),
         Selection::Borrowed(selected) => {
+            // Reconnects must carry the original authorization scope. A
+            // changed grant, pairing generation, or authority requires a new
+            // user-selected BrowserOpen and never silently becomes Local.
             let active = tokio::select! { biased; _=done=>return Err("closed"), active=BrowserLease::open(&configuration.data,selected)=>active.map_err(|_|"original browser exit unconfirmed")?, };
             selected.original_scope = Some(active.scope().into());
             Ok(Some(active))
         }
+    }
+}
+fn selected_exit(configuration: &Configuration) -> Result<Exit> {
+    match &configuration.selection {
+        Selection::Local => Ok(Exit::Local),
+        Selection::Borrowed(selected) => Ok(Exit::Borrowed {
+            target: khor_workbench::routing::Target::new(
+                selected.exit.node.clone(),
+                selected.exit.resource.clone(),
+                "connect".into(),
+                selected.exit.generation.clone(),
+            ),
+            scope: selected.original_scope.clone().ok_or("missing scope")?,
+        }),
     }
 }
 async fn run(
@@ -264,18 +281,7 @@ async fn generation(
         .ok_or("invalid mount")?
         .to_owned();
     let mut active = lease(configuration, done).await?;
-    let exit = match &configuration.selection {
-        Selection::Local => Exit::Local,
-        Selection::Borrowed(selected) => Exit::Borrowed {
-            target: khor_workbench::routing::Target::new(
-                selected.exit.node.clone(),
-                selected.exit.resource.clone(),
-                "connect".into(),
-                selected.exit.generation.clone(),
-            ),
-            scope: selected.original_scope.clone().ok_or("missing scope")?,
-        },
-    };
+    let exit = selected_exit(configuration)?;
     let mut surface = BrowserSurface::open(mount.clone(), configuration.url.clone(), exit)
         .ok_or("invalid page")?;
     let mut sequence = 1u64;
@@ -433,8 +439,21 @@ async fn generation(
                             }
                         }
                     }
-                    let exit = surface.exit().clone();
-                    if !surface.navigate(url, exit) {
+                    let exit = if remount {
+                        selected_exit(configuration)?
+                    } else {
+                        surface.exit().clone()
+                    };
+                    let rebound = if remount {
+                        // A route refresh is a new navigation generation even
+                        // when the committed URL is unchanged.  This retires
+                        // every renderer event carrying the old ticket and
+                        // binds the page to the newly authorized scope.
+                        surface.reconnect(exit)
+                    } else {
+                        surface.navigate(url, exit)
+                    };
+                    if !rebound {
                         return Err("invalid navigation");
                     }
                     sequence = sequence.checked_add(1).ok_or("navigation capacity")?;
