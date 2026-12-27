@@ -135,6 +135,69 @@ for line in sys.stdin:
     );
 }
 
+#[tokio::test]
+async fn borrowed_exit_denial_never_falls_back_to_local_or_starts_renderer() {
+    let _serial = VIEWS_TEST.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let helper = root.path().join("renderer.py");
+    let started = root.path().join("renderer-started");
+    // If the client silently changed this borrowed selection to Local, this
+    // executable would be started. The missing browser.sock must instead
+    // surface ExitUnconfirmed before any renderer or target activity.
+    std::fs::write(
+        &helper,
+        format!("#!/bin/sh\nprintf started > {}\n", started.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let client = BrowserClient::start(Configuration {
+        url: "http://borrowed.test:8080/start".into(),
+        selection: Selection::Borrowed(BrowserOpen {
+            exit: khor_host::peer::routing::ExitInfo {
+                node: "isolated-provider".into(),
+                resource: "fixed-browser".into(),
+                generation: "generation".into(),
+                target: "127.0.0.1:8080".parse().unwrap(),
+            },
+            hint: "relay".into(),
+            authority: "borrowed.test:8080".into(),
+            original_scope: None,
+        }),
+        data,
+        cache: root.path().into(),
+        helper: Renderer::Executable(helper.clone()),
+    })
+    .unwrap();
+    let mut state = client.observe();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if state.borrow().problem == Some(Problem::ExitUnconfirmed) {
+                break;
+            }
+            state.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(state.borrow().content, Content::ProxyError);
+    assert!(!root.path().join("browser.sock").exists());
+    // A missing borrowed lease is a hard denial. It must never become a local
+    // page, which would start the renderer despite the unavailable exit.
+    assert!(!started.exists());
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while VIEWS.load(Ordering::Acquire) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 // Private Unix management and renderer fixtures. This tests the actual client
 // pipes/HTTP-upgrade cancellation boundary, not Noq or WebKit authorization.
 #[cfg(target_os = "linux")]
