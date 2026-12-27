@@ -6,7 +6,6 @@ import {NewSessionPage} from '@/views/NewSessionPage';
 import {SessionImportSidebar} from '@/views/SessionImportSidebar';
 import {readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {SessionFace} from '@/components/SessionFace';
-import {BarSeat} from '@/components/SessionBar';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {gui,menu,speaking} from '@/gen/catalog';
 import {agoOf} from '@/words';
@@ -28,7 +27,6 @@ export type SessionCreationTabProps={
   onCancel:()=>void;
   onOpened:(id:string)=>void;
   onPreview:(preview:ImportPreview)=>void;
-  onClearPreview:()=>void;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onImported:(choice:{home:string;row:ImportPreview['row']},id:string)=>void;
   onFailure:(key:string,issue:string)=>void;
@@ -40,7 +38,7 @@ export type SessionCreationTabProps={
  * and the operation mode live here so switching modes never remounts a second
  * navigation path with its own machine selection.
  */
-export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onClearPreview,onSyncPreview,onImported,onFailure,onOpen}:SessionCreationTabProps){
+export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onSyncPreview,onImported,onFailure,onOpen}:SessionCreationTabProps){
   const [headerActionTarget,setHeaderActionTarget]=useState<HTMLDivElement|null>(null);
   const machines=useMemo(()=>devices.filter(device=>device.hosts&&!device.sponsor),[devices]);
   const current=machines.find(device=>device.id===machine||device.name===machine)||machines.find(device=>device.me)||machines[0]||null;
@@ -65,29 +63,20 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
         <SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}
           machine={selected} onMachineChange={onMachineChange} watchCatalog={watchCatalog} preview={preview}
           onCancel={onCancel} onPreview={onPreview} onSyncPreview={onSyncPreview} onImported={onImported}
-          onFailure={onFailure} onOpen={onOpen} onClosePreview={onClearPreview} headerActionTarget={headerActionTarget}/>
-        {preview&&<ImportSessionPreviewBar preview={preview} onClosePreview={onClearPreview}/>}
+          onFailure={onFailure} onOpen={onOpen} headerActionTarget={headerActionTarget}/>
       </div>}
       </div>
     </div>
   </div>;
 }
 
-function ImportSessionPreviewBar({preview,onClosePreview}:{preview:ImportPreview;onClosePreview:()=>void}){
+/** A compact preview tab. It deliberately shows one latest message instead
+ * of mounting the full transcript. The surrounding SessionScreen owns the
+ * real Khor bottom capsule and its sheet. */
+export function ImportSessionPreviewContent({preview}:{preview:ImportPreview}){
   const [message,setMessage]=useState('');
   const [loading,setLoading]=useState(false);
   const [failed,setFailed]=useState(false);
-  useEffect(()=>{
-    const onKeyDown=(event:KeyboardEvent)=>{
-      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
-      const target=event.target as HTMLElement|null;
-      if(target?.closest('input,textarea,[contenteditable="true"],[role="combobox"],[role="dialog"],[role="menu"],[role="listbox"]'))return;
-      event.preventDefault();
-      onClosePreview();
-    };
-    window.addEventListener('keydown',onKeyDown);
-    return()=>window.removeEventListener('keydown',onKeyDown);
-  },[onClosePreview]);
   useEffect(()=>{
     let alive=true;
     setMessage('');setFailed(false);
@@ -102,14 +91,12 @@ function ImportSessionPreviewBar({preview,onClosePreview}:{preview:ImportPreview
   const updatedAt=preview.row.updated_at?Date.parse(preview.row.updated_at):NaN;
   const updated=Number.isFinite(updatedAt)?agoOf(Math.max(0,Date.now()-updatedAt)):'';
   const latest=preview.pending||loading?gui.import_reading:preview.issue?preview.issue:failed?gui.content_unreadable:message||gui.chat_empty;
-  return <BarSeat at="under">
-    <div data-import-preview-bar aria-label={gui.import_preview} className="session-import-preview-bar">
+  return <div data-import-preview-card aria-label={gui.import_preview} className="session-import-preview-screen">
       <SessionFace face={null} word={null} kind="observe" category={preview.row.agent} size="head"/>
-      <div className="session-import-preview-copy">
+      <div className="session-import-preview-copy min-w-0 flex-1">
         <div className="session-import-preview-title" title={preview.row.title}>{preview.row.title}</div>
         <div className="session-import-preview-message">{latest}</div>
       </div>
       <span className="session-import-preview-meta">{preview.pending?gui.import_refreshing:updated||gui.import_preview}</span>
-    </div>
-  </BarSeat>;
+  </div>;
 }

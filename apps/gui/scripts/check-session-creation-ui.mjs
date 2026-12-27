@@ -38,12 +38,14 @@ try{
   assert.equal(await page.locator('[data-import-row] [role="treeitem"]').nth(1).evaluate(node=>node===document.activeElement),true,'tree rows support keyboard navigation');
   const firstRow=page.locator('[data-import-row]').filter({hasText:'可导入'}).locator('.session-import-entry-main').first();
   await firstRow.click();
-  assert.equal(await page.locator('[data-session-creation-tab]').count(),1,'selecting a session keeps the unified creation tab');
-  assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
+  await page.locator('[data-import-preview]:visible').waitFor();
+  assert.equal(await page.locator('[data-session-creation-tab]:visible').count(),0,'selecting a session leaves the creation tab for its preview session');
+  assert.equal(await page.locator('[data-import-preview-card]:visible').count(),1,'selecting a session opens a compact preview session');
   assert.equal(await page.locator('[data-import-peek]').count(),0,'selection does not create a second preview panel');
-  await page.locator('[data-import-preview-bar]:visible').waitFor();
-  assert.equal(await page.locator('[data-import-preview-bar]:visible').count(),1,'desktop selection shows the latest-message preview at the Atlas footer');
-  assert.equal(await page.locator('[data-import-confirm]').isEnabled(),true,'previewing an importable row enables the top action');
+  assert.equal(await page.locator('[data-import-preview-bar]').count(),0,'preview does not add a second bar below the session bar');
+  await page.locator('[data-tab-open="new-tab:create"]:visible').click();
+  await page.locator('[data-session-creation-tab]:visible').waitFor();
+  assert.equal(await page.locator('[data-import-confirm]').isEnabled(),true,'returning to creation keeps the selected import action');
   assert.equal((await page.locator('[data-import-confirm]').innerText()).trim(),'导入','top action follows the current preview row without a batch count');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
 
@@ -54,13 +56,13 @@ try{
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives switching back');
   // A creation surface is a real top tab. Closing the tab is its only way
   // out, so the page does not grow a second, sidebar-style back affordance.
-  await page.locator('[data-session-tabs] button[aria-label="关闭"]').last().click();
+  await page.locator('[data-tab-head]:has([data-tab-open="new-tab:create"]) [data-tab-close]').click();
   await page.locator('[data-session-creation-tab]').waitFor({state:'detached'});
   assert.equal(await page.locator('[data-session-creation-tab]').count(),0,'back closes the unified tab cleanly');
   assert.deepEqual(errors,[]);
 
-  // The phone uses the same creation tab and the existing session deck. The
-  // preview occupies its under seat instead of adding another panel.
+  // The phone opens the selected row as a compact preview session. The
+  // existing Khor session capsule opens the real tab sheet.
   const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const mobileErrors=[];mobile.on('pageerror',error=>mobileErrors.push(error.message));
   try{
@@ -83,13 +85,16 @@ try{
     assert.equal(await mobile.locator('.session-import-session-icon').count()>0,true,'mobile import keeps compact session type marks');
     assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
     await mobile.locator('[data-import-row] .session-import-entry-main').first().click();
-    await mobile.locator('[data-import-preview-bar]:visible').waitFor();
-    assert.equal(await mobile.locator('[data-session-bar-under] [data-import-preview-bar]:visible').count(),1,'mobile selection seats the preview in Khor bottom bar');
-    assert(await mobile.locator('[data-import-page]:visible').boundingBox().then(box=>!!box&&box.width>300),'mobile peek keeps the import tree mounted');
+    await mobile.locator('[data-import-preview-card]:visible').waitFor();
+    assert.equal(await mobile.locator('[data-session-screen]:visible').count(),1,'mobile selection opens the preview in SessionScreen');
+    assert.equal(await mobile.locator('[data-session-bar-under] [data-import-preview-bar]').count(),0,'mobile preview does not add an under-bar row');
     assert.equal(await mobile.locator('[data-import-peek]').count(),0,'mobile selection does not create a second preview panel');
-    assert(await mobile.locator('[data-import-preview-bar]:visible').innerText().then(text=>text.trim().length>0),'existing bottom bar shows the selected latest message');
+    await mobile.locator('[data-deck-pill]:visible').click();
+    await mobile.locator('[data-tab-sheet]:visible').waitFor();
+    assert.equal(await mobile.locator('[data-tab-sheet-row="new-tab:import-preview"]:visible').count(),1,'Khor capsule opens the session sheet with the selected preview tab');
+    await mobile.locator('[data-tab-sheet-row="new-tab:import-preview"] [data-tab-sheet-open]:visible').click();
     await mobile.getByRole('button',{name:'返回',exact:true}).click();
-    await mobile.locator('[data-session-creation-tab]').waitFor({state:'detached'});
+    await mobile.locator('[data-session-creation-tab]:visible').waitFor();
     assert.deepEqual(mobileErrors,[]);
   }finally{await mobile.close();}
   console.log('Session creation UI: unified new/import tab, shared machine, single plus route and cleanup passed');

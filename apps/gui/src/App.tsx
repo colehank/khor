@@ -185,11 +185,10 @@ import { useEdgeSwipe } from "@/hooks/use-edge-swipe";
 import { FIND_ALL, NarrowHead, SideHead, SideSeatsProvider, useSideSeats } from "@/components/SideHead";
 import { SessionScreen } from "@/components/SessionBar";
 import { useShortcuts, useTabHost } from "@/lib/shortcuts";
-import { SessionImportReview } from "@/views/SessionImportReview";
 import { getSessionSetupLab } from "@/lib/session-setup-lab";
 import type {ImportPreview} from '@/lib/session-import-preview';
 import {importRowKey} from '@/lib/session-import';
-import { SessionCreationTab, type SessionCreationMode } from "@/views/SessionCreationTab";
+import { ImportSessionPreviewContent, SessionCreationTab, type SessionCreationMode } from "@/views/SessionCreationTab";
 import { MachineChat,retainKhorPromptTokens } from "@/views/MachineChat";
 import { sessionKind, newTabKind } from "@/components/SessionFace";
 
@@ -611,9 +610,9 @@ export default function App() {
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
-    // The creation tab owns the lightweight bottom-bar preview. Keep it alive while
-    // that tab is selected, and only clear it when the user leaves the whole
-    // creation/review flow.
+    // The creation tab owns the selected import preview. Keep it alive while
+    // either the creation tab or its ephemeral preview session is selected,
+    // and only clear it when the user leaves the whole creation flow.
     if(importPreview&&selected!==IMPORT_PREVIEW_TAB&&selected!==CREATE_TAB){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}
   },[selected,importPreview,sessionTabs.close]);
   onScreen.current = (id) =>
@@ -2631,14 +2630,13 @@ export default function App() {
     <SessionCreationTab devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
       active={!hidden&&!lock.locked&&!switchingTabs&&morePage===null} pane={listPane} narrow={narrow}
       watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null}
-      // Keep the selected row in the creation tab's inline peek. The review
-      // tab, when explicitly opened, reuses the same preview object.
+      // Keep the selected row in the creation tab's discovery state. The
+      // ephemeral preview session reuses the same object in its compact view.
       preview={importPreview}
       onModeChange={mode=>setSessionCreation(previous=>previous?{...previous,mode}:previous)}
       onMachineChange={changeCreationMachine} onCancel={leaveCreation} onOpened={onCreated}
-      // Selecting a discovered session stays inside the unified creation tab.
-      onPreview={preview=>{setImportPreview(preview);sessionTabs.focus(CREATE_TAB);setScreen('detail');}}
-      onClearPreview={()=>setImportPreview(null)}
+      // Selecting a discovered session opens one ephemeral compact preview tab.
+      onPreview={preview=>{setImportPreview(preview);sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');}}
       onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
       onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
       onFailure={(key,issue)=>setImportPreview(current=>current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
@@ -2655,14 +2653,7 @@ export default function App() {
   ) : sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
-        <SessionLinkScope row={{id:importPreview.id,home:importPreview.home,place:importPreview.row.cwd}}>
-          <SessionImportReview key={importRowKey(importPreview.home,importPreview.row)} preview={importPreview}
-            machine={devices.find(device=>device.id===importPreview.home)?.name}
-            onUpdate={value=>{if(importPreviewRef.current===importPreview)setImportPreview(value);}}
-            onOpen={id=>{if(importPreviewRef.current===importPreview){
-              justOpened.current.set(id,Date.now());sessionTabs.become(IMPORT_PREVIEW_TAB,id);setImportPreview(null);
-            }}}/>
-        </SessionLinkScope>
+        <ImportSessionPreviewContent preview={importPreview}/>
       </div>
     </div>
   ) : sessions && selectedRow === null && isChatTab(selected) ? (
@@ -3009,7 +3000,7 @@ export default function App() {
   // beside a terminal and a conversation alike); ⚠️ 墓碑 (UX-17): the
   // terminal's alone, for its directory.
   const terminalPill = selectedRow !== null;
-  const conversationNavigation = selected===IMPORT_PREVIEW_TAB || isConversationKind(selectedRow?.kind) || isChatTab(selected);
+  const conversationNavigation = isConversationKind(selectedRow?.kind) || isChatTab(selected);
   const sessionScreen = (
     <SessionScreen
       navigation

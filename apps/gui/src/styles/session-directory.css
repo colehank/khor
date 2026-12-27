@@ -245,14 +245,14 @@
 .session-import-archive-rows {
   border-top:0;
 }
-.session-import-preview-bar {
+.session-import-preview-screen {
   display:flex;
   min-width:0;
   align-items:center;
   gap:var(--gap-in);
-  padding:var(--gap-in) var(--page-inset) var(--gap-group);
-  border-top:1px solid var(--border);
-  background:var(--background);
+  width:min(100%, 44rem);
+  margin:auto;
+  padding:var(--gap-group);
 }
 .session-import-preview-copy { display:flex; min-width:0; flex:1; flex-direction:column; gap:2px; }
 .session-import-preview-title, .session-import-preview-message { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -291,7 +291,7 @@
   .session-import-session-icon { width:calc(var(--ctl-glyph) - 4px); height:calc(var(--ctl-glyph) - 4px); }
   .session-import-entry-state { min-width:96px; }
   .session-import-workspace-summary > small { display:block; }
-  .session-import-preview-bar { padding-inline:var(--gap-group); }
+  .session-import-preview-screen { width:100%; padding-inline:var(--gap-group); }
 }
 @media (max-width:360px) {
   /* Keep the machine identity readable on the smallest phones. The normal
