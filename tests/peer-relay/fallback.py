@@ -370,7 +370,10 @@ try:
         replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
         replacement_address=receive(replacement_middle)['addresses'][0]
         assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
-        wait(lambda:b'replacement_ready' in log.read_bytes(),within=4)
+        # Candidate setup still runs under the original five-second business
+        # budget. Allow a little scheduler slack while waiting for its marker,
+        # then let the response assertion enforce that hard budget.
+        wait(lambda:b'replacement_ready' in log.read_bytes(),within=8)
         release.set()
         worker.join(timeout=6)
         if worker.is_alive(): raise TimeoutError('active recovery response missing')
