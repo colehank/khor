@@ -294,7 +294,10 @@ async fn main() -> Result<()> {
                     .terminal_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
                     .await?;
                 diagnostic.dial = dial_started.elapsed();
-                let before = diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
+                let before = diagnostic.with_route_evidence(
+                    diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                    serde_json::to_value(client.route_evidence())?,
+                )?;
                 let response_started = std::time::Instant::now();
                 let reply = client
                     .attach(
@@ -308,11 +311,15 @@ async fn main() -> Result<()> {
                     )
                     .await?;
                 let response = response_started.elapsed();
+                let after = diagnostic.with_route_evidence(
+                    diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                    serde_json::to_value(client.route_evidence())?,
+                )?;
                 print_json(diagnostic.response(
                     serde_json::to_value(&reply)?,
                     response,
                     before,
-                    diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                    after,
                 ))?;
                 if !reply.ok {
                     return Err("terminal attachment denied or busy".into());
@@ -335,8 +342,10 @@ async fn main() -> Result<()> {
                         terminal_input::Event::Eof => break,
                     };
                     let action: Action = serde_json::from_slice(&line)?;
-                    let before =
-                        diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?;
+                    let before = diagnostic.with_route_evidence(
+                        diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                        serde_json::to_value(client.route_evidence())?,
+                    )?;
                     let response_started = std::time::Instant::now();
                     let outcome = client.act(action, active_reprobe).await;
                     let reply = match outcome {
@@ -349,11 +358,15 @@ async fn main() -> Result<()> {
                         }
                     };
                     let response = response_started.elapsed();
+                    let after = diagnostic.with_route_evidence(
+                        diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                        serde_json::to_value(client.route_evidence())?,
+                    )?;
                     print_json(diagnostic.response(
                         serde_json::to_value(reply)?,
                         response,
                         before,
-                        diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
+                        after,
                     ))?;
                 }
                 client.close().await
@@ -390,8 +403,10 @@ async fn main() -> Result<()> {
                     if sequence != 0 {
                         tokio::time::sleep(Duration::from_millis(interval)).await;
                     }
-                    let before =
-                        diagnostic.snapshot(|| serde_json::to_value(connection.diagnostics()))?;
+                    let before = diagnostic.with_route_evidence(
+                        diagnostic.snapshot(|| serde_json::to_value(connection.diagnostics()))?,
+                        serde_json::to_value(connection.route_evidence())?,
+                    )?;
                     let response_started = std::time::Instant::now();
                     let reply = async {
                         Result::Ok(if args[0] == "catalog" {
@@ -416,7 +431,10 @@ async fn main() -> Result<()> {
                     } else {
                         connection.transport()
                     };
-                    let after = diagnostic.snapshot(|| serde_json::to_value(&transport))?;
+                    let after = diagnostic.with_route_evidence(
+                        diagnostic.snapshot(|| serde_json::to_value(&transport))?,
+                        serde_json::to_value(connection.route_evidence())?,
+                    )?;
                     print_json(diagnostic.response(
                         json!({"ok":true,"sequence":sequence,"reply":reply,"transport":transport}),
                         response,
@@ -523,6 +541,16 @@ impl NetworkDiagnostic {
         } else {
             Ok(serde_json::Value::Null)
         }
+    }
+    fn with_route_evidence(
+        &self,
+        mut value: serde_json::Value,
+        evidence: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        if self.enabled {
+            value["route_evidence"] = evidence;
+        }
+        Ok(value)
     }
     fn new(started: std::time::Instant, config: Option<&khor_host::peer::NetworkConfig>) -> Self {
         Self {

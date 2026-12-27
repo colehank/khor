@@ -1431,6 +1431,9 @@ impl TerminalClient {
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.connection.diagnostics()
     }
+    pub fn route_evidence(&self) -> khor_network::p2p::RouteEvidence {
+        self.connection.route_evidence()
+    }
     pub fn transport(&self) -> khor_network::p2p::TransportInfo {
         self.connection.transport()
     }

@@ -21,6 +21,9 @@ pub(super) struct Recovery {
     pub active_started: Arc<AtomicU64>,
     pub stage: Arc<AtomicU8>,
     pub recent: Arc<std::sync::Mutex<Option<Recent>>>,
+    /// Duration of the most recent fresh carrier dial. This is local-only
+    /// evidence and is intentionally not used as a liveness decision.
+    pub recent_redial_ms: Arc<AtomicU64>,
 }
 pub(super) struct Recent {
     connection: usize,
@@ -33,6 +36,17 @@ pub struct RecoverySnapshot {
     pub transport_stage: &'static str,
     pub probe_attempts_total: u64,
     pub authenticated_reconnections: u32,
+    /// Monotonic route generation observed by this connection's recovery
+    /// controller. A missing value means the connection has no recovery
+    /// controller, such as a direct-private connection.
+    pub route_generation: Option<u64>,
+    /// `fresh` means the current route has been authenticated, while `stale`
+    /// means a replacement dial is pending. `unknown` is returned when the
+    /// local route lock is temporarily busy.
+    pub route_state: &'static str,
+    pub selected_executor: &'static str,
+    pub selected_egress: &'static str,
+    pub fresh_redial_ms: Option<u64>,
 }
 pub enum Exchange {
     Reply(Vec<u8>),
@@ -111,6 +125,49 @@ enum Probe {
     Silent,
     Unavailable,
 }
+
+/// Return a deliberately small, stable description of the selected route.
+/// This is used by local diagnostics and contains no endpoint IDs, addresses,
+/// relay URLs, or credentials.
+fn selected_route(
+    transport: &TransportInfo,
+    connection: &Connection,
+    config: &NetworkConfig,
+) -> (&'static str, &'static str) {
+    let executor = if transport.isolated {
+        "isolated_carrier"
+    } else if transport.mode == "peer_relay" {
+        "peer_relay"
+    } else {
+        "primary_endpoint"
+    };
+    let egress = connection
+        .paths()
+        .iter()
+        .find(|path| path.is_selected())
+        .map(|path| match super::transport_kind(path.remote_addr()) {
+            "ip" => "direct",
+            "peer_relay" => "peer_relay",
+            "relay" if matches!(path.remote_addr(), iroh::TransportAddr::Relay(url) if Some(url) == config.relay_url()) => {
+                "configured_relay"
+            }
+            "relay" => "relay",
+            _ => "unknown",
+        })
+        .unwrap_or("unknown");
+    (executor, egress)
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RouteEvidence {
+    pub route_generation: Option<u64>,
+    pub route_state: &'static str,
+    pub selected_executor: &'static str,
+    pub selected_egress: &'static str,
+    pub fresh_redial_ms: Option<u64>,
+    pub authenticated_reconnections: u32,
+}
+
 struct Streams {
     send: SendStream,
     recv: RecvStream,
@@ -125,20 +182,70 @@ impl Drop for Streams {
     }
 }
 impl OpenedConnection {
-    pub fn recovery_snapshot(&self) -> Option<RecoverySnapshot> {
-        self.recovery.as_ref().map(|r| RecoverySnapshot {
-            transport_stage: match r.stage.load(Ordering::Acquire) {
-                1 => "open",
-                2 => "write",
-                3 => "read",
-                4 => "probe",
-                5 => "redial",
-                6 => "authenticated",
-                7 => "response_bytes_received",
-                _ => "idle",
+    /// A local-only, identity-free snapshot intended for the netlab and
+    /// diagnostic harness. It intentionally omits endpoint IDs, addresses,
+    /// relay URLs, and credentials so the result can be attached to an
+    /// acceptance report.
+    pub fn route_evidence(&self) -> RouteEvidence {
+        let (route_generation, route_state, fresh_redial_ms) = match &self.recovery {
+            Some(recovery) => match recovery.device.try_lock() {
+                Ok(state) => (
+                    Some(state.route_generation),
+                    if state.changed { "stale" } else { "fresh" },
+                    match recovery.recent_redial_ms.load(Ordering::Acquire) {
+                        0 => None,
+                        value => Some(value),
+                    },
+                ),
+                Err(_) => (None, "unknown", None),
             },
-            probe_attempts_total: r.attempts.load(Ordering::Relaxed),
+            None => (None, "unmanaged", None),
+        };
+        let (selected_executor, selected_egress) =
+            selected_route(&self.transport, &self.connection, &self.config);
+        RouteEvidence {
+            route_generation,
+            route_state,
+            selected_executor,
+            selected_egress,
+            fresh_redial_ms,
             authenticated_reconnections: self.transport.recoveries,
+        }
+    }
+
+    pub fn recovery_snapshot(&self) -> Option<RecoverySnapshot> {
+        self.recovery.as_ref().map(|r| {
+            let (route_generation, route_state) = match r.device.try_lock() {
+                Ok(state) => (
+                    Some(state.route_generation),
+                    if state.changed { "stale" } else { "fresh" },
+                ),
+                Err(_) => (None, "unknown"),
+            };
+            let (selected_executor, selected_egress) =
+                selected_route(&self.transport, &self.connection, &self.config);
+            RecoverySnapshot {
+                transport_stage: match r.stage.load(Ordering::Acquire) {
+                    1 => "open",
+                    2 => "write",
+                    3 => "read",
+                    4 => "probe",
+                    5 => "redial",
+                    6 => "authenticated",
+                    7 => "response_bytes_received",
+                    _ => "idle",
+                },
+                probe_attempts_total: r.attempts.load(Ordering::Relaxed),
+                authenticated_reconnections: self.transport.recoveries,
+                route_generation,
+                route_state,
+                selected_executor,
+                selected_egress,
+                fresh_redial_ms: match r.recent_redial_ms.load(Ordering::Acquire) {
+                    0 => None,
+                    value => Some(value),
+                },
+            }
         })
     }
     fn observe(&self, stage: u8) {
@@ -600,9 +707,14 @@ impl OpenedConnection {
                     let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
                 });
             }
+            let redial_started = tokio::time::Instant::now();
             let (connection, owner) = recovery
                 .fresh_dial(self.remote_id(), route, &self.config, deadline)
                 .await?;
+            recovery.recent_redial_ms.store(
+                redial_started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                Ordering::Release,
+            );
             if recovery.closed.load(Ordering::Acquire) || connection.remote_id() != self.remote_id()
             {
                 connection.close(1u32.into(), b"closed or identity changed");

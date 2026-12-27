@@ -20,6 +20,16 @@ CI 使用 `qad_namespace.py` 创建一次性的私有网络命名空间，只给
 
 每组在断言前输出不含身份、映射地址或凭据的摘要，并写入结果目录 `diagnostics.json`。摘要包含场景、阶段、收发计数、原生报告/映射布尔状态与 Linux 是否存在非本地 IPv6 地址。失败还输出固定异常类型与阶段。仅有 loopback 的机器直接运行 `qad.py` 原正例仍会失败，不能以重跑或延长探测期限解决这一前提缺失。
 
+## P2/P3 路径证据
+
+`khor-peer --observe-network` 的每个 `_network.before/after` 现在包含
+`route_evidence`。它是脱敏的本地观测，记录 `route_generation`、`route_state`、
+`selected_executor`、`selected_egress`、最近一次 `fresh_redial_ms` 和认证重连计数。
+`tests/network/diagnostic_harness.py` 会移除 path id、地址和 Relay URL，并输出
+`khor.netlab.evidence/v1` 报告。报告固定带有 `real_device_verified: false`，所以
+loopback/netlab 结果不会被误标成 iPhone 或跨网验收。撤权和离线必须由实际夹具在
+动作完成后写入场景事件，没有事件时保持 `not_recorded`。
+
 ## 专用端口观察器
 
 这是 Linux 测试夹具，不是产品日志。`LD_PRELOAD` 指向编译后的观察器，`KHOR_TEST_UDP_GATE` 指向本人所有的普通控制文件。不能用于用户进程或非本轮测试目录。
