@@ -20,12 +20,9 @@ pub trait MobileTransport {
 
     /// Send a terminal-generated response, such as a DSR or mode query reply.
     ///
-    /// This is a separate semantic channel from user input.  The default keeps
-    /// existing platform bridges source-compatible while native transports can
-    /// route responses to the session host that owns terminal answering.
-    fn send_response(&mut self, authority: u64, bytes: &[u8]) -> Result<(), Self::Error> {
-        self.send_input(authority, bytes)
-    }
+    /// This is a separate semantic channel from user input. Native transports
+    /// must route responses to the session host that owns terminal answering.
+    fn send_response(&mut self, authority: u64, bytes: &[u8]) -> Result<(), Self::Error>;
 
     fn send_resize(
         &mut self,
