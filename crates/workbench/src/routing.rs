@@ -92,4 +92,71 @@ mod tests {
         assert!(!selection.matches("a", &original, None));
         assert!(!selection.matches("a", &original, Some(&target("d", "exit-one"))));
     }
+
+    #[test]
+    fn selection_rejects_incomplete_intent_before_any_network_use() {
+        let complete = target("node", "generation");
+        assert!(Selection::new(String::new(), complete.clone(), None).is_none());
+        assert!(
+            Selection::new(
+                "actor".into(),
+                Target::new(
+                    String::new(),
+                    "resource".into(),
+                    "read".into(),
+                    "generation".into()
+                ),
+                None,
+            )
+            .is_none()
+        );
+        assert!(
+            Selection::new(
+                "actor".into(),
+                Target::new(
+                    "node".into(),
+                    String::new(),
+                    "read".into(),
+                    "generation".into()
+                ),
+                None,
+            )
+            .is_none()
+        );
+        assert!(
+            Selection::new(
+                "actor".into(),
+                Target::new(
+                    "node".into(),
+                    "resource".into(),
+                    String::new(),
+                    "generation".into()
+                ),
+                None,
+            )
+            .is_none()
+        );
+        assert!(
+            Selection::new(
+                "actor".into(),
+                Target::new(
+                    "node".into(),
+                    "resource".into(),
+                    "read".into(),
+                    String::new()
+                ),
+                None,
+            )
+            .is_none()
+        );
+        assert!(Selection::new("actor".into(), complete, None).is_some());
+    }
+
+    #[test]
+    fn selection_location_is_derived_only_from_actor_and_executor() {
+        let remote = Selection::new("reader".into(), target("executor", "one"), None).unwrap();
+        assert_eq!(remote.location(), Location::Remote);
+        let local = Selection::new("executor".into(), target("executor", "one"), None).unwrap();
+        assert_eq!(local.location(), Location::Local);
+    }
 }
