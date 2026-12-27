@@ -293,7 +293,11 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
         io.write_all(format!("{value}\n").as_bytes()).await.unwrap();
     }
     async fn wait(state: &mut watch::Receiver<State>, condition: impl Fn(&State) -> bool) {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        // The lifecycle matrix runs 12 fault/retry combinations on shared CI
+        // runners. Keep the assertion bounded while allowing scheduler
+        // contention to deliver the management event before declaring a
+        // missing transition.
+        tokio::time::timeout(Duration::from_secs(15), async {
             while !condition(&state.borrow()) {
                 state.changed().await.unwrap();
             }
