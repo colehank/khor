@@ -1,6 +1,6 @@
 //! Application-side native content ownership. No Endpoint, identity creation or business replay.
 use khor_host::peer::routing::{BrowserLease, BrowserOpen, ProxyEvent, ProxyState};
-use khor_workbench::browser::{Content, Exit, Network, Page};
+use khor_workbench::browser::{BrowserSurface, Content, Exit, Network, Page};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -276,9 +276,8 @@ async fn generation(
             scope: selected.original_scope.clone().ok_or("missing scope")?,
         },
     };
-    let mut page =
-        Page::new(mount.clone(), configuration.url.clone(), exit).ok_or("invalid page")?;
-    let mut navigation = page.navigation().ok_or("closed")?;
+    let mut surface = BrowserSurface::open(mount.clone(), configuration.url.clone(), exit)
+        .ok_or("invalid page")?;
     let mut sequence = 1u64;
     let mut ticket = format!("{mount}.{sequence}");
     let mut native_current = true;
@@ -311,7 +310,7 @@ async fn generation(
             &mut input,
             &json!({
                 "action": "mount", "mode": if borrowed {"borrowed"} else {"local"},
-                "url": page.url(), "ticket": ticket, "proxy": proxy,
+                "url": surface.page().url(), "ticket": ticket, "proxy": proxy,
                 "scope": active.as_ref().map(BrowserLease::scope), "rulesDirectory": temporary.path(), "exitLabel":exit_label
             }),
             done,
@@ -355,16 +354,16 @@ async fn generation(
                     if matches!(status.last, ProxyEvent::AccessBlocked | ProxyEvent::Unconfirmed | ProxyEvent::TimedOut) {
                         native_current = false;
                         active = None;
-                        page.observe_network(&navigation, Network::Unavailable);
-                        observe(&page, state, Some(Problem::ExitUnconfirmed));
+                        surface.observe_network(Network::Unavailable);
+                        observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
                         send(&mut input, &json!({"action":"transport_lost","ticket":ticket}), done).await?;
                     }
                 }
                 Wake::Transport(Err(_)) => {
                     native_current = false;
                     active = None;
-                    page.observe_network(&navigation, Network::Unavailable);
-                    observe(&page, state, Some(Problem::ExitUnconfirmed));
+                    surface.observe_network(Network::Unavailable);
+                    observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
                     send(&mut input, &json!({"action":"transport_lost","ticket":ticket}), done).await?;
                 }
                 Wake::Native(Err("renderer closed")) => {
@@ -382,30 +381,30 @@ async fn generation(
                     if !native_current { continue; }
                     match event.get("event").and_then(Value::as_str) {
                         Some("loaded") | Some("empty_document") => {
-                            page.observe_network(&navigation, Network::Available);
+                            surface.observe_network(Network::Available);
                             let content = if event["event"] == "loaded" {Content::Ready} else {Content::Blank};
-                            page.observe_content(&navigation, content);
-                            observe(&page, state, None);
+                            surface.observe_content(content);
+                            observe(surface.page(), state, None);
                         }
                         Some("site_error") => {
                             let code = event.get("code").and_then(Value::as_u64)
                                 .and_then(|n| u16::try_from(n).ok()).filter(|c| (400..=599).contains(c))
                                 .ok_or("invalid site response")?;
-                            page.observe_content(&navigation, Content::SiteError(code));
-                            observe(&page, state, None);
+                            surface.observe_content(Content::SiteError(code));
+                            observe(surface.page(), state, None);
                         }
-                        Some("navigation_error") => observe(&page, state, Some(Problem::SiteUnavailable)),
+                        Some("navigation_error") => observe(surface.page(), state, Some(Problem::SiteUnavailable)),
                         Some("exit_unconfirmed") => {
                             native_current = false;
                             active = None;
-                            page.observe_network(&navigation, Network::Unavailable);
-                            observe(&page, state, Some(Problem::ExitUnconfirmed));
+                            surface.observe_network(Network::Unavailable);
+                            observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
                         }
                         Some("location") => {
                             let url = event.get("url").and_then(Value::as_str).ok_or("invalid location")?;
                             if same_origin(url, &original, borrowed).is_err() { return Err("invalid native origin"); }
-                            page.observe_location(&navigation, url.into());
-                            observe(&page, state, None);
+                            surface.observe_location(url.into());
+                            observe(surface.page(), state, None);
                         }
                         _ => {}
                     }
@@ -420,7 +419,7 @@ async fn generation(
                         }
                         Command::Navigate(_) if !native_current => continue,
                         Command::Navigate(url) => url,
-                        Command::Retry => page.url().into(),
+                        Command::Retry => surface.page().url().into(),
                     };
                     if same_origin(&url, &original, borrowed).is_err() { continue; }
                     let remount = borrowed && active.is_none();
@@ -429,23 +428,26 @@ async fn generation(
                             Ok(reconnected) => active = reconnected,
                             Err("closed") => break,
                             Err(_) => {
-                                observe(&page, state, Some(Problem::ExitUnconfirmed));
+                                observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
                                 continue;
                             }
                         }
                     }
-                    navigation = page.navigate(url, page.exit().clone()).ok_or("invalid navigation")?;
+                    let exit = surface.exit().clone();
+                    if !surface.navigate(url, exit) {
+                        return Err("invalid navigation");
+                    }
                     sequence = sequence.checked_add(1).ok_or("navigation capacity")?;
                     ticket = format!("{mount}.{sequence}");
                     native_current = true;
                     if remount { state.send_modify(|s| s.transport = None); }
-                    observe(&page, state, None);
+                    observe(surface.page(), state, None);
                     let command = if remount {
-                        json!({"action":"mount","mode":"borrowed","url":page.url(),"ticket":ticket,
+                        json!({"action":"mount","mode":"borrowed","url":surface.page().url(),"ticket":ticket,
                             "proxy":active.as_ref().map(|l|l.credentials()),"scope":active.as_ref().map(BrowserLease::scope),
                             "rulesDirectory":temporary.path(),"exitLabel":exit_label})
                     } else {
-                        json!({"action":"navigate","ticket":ticket,"url":page.url()})
+                        json!({"action":"navigate","ticket":ticket,"url":surface.page().url()})
                     };
                     send(&mut input, &command, done).await?;
                 }
@@ -453,7 +455,7 @@ async fn generation(
         }
         Ok(())
     }.await;
-    page.close();
+    surface.close();
     drop(active);
     drop(input);
     if !matches!(tokio::time::timeout(WAIT, child.wait()).await, Ok(Ok(_))) {

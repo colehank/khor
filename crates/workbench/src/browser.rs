@@ -44,6 +44,103 @@ pub struct Page {
     network: Network,
     content: Content,
 }
+
+/// Backend-neutral browser surface used by a native renderer adapter.
+///
+/// The surface owns the current navigation ticket and delegates all late-event
+/// checks to [`Page`].  A GPUI, mobile, or test renderer can use the same
+/// contract without gaining any network or authority capability.
+pub struct BrowserSurface {
+    page: Page,
+    navigation: Navigation,
+}
+
+impl BrowserSurface {
+    pub fn open(view: String, url: String, exit: Exit) -> Option<Self> {
+        let page = Page::new(view, url, exit)?;
+        let navigation = page.navigation()?;
+        Some(Self { page, navigation })
+    }
+
+    pub fn page(&self) -> &Page {
+        &self.page
+    }
+
+    pub fn navigation(&self) -> &Navigation {
+        &self.navigation
+    }
+
+    pub fn exit(&self) -> &Exit {
+        self.page.exit()
+    }
+
+    pub fn observe_location(&mut self, url: String) -> bool {
+        self.page.observe_location(&self.navigation, url)
+    }
+
+    pub fn observe_network(&mut self, network: Network) -> bool {
+        self.page.observe_network(&self.navigation, network)
+    }
+
+    pub fn observe_content(&mut self, content: Content) -> bool {
+        self.page.observe_content(&self.navigation, content)
+    }
+
+    pub fn navigate(&mut self, url: String, exit: Exit) -> bool {
+        let Some(navigation) = self.page.navigate(url, exit) else {
+            return false;
+        };
+        self.navigation = navigation;
+        true
+    }
+
+    pub fn close(&mut self) {
+        self.page.close();
+    }
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::*;
+
+    fn borrowed(scope: &str) -> Exit {
+        Exit::Borrowed {
+            target: Target::new(
+                "node".into(),
+                "exit".into(),
+                "connect".into(),
+                "generation".into(),
+            ),
+            scope: scope.into(),
+        }
+    }
+
+    #[test]
+    fn surface_retires_old_renderer_events_after_retry() {
+        let mut surface = BrowserSurface::open(
+            "view".into(),
+            "https://fixture/start".into(),
+            borrowed("scope"),
+        )
+        .unwrap();
+        let old = surface.navigation().clone();
+        assert!(surface.observe_content(Content::Ready));
+        assert!(surface.navigate(surface.page().url().into(), surface.exit().clone()));
+        assert_ne!(&old, surface.navigation());
+        assert!(!surface.page.observe_content(&old, Content::Blank));
+        assert!(surface.observe_content(Content::Blank));
+    }
+
+    #[test]
+    fn surface_close_rejects_late_transport_and_content_events() {
+        let mut surface =
+            BrowserSurface::open("view".into(), "http://fixture/".into(), Exit::Local).unwrap();
+        surface.close();
+        assert!(!surface.observe_network(Network::Unavailable));
+        assert!(!surface.observe_content(Content::Ready));
+        assert!(!surface.observe_location("http://fixture/late".into()));
+    }
+}
 fn text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
