@@ -166,9 +166,13 @@ impl FallbackTerminal {
             let result = {
                 let flow = self.active.as_mut().expect("active carrier disappeared");
                 let outer = flow.outer_connection();
-                let operation = flow
-                    .client()
-                    .act_observed_without_redial(action.clone(), deadline, false, None, step);
+                let operation = flow.client().act_observed_without_redial(
+                    action.clone(),
+                    deadline,
+                    false,
+                    None,
+                    step,
+                );
                 tokio::pin!(operation);
                 let carrier_closed = outer.closed();
                 tokio::pin!(carrier_closed);
