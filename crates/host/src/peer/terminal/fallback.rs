@@ -360,9 +360,17 @@ impl FallbackTerminal {
         // The failed carrier may have left the DirectEndpoint's isolated
         // generation alive. Drop that generation before redialing, otherwise
         // the replacement can reuse the same stale outer route indefinitely.
-        self.endpoint
+        if let Err(error) = self
+            .endpoint
             .reset_peer_relay_route(self.plan.middle.parse()?)
-            .await?;
+            .await
+        {
+            eprintln!(
+                "{{\"peer_fallback\":{{\"stage\":\"reset_failed\",\"error\":{:?}}}}}",
+                error
+            );
+            return Err(original);
+        }
         let candidate = host.terminal_via_with_options(
             &self.endpoint,
             match self.plan.middle.parse() {
@@ -379,7 +387,20 @@ impl FallbackTerminal {
         );
         let mut candidate = match tokio::time::timeout_at(deadline.into(), candidate).await {
             Ok(Ok(candidate)) => candidate,
-            Ok(Err(_)) | Err(_) => return Err(original),
+            Ok(Err(error)) => {
+                eprintln!(
+                    "{{\"peer_fallback\":{{\"stage\":\"replacement_failed\",\"error\":{:?}}}}}",
+                    error
+                );
+                return Err(original);
+            }
+            Err(error) => {
+                eprintln!(
+                    "{{\"peer_fallback\":{{\"stage\":\"replacement_timeout\",\"error\":{:?}}}}}",
+                    error
+                );
+                return Err(original);
+            }
         };
         eprintln!("{{\"peer_fallback\":{{\"stage\":\"replacement_ready\"}}}}");
         let restored = match candidate
