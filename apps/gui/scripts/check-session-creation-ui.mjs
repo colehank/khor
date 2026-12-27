@@ -61,8 +61,8 @@ try{
   assert.equal(await page.locator('[data-session-creation-tab]').count(),0,'back closes the unified tab cleanly');
   assert.deepEqual(errors,[]);
 
-  // The phone opens the selected row as a compact preview session. Its
-  // existing Khor session capsule opens the session-content sheet.
+  // The phone keeps Atlas mounted and opens the selected row in Khor's
+  // session-content sheet. It does not navigate to a second preview tab.
   const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const mobileErrors=[];mobile.on('pageerror',error=>mobileErrors.push(error.message));
   try{
@@ -85,16 +85,18 @@ try{
     assert.equal(await mobile.locator('.session-import-session-icon').count()>0,true,'mobile import keeps compact session type marks');
     assert.match(await mobile.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'mobile workspace summary keeps the count');
     await mobile.locator('[data-import-row] .session-import-entry-main').first().click();
-    await mobile.locator('[data-import-preview-card]:visible').waitFor();
-    assert.equal(await mobile.locator('[data-session-screen]:visible').count(),1,'mobile selection opens the preview in SessionScreen');
+    await mobile.locator('[data-import-preview-sheet]:visible').waitFor();
+    assert.equal(await mobile.locator('[data-session-creation-tab]:visible').count(),1,'mobile selection keeps the Atlas creation tab visible');
+    assert.equal(await mobile.locator('[data-mobile-content-sheet]:visible').count(),1,'mobile selection opens the session-content sheet');
     assert.equal(await mobile.locator('[data-session-bar-under] [data-import-preview-bar]').count(),0,'mobile preview does not add an under-bar row');
     assert.equal(await mobile.locator('[data-import-peek]').count(),0,'mobile selection does not create a second preview panel');
+    await mobile.locator('.mobile-content-scrim:visible').click({position:{x:2,y:2}});
     await mobile.locator('[data-deck-pill]:visible').click();
     await mobile.locator('[data-mobile-content-sheet]:visible').waitFor();
     assert.equal(await mobile.locator('[data-import-preview-sheet]:visible').count(),1,'Khor capsule opens the session-content sheet for the selected preview');
     await mobile.locator('.mobile-content-scrim:visible').click({position:{x:2,y:2}});
     await mobile.getByRole('button',{name:'返回',exact:true}).click();
-    await mobile.locator('[data-session-creation-tab]:visible').waitFor();
+    await mobile.locator('[data-session-creation-tab]:visible').waitFor({state:'detached'});
     assert.deepEqual(mobileErrors,[]);
   }finally{await mobile.close();}
   console.log('Session creation UI: unified new/import tab, shared machine, single plus route and cleanup passed');
