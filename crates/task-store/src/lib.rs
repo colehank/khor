@@ -62,6 +62,12 @@ struct Head {
     revision: u64,
     input_version: Option<String>,
     view: bool,
+    // A legacy/newly submitted task starts creator-only while retaining the
+    // historical `view=true` bit. This marker records that the owner explicitly
+    // changed progress visibility and is required before paired viewers are let
+    // through. Missing fields in old rows stay creator-only by default.
+    #[serde(default)]
+    explicit_view: bool,
     creation: String,
     creation_fingerprint: String,
     runs: u64,
@@ -268,6 +274,7 @@ impl Store {
             revision: 1,
             input_version: definition.input_version()?,
             view: true,
+            explicit_view: false,
             creation: key.clone(),
             creation_fingerprint: expected.clone(),
             runs: 0,
@@ -440,14 +447,21 @@ impl Store {
         let key = format!("task:{}", task.task);
         let mut head = self.load_head(&records, task)?;
         let previous = head.view;
+        let previous_explicit = head.explicit_view;
         head.view = allowed;
+        head.explicit_view = true;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
-        if previous != allowed {
-            budget.control_bytes = if allowed {
-                budget.control_bytes.checked_sub(1)
-            } else {
+        // Only an explicitly revoked row consumes control-reserve space. The
+        // creator-only default (`view=true, explicit_view=false`) is compact,
+        // while each explicit false transition reserves one fixed byte.
+        let previous_control = !previous;
+        let current_control = head.explicit_view && !head.view;
+        if previous_control != current_control {
+            budget.control_bytes = if current_control {
                 budget.control_bytes.checked_add(1)
+            } else {
+                budget.control_bytes.checked_sub(1)
             }
             .ok_or(Error::Corrupt)?;
         }
@@ -456,7 +470,7 @@ impl Store {
         }
         let limit = data_limit(&budget)?;
         put_with_limit(&mut records, &mut budget, &key, &head, limit)?;
-        if previous != allowed {
+        if previous != allowed || !previous_explicit {
             coordination::invalidate_task(&tx, &meta, &mut budget, task, &head.creator)?;
         }
         save_budget(&mut meta, &budget)?;
@@ -472,7 +486,9 @@ impl Store {
         task: &TaskRef,
     ) -> Result<Head, Error> {
         let head = self.load_head(records, task)?;
-        if (head.creator != *principal || !head.view) && !self.is_owner(principal) {
+        if !self.is_owner(principal)
+            && (!head.view || (!head.explicit_view && head.creator != *principal))
+        {
             return Err(Error::NotVisible);
         }
         Ok(head)
@@ -634,4 +650,27 @@ fn insert_meta(
     meta.insert(key, bytes.as_slice())
         .map_err(|_| Error::Storage)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::Head;
+
+    #[test]
+    fn legacy_head_without_explicit_visibility_stays_creator_only() {
+        let value = serde_json::json!({
+            "task": {"node":"node","store":"store","task":"task"},
+            "creator": {"device":"creator","admission":"admission"},
+            "revision": 1,
+            "input_version": null,
+            "view": true,
+            "creation": "submit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "creation_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "runs": 0,
+            "latest_run": null
+        });
+        let head: Head = serde_json::from_value(value).expect("legacy head remains readable");
+        assert!(head.view);
+        assert!(!head.explicit_view);
+    }
 }

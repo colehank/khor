@@ -139,6 +139,12 @@ def verify(route_bin, task_bin, interposer, parent):
         # exact artifact reference granted to it. Both operations are read-only
         # and must not create another business request.
         task_ref = json.dumps({'node': bid, 'store': generation, 'task': task['task']}, separators=(',', ':'))
+        # Progress visibility is an owner-controlled capability. Verify the
+        # paired reader is denied while revoked, then exercise the positive
+        # path after the owner explicitly re-enables it.
+        confirmed({'op':'progress_access','task':task,'allowed':False}, True)
+        blocked = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
+        assert blocked['run']['state'] == 'denied', blocked
         confirmed({'op':'progress_access','task':task,'allowed':True}, True)
         confirmed({'op':'body_grant','reference':reference,'device':did,'ttl_seconds':30}, True)
         cross_device = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'], '0')
