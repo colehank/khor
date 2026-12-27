@@ -116,7 +116,8 @@
 }
 [data-session-creation-header] .session-creation-header-leading { gap:var(--gap-group); }
 [data-session-creation-header] .session-creation-header-machine { min-width:0; flex:1 1 auto; max-width:min(22rem,38vw); }
-[data-session-creation-header] .session-creation-header-machine [data-popup-trigger] { min-height:var(--ctl-md); padding-inline:0; }
+[data-session-creation-header] .session-creation-header-machine [data-popup-button] { width:max-content; max-width:100%; }
+[data-session-creation-header] .session-creation-header-machine [data-popup-trigger] { min-height:var(--ctl-md); width:max-content; max-width:100%; padding-inline:var(--gap-group); overflow:visible; }
 [data-session-creation-header] .session-creation-header-action { min-width:4.5rem; }
 [data-session-creation-header] > :first-child {
   min-width:0;
@@ -197,7 +198,7 @@
 .session-import-directory {
   width:min(100%, 56rem);
   margin-inline:auto;
-  gap:var(--gap-group);
+  gap:var(--gap-in);
   padding:var(--gap-group) max(var(--page-inset), var(--gap-group)) calc(var(--gap-group) * 2);
 }
 .session-import-directory > .session-import-workspace {
@@ -207,7 +208,7 @@
   background:transparent;
 }
 .session-import-directory > .session-import-workspace + .session-import-workspace {
-  margin-top:var(--gap-group);
+  margin-top:0;
 }
 .session-import-workspace-head {
   min-height:calc(var(--ctl-lg) + var(--gap-in));
@@ -226,7 +227,7 @@
   font-size:var(--text-caption);
 }
 .session-import-workspace-rows {
-  margin:0 var(--gap-in) var(--gap-in) var(--gap-group);
+  margin:0 var(--gap-in) 0 var(--gap-group);
   padding-left:var(--gap-in);
   border-left:1px solid var(--border);
 }

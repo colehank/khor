@@ -396,8 +396,8 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
       const pending=checking.has(row.agent);
       const key=importRowKey(home!,row),action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
       const readable=!pending&&canPreviewImport(row,sourceAgent),failure=failures[key];
-      const state=pending?gui.import_refreshing:failure?gui.import_details:action==='import'?gui.import_ready:
-        row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
+      const state=pending?gui.import_refreshing:failure?gui.import_preview:action==='import'?gui.import_ready:
+        row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_preview;
       return {id:key,group,pinned:false,face:{machine:face},mark:sessionKind('observe',row.agent),title:row.title,
         name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
         sub:!readable||row.preview_on_demand?undefined:
@@ -438,7 +438,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
             const key=importRowKey(home!,row),pending=checking.has(row.agent);
             const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
             const existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
-            const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_details;
+            const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_preview;
             const mark=sessionKind('observe',row.agent);
             const openRow=()=>{
               // Atlas uses the current preview as the single import selection.
@@ -510,7 +510,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     {importControls}
   </div>;
   const headerAction=embedded&&headerActionTarget?createPortal(
-    <Button data-import-confirm variant="primary" size="auto" disabled={!canImport} loading={batch} onClick={submit}>
+    <Button data-import-confirm variant={canImport?'primary':'default'} size="auto" disabled={!canImport} loading={batch} onClick={submit}>
       {gui.import_sessions}
     </Button>,headerActionTarget):null;
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
