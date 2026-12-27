@@ -28,8 +28,8 @@ try{
   assert(await page.locator('.session-import-directory').count()===1,'import uses the workspace directory surface');
   assert(await page.locator('.session-import-agent-icons [data-import-agent-icon]').count()>0,'workspace rows expose agent icons');
   assert.match(await page.locator('.session-import-workspace-summary').first().innerText(),/个会话/,'workspace summary shows session count');
-  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).borderLeftStyle),'none','Atlas uses a quiet Finder-style group instead of a heavy tree connector');
-  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','Atlas rows align to the workspace group');
+  assert.equal(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).borderLeftStyle),'solid','Atlas keeps a light tree connector between the workspace root and sessions');
+  assert.notEqual(await page.locator('.session-import-workspace-rows').first().evaluate(node=>getComputedStyle(node).marginLeft),'0px','Atlas sessions are indented below the workspace root');
   assert.match(await page.locator('.session-import-entry-state').first().innerText(),/条消息 · /,'session rows show message and size metadata');
   assert.equal(await page.locator('[data-import-select]').count(),0,'Atlas rows keep import as an explicit preview action instead of an empty selection point');
   assert.equal(await page.locator('[role="tree"] [role="treeitem"][tabindex="0"]').count(),1,'Atlas tree exposes one roving keyboard tab stop');
@@ -43,7 +43,7 @@ try{
   assert.equal(await page.locator('[data-import-preview]').count(),0,'selecting a session does not open the full transcript tab');
   assert.match(await page.locator('[data-import-peek]').innerText(),/只读预览/,'selection renders the latest-message peek');
   assert.equal(await page.locator('[data-import-confirm]').isEnabled(),true,'previewing an importable row enables the top action');
-  assert.match(await page.locator('[data-import-confirm]').innerText(),/导入 1/,'top action follows the current preview row');
+  assert.equal((await page.locator('[data-import-confirm]').innerText()).trim(),'导入','top action follows the current preview row without a batch count');
   assert.equal(await machine.getAttribute('aria-label'),selectedBefore,'machine selection survives mode switch');
 
   await page.getByRole('radio',{name:'新建'}).click();

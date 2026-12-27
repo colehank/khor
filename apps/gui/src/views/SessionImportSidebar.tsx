@@ -511,7 +511,7 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   </div>;
   const headerAction=embedded&&headerActionTarget?createPortal(
     <Button data-import-confirm variant="primary" size="auto" disabled={!canImport} loading={batch} onClick={submit}>
-      {imported>0&&picked.size===0?<span role="status">{gui.import_completed_count(imported)}</span>:gui.import_selected_count(eligible.length)}
+      {gui.import_sessions}
     </Button>,headerActionTarget):null;
   if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
     {/* The unified creation tab owns machine and mode in its shared header.

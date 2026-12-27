@@ -54,7 +54,7 @@
 .session-import-archive-head svg { flex:none; }
 .session-import-archive-head small { margin-left:auto; font-size:var(--text-caption); }
 .session-import-archive-rows { border-top:0; background:transparent; }
-.session-import-entry { position:relative; display:flex; min-width:0; align-items:stretch; border-bottom:0; content-visibility:auto; contain-intrinsic-size:56px; }
+.session-import-entry { position:relative; display:flex; min-width:0; align-items:stretch; margin-block:2px; overflow:hidden; border-bottom:0; border-radius:var(--radius-md); content-visibility:auto; contain-intrinsic-size:56px; }
 .session-import-entry:last-child { border-bottom:0; }
 .session-import-entry.is-selected, .session-import-entry:hover { background:var(--fill); }
 .session-import-entry-main { display:flex; min-width:0; flex:1; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; }
@@ -212,6 +212,7 @@
   min-height:calc(var(--ctl-lg) + var(--gap-in));
   padding-inline:var(--gap-group);
   background:transparent;
+  border-radius:var(--radius-md);
 }
 .session-import-workspace-head:hover {
   background:var(--fill);
@@ -224,13 +225,14 @@
   font-size:var(--text-caption);
 }
 .session-import-workspace-rows {
-  margin:0;
-  padding-left:0;
-  border-left:0;
+  margin:0 var(--gap-in) var(--gap-in) var(--gap-group);
+  padding-left:var(--gap-in);
+  border-left:1px solid var(--border);
 }
 .session-import-entry-main {
   min-height:calc(var(--ctl-lg) + var(--gap-group));
   padding:var(--gap-in) var(--gap-group);
+  border-radius:var(--radius-md);
 }
 .session-import-entry-main strong {
   font-weight:500;
@@ -245,6 +247,7 @@
   min-height:var(--ctl-lg);
   padding-inline:var(--gap-group);
   background:var(--background);
+  border-radius:var(--radius-md);
 }
 .session-import-archive-rows {
   border-top:0;
