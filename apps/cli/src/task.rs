@@ -24,7 +24,7 @@ async fn main() -> khor_host::peer::Result<()> {
         Default::default()
     };
     if args.len() < 2 {
-        return Err("khor-task init DATA; serve DATA BIND [RUNTIME]; admin DATA PRIVATE_ACTION_FILE; call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE".into());
+        return Err("khor-task init DATA; serve DATA BIND [RUNTIME]; admin DATA PRIVATE_ACTION_FILE; call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE; result DATA BIND DEVICE HINT TASK_JSON RUN [ARTIFACT_INDEX]; takeover DATA BIND DEVICE HINT TASK_JSON RUN".into());
     }
     let data = Path::new(&args[1]);
     let host = PeerHost::open(data)?
@@ -57,6 +57,68 @@ async fn main() -> khor_host::peer::Result<()> {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
+        return Ok(());
+    }
+
+    // Cross-device result viewing is intentionally read-only. The run summary is
+    // fetched first and an optional artifact body is fetched by its exact returned
+    // reference, so a caller cannot substitute a newer result or an arbitrary ID.
+    if args[0] == "result" && (7..=8).contains(&args.len()) {
+        let task: khor_host::peer::routing::tasks::durable::TaskRef =
+            serde_json::from_str(&args[5]).map_err(|_| "invalid task reference JSON")?;
+        task.validate().map_err(|_| "invalid task reference")?;
+        let endpoint = host.bind_address(args[2].parse()?).await?;
+        let client = host
+            .routing_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
+            .await?;
+        let run_reply = client
+            .task(&TaskAction::Run {
+                task,
+                run: args[6].clone(),
+            })
+            .await;
+        let mut output = serde_json::json!({"run":run_reply});
+        if args.len() == 8 && run_reply.state == "confirmed" {
+            let run = run_reply.value.clone().ok_or("missing run reply")?;
+            let run: khor_host::peer::routing::tasks::durable::Run =
+                serde_json::from_value(run).map_err(|_| "invalid run reply")?;
+            let index: usize = args[7].parse().map_err(|_| "invalid artifact index")?;
+            let artifact = run
+                .artifacts
+                .get(index)
+                .ok_or("artifact index out of range")?;
+            let body = client
+                .task(&TaskAction::Body {
+                    reference: artifact.reference.clone(),
+                })
+                .await;
+            output["body"] = serde_json::to_value(body)?;
+        }
+        println!("{}", output);
+        client.close();
+        endpoint.close().await;
+        return Ok(());
+    }
+
+    // Takeover is a named, read-only recovery operation. It reconciles the
+    // original run receipt and never submits a new external operation.
+    if args[0] == "takeover" && args.len() == 7 {
+        let task: khor_host::peer::routing::tasks::durable::TaskRef =
+            serde_json::from_str(&args[5]).map_err(|_| "invalid task reference JSON")?;
+        task.validate().map_err(|_| "invalid task reference")?;
+        let endpoint = host.bind_address(args[2].parse()?).await?;
+        let client = host
+            .routing_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
+            .await?;
+        let reply = client
+            .task(&TaskAction::Reconcile {
+                task,
+                run: args[6].clone(),
+            })
+            .await;
+        println!("{}", serde_json::to_value(reply)?);
+        client.close();
+        endpoint.close().await;
         return Ok(());
     }
     let file = match args[0].as_str() {
