@@ -272,8 +272,12 @@
 @media (max-width:800px) {
   [data-session-creation-header] {
     max-width:none;
+    gap:var(--gap-in);
     padding-inline:var(--gap-group);
   }
+  [data-session-creation-header] .session-creation-header-leading { gap:var(--gap-in); }
+  [data-session-creation-header] .session-creation-header-machine { min-width:8rem; max-width:none; }
+  [data-session-creation-header] .session-creation-header-mode { width:5.5rem; }
   [data-new-session-page] [data-new-session-embedded-panel] {
     width:100%;
     padding:var(--gap-group) var(--gap-group) calc(var(--gap-group) * 2);

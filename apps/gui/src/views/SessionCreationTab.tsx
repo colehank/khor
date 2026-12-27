@@ -47,7 +47,7 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
   const selected=current?.id??machine;
   const language=speaking();
   const machineControl=current&&<ImportMachineControl language={language} machines={machines} home={selected} disabled={false} onPick={onMachineChange}/>;
-  const modeControl=<SegmentedControl className="w-24 shrink-0 md:w-auto" appearance="glass" label={gui.new_session} value={mode} options={[
+  const modeControl=<SegmentedControl className="session-creation-header-mode w-24 shrink-0 md:w-auto" appearance="glass" label={gui.new_session} value={mode} options={[
     {key:'new',label:menu.new},
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
