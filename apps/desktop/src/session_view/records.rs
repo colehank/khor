@@ -34,6 +34,7 @@ pub(super) struct RecordsView {
     reading: bool,
     polling: bool,
     blocked: bool,
+    reloading: bool,
     notice: &'static str,
     focus: gpui::FocusHandle,
     scroll: gpui::ScrollHandle,
@@ -57,6 +58,7 @@ impl RecordsView {
             reading: false,
             polling: false,
             blocked: false,
+            reloading: false,
             notice: "正在确认记录来源",
             focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
@@ -117,6 +119,7 @@ impl RecordsView {
     pub(super) fn revoke(&mut self, cx: &mut Context<Self>) {
         self.active.store(false, Ordering::Release);
         self.suspend();
+        self.reloading = false;
         self.blocked = true;
         if let Some(stream) = &mut self.stream {
             stream.revoke();
@@ -128,6 +131,7 @@ impl RecordsView {
         self.suspend();
         self.handle = None;
         self.stream = None;
+        self.reloading = false;
         self.blocked = false;
         self.notice = "正在确认记录来源";
         self.activate(window, cx);
@@ -147,8 +151,15 @@ impl RecordsView {
         let lease = self.lease.clone();
         let reader = self.reader.clone();
         let epoch = self.epoch;
-        let revision = self.stream.as_ref().and_then(|stream| stream.revision);
-        let cursor = self.stream.as_ref().and_then(|stream| stream.cursor);
+        // A replacement binding must begin with a fresh snapshot. Reusing the
+        // retired stream's revision or cursor can make the new authority look
+        // inconsistent and keep recovery in a retry loop.
+        let revision = (!self.reloading)
+            .then(|| self.stream.as_ref().and_then(|stream| stream.revision))
+            .flatten();
+        let cursor = (!self.reloading)
+            .then(|| self.stream.as_ref().and_then(|stream| stream.cursor))
+            .flatten();
         let work = cx
             .background_executor()
             .spawn(async move { fetch(session, handle, lease, reader, revision, cursor) });
@@ -164,13 +175,15 @@ impl RecordsView {
                         Err(ReadFailure::Revoked) => {
                             match this.session.reattach() {
                                 Ok(session) => {
-                                    // The old authority stays retired. Start a
-                                    // new read stream from the replacement
-                                    // binding instead of painting mixed records.
+                                    // Keep the last confirmed records visible while
+                                    // the replacement authority is loading. The old
+                                    // authority is never reused, and the visible
+                                    // stream is atomically replaced only after a
+                                    // complete first reply from the new binding.
                                     this.suspend();
                                     this.session = session;
                                     this.handle = None;
-                                    this.stream = None;
+                                    this.reloading = true;
                                     this.blocked = false;
                                     this.notice = "读取期间身份或授权已改变，正在重新读取";
                                     cx.notify();
@@ -200,10 +213,10 @@ impl RecordsView {
                             }
                         }
                         Ok(Some(fetched)) => {
-                            if this
-                                .handle
-                                .as_ref()
-                                .is_some_and(|handle| handle.binding() != fetched.handle.binding())
+                            if !this.reloading
+                                && this.handle.as_ref().is_some_and(|handle| {
+                                    handle.binding() != fetched.handle.binding()
+                                })
                             {
                                 this.revoke(cx);
                                 return;
@@ -223,6 +236,19 @@ impl RecordsView {
                                 }
                                 return;
                             };
+                            if this.reloading && reply.is_err() {
+                                this.notice = "正在重新确认记录来源，保留已读记录";
+                                if let Some(lease) = this.lease.take() {
+                                    lease.close();
+                                }
+                                this.reader = None;
+                                cx.notify();
+                                return;
+                            }
+                            if this.reloading {
+                                this.stream = None;
+                                this.reloading = false;
+                            }
                             if matches!(&reply, Ok(CliObservationReadReply::ReaderClosed)) {
                                 this.lease = None;
                                 this.reader = None;
