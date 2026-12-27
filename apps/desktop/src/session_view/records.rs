@@ -162,7 +162,25 @@ impl RecordsView {
                     this.reading = false;
                     match result {
                         Err(ReadFailure::Revoked) => {
-                            this.revoke(cx);
+                            match this.session.reattach() {
+                                Ok(session) => {
+                                    // The old authority stays retired. Start a
+                                    // new read stream from the replacement
+                                    // binding instead of painting mixed records.
+                                    this.suspend();
+                                    this.session = session;
+                                    this.handle = None;
+                                    this.stream = None;
+                                    this.blocked = false;
+                                    this.notice = "读取期间身份或授权已改变，正在重新读取";
+                                    cx.notify();
+                                }
+                                Err(ReadFailure::Revoked) => this.revoke(cx),
+                                Err(_) => {
+                                    this.notice = "读取期间无法确认身份，保留已读记录";
+                                    cx.notify();
+                                }
+                            }
                         }
                         Err(_) => {
                             let changed = this
