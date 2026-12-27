@@ -127,6 +127,9 @@ def verify(route_bin, task_bin, interposer, parent):
         bp.kill(); bp.wait(timeout=8)
         bp, resumed = serve(task_bin,b,baddr)
         assert resumed == baddr
+        # Starting a routing service fences its previous route grants. Re-issue
+        # D's explicit route grant before the cross-device read below.
+        run(route_bin, 'grant-route', b, 'route', did, 60000)
         assert confirmed({'op':'lookup','request':'original-task'})['task'] == task
         original = confirmed({'op':'run_lookup','task':task,'request':'original-run'})
         assert original['id'] == accepted['run']['id'] and original['phase'] == 'needs_reconciliation'
