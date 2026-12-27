@@ -9,6 +9,17 @@ struct Queued {
     bytes: Vec<u8>,
     epoch: Option<u64>,
 }
+
+/// A receipt from an older view or a different input must never mutate the
+/// current queue. The caller supplies the authority-bound request check.
+fn accepts_pending_completion(
+    view_epoch: u64,
+    completion_epoch: u64,
+    pending_matches: bool,
+) -> bool {
+    view_epoch == completion_epoch && pending_matches
+}
+
 pub(super) struct RawState {
     controller: Option<ControllerHandle>,
     intent: Option<ControllerIntent>,
@@ -392,13 +403,14 @@ impl SessionView {
             let outcome = work.await;
             let _ = cx.update(|window, app| {
                 weak.update(app, |this, cx| {
-                    if epoch != this.epoch
-                        || !this
-                            .raw
+                    if !accepts_pending_completion(
+                        this.epoch,
+                        epoch,
+                        this.raw
                             .pending
                             .as_ref()
-                            .is_some_and(|value| value.same_request(&expected))
-                    {
+                            .is_some_and(|value| value.same_request(&expected)),
+                    ) {
                         return;
                     }
                     this.raw.busy = false;
@@ -542,13 +554,14 @@ impl SessionView {
                 let outcome = work.await;
                 let _ = cx.update(|window, app| {
                     weak.update(app, |this, cx| {
-                        if epoch != this.epoch
-                            || !this
-                                .raw
+                        if !accepts_pending_completion(
+                            this.epoch,
+                            epoch,
+                            this.raw
                                 .pending
                                 .as_ref()
-                                .is_some_and(|value| value.same_request(&expected))
-                        {
+                                .is_some_and(|value| value.same_request(&expected)),
+                        ) {
                             return;
                         }
                         this.raw.busy = false;
@@ -746,5 +759,24 @@ mod tests {
         assert_eq!(merge_sequence(Some(2), Some(3)), Some(3));
         assert_eq!(merge_sequence(Some(u64::MAX), None), None);
         assert_eq!(merge_sequence(None, Some(2)), None);
+    }
+    #[test]
+    fn busy_input_is_not_discardable_or_resumable() {
+        let mut state = RawState::default();
+        state.bytes = 4;
+        state.busy = true;
+        assert!(!state.discardable());
+        assert!(!state.can_resume());
+        assert!(state.unfinished());
+
+        state.busy = false;
+        assert!(state.discardable());
+    }
+    #[test]
+    fn stale_or_unmatched_receipts_cannot_finish_current_input() {
+        assert!(accepts_pending_completion(4, 4, true));
+        assert!(!accepts_pending_completion(5, 4, true));
+        assert!(!accepts_pending_completion(4, 4, false));
+        assert!(!accepts_pending_completion(5, 4, false));
     }
 }
