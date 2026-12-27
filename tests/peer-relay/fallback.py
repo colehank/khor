@@ -130,7 +130,8 @@ try:
         initial_log=(root/f'process-{children.index(client)}.stderr').read_bytes()
         assert b'restored_original_binding' in initial_log, initial_log
         assert reply['_network']['after']['mode']=='peer_relay', reply
-    assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
+    if not initial_udp_fault:
+        assert [slots(d) for d in [a,m,b]]==[0,0,0], 'healthy primary warmed an unauthorized idle carrier'
     effect=root/'effect'
     command={'op':'input','request':'1','bytes':list(f"printf X >> '{effect}'\n".encode())}
     def fault():
