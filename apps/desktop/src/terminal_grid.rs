@@ -38,12 +38,12 @@ impl EventListener for Events {
         }
     }
 }
-#[cfg(not(feature = "ghostty-vt"))]
+#[cfg(not(all(feature = "ghostty-vt", target_os = "macos")))]
 pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
     Grid::new(columns, lines).map(|grid| Box::new(grid) as Box<dyn TerminalEngine>)
 }
 
-#[cfg(feature = "ghostty-vt")]
+#[cfg(all(feature = "ghostty-vt", target_os = "macos"))]
 pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
     crate::ghostty_backend::GhosttyEngine::new(columns, lines)
         .map(|engine| Box::new(engine) as Box<dyn TerminalEngine>)
