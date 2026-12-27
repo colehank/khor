@@ -233,13 +233,18 @@ impl PeerHost {
                 .device
                 .parse()
                 .map_err(|_| durable::Error::Corrupt)?;
-            let current_creator = durable::fingerprint(&(
-                "task-admission-v1",
-                creator_device.to_string(),
-                host.admission(creator_device)?,
-            ))?;
-            if current_creator != creator.admission {
-                return Err(durable::Error::NotVisible.into());
+            // The local owner has the stable `owner` principal rather than a
+            // paired admission digest. Remote creators are fenced by their
+            // current pairing admission epoch.
+            if creator_device != host.id {
+                let current_creator = durable::fingerprint(&(
+                    "task-admission-v1",
+                    creator_device.to_string(),
+                    host.admission(creator_device)?,
+                ))?;
+                if current_creator != creator.admission {
+                    return Err(durable::Error::NotVisible.into());
+                }
             }
             Ok(())
         })
