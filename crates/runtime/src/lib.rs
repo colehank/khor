@@ -3,6 +3,7 @@ use std::cell::LazyCell;
 use std::collections::{BTreeMap, btree_map::Entry};
 
 pub mod catalog;
+pub mod helper;
 
 /// Version of the narrow trusted-plugin contract.
 pub const PLUGIN_API_VERSION: u16 = 1;

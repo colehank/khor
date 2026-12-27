@@ -3,7 +3,10 @@
 //! The catalog manages package metadata only. It never loads executable code,
 //! grants a capability, or reads user content. Host policy still decides which
 //! registered implementation may run and which text may be passed to it.
-use super::{PLUGIN_API_VERSION, PluginManifest};
+use super::{
+    PLUGIN_API_VERSION, PluginManifest,
+    helper::{HelperError, HelperManifest, HelperOutput, HelperPolicy, HelperRunner},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -110,6 +113,79 @@ impl Catalog {
         let package = PackageManifest::from_json(bytes)?;
         self.install(&package)?;
         Ok(package)
+    }
+
+    /// Install a package-local helper declaration after the package metadata
+    /// exists. The declaration is metadata only and never starts a process.
+    pub fn install_helper_manifest(&self, id: &str, bytes: &[u8]) -> Result<HelperManifest, Error> {
+        let package = self.read(id)?.ok_or(Error::NotInstalled)?;
+        let helper = HelperManifest::from_json(bytes).map_err(map_helper_error)?;
+        helper.validate_for(&package).map_err(map_helper_error)?;
+        let target = self.package_dir(id)?;
+        write_helper_manifest(&target.join(crate::helper::MANIFEST), &helper)?;
+        let revoked = target.join(crate::helper::REVOKED);
+        if symlink_metadata(&revoked)?.is_some() {
+            fs::remove_file(revoked)?;
+        }
+        sync_directory(&target)?;
+        Ok(helper)
+    }
+
+    /// Read the package-local helper declaration without executing it.
+    pub fn read_helper_manifest(&self, id: &str) -> Result<Option<HelperManifest>, Error> {
+        let target = self.package_dir(id)?;
+        let Some(metadata) = symlink_metadata(&target)? else {
+            return Ok(None);
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(Error::Corrupt);
+        }
+        let path = target.join(crate::helper::MANIFEST);
+        let Some(metadata) = symlink_metadata(&path)? else {
+            return Ok(None);
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(Error::Corrupt);
+        }
+        let bytes = fs::read(path)?;
+        HelperManifest::from_json(&bytes)
+            .map(Some)
+            .map_err(map_helper_error)
+    }
+
+    /// Revoke a helper locally. New invocations fail immediately and an
+    /// in-flight invocation observes the marker while its bounded process is
+    /// being monitored.
+    pub fn revoke_helper(&self, id: &str) -> Result<bool, Error> {
+        let target = self.package_dir(id)?;
+        if self.read(id)?.is_none() {
+            return Err(Error::NotInstalled);
+        }
+        if self.read_helper_manifest(id)?.is_none() {
+            return Ok(false);
+        }
+        fs::write(target.join(crate::helper::REVOKED), b"revoked\n")?;
+        sync_directory(&target)?;
+        Ok(true)
+    }
+
+    /// Run the installed helper through the local JSON-line protocol.
+    pub fn run_helper(
+        &self,
+        id: &str,
+        request: serde_json::Value,
+        policy: HelperPolicy,
+    ) -> Result<HelperOutput, HelperError> {
+        let package = self
+            .read(id)
+            .map_err(map_catalog_helper_error)?
+            .ok_or(HelperError::NotInstalled)?;
+        let helper = self
+            .read_helper_manifest(id)
+            .map_err(map_catalog_helper_error)?
+            .ok_or(HelperError::NoHelper)?;
+        let target = self.package_dir(id).map_err(map_catalog_helper_error)?;
+        HelperRunner::new(target, policy).invoke(&package, &helper, request)
     }
 
     pub fn upgrade(&self, package: &PackageManifest) -> Result<(), Error> {
@@ -247,6 +323,36 @@ fn write_manifest(path: &Path, package: &PackageManifest) -> Result<(), Error> {
     drop(file);
     fs::rename(temporary, path)?;
     Ok(())
+}
+
+fn write_helper_manifest(path: &Path, helper: &HelperManifest) -> Result<(), Error> {
+    let temporary = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(helper).map_err(|_| Error::InvalidManifest)?;
+    fs::write(&temporary, bytes)?;
+    let file = fs::OpenOptions::new().read(true).open(&temporary)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temporary, path)?;
+    Ok(())
+}
+
+fn map_helper_error(error: HelperError) -> Error {
+    match error {
+        HelperError::Io(error) => Error::Io(error),
+        HelperError::IncompatibleApi | HelperError::IncompatiblePackage => Error::IncompatibleApi,
+        HelperError::InvalidManifest => Error::InvalidManifest,
+        _ => Error::Corrupt,
+    }
+}
+
+fn map_catalog_helper_error(error: Error) -> HelperError {
+    match error {
+        Error::Io(error) => HelperError::Io(error),
+        Error::IncompatibleApi => HelperError::IncompatibleApi,
+        Error::NotInstalled => HelperError::NotInstalled,
+        Error::InvalidManifest | Error::Corrupt => HelperError::Corrupt,
+        _ => HelperError::Corrupt,
+    }
 }
 
 fn symlink_metadata(path: &Path) -> Result<Option<fs::Metadata>, Error> {
