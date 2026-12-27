@@ -54,7 +54,17 @@ where
         self.terminal.authority()
     }
 
+    /// Attach an authority to this view. Replacing an existing authority
+    /// closes the old transport before the new authority is visible, so a
+    /// reconnect cannot leave the previous session writing in the background.
     pub fn attach(&mut self, authority: u64) {
+        if self
+            .terminal
+            .authority()
+            .is_some_and(|current| current != authority)
+        {
+            self.transport.close();
+        }
         self.terminal.attach(authority);
     }
 
@@ -190,6 +200,7 @@ mod tests {
         inputs: Vec<(u64, Vec<u8>)>,
         resizes: Vec<(u64, usize, usize)>,
         closed: bool,
+        close_count: usize,
     }
 
     impl MobileTransport for Transport {
@@ -212,6 +223,7 @@ mod tests {
 
         fn close(&mut self) {
             self.closed = true;
+            self.close_count += 1;
         }
     }
 
@@ -258,5 +270,16 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(adapter.transport().resizes, vec![(9, 120, 40)]);
+    }
+
+    #[test]
+    fn replacing_authority_closes_only_the_previous_transport() {
+        let mut adapter = MobileAdapter::new(Engine::new(), Transport::default());
+        adapter.attach(7);
+        adapter.attach(7);
+        assert_eq!(adapter.transport().close_count, 0);
+        adapter.attach(9);
+        assert_eq!(adapter.authority(), Some(9));
+        assert_eq!(adapter.transport().close_count, 1);
     }
 }
