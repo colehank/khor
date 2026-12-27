@@ -860,4 +860,32 @@ mod observer_tests {
         observer.request_handoff(observer.state().revision);
         assert!(observer.state().handoff);
     }
+
+    #[test]
+    fn application_failures_are_not_reclassified_as_transport_failures() {
+        let stopped = std::io::Error::other("peer stopped the request");
+        assert_eq!(classify_error_for_test(&stopped), "peer_stopped_request");
+        assert!(!is_transport_failure(&stopped));
+
+        let invalid = std::io::Error::other("invalid final response frame");
+        assert_eq!(
+            classify_error_for_test(&invalid),
+            "final_response_frame_invalid"
+        );
+        assert!(!is_transport_failure(&invalid));
+    }
+
+    #[test]
+    fn route_policy_failure_is_recoverable_but_unclassified_errors_are_not() {
+        let policy = std::io::Error::other("connection violated auto_direct_relay allowed routes");
+        assert_eq!(classify_error_for_test(&policy), "route_policy_violation");
+        assert!(is_transport_failure(&policy));
+
+        let other = std::io::Error::other("unrelated application failure");
+        assert_eq!(
+            classify_error_for_test(&other),
+            "local_policy_or_protocol_error"
+        );
+        assert!(!is_transport_failure(&other));
+    }
 }
