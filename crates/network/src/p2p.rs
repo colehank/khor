@@ -326,11 +326,14 @@ impl DirectEndpoint {
             state.isolated.take()
         };
         // Retiring an Outbound must free the slot before the replacement dial.
-        // Endpoint shutdown is still awaited, but cannot consume the next
-        // generation's isolation capacity.
+        // Endpoint shutdown runs independently and cannot consume the next
+        // generation's isolation capacity or its business deadline.
         if let Some(owner) = owner {
             owner.release_slot();
-            let _ = tokio::time::timeout(WITHIN, owner.endpoint.close()).await;
+            let endpoint = owner.endpoint.clone();
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(WITHIN, endpoint.close()).await;
+            });
         }
         Ok(())
     }
