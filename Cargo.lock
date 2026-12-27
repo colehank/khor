@@ -3938,6 +3938,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "khor-markdown-export"
+version = "0.1.0"
+dependencies = [
+ "khor-runtime",
+]
+
+[[package]]
 name = "khor-network"
 version = "0.1.0"
 dependencies = [
