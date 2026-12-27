@@ -73,7 +73,16 @@ for line in sys.stdin:
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("state wait timed out: {:?}", state.borrow()));
+        .unwrap_or_else(|_| {
+            let current = state.borrow();
+            panic!(
+                "state wait timed out: problem={:?} content={:?} url={} transport={}",
+                current.problem,
+                current.content,
+                current.url,
+                current.transport.is_some()
+            )
+        });
     }
     wait(&mut state, |s| {
         s.problem == Some(Problem::RendererUnavailable)
