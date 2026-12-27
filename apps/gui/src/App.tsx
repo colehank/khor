@@ -608,12 +608,17 @@ export default function App() {
   const [sessionCreation,setSessionCreation]=useState<{mode:SessionCreationMode;at:NewTabAt;machine:string;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}|null}|null>(null);
   const closeCreationRef=useRef<()=>void>(()=>{});
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
+  // The Atlas preview uses the same session-content sheet as a real session.
+  // Keep this separate from SessionScreen's TabSheet, which only switches
+  // among open tabs.
+  const [importPreviewSheet,setImportPreviewSheet]=useState(false);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
     // The creation tab owns the selected import preview. Keep it alive while
     // either the creation tab or its ephemeral preview session is selected,
     // and only clear it when the user leaves the whole creation flow.
-    if(importPreview&&selected!==IMPORT_PREVIEW_TAB&&selected!==CREATE_TAB){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);}
+    if(importPreview&&selected!==IMPORT_PREVIEW_TAB&&selected!==CREATE_TAB){setImportPreview(null);setImportPreviewSheet(false);sessionTabs.close(IMPORT_PREVIEW_TAB);}
+    if(selected!==IMPORT_PREVIEW_TAB)setImportPreviewSheet(false);
   },[selected,importPreview,sessionTabs.close]);
   onScreen.current = (id) =>
     document.visibilityState === "visible" && windowFocused && !lock.locked && morePage === null && !switchingTabs &&
@@ -2622,6 +2627,7 @@ export default function App() {
   // unmounting it here would leave a permanent "正在查询" preview.
   const closeImportPreview = () => {
     setImportPreview(null);
+    setImportPreviewSheet(false);
     sessionTabs.close(IMPORT_PREVIEW_TAB);
     sessionTabs.focus(CREATE_TAB);
     setScreen("detail");
@@ -3007,9 +3013,12 @@ export default function App() {
       renderHeader={conversationNavigation ? props=><SessionHeader {...props}/> : undefined}
       faces={tabFaces}
       active={selected ?? ""}
-      contentMode={narrow && side.open && selectedRow !== null}
+      contentMode={narrow && ((side.open && selectedRow !== null) || (selected === IMPORT_PREVIEW_TAB && importPreviewSheet))}
       onTabs={narrow&&selectedRow&&!conversationNavigation?()=>{(document.activeElement as HTMLElement|null)?.blur();contentNavigation.sessions(selectedRow.id);setSessionSide(selectedRow.id,{open:true,seat:"workspace"});}:undefined}
-      onTitle={terminalPill && selectedRow ? () => {
+      onTitle={selected === IMPORT_PREVIEW_TAB && importPreview ? () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        setImportPreviewSheet(value => !value);
+      } : terminalPill && selectedRow ? () => {
         (document.activeElement as HTMLElement | null)?.blur();
         if (!side.open) contentNavigation.resume(selectedRow.id);
         setSessionSide(selectedRow.id, { open: !side.open, seat: "workspace" });
@@ -3047,6 +3056,14 @@ export default function App() {
       {narrow && side.open && selectedRow && tabFaces.find(f => f.id === selectedRow.id) && <>
         <MobileContentSheet onClose={() => { (document.activeElement as HTMLElement | null)?.blur(); setSessionSide(selectedRow.id, { open: false }); }}>{ordinaryContentScope&&<SessionContentSeat dock={contentDock} scope={ordinaryContentScope}/>}</MobileContentSheet>
       </>}
+
+      {narrow && selected === IMPORT_PREVIEW_TAB && importPreview && importPreviewSheet && (
+        <MobileContentSheet onClose={() => setImportPreviewSheet(false)}>
+          <div data-import-preview-sheet className="flex min-h-0 flex-1 flex-col overflow-y-auto px-page py-pane">
+            <ImportSessionPreviewContent preview={importPreview}/>
+          </div>
+        </MobileContentSheet>
+      )}
 
       {placeSheet && selectedRow && (
         <SessionPlaceSheet

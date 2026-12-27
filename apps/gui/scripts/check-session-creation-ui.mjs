@@ -61,8 +61,8 @@ try{
   assert.equal(await page.locator('[data-session-creation-tab]').count(),0,'back closes the unified tab cleanly');
   assert.deepEqual(errors,[]);
 
-  // The phone opens the selected row as a compact preview session. The
-  // existing Khor session capsule opens the real tab sheet.
+  // The phone opens the selected row as a compact preview session. Its
+  // existing Khor session capsule opens the session-content sheet.
   const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const mobileErrors=[];mobile.on('pageerror',error=>mobileErrors.push(error.message));
   try{
@@ -90,9 +90,9 @@ try{
     assert.equal(await mobile.locator('[data-session-bar-under] [data-import-preview-bar]').count(),0,'mobile preview does not add an under-bar row');
     assert.equal(await mobile.locator('[data-import-peek]').count(),0,'mobile selection does not create a second preview panel');
     await mobile.locator('[data-deck-pill]:visible').click();
-    await mobile.locator('[data-tab-sheet]:visible').waitFor();
-    assert.equal(await mobile.locator('[data-tab-sheet-row="new-tab:import-preview"]:visible').count(),1,'Khor capsule opens the session sheet with the selected preview tab');
-    await mobile.locator('[data-tab-sheet-row="new-tab:import-preview"] [data-tab-sheet-open]:visible').click();
+    await mobile.locator('[data-mobile-content-sheet]:visible').waitFor();
+    assert.equal(await mobile.locator('[data-import-preview-sheet]:visible').count(),1,'Khor capsule opens the session-content sheet for the selected preview');
+    await mobile.locator('.mobile-content-scrim:visible').click({position:{x:2,y:2}});
     await mobile.getByRole('button',{name:'返回',exact:true}).click();
     await mobile.locator('[data-session-creation-tab]:visible').waitFor();
     assert.deepEqual(mobileErrors,[]);
