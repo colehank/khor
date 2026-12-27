@@ -236,6 +236,7 @@ impl RecordsView {
                             }
                         }
                         Ok(Some(fetched)) => {
+                            let fetched_binding = fetched.handle.binding().clone();
                             if !this.reloading
                                 && this.handle.as_ref().is_some_and(|handle| {
                                     handle.binding() != fetched.handle.binding()
@@ -245,7 +246,7 @@ impl RecordsView {
                                 return;
                             }
                             if this.stream.is_none() {
-                                let mut stream = CliStream::new(fetched.handle.binding().clone());
+                                let mut stream = CliStream::new(fetched_binding.clone());
                                 stream.attach(false);
                                 this.stream = Some(stream);
                             }
@@ -272,8 +273,7 @@ impl RecordsView {
                                 // Keep the old stream visible until this
                                 // complete reply is ready, then atomically
                                 // switch to a stream bound to the new source.
-                                let mut replacement =
-                                    CliStream::new(fetched.handle.binding().clone());
+                                let mut replacement = CliStream::new(fetched_binding);
                                 replacement.attach(false);
                                 this.stream = Some(replacement);
                                 this.reloading = false;
