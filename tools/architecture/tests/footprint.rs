@@ -16,6 +16,7 @@ fn profile(package: &str) -> Option<Profile> {
         "khor-desktop" => Some(Profile::Desktop),
         "khor-session-host" => Some(Profile::SessionHost),
         "khor-protocol"
+        | "khor-terminal"
         | "khor-runtime"
         | "khor-trust"
         | "khor-resource-graph"

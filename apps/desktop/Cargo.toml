@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+khor-terminal.workspace = true
 khor-host.workspace = true
 khor-workbench.workspace = true
 khor-text-stats.workspace = true

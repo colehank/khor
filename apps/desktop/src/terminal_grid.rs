@@ -6,6 +6,7 @@ use alacritty_terminal::{
     term::{Config, MIN_COLUMNS, MIN_SCREEN_LINES, Osc52, Term, TermMode, cell::Flags},
     vte::ansi::{Color, CursorShape, Processor},
 };
+pub use khor_terminal::{CellFlags, GridCell, GridSnapshot, TerminalColor, TerminalEngine};
 use std::sync::{Arc, Mutex};
 
 /// Colors and cell flags owned by the Khor terminal contract.
@@ -13,39 +14,6 @@ use std::sync::{Arc, Mutex};
 /// The active backend currently adapts Alacritty values into these types. A
 /// future Ghostty backend can implement the same contract without leaking its
 /// own representation into GPUI or SessionView.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerminalColor {
-    Spec { r: u8, g: u8, b: u8 },
-    Foreground,
-    Background,
-    Cursor,
-    Named(u8),
-    Indexed(u8),
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CellFlags(u8);
-
-impl CellFlags {
-    pub const BOLD: Self = Self(1 << 0);
-    pub const HIDDEN: Self = Self(1 << 1);
-    pub const INVERSE: Self = Self(1 << 2);
-    pub const WIDE_CHAR: Self = Self(1 << 3);
-    pub const WIDE_CHAR_SPACER: Self = Self(1 << 4);
-
-    fn insert(&mut self, flag: Self) {
-        self.0 |= flag.0;
-    }
-
-    #[cfg(all(feature = "ghostty-vt", target_os = "macos"))]
-    pub(crate) fn insert_for_backend(&mut self, flag: Self) {
-        self.insert(flag);
-    }
-
-    pub fn contains(self, flag: Self) -> bool {
-        self.0 & flag.0 != 0
-    }
-}
 struct Size {
     columns: usize,
     lines: usize,
@@ -70,36 +38,6 @@ impl EventListener for Events {
         }
     }
 }
-/// A visible cell from the mature backend, including combining marks and width.
-#[derive(Clone)]
-pub struct GridCell {
-    pub text: String,
-    pub width: usize,
-    pub foreground: TerminalColor,
-    pub background: TerminalColor,
-    pub flags: CellFlags,
-    pub cursor: bool,
-}
-pub struct GridSnapshot {
-    pub rows: Vec<Vec<GridCell>>,
-    pub columns: usize,
-    pub display_offset: usize,
-    pub alternate_screen: bool,
-    pub application_cursor: bool,
-    pub bracketed_paste: bool,
-}
-
-/// Backend-neutral terminal state used by the desktop workbench.
-pub trait TerminalEngine {
-    fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>>;
-    fn application_cursor(&self) -> bool;
-    fn snapshot(&self) -> GridSnapshot;
-    fn scroll(&mut self, lines: i32);
-    fn scroll_to_bottom(&mut self);
-    fn resize(&mut self, columns: usize, lines: usize) -> bool;
-    fn dimensions(&self) -> (usize, usize);
-}
-
 #[cfg(not(all(feature = "ghostty-vt", target_os = "macos")))]
 pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
     Grid::new(columns, lines).map(|grid| Box::new(grid) as Box<dyn TerminalEngine>)

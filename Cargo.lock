@@ -3903,6 +3903,7 @@ dependencies = [
  "image",
  "khor-host",
  "khor-protocol",
+ "khor-terminal",
  "khor-text-stats",
  "khor-workbench",
  "serde_json",
@@ -4026,6 +4027,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "khor-terminal"
+version = "0.1.0"
 
 [[package]]
 name = "khor-text-stats"
