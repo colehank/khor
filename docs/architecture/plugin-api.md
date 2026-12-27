@@ -73,6 +73,12 @@ The catalog boundary is covered by:
 cargo test -p khor-runtime -p khor-markdown-export --locked
 ```
 
+The local helper boundary is covered by:
+
+```sh
+cargo test -p khor-runtime --test helper_boundary --locked
+```
+
 `Catalog::install_manifest` is the untrusted-bytes boundary. It parses one
 `manifest.json`, rejects unknown fields, invalid identifiers, unsupported API
 versions and malformed semantic versions before creating the package
@@ -87,3 +93,36 @@ applies its normal Trust checks.
 The catalog is therefore a metadata and installation boundary, not a package
 market or a dynamic loader. Signature verification, third-party process
 isolation and distribution remain separate follow-up work.
+
+## Local helper protocol
+
+The next executable boundary is deliberately local and declarative. A package
+may install a `helper.json` after its `manifest.json` has been accepted. The
+helper declaration contains the package id and version, the current API
+version, a relative executable path, arguments, requested permission names,
+and timeout, output, and memory limits. `Catalog::install_helper_manifest`
+rejects absolute or parent paths, incompatible package/API versions, malformed
+limits, and symlinked metadata. Installing a helper never starts it.
+
+`Catalog::run_helper` sends one line-delimited JSON `HelperRequest` to that
+local executable and accepts one `HelperResponse`. Before spawning, the host
+must grant every requested permission through `HelperPolicy`. The runner clears
+the environment, uses the package directory as the working directory, and
+applies the smaller of the host and helper limits. A timeout, combined
+stdout/stderr cap, or observed resident-memory cap terminates the child. Memory
+sampling uses `/proc` on Linux and `ps` on macOS. Other platforms still enforce
+permissions, timeout, and output limits, while the memory field remains an
+auditable declared budget until a platform-native process limit is added.
+
+`Catalog::revoke_helper` writes a package-local revocation marker. New calls
+are rejected immediately and a running helper is terminated at the next
+monitoring tick. Installing a new helper manifest clears the marker. Upgrading
+the package leaves an old helper declaration in place but it cannot run until
+its package version is replaced with a matching helper manifest. Uninstalling
+the package removes both metadata and helper state.
+
+This is a subprocess/protocol boundary only. It does not load dynamic
+libraries, execute package code during discovery, provide a package market, or
+pretend that permission names are an operating-system sandbox. A future Host
+authorization layer must map the declared names to real Trust grants before
+exposing a helper to a remote node.
