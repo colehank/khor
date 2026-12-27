@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Real private A/B/C processes; no business retries, and no system proxy changes."""
+"""Real private A/B/C processes; no business retries, and no system proxy changes.
+
+The release-boundary interposer is intentionally Linux-only.  Failing fast on
+other hosts avoids reporting a misleading journal timeout when the dynamic
+loader cannot provide the ``LD_PRELOAD`` fsync hook used by this test.
+"""
 import argparse
 import base64
 import concurrent.futures
@@ -20,6 +25,8 @@ from egress import run
 
 
 def verify(route_bin, task_bin, interposer, parent):
+    if sys.platform != 'linux':
+        raise SystemExit('tests/tasks/verify.py requires Linux: release_gate.c uses LD_PRELOAD/fsync')
     root = Path(tempfile.mkdtemp(prefix='tasks-', dir=parent))
     os.chmod(root, 0o700)
     counts, entered, release = [], threading.Event(), threading.Event()
