@@ -2637,16 +2637,8 @@ export default function App() {
       onModeChange={mode=>setSessionCreation(previous=>previous?{...previous,mode}:previous)}
       onMachineChange={changeCreationMachine} onCancel={leaveCreation} onOpened={onCreated}
       // Selecting a discovered session stays inside the unified creation tab.
-      // The full review is an explicit action from its inline peek panel.
       onPreview={preview=>{setImportPreview(preview);sessionTabs.focus(CREATE_TAB);setScreen('detail');}}
       onClearPreview={()=>setImportPreview(null)}
-      onOpenPreview={()=>{
-        const current=importPreviewRef.current;
-        if(!current)return;
-        const existing=current.row.existing_id&&!current.row.legacy_readonly?current.row.existing_id:null;
-        if(existing){setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(existing);setScreen('detail');return;}
-        sessionTabs.open(IMPORT_PREVIEW_TAB);setScreen('detail');
-      }}
       onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
       onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
       onFailure={(key,issue)=>setImportPreview(current=>current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}

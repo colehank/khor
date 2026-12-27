@@ -32,7 +32,6 @@ export type SessionCreationTabProps={
   onImported:(choice:{home:string;row:ImportPreview['row']},id:string)=>void;
   onFailure:(key:string,issue:string)=>void;
   onOpen:(id:string)=>void;
-  onOpenPreview?:()=>void;
 };
 
 /**
@@ -40,7 +39,7 @@ export type SessionCreationTabProps={
  * and the operation mode live here so switching modes never remounts a second
  * navigation path with its own machine selection.
  */
-export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onClearPreview,onSyncPreview,onImported,onFailure,onOpen,onOpenPreview}:SessionCreationTabProps){
+export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onClearPreview,onSyncPreview,onImported,onFailure,onOpen}:SessionCreationTabProps){
   const [headerActionTarget,setHeaderActionTarget]=useState<HTMLDivElement|null>(null);
   const machines=useMemo(()=>devices.filter(device=>device.hosts&&!device.sponsor),[devices]);
   const current=machines.find(device=>device.id===machine||device.name===machine)||machines.find(device=>device.me)||machines[0]||null;
@@ -67,14 +66,14 @@ export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=nu
           machine={selected} onMachineChange={onMachineChange} watchCatalog={watchCatalog} preview={preview}
           onCancel={onCancel} onPreview={onPreview} onSyncPreview={onSyncPreview} onImported={onImported}
           onFailure={onFailure} onOpen={onOpen} onClosePreview={onClearPreview} headerActionTarget={headerActionTarget}/>
-        {preview&&<ImportSessionPeek preview={preview} narrow={narrow} onClosePreview={onClearPreview} onOpenPreview={onOpenPreview}/>}
+        {preview&&<ImportSessionPeek preview={preview} narrow={narrow} onClosePreview={onClearPreview}/>}
       </div>}
       </div>
     </div>
   </div>;
 }
 
-function ImportSessionPeek({preview,narrow,onClosePreview,onOpenPreview}:{preview:ImportPreview;narrow:boolean;onClosePreview:()=>void;onOpenPreview?:()=>void}){
+function ImportSessionPeek({preview,narrow,onClosePreview}:{preview:ImportPreview;narrow:boolean;onClosePreview:()=>void}){
   const [message,setMessage]=useState('');
   const [loading,setLoading]=useState(false);
   const [failed,setFailed]=useState(false);
@@ -102,7 +101,6 @@ function ImportSessionPeek({preview,narrow,onClosePreview,onOpenPreview}:{previe
   },[preview]);
   const updatedAt=preview.row.updated_at?Date.parse(preview.row.updated_at):NaN;
   const updated=Number.isFinite(updatedAt)?agoOf(Math.max(0,Date.now()-updatedAt)):'';
-  const existing=!!preview.row.existing_id&&!preview.row.legacy_readonly;
   return <aside data-import-peek className={`session-import-peek${narrow?' is-narrow':''}`} aria-label={gui.import_preview}>
     <div className="session-import-peek-head">
       {narrow&&<span data-import-peek-back className="flex-none"><ImportBackControl language={speaking()} disabled={false} onCancel={onClosePreview}/></span>}
@@ -116,6 +114,5 @@ function ImportSessionPeek({preview,narrow,onClosePreview,onOpenPreview}:{previe
       <h3>{gui.import_preview}</h3>
       {preview.pending||loading?<p className="session-import-peek-muted">{gui.import_reading}</p>:preview.issue?<p className="session-import-peek-muted">{preview.issue}</p>:failed?<p className="session-import-peek-muted">{gui.content_unreadable}</p>:<p>{message||gui.chat_empty}</p>}
     </div>
-    {onOpenPreview&&<button type="button" className="session-import-peek-action" onClick={onOpenPreview}>{existing?'打开会话':gui.import_details}</button>}
   </aside>;
 }

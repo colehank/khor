@@ -35,7 +35,7 @@
 .session-import-selection { position:sticky; z-index:2; top:0; background:color-mix(in srgb,var(--background) 88%,transparent); backdrop-filter:blur(12px); }
 .session-import-directory-empty { display:grid; min-height:180px; place-items:center; color:var(--muted-foreground); }
 .session-import-directory > .session-import-workspace { overflow:hidden; border:0; border-radius:0; background:transparent; }
-.session-import-directory > .session-import-workspace + .session-import-workspace { margin-top:var(--gap-group); }
+.session-import-directory > .session-import-workspace + .session-import-workspace { margin-top:var(--gap-in); }
 .session-import-workspace-head { display:flex; width:100%; min-height:var(--glass-btn); align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; color:var(--foreground); background:transparent; }
 .session-import-workspace-head:hover { background:var(--fill); }
 .session-import-workspace-head svg { flex:none; color:var(--muted-foreground); }
@@ -56,7 +56,8 @@
 .session-import-archive-rows { border-top:0; background:transparent; }
 .session-import-entry { position:relative; display:flex; min-width:0; align-items:stretch; margin-block:2px; overflow:hidden; border-bottom:0; border-radius:var(--radius-md); content-visibility:auto; contain-intrinsic-size:56px; }
 .session-import-entry:last-child { border-bottom:0; }
-.session-import-entry.is-selected, .session-import-entry:hover { background:var(--fill); }
+.session-import-entry.is-selected .session-import-entry-main { background:var(--fill-strong); }
+.session-import-entry:hover .session-import-entry-main { background:var(--fill); }
 .session-import-entry-main { display:flex; min-width:0; flex:1; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; }
 .session-import-session-icon { display:grid; width:var(--ctl-glyph); height:var(--ctl-glyph); flex:none; place-items:center; color:var(--muted-foreground); }
 .session-import-entry-main strong { font-size:var(--text-body); font-weight:500; }
