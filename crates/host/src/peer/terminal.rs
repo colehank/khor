@@ -1708,34 +1708,44 @@ impl TerminalClient {
         }
         self.writable = false;
         self.phase = "restore";
-        let reply = self
-            .exchange(
-                Request {
-                    version: VERSION,
-                    scope: binding.scope.clone(),
-                    grant: Some(binding.grant.clone()),
-                    action: Action::Attach {
-                        write: binding.write_view,
-                        resume: binding.write_view,
+        loop {
+            let reply = self
+                .exchange(
+                    Request {
+                        version: VERSION,
+                        scope: binding.scope.clone(),
+                        grant: Some(binding.grant.clone()),
+                        action: Action::Attach {
+                            write: binding.write_view,
+                            resume: binding.write_view,
+                        },
+                        within_ms: 5000,
+                        resume_epoch: binding.write_epoch.clone(),
+                        progress: false,
+                        renew: None,
                     },
-                    within_ms: 5000,
-                    resume_epoch: binding.write_epoch.clone(),
-                    progress: false,
-                    renew: None,
-                },
-                deadline,
-            )
-            .await?;
-        if reply.ok {
-            let epoch = binding.check_reply(&reply)?;
-            self.scope = Some(binding.scope.clone());
-            self.grant = Some(binding.grant.clone());
-            self.write_view = binding.write_view;
-            self.writable = binding.writable && binding.write_view;
-            self.recovery_version = true;
-            self.write_epoch = epoch;
+                    deadline,
+                )
+                .await?;
+            if reply.ok {
+                let epoch = binding.check_reply(&reply)?;
+                self.scope = Some(binding.scope.clone());
+                self.grant = Some(binding.grant.clone());
+                self.write_view = binding.write_view;
+                self.writable = binding.writable && binding.write_view;
+                self.recovery_version = true;
+                self.write_epoch = epoch;
+                return Ok(reply);
+            }
+            if !binding.write_view || Instant::now() >= deadline {
+                return Ok(reply);
+            }
+            // The retired carrier may still be unregistering its writer on
+            // the target. Attach/resume is idempotent and carries no user
+            // input, so retry within the original request budget rather than
+            // turning this short cleanup window into a failed recovery.
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        Ok(reply)
     }
 
     async fn exchange(&self, request: Request, deadline: Instant) -> Result<Reply> {

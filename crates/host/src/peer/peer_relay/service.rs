@@ -185,7 +185,17 @@ impl PeerHost {
             Some(record) => match record.forwarding {
                 Some(ref forwarding) => {
                     record.validate(self.id)?;
-                    (forwarding.epoch.clone(), forwarding.clock)
+                    let epoch = forwarding.epoch.clone();
+                    let now = millis()?;
+                    self.edit_forwarding(|record| {
+                        record
+                            .forwarding
+                            .as_mut()
+                            .ok_or("forwarding service missing")?
+                            .clock = now;
+                        Ok(())
+                    })?;
+                    (epoch, now)
                 }
                 None => {
                     let epoch = khor_protocol::token()?;

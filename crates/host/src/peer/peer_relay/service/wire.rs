@@ -198,13 +198,22 @@ impl PeerHost {
             if Instant::now() >= until {
                 return error("forwarding expired");
             }
-            let (_, current, _) = tokio::time::timeout(
+            match tokio::time::timeout(
                 Duration::from_millis(500),
                 self.forwarding_grant(actor, hello),
             )
-            .await??;
-            if current != epoch {
-                return error("forwarding gateway changed");
+            .await
+            {
+                Ok(result) => {
+                    let (_, current, _) = result?;
+                    if current != epoch {
+                        return error("forwarding gateway changed");
+                    }
+                }
+                // A single slow disk read must not tear down an otherwise
+                // authenticated carrier. The absolute grant deadline remains
+                // the upper bound, and the next check will observe revocation.
+                Err(_) => continue,
             }
         }
     }

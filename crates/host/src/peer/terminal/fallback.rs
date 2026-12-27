@@ -29,7 +29,10 @@ pub struct FallbackTerminal {
     active: Option<RelayedTerminal>,
 }
 
-const HANDOFF_GRACE: Duration = Duration::from_secs(2);
+// A replacement Peer Relay can require a fresh authenticated carrier and a
+// target writer cleanup. Keep this bounded, while leaving enough room for the
+// new route to become usable before restoring the original view.
+const HANDOFF_GRACE: Duration = Duration::from_secs(5);
 const HANDOFF_OUTER_SLACK: Duration = Duration::from_millis(250);
 
 /// A candidate is only allowed to take over after the original operation has
@@ -279,7 +282,6 @@ impl FallbackTerminal {
         let Ok(Some((mut candidate, revision))) = ready else {
             return operation.await;
         };
-        eprintln!("{{\"peer_fallback\":{{\"stage\":\"candidate_ready\"}}}}");
         signal.request_handoff(revision);
         let mut restored_progress = signal.subscribe();
         let cancel_candidate = async {
@@ -319,7 +321,6 @@ impl FallbackTerminal {
         if !restored.ok {
             return Ok(restored);
         }
-        eprintln!("{{\"peer_fallback\":{{\"stage\":\"restored_original_binding\"}}}}");
         let reply = candidate
             .client()
             .act_within(retry, handoff_deadline, false)
@@ -338,13 +339,20 @@ impl FallbackTerminal {
     async fn replace_active_candidate(
         &mut self,
         action: Action,
-        deadline: Instant,
+        _deadline: Instant,
         original: Box<dyn std::error::Error + Send + Sync>,
     ) -> Result<Reply> {
         let Some(retry) = active_recovery_action(&action) else {
             return Err(original);
         };
-        let binding = match self.primary.recovery_binding() {
+        // The active carrier may already have rotated the writer epoch during
+        // its initial restore. The primary client retains the pre-handoff
+        // epoch, so prefer the currently active binding before dropping it.
+        let binding_result = match self.active.as_ref() {
+            Some(flow) => flow.client_ref().recovery_binding(),
+            None => self.primary.recovery_binding(),
+        };
+        let binding = match binding_result {
             Ok(binding) => binding,
             Err(_) => return Err(original),
         };
@@ -355,20 +363,21 @@ impl FallbackTerminal {
             session: binding.scope.session.clone(),
             generation: binding.scope.generation.clone(),
         };
+        // The failed carrier already consumed the foreground request budget.
+        // Recovery is bounded by the outer act_foreground slack, so give the
+        // authenticated replacement its own short window instead of passing
+        // the expired business deadline through redial and restore.
+        let handoff_deadline = Instant::now() + HANDOFF_GRACE;
         drop(self.active.take());
-        eprintln!("{{\"peer_fallback\":{{\"stage\":\"active_path_failed\"}}}}");
         // The failed carrier may have left the DirectEndpoint's isolated
         // generation alive. Drop that generation before redialing, otherwise
         // the replacement can reuse the same stale outer route indefinitely.
-        if let Err(error) = self
+        if self
             .endpoint
             .reset_peer_relay_route(self.plan.middle.parse()?)
             .await
+            .is_err()
         {
-            eprintln!(
-                "{{\"peer_fallback\":{{\"stage\":\"reset_failed\",\"error\":{:?}}}}}",
-                error
-            );
             return Err(original);
         }
         let candidate = host.terminal_via_with_options(
@@ -385,27 +394,19 @@ impl FallbackTerminal {
             scope,
             peer_relay::ConnectOptions::default(),
         );
-        let mut candidate = match tokio::time::timeout_at(deadline.into(), candidate).await {
+        let mut candidate = match tokio::time::timeout_at(handoff_deadline.into(), candidate).await
+        {
             Ok(Ok(candidate)) => candidate,
-            Ok(Err(error)) => {
-                eprintln!(
-                    "{{\"peer_fallback\":{{\"stage\":\"replacement_failed\",\"error\":{:?}}}}}",
-                    error
-                );
+            Ok(Err(_)) => {
                 return Err(original);
             }
-            Err(error) => {
-                eprintln!(
-                    "{{\"peer_fallback\":{{\"stage\":\"replacement_timeout\",\"error\":{:?}}}}}",
-                    error
-                );
+            Err(_) => {
                 return Err(original);
             }
         };
-        eprintln!("{{\"peer_fallback\":{{\"stage\":\"replacement_ready\"}}}}");
         let restored = match candidate
             .client()
-            .restore_bound_view(&binding, deadline)
+            .restore_bound_view(&binding, handoff_deadline)
             .await
         {
             Ok(restored) => restored,
@@ -414,7 +415,11 @@ impl FallbackTerminal {
         if !restored.ok {
             return Ok(restored);
         }
-        let reply = match candidate.client().act_within(retry, deadline, false).await {
+        let reply = match candidate
+            .client()
+            .act_within(retry, handoff_deadline, false)
+            .await
+        {
             Ok(reply) => reply,
             Err(_) => return Err(original),
         };
