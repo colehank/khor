@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "plugins/*", "tools/*"]
-exclude = ["vendor/iroh", "third_party/vte"]
+exclude = ["vendor/iroh", "third_party/vte", "crates/browser-embed"]
 
 [workspace.package]
 version = "0.1.0"

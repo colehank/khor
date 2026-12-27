@@ -1,0 +1,25 @@
+[package]
+name = "khor-browser-embed"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+build = "build.rs"
+
+# This crate is the only place that crosses the Swift/AppKit FFI boundary.
+# The unsafe surface is kept here and exposed to the desktop crate as a safe
+# lifetime-bound NativeView handle.
+[lints.rust]
+unsafe_code = "allow"
+
+[features]
+default = []
+inprocess = ["dep:gpui", "dep:gpui_platform"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false, optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false, features = ["runtime_shaders", "font-kit"], optional = true }
+
+[[example]]
+name = "native_view_spike"
+required-features = ["inprocess"]
