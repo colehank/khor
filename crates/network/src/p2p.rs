@@ -303,6 +303,17 @@ impl DirectEndpoint {
             self.connect_for(peer, address, PEER_RELAY_ALPN).await
         }
     }
+    /// Forget the isolated transport generation for a peer after its active
+    /// carrier has failed. The next dial must build a fresh endpoint instead
+    /// of reusing a stale route whose outer connection has already closed.
+    #[cfg(feature = "peer-relay")]
+    pub async fn reset_peer_relay_route(&self, peer: DeviceId) -> Result<()> {
+        let device = self.device(peer)?;
+        let mut state = device.lock().await;
+        state.isolated.take();
+        state.changed = true;
+        Ok(())
+    }
     pub async fn bind(identity: &Identity, bind: SocketAddr) -> Result<Self> {
         Self::bind_with(identity, Address::Ip(bind), NetworkConfig::default()).await
     }

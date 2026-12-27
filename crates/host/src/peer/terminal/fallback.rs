@@ -357,6 +357,12 @@ impl FallbackTerminal {
         };
         drop(self.active.take());
         eprintln!("{{\"peer_fallback\":{{\"stage\":\"active_path_failed\"}}}}");
+        // The failed carrier may have left the DirectEndpoint's isolated
+        // generation alive. Drop that generation before redialing, otherwise
+        // the replacement can reuse the same stale outer route indefinitely.
+        self.endpoint
+            .reset_peer_relay_route(self.plan.middle.parse()?)
+            .await?;
         let candidate = host.terminal_via_with_options(
             &self.endpoint,
             match self.plan.middle.parse() {
