@@ -1708,6 +1708,10 @@ impl TerminalClient {
         }
         self.writable = false;
         self.phase = "restore";
+        // A retired carrier can need a short window to unregister its writer.
+        // Keep that handoff retry bounded independently of the outer request
+        // deadline so malformed or stale bindings fail promptly.
+        let retry_until = deadline.min(Instant::now() + Duration::from_millis(250));
         loop {
             let reply = self
                 .exchange(
@@ -1737,7 +1741,7 @@ impl TerminalClient {
                 self.write_epoch = epoch;
                 return Ok(reply);
             }
-            if !binding.write_view || Instant::now() >= deadline {
+            if !binding.write_view || Instant::now() >= retry_until {
                 return Ok(reply);
             }
             // The retired carrier may still be unregistering its writer on
