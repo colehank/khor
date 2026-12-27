@@ -10,6 +10,7 @@ rust-version = "1.95"
 publish = false
 
 [workspace.dependencies]
+khor-terminal = { path = "crates/terminal" }
 khor-runtime = { path = "crates/runtime" }
 khor-trust = { path = "crates/trust" }
 khor-network = { path = "crates/network" }

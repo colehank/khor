@@ -189,13 +189,13 @@ impl TerminalEngine for GhosttyEngine {
                     let flags = style.map_or(CellFlags::default(), |style| {
                         let mut flags = CellFlags::default();
                         if style.bold {
-                            flags.insert_for_backend(CellFlags::BOLD);
+                            flags.insert(CellFlags::BOLD);
                         }
                         if style.inverse {
-                            flags.insert_for_backend(CellFlags::INVERSE);
+                            flags.insert(CellFlags::INVERSE);
                         }
                         if style.invisible {
-                            flags.insert_for_backend(CellFlags::HIDDEN);
+                            flags.insert(CellFlags::HIDDEN);
                         }
                         flags
                     });
