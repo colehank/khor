@@ -30,7 +30,7 @@
 
 ## 如何扩展
 
-- 新增可信文本操作时，参考 `plugins/text-stats`。插件只依赖 Runtime，在应用入口注册。当前的 `TextPlugin` 是供内部试验的同步接口，尚未承诺社区 SDK 兼容性。
+- 新增可信文本操作时，参考 `plugins/text-stats` 和[插件接口](plugin-api.md)。插件只依赖 Runtime，在应用入口注册。`PluginManifest` 提供稳定标识、实现版本、接口版本和能力清单；版本不兼容时在首次初始化前拒绝。当前的 `TextPlugin` 仍是受信任的进程内接口，不承诺社区 SDK 兼容性，第三方扩展优先沿用 Zed、ACP 或 MCP 的边界。
 - 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。
 - [私有设备连接](device-network.md)通过显式 `p2p` feature 接入 iroh，Host 将完成握手的设备身份绑定到 Trust 配对判定。`Host::client` 仍只供本地示例标签，远端不会调用它。后续恢复能力按[网络继承审计](network-inheritance.md)推进。
 - [远端终端](remote-terminal.md)通过显式会话授权接回已有P1 PTY。Host可选依赖Protocol，只映射有界读写与回执，不把传输依赖引入Protocol或Session Host。边界见[决策0004](../decisions/0004-remote-terminal.md)。

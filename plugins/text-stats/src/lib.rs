@@ -6,6 +6,7 @@ pub struct TextStats;
 
 impl TextPlugin for TextStats {
     const CAPABILITY: &'static str = "text.stats";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     fn run(&self, input: &str) -> String {
         format!(

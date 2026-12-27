@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use khor_network::{Endpoint, InProcess};
 use khor_resource_graph::ResourceGraph;
-use khor_runtime::{Registry, TextPlugin};
+use khor_runtime::{PluginManifest, Registry, TextPlugin};
 use khor_trust::Grants;
 use khor_workbench::{Executor, TaskError};
 
@@ -48,6 +48,11 @@ impl Node {
         }
         self.grants.grant(subject, scope.clone(), until);
         true
+    }
+
+    /// Return inventory metadata without initializing the registered plugin.
+    pub fn manifest(&self, scope: &Scope) -> Option<PluginManifest> {
+        self.plugins.manifest(scope)
     }
 
     pub fn revoke(&mut self, subject: &str, scope: &Scope) {
