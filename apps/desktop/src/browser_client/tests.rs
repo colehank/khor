@@ -436,10 +436,12 @@ while True:
                             .await
                             .is_err()
                     );
-                    let seen = calls.lock().unwrap();
-                    assert_eq!(seen.len(), 2);
-                    assert_eq!(seen[1]["original_scope"], "a".repeat(64));
-                    drop(seen);
+                    let (call_count, retry_scope) = {
+                        let seen = calls.lock().unwrap();
+                        (seen.len(), seen[1]["original_scope"].clone())
+                    };
+                    assert_eq!(call_count, 2);
+                    assert_eq!(retry_scope, "a".repeat(64));
                     // No renderer mount was issued, so close the client at
                     // the management boundary rather than faking a page
                     // close for the stale ticket.
