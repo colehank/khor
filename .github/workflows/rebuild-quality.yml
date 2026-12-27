@@ -6,12 +6,54 @@ on:
   push:
     branches: [rebuild]
 
+concurrency:
+  group: rebuild-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect rebuild changes
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: classify
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$BASE_SHA"
+            head="$HEAD_SHA"
+          else
+            base="$BEFORE_SHA"
+            head="$CURRENT_SHA"
+          fi
+          git diff --name-only "$base" "$head" > "$RUNNER_TEMP/rebuild-changed-files"
+          if grep -qEv '^(docs/|README(\.|$)|.*\.md$|.*\.svg$)' "$RUNNER_TEMP/rebuild-changed-files"; then
+            echo 'code=true' >> "$GITHUB_OUTPUT"
+            echo 'Source changes require the full rebuild matrix.'
+          else
+            echo 'code=false' >> "$GITHUB_OUTPUT"
+            echo 'Documentation-only change. The platform matrix will be skipped.'
+          fi
+
   rust:
     name: Linux quality checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # Reuse the warm target across p2p/tasks/fixture variants and legacy checks.
     # Runs completed in 689/764s; the 15-minute cap cancelled slower runs at
@@ -160,6 +202,8 @@ jobs:
 
   storage-windows:
     name: Durable storage on Windows (Rust 1.95)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     # This outer runner budget includes variable host/storage time. Command
     # thresholds, business deadlines and frozen-reader negative checks stay fixed.
@@ -202,6 +246,8 @@ jobs:
 
   core-msrv:
     name: Core Rust 1.95 minimum
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -218,6 +264,8 @@ jobs:
 
   native_runtime:
     name: Native ACP Runtime (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -246,6 +294,8 @@ jobs:
 
   desktop:
     name: Native macOS desktop
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -282,15 +332,19 @@ jobs:
   gate:
     name: Rebuild quality gate
     if: always()
-    needs: [rust, core-msrv, desktop, native_runtime, storage-windows, terminal_lifetime, business_recovery]
+    needs: [changes, rust, core-msrv, desktop, native_runtime, storage-windows, terminal_lifetime, business_recovery]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and minimum toolchain
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
+          CODE_CHANGE: ${{ needs.changes.outputs.code }}
         run: |
           python3 - <<'PY'
           import json, os
+          if os.environ["CODE_CHANGE"] == "false":
+              print("Documentation-only change; platform jobs were intentionally skipped.")
+              raise SystemExit(0)
           results = json.loads(os.environ["RESULTS"])
           if not isinstance(results, list) or not results or any(result != "success" for result in results):
               raise SystemExit("Required jobs did not all succeed: " + repr(results))
@@ -298,6 +352,8 @@ jobs:
 
   business_recovery:
     name: Real business recovery and bounded alternate paths
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -342,6 +398,8 @@ jobs:
 
   terminal_lifetime:
     name: Persistent terminal controller budgets
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
