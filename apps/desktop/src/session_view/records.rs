@@ -82,6 +82,24 @@ impl RecordsView {
             stream.attach(false);
         }
     }
+
+    /// Stop the old authority without hiding its last confirmed records.
+    ///
+    /// A temporary authorization change must not replace a usable page with a
+    /// full-screen error. The old stream is detached from polling, while a
+    /// fresh stream is installed only after the replacement authority returns
+    /// its first complete reply.
+    fn suspend_for_reload(&mut self) {
+        self.epoch = self.epoch.saturating_add(1);
+        self.reading = false;
+        self.reader = None;
+        if let Some(lease) = self.lease.take() {
+            lease.close();
+        }
+        if let Some(stream) = &mut self.stream {
+            stream.attach(true);
+        }
+    }
     pub(super) fn deactivate(&mut self) {
         self.active.store(false, Ordering::Release);
         self.suspend();
@@ -185,7 +203,7 @@ impl RecordsView {
                                     // authority is never reused, and the visible
                                     // stream is atomically replaced only after a
                                     // complete first reply from the new binding.
-                                    this.suspend();
+                                    this.suspend_for_reload();
                                     this.session = session;
                                     this.handle = None;
                                     this.reloading = true;
@@ -251,7 +269,13 @@ impl RecordsView {
                                 return;
                             }
                             if replacement_reply_ready(this.reloading, &reply) {
-                                this.stream = None;
+                                // Keep the old stream visible until this
+                                // complete reply is ready, then atomically
+                                // switch to a stream bound to the new source.
+                                let mut replacement =
+                                    CliStream::new(fetched.handle.binding().clone());
+                                replacement.attach(false);
+                                this.stream = Some(replacement);
                                 this.reloading = false;
                             }
                             if matches!(&reply, Ok(CliObservationReadReply::ReaderClosed)) {
