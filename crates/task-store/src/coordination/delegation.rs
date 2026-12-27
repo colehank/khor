@@ -531,6 +531,7 @@ fn execution_scope(
 fn dispatch_permission(
     store: &Store,
     records: &impl ReadableTable<&'static str, &'static [u8]>,
+    meta: &impl ReadableTable<&'static str, &'static [u8]>,
     coord: &impl ReadableTable<&'static str, &'static [u8]>,
     manifest: &Manifest,
     decision: &str,
@@ -538,6 +539,7 @@ fn dispatch_permission(
 ) -> Result<Grant, Error> {
     let approval = store.approval_in(
         records,
+        meta,
         coord,
         &Principal {
             device: store.identity.node.clone(),

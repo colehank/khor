@@ -15,7 +15,7 @@ impl Store {
         let mut header = self.coordination_header(&meta)?;
         let mut coord = open_coord(&tx)?;
         let manifest = manifest_row(&coord, manifest_id)?.manifest;
-        self.head(&records, principal, &manifest.binding.task)?;
+        self.head(&records, &meta, principal, &manifest.binding.task)?;
         if manifest.binding.initiator != *principal || context.actor != principal {
             return Err(Error::NotVisible);
         }
@@ -32,7 +32,8 @@ impl Store {
             Err(Error::NotReady) => {}
             Err(error) => return Err(error),
         }
-        let grant = dispatch_permission(self, &records, &coord, &manifest, decision, context)?;
+        let grant =
+            dispatch_permission(self, &records, &meta, &coord, &manifest, decision, context)?;
         if read_slot(&coord, &manifest)?.is_some() {
             return Err(Error::NotReady);
         }
@@ -85,7 +86,7 @@ impl Store {
         let coord = tx.open_table(COORD).map_err(|_| Error::Corrupt)?;
         let manifest = manifest_row(&coord, manifest_id)?.manifest;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
-        self.head(&records, principal, &manifest.binding.task)?;
+        self.head(&records, &meta, principal, &manifest.binding.task)?;
         Ok(status(self, &load_dispatch(self, &coord, &manifest)?))
     }
     pub fn dispatch_origin(
@@ -125,6 +126,7 @@ impl Store {
         let grant = dispatch_permission(
             self,
             &records,
+            &meta,
             &coord,
             &manifest,
             &operation.decision,
@@ -139,6 +141,7 @@ impl Store {
         }
         let (bytes, _) = self.body_in(
             &records,
+            &meta,
             &operation.principal,
             &manifest.binding.artifact,
             context.body_authority,
@@ -206,6 +209,7 @@ impl Store {
         match dispatch_permission(
             self,
             &records,
+            &meta,
             &coord,
             &manifest,
             &operation.decision,

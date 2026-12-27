@@ -214,6 +214,37 @@ impl PeerHost {
     fn task_now(&self) -> Result<u64> {
         Ok(self.catalog_minimum()? / 1000)
     }
+    /// A task principal is bound to the admission epoch that created it. If a
+    /// peer is revoked and paired again, its new admission must not inherit
+    /// access to tasks created under the previous epoch.
+    async fn validate_task_creator_admission(
+        &self,
+        peer: Option<DeviceId>,
+        task: &TaskRef,
+    ) -> Result<()> {
+        let Some(peer) = peer else { return Ok(()) };
+        let task = task.clone();
+        self.task_blocking(move |store, host| {
+            // Resolve the current peer admission first so an unpaired peer is
+            // rejected even when the task creator was a different device.
+            host.admission(peer)?;
+            let creator = store.task_creator(&task)?;
+            let creator_device: DeviceId = creator
+                .device
+                .parse()
+                .map_err(|_| durable::Error::Corrupt)?;
+            let current_creator = durable::fingerprint(&(
+                "task-admission-v1",
+                creator_device.to_string(),
+                host.admission(creator_device)?,
+            ))?;
+            if current_creator != creator.admission {
+                return Err(durable::Error::NotVisible.into());
+            }
+            Ok(())
+        })
+        .await
+    }
     async fn task_blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(Arc<Store>, PeerHost) -> Result<T> + Send + 'static,
@@ -256,6 +287,23 @@ impl PeerHost {
         Ok(response(StatusCode::OK, serde_json::to_vec(&reply)?))
     }
     async fn task_action(&self, peer: Option<DeviceId>, action: TaskAction) -> Result<Value> {
+        let authority_task = match &action {
+            TaskAction::Inspect { task }
+            | TaskAction::Revise { task, .. }
+            | TaskAction::Start { task, .. }
+            | TaskAction::Run { task, .. }
+            | TaskAction::RunLookup { task, .. }
+            | TaskAction::Reconcile { task, .. }
+            | TaskAction::Abandon { task, .. }
+            | TaskAction::ProgressAccess { task, .. } => Some(task),
+            TaskAction::Body { reference }
+            | TaskAction::BodyAccess { reference, .. }
+            | TaskAction::BodyGrant { reference, .. } => Some(&reference.task),
+            _ => None,
+        };
+        if let Some(task) = authority_task {
+            self.validate_task_creator_admission(peer, task).await?;
+        }
         match action {
             TaskAction::Delegation { action } => return self.delegation_action(peer, action).await,
             TaskAction::Start {

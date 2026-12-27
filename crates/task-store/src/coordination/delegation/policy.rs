@@ -132,7 +132,7 @@ impl Store {
         let mut header = self.coordination_header(&meta)?;
         let mut coord = open_coord(&tx)?;
         let row = manifest_row(&coord, manifest_id)?;
-        self.current_manifest(&records, &coord, &row, context)?;
+        self.current_manifest(&records, &meta, &coord, &row, context)?;
         let mut budget: Budget = get(&meta, "budget")?.ok_or(Error::Corrupt)?;
         let applied = save_scope(
             self,

@@ -115,6 +115,7 @@ fn redirected_indexes(mode: u8) {
     if mode == 9 {
         let tx = store.db.begin_read().unwrap();
         let records = tx.open_table(ROWS).unwrap();
+        let meta = tx.open_table(META).unwrap();
         let coord = tx.open_table(COORD).unwrap();
         let mut legacy = manifest_record(&coord, &a.id).unwrap();
         legacy.manifest.binding.target_authority = None;
@@ -130,7 +131,7 @@ fn redirected_indexes(mode: u8) {
             ..context
         };
         assert!(matches!(
-            store.current_manifest(&records, &coord, &legacy, &context),
+            store.current_manifest(&records, &meta, &coord, &legacy, &context),
             Err(Error::NotVisible)
         ));
         return;

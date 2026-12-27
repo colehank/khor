@@ -185,6 +185,16 @@ fn task_identity_and_progress_access_are_not_capabilities_for_other_principals()
         admission: "viewer-admission".into(),
     };
     assert_eq!(store.inspect(&viewer, &task).unwrap().task, task);
+    // The explicit visibility marker is persisted in META, so an old-style
+    // Head row remains readable while the grant survives a writer restart.
+    store.close().unwrap();
+    let reopened = Store::open(&path, "owner").unwrap();
+    assert_eq!(reopened.inspect(&viewer, &task).unwrap().task, task);
+    reopened.set_progress_access(&owner, &task, false).unwrap();
+    assert!(matches!(
+        reopened.inspect(&viewer, &task),
+        Err(Error::NotVisible)
+    ));
 }
 
 #[test]
