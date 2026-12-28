@@ -16,6 +16,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
+linux-sandbox = ["khor-host/linux-sandbox"]
 peer-relay = ["p2p", "khor-host/peer-relay", "dep:libc"]
 task-fixture = ["tasks", "khor-host/task-fixture"]
 p2p = ["khor-host/p2p", "dep:tokio"]

@@ -107,35 +107,81 @@ limits, and symlinked metadata. Installing a helper never starts it.
 `Catalog::run_helper` sends one line-delimited JSON `HelperRequest` to that
 local executable and accepts one `HelperResponse`. Before spawning, the host
 must grant every requested permission through `HelperPolicy`. The runner clears
-the environment, uses the package directory as the working directory, and
+the environment, uses the package directory as the trusted working directory, and
 applies the smaller of the host and helper limits. A timeout, combined
 stdout/stderr cap, or observed resident-memory cap terminates the child. Memory
 sampling uses `/proc` on Linux and `ps` on macOS. Other platforms still enforce
 permissions, timeout, and output limits, while the memory field remains an
 auditable declared budget until a platform-native process limit is added.
 
-`HelperPolicy::with_sandbox(SandboxRequirement::Required)` is the fail-closed
-admission contract for third-party helpers. It returns
-`HelperError::SandboxUnavailable` before touching the executable when this
-build has no OS backend. `NotRequired` keeps the existing bounded subprocess
-boundary for trusted local callers and is not an OS sandbox. Adding a backend
-must preserve the required-mode refusal whenever the host cannot enforce the
-requested scope.
+### Explicit Linux isolation
 
-`Catalog::revoke_helper` writes a package-local revocation marker. New calls
-are rejected immediately and a running helper is terminated at the next
-monitoring tick. Installing a new helper manifest clears the marker. Upgrading
-the package leaves an old helper declaration in place but it cannot run until
-its package version is replaced with a matching helper manifest. Uninstalling
-the package removes both metadata and helper state.
+`HelperPolicy::with_sandbox(SandboxRequirement::Required)` and the local CLI
+option `--sandbox-required` request one isolated JSON operation. Both default
+and optional builds accept this request. Without a usable backend the call
+returns `SandboxUnavailable` before touching the package executable. There
+is no plain-process fallback. Omitting the option selects `NotRequired` for
+**trusted local helpers only**, even in a build with the backend enabled.
 
-This is currently a subprocess/protocol boundary only. It does not load dynamic
-libraries, execute package code during discovery, provide a package market, or
-pretend that permission names are an operating-system sandbox. A future Host
-authorization layer must map the declared names to real Trust grants before
-exposing a helper to a remote node. A future OS backend must run in a dedicated
-helper host process so an irreversible sandbox cannot restrict the Khor runtime
-itself.
+The optional `linux-sandbox` Cargo feature supports an unprivileged
+Linux x86_64 glibc host with working user namespaces, Bubblewrap and
+util-linux prlimit. The runner rejects root and effective capabilities,
+checks the fixed system files and probes the profile with `/usr/bin/true`.
+A package must use an executable compatible with the [read-only library
+allowlist](../../crates/runtime/src/sandbox/linux.rs). The host pins its
+inode outside the replaceable package directory until the call ends.
+A hard-link failure or a later sandbox setup failure terminates the call.
+
+The [Bubblewrap profile](https://manpages.debian.org/bookworm/bubblewrap/bwrap.1.en.html)
+uses separate user, mount, PID, network, IPC and UTS namespaces, a fresh
+session, dropped capabilities and lifetime binding to the supervisor.
+Inside the read-only root, the helper sees its own executable, prlimit
+and a few system libraries. It receives arguments and the JSON request,
+with no package directory, host home, procfs or host network access.
+Any requested permission, even an explicitly allowed one, is rejected in
+this profile. The caller must decide which input data may be disclosed.
+
+[Resource limits](https://man7.org/linux/man-pages/man2/getrlimit.2.html)
+set a hard address-space ceiling on the workload, disable core dumps and
+limit it to a single process/thread. The supervisor RSS sample alone
+cannot measure the workload. This narrow profile does not filter system
+calls, support shell interpreters or promise general-purpose isolation
+from hostile native code. It has no remote grants, macOS or Windows
+backend. See the [separate Linux checks](../../tests/plugins/README.md).
+
+### Revocation and local trust
+
+The catalog serializes mutations, admission through process creation, and
+result handoff with a per-package file lock. Each execution carries its
+original generation. The monitor stops a helper whose generation disappears,
+changes, or becomes unreadable. Under the same lock the catalog checks the
+generation and revocation markers again after the child exits and before
+returning any output. The lock is released while the helper is executing.
+The caller must still validate current Trust authority at any later publication
+or storage boundary.
+
+`Catalog::revoke_helper` revokes the installed generation even when the helper
+declaration is missing or damaged. Revocation persists across declaration
+replacement, metadata updates and directory upgrades. Only uninstalling and
+freshly installing creates a clean grant boundary. A new call still needs all
+declared permissions. Old external markers are retained across removal.
+A failed replacement after retirement can leave the original version installed
+but disabled. A missing or corrupt generation never triggers implicit renewal.
+Catalogs installed before generation tracking can still be revoked, upgraded
+and uninstalled. A tokenless package starts disabled and remains disabled
+after an upgrade, including a declaration-only replacement. Stop any old
+host that predates generation checks before migrating. To enable the helper,
+uninstall the old package, inspect the replacement and install it afresh.
+
+The helper executable must be a single package-local filename distinct from
+catalog control files. Installation rejects hidden identifiers, dot components
+and trailing dots. The catalog directory is owned by the trusted host. Its
+advisory lock coordinates cooperating callers and does not prevent direct
+changes by another process running as the same user.
+
+The host never executes package code during discovery. A future Host
+authorization layer must map declared permission names to real Trust grants
+before exposing any helper to a remote node.
 
 ## Local author CLI
 
@@ -173,14 +219,12 @@ executable has a separate package size budget. Commands emit deterministic JSON
 records so an audit log can capture the manifest, selected policy and lifecycle
 result.
 
-The CLI does not add a download path, signature verifier, dynamic loader or OS
-sandbox. A local package directory gives an independent author a distribution
-boundary without requiring the author to compile Khor, while the Host still
-owns authorization and execution. Revoking a helper stops a monitored in-flight
-call. The current catalog does not yet maintain a process registry that can
-force-kill an already-running helper during package uninstall. That is a
-separate runtime-reclamation requirement and is not claimed by this package
-directory boundary.
+The CLI does not add a download path, signature verifier or dynamic loader.
+Installing a local package never authorizes remote execution. The CLI can
+request isolation for a compatible, permission-free package with
+`khor-cli --root ./catalog helper run author.local '{}' --sandbox-required`.
+Revocation stops the monitored call, including after uninstall removes its
+package directory. The ordinary trusted mode cannot contain an escaped helper.
 
 `plugin` is accepted as an alias for `package` to keep the local author
 vocabulary explicit.

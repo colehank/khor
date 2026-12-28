@@ -7,7 +7,7 @@
 
 use khor_host::{
     Host, Node,
-    package::{Catalog, HelperOutput, HelperPolicy},
+    package::{Catalog, HelperOutput, HelperPolicy, SandboxRequirement},
 };
 use khor_text_stats::TextStats;
 use khor_workbench::Task;
@@ -19,7 +19,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const USAGE: &str = "usage: khor-cli [--root PATH] demo [text]\n       khor-cli [--root PATH] package install MANIFEST.json|PACKAGE_DIR\n       khor-cli [--root PATH] package upgrade MANIFEST.json|PACKAGE_DIR\n       khor-cli [--root PATH] package uninstall PACKAGE_ID\n       khor-cli [--root PATH] package list\n       khor-cli [--root PATH] helper install PACKAGE_ID HELPER.json\n       khor-cli [--root PATH] helper inspect PACKAGE_ID\n       khor-cli [--root PATH] helper revoke PACKAGE_ID\n       khor-cli [--root PATH] helper run PACKAGE_ID REQUEST.json [--allow PERMISSION] [--timeout-ms N] [--max-output-bytes N] [--max-memory-bytes N]";
+const USAGE: &str = "usage: khor-cli [--root PATH] demo [text]\n       khor-cli [--root PATH] package install MANIFEST.json|PACKAGE_DIR\n       khor-cli [--root PATH] package upgrade MANIFEST.json|PACKAGE_DIR\n       khor-cli [--root PATH] package uninstall PACKAGE_ID\n       khor-cli [--root PATH] package list\n       khor-cli [--root PATH] helper install PACKAGE_ID HELPER.json\n       khor-cli [--root PATH] helper inspect PACKAGE_ID\n       khor-cli [--root PATH] helper revoke PACKAGE_ID\n       khor-cli [--root PATH] helper run PACKAGE_ID REQUEST.json [--sandbox-required] [--allow PERMISSION] [--timeout-ms N] [--max-output-bytes N] [--max-memory-bytes N]";
 const MAX_CLI_REQUEST_BYTES: usize = 256 * 1024;
 
 fn main() -> Result<(), String> {
@@ -140,8 +140,14 @@ fn parse_policy(args: &[String]) -> Result<HelperPolicy, String> {
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
+        if name == "--sandbox-required" {
+            policy.sandbox = SandboxRequirement::Required;
+            index += 1;
+            continue;
+        }
         let value = args
             .get(index + 1)
+            .filter(|value| *value != "--sandbox-required")
             .ok_or_else(|| format!("missing value for {name}"))?;
         match name {
             "--allow" => {
@@ -218,6 +224,7 @@ fn take_root(args: &mut Vec<String>) -> Result<PathBuf, String> {
         if args[index] == "--root" {
             let value = args
                 .get(index + 1)
+                .filter(|value| *value != "--sandbox-required")
                 .ok_or_else(|| "--root requires a path".to_owned())?;
             root = PathBuf::from(value);
             args.drain(index..=index + 1);

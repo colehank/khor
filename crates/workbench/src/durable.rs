@@ -70,6 +70,17 @@ impl TaskRef {
     }
 }
 
+/// A durable locator for one Task revision. This identity conveys no session permission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionBinding {
+    pub task: TaskRef,
+    pub revision: u64,
+    pub node: String,
+    pub session: String,
+    pub generation: String,
+}
+
 /// Always a caller declaration, never proof that a provider checked a Git tree.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
