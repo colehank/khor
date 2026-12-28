@@ -12,11 +12,13 @@ mod artifacts;
 mod coordination;
 mod files;
 mod runs;
+mod sessions;
 pub use artifacts::Output;
 pub use coordination::delegation::{
     DispatchOrigin, DispatchPayload, EffectObservation, EffectOrigin, FixtureTarget, ReceiptAccess,
 };
 pub use runs::{Claim, RunSubmission};
+pub use sessions::SessionBinding;
 
 const ROWS: TableDefinition<&str, &[u8]> = TableDefinition::new("task_records_v1");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("task_meta_v1");
