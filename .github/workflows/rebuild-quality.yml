@@ -58,7 +58,7 @@ jobs:
     # Reuse the warm target across p2p/tasks/fixture variants and legacy checks.
     # Keep one build graph while allowing the long delegation checks to finish
     # on hosted runners instead of cancelling at the old outer budget.
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
