@@ -122,3 +122,45 @@ execute only in trusted-local mode. The unmodified CLI also installed and
 invoked the new package. Before and after rebuilding the default CLI, the
 release measured 1,046,360 bytes. The latter recorded 2,496 KiB peak RSS,
 and its normal/build dependency tree excluded the Markdown executable.
+
+## Optional desktop action
+
+Run `python3 tests/plugins/desktop.py` to create a private Node and Session
+Host, capture a real Shell marker through the desktop session adapter, and
+save a selected line with the installed helper. The test cancels an action,
+takes and releases the actual terminal controller, checks stale approval
+and revocation, then proves the original PTY still accepts input. It never
+opens a GUI and does not exercise the OS save picker.
+
+For the native UI, use macOS with a disposable local Shell and a reviewed
+local build. There is no macOS OS sandbox in this feature. Build a trusted
+local example, obtain its hash independently of the package and install
+into a fresh private catalog.
+
+```sh
+cargo build --locked -p khor-cli --bin khor-cli
+cargo build --locked -p khor-markdown-export --bin khor-markdown-export
+cargo build --locked -p khor-desktop --features markdown-export
+bin="${CARGO_TARGET_DIR:-target}/debug"
+lab="$(mktemp -d "${TMPDIR:?set TMPDIR to private scratch}/khor-markdown.XXXXXXXX")"
+mkdir -m 700 "$lab/catalog"
+digest="$(shasum -a 256 "$bin/khor-markdown-export" | cut -d ' ' -f 1)"
+python3 plugins/markdown-export/package.py "$bin/khor-markdown-export" "$lab/package"
+"$bin/khor-cli" --root "$lab/catalog" package install "$lab/package"
+"$bin/khor-desktop" --node-data "$PRIVATE_TEST_NODE" --markdown-catalog "$lab/catalog" --trust-markdown-sha256 "$digest"
+```
+
+Both options are required to enable the action. A build without the feature
+rejects them. Open a live local Shell in text mode and choose 导出 Markdown.
+Pick a single line or the two ends of a contiguous range, review the selected
+line numbers, then choose 预览所选内容. A second explicit action, 另存为,
+opens the system picker. Choose a new .md file. Cancelling or changing the
+active view invalidates the pending selection. Check the old document cannot
+be saved after controller turnover, package revoke or uninstall.
+
+The source checks private catalog ownership and queries the original
+authenticated Session Host for current terminal status. It fails closed when
+the terminal is held, busy or reserved by a gateway. No control lease is
+claimed. The grant binds the owner UID, pinned source directory, session,
+generation, controller epoch and one local action. This is local owner
+approval, not a remote export grant or a server-side document signing API.
