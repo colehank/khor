@@ -46,3 +46,11 @@
 [Rebuild quality](../../.github/workflows/rebuild-quality.yml) 对目标为 `rebuild` 的 PR 和该分支的 push 运行。GitHub Ruleset 单独要求 `Rebuild quality gate` 通过，检查来源为 GitHub Actions，并要求分支跟上基线。该工作流不执行发布。
 
 修改检查名时先让新旧检查同时运行，更新仓库规则并核对生效后再移除旧名。可用 `gh api repos/colehank/khor/rules/branches/rebuild` 核对远端实际规则。规则和测试代码本身的改动仍需审阅。
+
+### macOS 检查的调度与验收
+
+为减少两次 macOS 排队，仓库所有者触发的本仓 `rebuild` push 或所有者发起的本仓非 fork PR 可在一台受管 Mac 上顺序执行 [ACP Runtime](../../tests/ci/native-runtime.sh) 和 [桌面](../../tests/ci/macos-desktop.sh) 检查。其他来源保留 GitHub 托管的两项 Mac 检查。两条路径共用脚本，Ubuntu ACP 和 Windows 等原门禁都要通过。
+
+签发作业只检出固定提交 `9b5fccad4e4e8a206f4c52f2c6a02a02d3b8a175` 的 `scripts/build_bridge.py`。沿用现有证书和工单，由受信 bridge 复核来源，绑定产品提交（PR 使用 head SHA）、执行仓库 main 提交和本轮请求号。执行仓库先验签，再按 `probe/runtime/desktop/all` 分流。应先在 `khor-build` 部署支持此组合的 fleet，签发后若调度失败、走到普通 probe 或缺少任一实测步骤，质量门禁必须失败。
+
+运行 `python3 tests/ci/rebuild_route.py` 可离线检查来源、命令路径、回执和跳过规则。该测试使用模拟回执。真实验收还需在签发作业的摘要中打开执行链接，核对 `admit` 与唯一的 `Rebuild macOS` 作业，确认源码 SHA、请求号、机器标签和两项原生检查均匹配。不得把测试脚本或文档变更作为运行证明。
