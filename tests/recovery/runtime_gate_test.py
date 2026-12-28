@@ -23,12 +23,9 @@ def verify(gate, backend, scope):
     address = ('127.0.0.1', gate.endpoint['port'])
     offer = {'WriteOffer': scope}
     legacy = {'Read': dict(scope, cursor=2**64-1)}
-    offered, release = gate.pause_operation('WriteOffer')
-    sentinel, resume = gate.pause_operation('Read', cursor=2**64-1)
-    for op, entered, unlock, reply in [
-        (offer, offered, release, dict(ok=True, value=dict(input_ready=False, offer=None))),
-        (legacy, sentinel, resume, dict(ok=True, value=dict(input_ready=False, exited=False))),
-    ]:
+    # Peer Relay carrier Ready and terminal WriteReady are independent.
+    # Run both dispatch orders so neither can accidentally satisfy the other.
+    def roundtrip(op, entered, unlock, reply, unrelated=None):
         with socket.create_connection(address, 2) as client:
             send(client, op)
             ready, _, _ = select.select([backend, client], [], [], 2)
@@ -39,10 +36,22 @@ def verify(gate, backend, scope):
                 assert gate.read(connection) == dict(version=1, cookie='node', op=op)
                 gate.write(connection, reply)
             assert entered.wait(1) and not select.select([client], [], [], 0)[0]
-            if op == offer:
-                assert not sentinel.is_set()
+            if unrelated is not None:
+                assert not unrelated.is_set()
             unlock.set()
             assert gate.read(client) == reply
+    writable = dict(ok=True, value=dict(input_ready=False, offer=None))
+    alive = dict(ok=True, value=dict(input_ready=False, exited=False))
+    offered, release = gate.pause_write_ready()
+    sentinel, resume = gate.pause_operation('Read', cursor=2**64-1)
+    roundtrip(offer, offered, release, writable, sentinel)
+    roundtrip(legacy, sentinel, resume, alive)
+    offered, release = gate.pause_write_ready()
+    sentinel, resume = gate.pause_operation('Read', cursor=2**64-1)
+    roundtrip(legacy, sentinel, resume, alive, offered)
+    roundtrip(offer, offered, release, writable)
+    old, allow = gate.pause_write_ready(legacy_read=True)
+    roundtrip(legacy, old, allow, alive)
     assert not gate.errors
     for op, change in [
         ({'WriteOffer': dict(scope, session='unbound')}, {}),
@@ -64,7 +73,8 @@ def verify(gate, backend, scope):
         assert gate.errors == ['ValueError'], gate.errors
         gate.errors.clear()
         assert not select.select([backend], [], [], 0)[0]
-    assert gate.calls == [('WriteOffer', None), ('Read', None)] and not gate.receipts
+    assert gate.calls == [(kind, None) for kind in ('WriteOffer', 'Read', 'Read', 'WriteOffer', 'Read')]
+    assert not gate.receipts
 
 
 with tempfile.TemporaryDirectory() as temp, socket.socket() as backend:

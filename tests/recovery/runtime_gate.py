@@ -27,6 +27,13 @@ class RuntimeGate:
         self.barriers[(kind,request,cursor)]=(entered,release)
         return entered,release
 
+    def pause_write_ready(self, *, legacy_read=False):
+        # Terminal WriteReady negotiates WriteOffer. The independent Peer
+        # Relay carrier Ready always uses a sentinel Read, even on new Hosts.
+        if legacy_read:
+            return self.pause_operation('Read', cursor=2**64-1)
+        return self.pause_operation('WriteOffer')
+
     def add_session(self, session):
         target=self.root/'sessions'/session['id'];target.mkdir(mode=0o700,parents=True)
         (target/'session.json').write_bytes((self.runtime/'sessions'/session['id']/'session.json').read_bytes())
