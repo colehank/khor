@@ -298,20 +298,33 @@ mod platform {
         if !valid_id(id) {
             return fail("invalid session id");
         }
-        let dir = root.join("sessions").join(id);
-        if !dir.is_dir() {
-            return fail("session not found");
+        // Lookup must never issue mkdir, even for a known directory. On NFS
+        // each EEXIST still occupies a worker for a metadata write round trip.
+        // Recheck the private path and current record on every request.
+        let sessions = root.join("sessions");
+        let dir = sessions.join(id);
+        check_private_dir(root)?;
+        check_private_dir(&sessions)?;
+        if let Err(error) = check_private_dir(&dir) {
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return fail("session not found");
+            }
+            return Err(error);
         }
-        private_dir(&dir)?;
+        let session: Session = load(&dir.join("session.json"))?;
+        if session.id != id || !valid_id(&session.generation) {
+            return fail("recorded session identity mismatch");
+        }
         if matches!(op, Op::History { .. }) {
             // Only metadata and final output. Never executes a host or command.
-            let session: Session = load(&dir.join("session.json"))?;
             let output: Option<Output> = load(&dir.join("final.json")).ok();
             return Ok(Reply::yes(
                 serde_json::json!({"session":session.public(),"output":output.map(|mut o| {o.bytes.truncate(CHUNK);o.next=o.start+o.bytes.len() as u64;o})}),
             ));
         }
-        let session: Session = load(&dir.join("session.json"))?;
         if generation != Some(session.generation.as_str()) {
             return fail("wrong generation; original process retained");
         }

@@ -36,7 +36,7 @@ static int matches(int fd, const char *suffix) {
     if (n < 0) return 0;
     path[n] = 0;
     snprintf(expected, sizeof expected, "%s/%s", root, suffix);
-    return strcmp(path, expected) == 0;
+    return strcmp(path, *suffix ? expected : root) == 0;
 }
 static int delivered(void) {
     char path[PATH_MAX + 64], data[1024];
@@ -62,10 +62,16 @@ static void gate(void) {
 int fsync(int fd) {
     int (*real_fsync)(int) = dlsym(RTLD_NEXT, "fsync");
     const char *mode = test_mode;
-    if (getpid() == host_pid && mode[0] && strncmp(mode, "publish-", 8) == 0 && matches(fd, "receipts") && delivered()
-            && !atomic_exchange(&used, 1)) {
+    if (getpid() != host_pid || !mode[0] || atomic_load(&used)) return real_fsync(fd);
+    int highwater = !strncmp(mode, "highwater-", 10) && matches(fd, "");
+    int reserve = !strncmp(mode, "reserve-", 8) && matches(fd, "receipts");
+    int publish = !strncmp(mode, "publish-", 8) && matches(fd, "receipts") && delivered();
+    char path[PATH_MAX + 64];
+    snprintf(path, sizeof path, "%s/%s", session_root, highwater ? "input-highwater.json" : "receipts/1");
+    if ((publish || ((highwater || reserve) && access(path, F_OK) == 0)) && !atomic_exchange(&used, 1)) {
         gate();
-        if (strcmp(mode, "publish-error") == 0) {
+        if (!strcmp(mode, "reserve-crash")) _exit(77);
+        if (strstr(mode, "-error")) {
             char failed[PATH_MAX + 64];
             snprintf(failed, sizeof failed, "%s.failed", gate_root);
             int marker = open(failed, O_CREAT | O_WRONLY, 0600);
