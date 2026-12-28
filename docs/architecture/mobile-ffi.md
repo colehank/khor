@@ -28,7 +28,11 @@ input are separate queues. Native code reads a queued message with
 `khor_mobile_pending_message_len` and `khor_mobile_pending_message_byte`, then
 calls `khor_mobile_clear_queue` after its authenticated transport has accepted
 the bytes. A future bulk-buffer ABI requires a separately audited ownership and
-lifetime contract.
+lifetime contract. Each input and response queue is bounded to 128 messages and
+64 KiB, while resize events are bounded to 128 messages. A full queue returns
+`KHOR_MOBILE_REJECTED` and never grows. Replacing an authority, detaching or
+destroying a host clears all queued messages before the next authority can
+write, so an old session's bytes cannot be drained through a new session.
 
 ## Lifecycle contract
 

@@ -19,7 +19,6 @@
 mod host {
     use std::cell::RefCell;
     use std::collections::{HashMap, VecDeque};
-    use std::convert::Infallible;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use khor_mobile::ghostty_vt::GhosttyEngine;
@@ -34,6 +33,11 @@ mod host {
     pub const KHOR_MOBILE_STALE_AUTHORITY: i32 = -3;
     pub const KHOR_MOBILE_INTERNAL_ERROR: i32 = -4;
     pub const KHOR_MOBILE_NOT_FOUND: i32 = -5;
+
+    /// Queue limits are deliberately small until the native transport gets a
+    /// real acknowledgement path. Native hosts must drain queues promptly.
+    pub const KHOR_MOBILE_MAX_QUEUE_MESSAGES: usize = 128;
+    pub const KHOR_MOBILE_MAX_QUEUE_BYTES: usize = 64 * 1024;
 
     pub const KHOR_MOBILE_FOREGROUND: u8 = 0;
     pub const KHOR_MOBILE_BACKGROUND: u8 = 1;
@@ -60,25 +64,45 @@ mod host {
         pub pending_resize: u32,
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum FfiTransportError {
+        QueueFull,
+    }
+
     #[derive(Default)]
     struct FfiTransport {
         input: VecDeque<Vec<u8>>,
+        input_bytes: usize,
         responses: VecDeque<Vec<u8>>,
+        response_bytes: usize,
         resizes: VecDeque<(usize, usize)>,
         close_count: u32,
     }
 
+    fn enqueue_bytes(
+        queue: &mut VecDeque<Vec<u8>>,
+        queued_bytes: &mut usize,
+        bytes: &[u8],
+    ) -> Result<(), FfiTransportError> {
+        if queue.len() >= KHOR_MOBILE_MAX_QUEUE_MESSAGES
+            || queued_bytes.saturating_add(bytes.len()) > KHOR_MOBILE_MAX_QUEUE_BYTES
+        {
+            return Err(FfiTransportError::QueueFull);
+        }
+        queue.push_back(bytes.to_vec());
+        *queued_bytes += bytes.len();
+        Ok(())
+    }
+
     impl MobileTransport for FfiTransport {
-        type Error = Infallible;
+        type Error = FfiTransportError;
 
         fn send_input(&mut self, _authority: u64, bytes: &[u8]) -> Result<(), Self::Error> {
-            self.input.push_back(bytes.to_vec());
-            Ok(())
+            enqueue_bytes(&mut self.input, &mut self.input_bytes, bytes)
         }
 
         fn send_response(&mut self, _authority: u64, bytes: &[u8]) -> Result<(), Self::Error> {
-            self.responses.push_back(bytes.to_vec());
-            Ok(())
+            enqueue_bytes(&mut self.responses, &mut self.response_bytes, bytes)
         }
 
         fn send_resize(
@@ -87,12 +111,20 @@ mod host {
             columns: usize,
             lines: usize,
         ) -> Result<(), Self::Error> {
+            if self.resizes.len() >= KHOR_MOBILE_MAX_QUEUE_MESSAGES {
+                return Err(FfiTransportError::QueueFull);
+            }
             self.resizes.push_back((columns, lines));
             Ok(())
         }
 
         fn close(&mut self) {
             self.close_count = self.close_count.saturating_add(1);
+            self.input.clear();
+            self.input_bytes = 0;
+            self.responses.clear();
+            self.response_bytes = 0;
+            self.resizes.clear();
         }
     }
 
@@ -338,7 +370,7 @@ mod host {
                 .adapter
                 .feed_output(&bytes[..len as usize])
                 .map(result_for_bool)
-                .unwrap_or(KHOR_MOBILE_INTERNAL_ERROR)
+                .unwrap_or(KHOR_MOBILE_REJECTED)
         })
         .unwrap_or_else(|code| code)
     }
@@ -362,7 +394,7 @@ mod host {
                 .adapter
                 .send_input(&bytes[..len as usize])
                 .map(result_for_bool)
-                .unwrap_or(KHOR_MOBILE_INTERNAL_ERROR)
+                .unwrap_or(KHOR_MOBILE_REJECTED)
         })
         .unwrap_or_else(|code| code)
     }
@@ -385,7 +417,7 @@ mod host {
                     lines: lines as usize,
                 })
                 .map(result_for_bool)
-                .unwrap_or(KHOR_MOBILE_INTERNAL_ERROR)
+                .unwrap_or(KHOR_MOBILE_REJECTED)
         })
         .unwrap_or_else(|code| code)
     }
@@ -431,8 +463,14 @@ mod host {
         with_session(handle, |session| {
             let transport = session.adapter.transport_mut();
             match queue {
-                KHOR_MOBILE_QUEUE_INPUT => transport.input.clear(),
-                KHOR_MOBILE_QUEUE_RESPONSE => transport.responses.clear(),
+                KHOR_MOBILE_QUEUE_INPUT => {
+                    transport.input.clear();
+                    transport.input_bytes = 0;
+                }
+                KHOR_MOBILE_QUEUE_RESPONSE => {
+                    transport.responses.clear();
+                    transport.response_bytes = 0;
+                }
                 KHOR_MOBILE_QUEUE_RESIZE => transport.resizes.clear(),
                 _ => return KHOR_MOBILE_INVALID_ARGUMENT,
             }
@@ -526,6 +564,105 @@ mod host {
             assert_eq!(khor_mobile_resize(handle, 13, 100, 30), KHOR_MOBILE_OK);
             let status = khor_mobile_status(handle);
             assert_eq!((status.columns, status.lines), (100, 30));
+            khor_mobile_destroy(handle);
+        }
+
+        #[test]
+        fn replacing_authority_clears_old_transport_queues() {
+            let handle = khor_mobile_create(80, 24);
+            assert_eq!(khor_mobile_attach(handle, 23), KHOR_MOBILE_OK);
+            let (input, input_len) = packed(b"old");
+            assert_eq!(
+                khor_mobile_send_input(handle, 23, input, input_len),
+                KHOR_MOBILE_OK
+            );
+            let (query, query_len) = packed(b"\x1b[6n");
+            assert_eq!(
+                khor_mobile_feed_chunk(handle, 23, query, query_len),
+                KHOR_MOBILE_OK
+            );
+            let before = khor_mobile_status(handle);
+            assert_eq!(before.pending_input, 1);
+            assert_eq!(before.pending_response, 1);
+
+            assert_eq!(khor_mobile_attach(handle, 24), KHOR_MOBILE_OK);
+            let after = khor_mobile_status(handle);
+            assert_eq!(after.authority, 24);
+            assert_eq!(after.pending_input, 0);
+            assert_eq!(after.pending_response, 0);
+            assert_eq!(after.pending_resize, 0);
+            assert_eq!(
+                khor_mobile_pending_message_len(handle, KHOR_MOBILE_QUEUE_INPUT, 0),
+                KHOR_MOBILE_NOT_FOUND
+            );
+            assert_eq!(
+                khor_mobile_send_input(handle, 23, input, input_len),
+                KHOR_MOBILE_STALE_AUTHORITY
+            );
+            assert_eq!(
+                khor_mobile_send_input(handle, 24, input, input_len),
+                KHOR_MOBILE_OK
+            );
+            khor_mobile_destroy(handle);
+        }
+
+        #[test]
+        fn queues_reject_before_unbounded_growth() {
+            let handle = khor_mobile_create(80, 24);
+            assert_eq!(khor_mobile_attach(handle, 31), KHOR_MOBILE_OK);
+            let (input, input_len) = packed(b"x");
+            for _ in 0..KHOR_MOBILE_MAX_QUEUE_MESSAGES {
+                assert_eq!(
+                    khor_mobile_send_input(handle, 31, input, input_len),
+                    KHOR_MOBILE_OK
+                );
+            }
+            assert_eq!(
+                khor_mobile_send_input(handle, 31, input, input_len),
+                KHOR_MOBILE_REJECTED
+            );
+            assert_eq!(
+                khor_mobile_status(handle).pending_input,
+                KHOR_MOBILE_MAX_QUEUE_MESSAGES as u32
+            );
+            assert_eq!(
+                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_INPUT),
+                KHOR_MOBILE_OK
+            );
+
+            let (query, query_len) = packed(b"\x1b[6n");
+            for _ in 0..KHOR_MOBILE_MAX_QUEUE_MESSAGES {
+                assert_eq!(
+                    khor_mobile_feed_chunk(handle, 31, query, query_len),
+                    KHOR_MOBILE_OK
+                );
+            }
+            assert_eq!(
+                khor_mobile_feed_chunk(handle, 31, query, query_len),
+                KHOR_MOBILE_REJECTED
+            );
+            assert_eq!(
+                khor_mobile_status(handle).pending_response,
+                KHOR_MOBILE_MAX_QUEUE_MESSAGES as u32
+            );
+            assert_eq!(
+                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_RESPONSE),
+                KHOR_MOBILE_OK
+            );
+
+            for _ in 0..KHOR_MOBILE_MAX_QUEUE_MESSAGES {
+                assert_eq!(khor_mobile_resize(handle, 31, 80, 24), KHOR_MOBILE_OK);
+            }
+            assert_eq!(khor_mobile_resize(handle, 31, 80, 24), KHOR_MOBILE_REJECTED);
+            assert_eq!(
+                khor_mobile_status(handle).pending_resize,
+                KHOR_MOBILE_MAX_QUEUE_MESSAGES as u32
+            );
+            assert_eq!(
+                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_RESIZE),
+                KHOR_MOBILE_OK
+            );
+            assert_eq!(khor_mobile_status(handle).pending_resize, 0);
             khor_mobile_destroy(handle);
         }
 

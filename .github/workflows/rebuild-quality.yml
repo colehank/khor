@@ -264,7 +264,11 @@ jobs:
         run: rustup toolchain install 1.95.0 --profile minimal
       - name: Test core without the desktop toolchain requirement
         run: |
-          cargo +1.95.0 test --locked --workspace --exclude khor-desktop
+          # The native Ghostty/mobile FFI artifact requires its Zig-backed
+          # engine and is validated by the Linux/native jobs below. Keep the
+          # Rust 1.95 gate focused on portable core crates, like desktop.
+          cargo +1.95.0 test --locked --workspace --exclude khor-desktop --exclude khor-mobile-ffi
+          cargo +1.95.0 test --locked -p khor-mobile --lib
           cargo +1.95.0 build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route
           cargo +1.95.0 test --locked -p khor-host --features tasks
 
