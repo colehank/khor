@@ -376,6 +376,34 @@ mod tests {
     }
 
     #[test]
+    fn repeated_background_and_rebind_cycles_never_write_through_old_authority() {
+        let mut adapter = MobileAdapter::new(Engine::new(), Transport::default());
+        for authority in 1..=256 {
+            adapter.attach(authority);
+            adapter.set_lifecycle(Lifecycle::Background);
+            assert!(!adapter.send_input(b"background").unwrap());
+            assert!(!adapter.feed_output(b"background").unwrap());
+            assert!(
+                !adapter
+                    .apply_touch(TouchAction::Resize {
+                        columns: 80,
+                        lines: 24,
+                    })
+                    .unwrap()
+            );
+            adapter.set_lifecycle(Lifecycle::Foreground);
+            adapter.detach();
+            assert_eq!(adapter.authority(), None);
+        }
+        adapter.attach(999);
+        assert!(adapter.send_input(b"latest").unwrap());
+        assert_eq!(adapter.transport().inputs, vec![(999, b"latest".to_vec())]);
+        assert_eq!(adapter.transport().responses.len(), 0);
+        assert_eq!(adapter.transport().resizes.len(), 0);
+        assert_eq!(adapter.transport().close_count, 256);
+    }
+
+    #[test]
     fn observer_renders_without_writing_or_answering() {
         let mut adapter = MobileAdapter::new(Engine::new(), Transport::default());
         adapter.attach(11);
