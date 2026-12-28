@@ -6,6 +6,9 @@ from pathlib import Path
 import shlex
 import socket
 from verify import Lab, wait_for, wire
+from input_reservation import CASES, check_reservation
+
+MODES = ('publish-pause', 'publish-error', 'owner-close', *CASES)
 
 
 def check(root, node, host, interposer, mode):
@@ -26,6 +29,10 @@ def check(root, node, host, interposer, mode):
         lab.start()
         lab.ready()
         session = lab.create()
+        if mode in CASES:
+            elapsed = check_reservation(lab, session, gate, mode)
+            print(json.dumps(dict(case=mode, passed=True, frozen_read_ms=elapsed)), flush=True)
+            return
         target = lambda **extra: lab.target(session, **extra)
         command='test -z "$LD_PRELOAD$KHOR_TEST_GATE$KHOR_TEST_GATE_SESSION$KHOR_TEST_GATE_MODE" && printf x >> receipt-count\n'
         op = {'Input':target(request='1', bytes=list(command.encode()))}
@@ -97,11 +104,11 @@ def main():
     parser.add_argument('host',type=Path)
     parser.add_argument('interposer',type=Path)
     parser.add_argument('root',type=Path)
-    parser.add_argument('--case',choices=('publish-pause','publish-error','owner-close'))
+    parser.add_argument('--case',choices=MODES)
     args=parser.parse_args()
     args.root=args.root.resolve()
     args.root.mkdir(mode=0o700)
-    for mode in ([args.case] if args.case else ('publish-pause','publish-error','owner-close')):
+    for mode in ([args.case] if args.case else MODES):
         check(args.root/mode,args.node.resolve(),args.host.resolve(),args.interposer.resolve(),mode)
 
 
