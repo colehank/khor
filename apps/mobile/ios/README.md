@@ -122,12 +122,15 @@ isolated executor with this public identity and an explicit terminal grant.
 Use `khor-task init` to initialize its Task store and
 `khor-task serve "$store" "$bind" "$runtime"` for the gateway. The executor
 provides the public node ID, the session and its current generation, and
-an address reachable from the simulator. Do not transmit a private key.
+an address reachable from the simulator. Set `bind` to the simulator's
+specific unicast address with port 0. Wildcard addresses are rejected.
+A preconfigured relay-only lab can use `bind=relay` and `hint=relay`.
+Do not transmit a private key.
 
 ```sh
 python3 apps/mobile/ios/Tests/prepare.py select "$sim" \
   --node "$node" --session "$session" --generation "$generation" \
-  --bind 0.0.0.0:0 --hint "$hint" --write --file document "$file_generation"
+  --bind "$bind" --hint "$hint" --write --file document "$file_generation"
 xcrun simctl launch "$sim" dev.khor.rebuild.terminal
 ```
 
@@ -157,7 +160,13 @@ markers. Both commands execute on the granted machine.
 3. Run the `select` command above with both `--write` and `--file`. Replace
    manual launch with the command below. A matching lab marker, single
    profile, fresh journal and an exclusive approval are required. Swift
-   consumes that approval before creating a task.
+   consumes that approval before creating a task. Keep the launcher
+   running until it reports the Documents directory. Only the explicitly
+   identified disposable simulator is captured. The launcher waits for
+   each screen to become visible, obtains the composited system image and
+   writes it atomically. The fixture checks separate regions for title,
+   navigation controls and content. Transparent or uniform captures fail.
+   A bare `simctl launch` cannot drive this acceptance test.
 
    ```sh
    python3 apps/mobile/ios/Tests/prepare.py start "$sim" \

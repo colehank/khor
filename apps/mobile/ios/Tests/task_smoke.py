@@ -8,7 +8,7 @@ import time
 
 sys.dont_write_bytecode = True
 from remote_smoke import BUNDLE, devices, simulator
-from prepare import arm
+from prepare import arm, capture_screens
 
 
 def main(sim, binary, evidence):
@@ -41,6 +41,7 @@ def main(sim, binary, evidence):
             pass
         simulator("launch", sim, BUNDLE, "--task-fixture", nonce)
         try:
+            capture_screens(sim, support)
             deadline = time.monotonic() + 75
             restarted = revoked = False
             while time.monotonic() < deadline:
