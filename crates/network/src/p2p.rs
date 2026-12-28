@@ -529,24 +529,50 @@ impl DirectEndpoint {
                 .ok_or("relay not configured")?
                 .clone();
             let hint = EndpointAddr::new(peer).with_relay_url(url);
-            self.hints.set_endpoint_info(hint.clone());
-            let connection = connect_native(&self.endpoint, hint, alpn, &self.config)
-                .await
-                .map_err(|_| std::io::Error::other("configured relay peer handshake failed"))?;
+            // A route invalidated by peer-relay recovery must not fall back to
+            // the primary endpoint. iroh keeps that endpoint's old relay dial
+            // eligible, so use a fresh isolated carrier and leave `changed`
+            // set until that carrier authenticates successfully.
+            let replacing_stale_route = generation.changed;
+            let (connection, owner) = if generation.changed {
+                let (connection, owner) = self.isolate_relay_for(hint.clone(), alpn).await?;
+                (connection, Some(owner))
+            } else if let Some(owner) = generation.isolated.clone() {
+                let connection = connect_native(&owner.endpoint, hint, alpn, &self.config)
+                    .await
+                    .map_err(|_| std::io::Error::other("isolated relay peer handshake failed"))?;
+                (connection, Some(owner))
+            } else {
+                self.hints.set_endpoint_info(hint.clone());
+                let connection = connect_native(&self.endpoint, hint, alpn, &self.config)
+                    .await
+                    .map_err(|_| std::io::Error::other("configured relay peer handshake failed"))?;
+                (connection, None)
+            };
             if self.closed.load(Ordering::Acquire) || connection.remote_id() != peer {
                 connection.close(1u32.into(), b"endpoint closed or identity mismatch");
                 return error("relay endpoint closed or peer identity mismatch");
             }
             self.config.check_connection(&connection)?;
-            generation.changed = false;
+            if replacing_stale_route {
+                let Some(owner) = owner.as_ref() else {
+                    connection.close(1u32.into(), b"fresh relay owner missing");
+                    return error("fresh relay owner missing");
+                };
+                generation.isolated = Some(owner.clone());
+                generation.changed = false;
+            }
             Ok(OpenedConnection {
                 delivery_progress: std::sync::atomic::AtomicU64::new(0),
                 connection,
-                _owner: None,
+                _owner: owner,
                 transport: TransportInfo {
                     address_discovery: None,
-                    isolated: false,
-                    local_addresses: self.addresses(),
+                    isolated: generation.isolated.is_some(),
+                    local_addresses: generation
+                        .isolated
+                        .as_ref()
+                        .map_or_else(|| self.addresses(), |owner| owner.endpoint.bound_sockets()),
                     mode: self.mode(),
                     paths: vec![],
                     recoveries: 0,
@@ -696,6 +722,35 @@ impl DirectEndpoint {
         hint: EndpointAddr,
         alpn: &'static [u8],
     ) -> Result<(Connection, Arc<Outbound>)> {
+        let mut bind = self.addresses().first().copied().ok_or("endpoint closed")?;
+        bind.set_port(0);
+        let config = NetworkConfig::default();
+        self.isolate_with_bind(hint, alpn, Address::Ip(bind), &config)
+            .await
+    }
+
+    async fn isolate_relay_for(
+        &self,
+        hint: EndpointAddr,
+        alpn: &'static [u8],
+    ) -> Result<(Connection, Arc<Outbound>)> {
+        let bind = match self.bind {
+            Address::Relay => Address::Relay,
+            Address::Ip(mut bind) => {
+                bind.set_port(0);
+                Address::Ip(bind)
+            }
+        };
+        self.isolate_with_bind(hint, alpn, bind, &self.config).await
+    }
+
+    async fn isolate_with_bind(
+        &self,
+        hint: EndpointAddr,
+        alpn: &'static [u8],
+        bind: Address,
+        config: &NetworkConfig,
+    ) -> Result<(Connection, Arc<Outbound>)> {
         let permit = match self.isolation_slots.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {
@@ -711,11 +766,17 @@ impl DirectEndpoint {
         if self.closed.load(Ordering::Acquire) {
             return error("endpoint closed");
         }
-        let mut bind = self.addresses().first().copied().ok_or("endpoint closed")?;
-        bind.set_port(0);
         let hints = MemoryLookup::default();
         hints.set_endpoint_info(hint.clone());
-        let endpoint = build(self.endpoint.secret_key().clone(), bind, hints, false).await?;
+        let endpoint = build_with_until(
+            self.endpoint.secret_key().clone(),
+            bind,
+            hints,
+            false,
+            config,
+            tokio::time::Instant::now() + WITHIN,
+        )
+        .await?;
         let owner = Arc::new(Outbound {
             endpoint,
             permit: std::sync::Mutex::new(Some(permit)),
@@ -731,7 +792,7 @@ impl DirectEndpoint {
             }
             tracked.push(Arc::downgrade(&owner));
         }
-        let connection = connect_native(&owner.endpoint, hint, alpn, &self.config).await?;
+        let connection = connect_native(&owner.endpoint, hint, alpn, config).await?;
         Ok((connection, owner))
     }
 
@@ -790,38 +851,6 @@ impl DirectEndpoint {
     }
 }
 
-async fn build(
-    key: SecretKey,
-    bind: SocketAddr,
-    hints: MemoryLookup,
-    accept: bool,
-) -> Result<Endpoint> {
-    build_with(
-        key,
-        Address::Ip(bind),
-        hints,
-        accept,
-        &NetworkConfig::default(),
-    )
-    .await
-}
-async fn build_with(
-    key: SecretKey,
-    bind: Address,
-    hints: MemoryLookup,
-    accept: bool,
-    config: &NetworkConfig,
-) -> Result<Endpoint> {
-    build_with_until(
-        key,
-        bind,
-        hints,
-        accept,
-        config,
-        tokio::time::Instant::now() + WITHIN,
-    )
-    .await
-}
 async fn connect_native(
     endpoint: &Endpoint,
     hint: EndpointAddr,
@@ -1154,6 +1183,80 @@ mod tests {
         assert!(state.changed);
         drop(state);
         endpoint.close().await;
+        Ok(())
+    }
+
+    #[cfg(feature = "peer-relay")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn peer_relay_reset_uses_a_fresh_isolated_relay_carrier() -> Result<()> {
+        use iroh_relay::server::{RelayConfig, RelayUrls, Server, ServerConfig};
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir()?;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let mut relay_config = RelayConfig::from_http_listener(listener)?;
+        relay_config.relay_urls = Some(RelayUrls::new([url.parse()?])?);
+        let mut server_config = ServerConfig::default();
+        server_config.relay = Some(relay_config);
+        let relay = Server::spawn(server_config).await?;
+        let profile = directory.path().join("network.json");
+        std::fs::write(
+            &profile,
+            serde_json::to_vec(&serde_json::json!({
+                "mode": "relay_only",
+                "relay_url": url
+            }))?,
+        )?;
+        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o600))?;
+        let config = NetworkConfig::load(&profile)?;
+        let caller_id = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
+        let peer_id = PrivateStore::initialize(&directory.path().join("peer"))?.identity()?;
+        let caller = DirectEndpoint::bind_with(&caller_id, Address::Relay, config.clone()).await?;
+        let peer = Arc::new(
+            DirectEndpoint::bind_with(&peer_id, Address::Relay, config)
+                .await?
+                .enable_peer_relay(true),
+        );
+        let accepting = peer.clone();
+        let accept_task = tokio::spawn(async move {
+            while let Some(incoming) = accepting.incoming().await {
+                let connection = DirectEndpoint::handshake(incoming).await?;
+                tokio::spawn(async move {
+                    let _ = connection.closed().await;
+                });
+            }
+            Result::Ok(())
+        });
+
+        let first = caller
+            .connect_peer_relay_address(peer.id(), Address::Relay)
+            .await?;
+        assert!(!first.transport().isolated);
+        first.close(0u32.into(), b"replace route");
+
+        caller.reset_peer_relay_route(peer.id()).await?;
+        let replacement = caller
+            .connect_peer_relay_address(peer.id(), Address::Relay)
+            .await?;
+        assert!(
+            replacement.transport().isolated,
+            "stale relay route fell back to the primary endpoint"
+        );
+        let gate = caller.device(peer.id())?;
+        let state = gate.lock().await;
+        assert!(!state.changed, "fresh relay carrier remained stale");
+        assert!(
+            state.isolated.is_some(),
+            "fresh relay owner was not retained"
+        );
+        drop(state);
+        replacement.close(0u32.into(), b"test complete");
+        caller.close().await;
+        peer.close().await;
+        accept_task.await??;
+        relay.shutdown().await?;
         Ok(())
     }
 
