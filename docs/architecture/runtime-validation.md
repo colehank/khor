@@ -1,6 +1,6 @@
 # P1 · 本机 Runtime 验证
 
-实现与协议：[决策 0002](../decisions/0002-local-runtime.md)。Node 和 Session Host 的平台实现为 Unix，其他平台可以编译并明确报告尚不支持。此协议不能接管旧安装版数据或宿主。
+实现与协议：[决策 0002](../decisions/0002-local-runtime.md)。Node 和 Session Host 支持 Unix 本机运行。Windows 已支持下文单独验证的本机 ConPTY 子集。此协议不能接管旧安装版数据或宿主。
 
 ## 复现
 
@@ -9,6 +9,26 @@
 真实进程用例覆盖初次目录创建竞争、同目录单实例、独立目录、遗留锁、错误凭证／协议／代次拒绝、真实 PTY、并发观察、节点终止后的同 PID 续接、创建重试、丢输入回执后查询和重试、有界输出与 gap、终态尾部、自然退出回收、不兼容保留，以及精确 1024 个回执的边界和淘汰后继续输入。
 
 背压用例运行真实 `/bin/sh -c 'stty raw -echo; echo ok > ready; sleep 7'`，待 PTY 不读数据后提交允许上限 16384 字节，验证 Read／Receipt／End 仍响应，重复未知事务不再次排队，忙时新事务拒绝，最终宿主确实退出。输入 delivered 只保证 PTY 写入完成，命令执行结果由输出确认。
+
+## Windows 本机接续
+
+使用支持 ConPTY 的 Windows 和 Windows PowerShell 5.1，在已存在的本地实验目录运行。脚本为每轮创建独立的私有子目录，保留证据，只停止该轮测试进程。
+
+```powershell
+cargo +1.95.0 build --locked -p khor-node -p khor-session-host
+cargo +1.95.0 test --locked -p khor-node -p khor-session-host -p khor-protocol
+.\tests\runtime\windows.ps1 -Node .\target\debug\khor-node.exe `
+    -HostBinary .\target\debug\khor-session-host.exe -Lab $env:LOCALAPPDATA
+```
+
+2026-12-29 在 Windows x86_64 MSVC、Rust 1.95.0 的隔离构建上，三个包共 20 项单测通过。[原生进程脚本](../../tests/runtime/windows.ps1) 连续五轮通过。
+
+- 在真实 ConPTY 前暂扣首次光标查询，握手超时后用原进程句柄确认 Shell 已退出。另在运行中的 Node 验证 NativeCreate、NativeCreateReceipt、NativeRead 和 CLI 观察被明确拒绝，未生成会话。
+- 同一目录启动第二个 Node 后，原端点及进程不变。额外 ACL、隐式所有权或继承、目录联接、错误 Node 与 Host 凭证、相对程序路径、已改变权限的会话记录、错误代次、失效控制权和冲突输入均拒绝。
+- 运行真实 `cmd.exe /d /q` 并将 ConPTY 调到 103 × 31。写入环境变量及一次文件标记，强制结束 Node，再用新凭证接续原代次、原 Host 和原 Shell。重交同一已执行输入只获得已有结果，文件仍仅一行。发出八笔独立读取后，在收取这些回复之前提交下一笔输入，验证原环境变量及所有读取。该实验不度量同时执行的工作线程数。
+- End 后检查两个进程退出，再从保留记录读取输出和原号回执。检查所有运行文件的所有者和唯一访问主体。夹具保留原始私有运行数据，包含本机凭证，勿上传这些文件。
+
+此处验证了本机协议和 Session Host。Windows 的任务客户端、远端身份与写授权、原生 ACP、跨系统接续、断电落盘、系统注销或作业对象整体终止均需另验。
 
 ## 测量口径
 

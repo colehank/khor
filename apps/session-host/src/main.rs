@@ -1,12 +1,14 @@
-#[cfg(unix)]
+#[cfg(any(windows, test))]
+mod conpty;
+#[cfg(any(unix, windows))]
 mod controller;
 #[cfg(all(unix, feature = "native-acp"))]
 mod native;
 #[cfg(all(unix, feature = "native-acp"))]
 mod observation;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod writer;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod platform {
     use crate::controller::Controller;
     use crate::writer::{WriteJob, Writer, WriterState};
@@ -83,11 +85,20 @@ mod platform {
                 .ok_or("session directory required")?,
         );
         if std::env::args().nth(2).as_deref() == Some("--native-acp") {
-            #[cfg(feature = "native-acp")]
+            #[cfg(all(unix, feature = "native-acp"))]
             return crate::native::run(&dir);
-            #[cfg(not(feature = "native-acp"))]
+            #[cfg(not(all(unix, feature = "native-acp")))]
             return fail("native ACP profile is not enabled in this Host");
         }
+        #[cfg(windows)]
+        let _private_root = {
+            let sessions = dir.parent().ok_or("missing sessions scope")?;
+            let pins = pin_runtime(sessions.parent().ok_or("missing runtime scope")?)?;
+            check_private_dir(sessions)?;
+            check_private_dir(&dir)?;
+            pins
+        };
+        #[cfg(unix)]
         private_dir(&dir)?;
         let _owner = lock(&dir.join("host.lock"))?;
         // An existing incarnation is never automatically restarted.
@@ -96,6 +107,8 @@ mod platform {
         }
         private_dir(&dir.join("receipts"))?;
         let start: Start = load(&dir.join("start.json"))?;
+        #[cfg(windows)]
+        check_shell_start(&start)?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let endpoint = Endpoint {
             version: VERSION,
@@ -120,6 +133,9 @@ mod platform {
         let mut child = pair.slave.spawn_command(cmd)?;
         let mut killer = child.clone_killer();
         drop(pair.slave);
+        let shell_pid = child.process_id();
+        #[cfg(windows)]
+        let pending = crate::conpty::Pending::new(child.as_mut());
         let session = Session {
             id: dir
                 .file_name()
@@ -128,11 +144,14 @@ mod platform {
                 .into(),
             generation: endpoint.generation.clone(),
             host_pid: std::process::id(),
-            shell_pid: child.process_id().ok_or("missing child pid")?,
+            shell_pid: shell_pid.ok_or("missing child pid")?,
             endpoint: endpoint.clone(),
         };
-        let mut reader = pair.master.try_clone_reader()?;
+        let reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
+        #[cfg(windows)]
+        let (reader, writer) = crate::conpty::attach(reader, writer)?;
+        let mut reader = reader;
         let state = Arc::new(Mutex::new(WriterState::default()));
         let done = Arc::new(AtomicBool::new(false));
         let writing = Writer {
@@ -168,12 +187,18 @@ mod platform {
             let _ = drained_tx.send(());
         });
         save(&dir.join("session.json"), &session)?;
-        #[cfg(feature = "native-acp")]
+        #[cfg(windows)]
+        pending.published();
+        #[cfg(all(unix, feature = "native-acp"))]
         let observation = std::sync::OnceLock::<crate::observation::Service>::new();
         let finished = done.clone();
         let port = endpoint.port;
+        #[cfg(windows)]
+        let (exit_tx, exit_rx) = std::sync::mpsc::sync_channel(1);
         let waiter = std::thread::spawn(move || {
             let result = child.wait();
+            #[cfg(windows)]
+            let _ = exit_tx.send(result.is_ok());
             finished.store(true, Ordering::Release);
             let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
             result
@@ -198,9 +223,9 @@ mod platform {
                             return fail("session or generation mismatch");
                         }
                         if request.op.is_cli_observation() {
-                            #[cfg(feature = "native-acp")]
+                            #[cfg(all(unix, feature = "native-acp"))]
                             return observation.get_or_init(|| crate::observation::Service::new(dir.clone(), session.clone(), start.clone())).handle(request.op);
-                            #[cfg(not(feature = "native-acp"))]
+                            #[cfg(not(all(unix, feature = "native-acp")))]
                             return fail("CLI read observation is not enabled in this Host");
                         }
                         let mut controller = controllers.lock().expect("controller mutex");
@@ -354,7 +379,18 @@ mod platform {
                                 }
                             }
                             Op::End { .. } => {
+                                #[cfg(unix)]
                                 killer.kill()?;
+                                #[cfg(windows)]
+                                {
+                                    // portable-pty 0.9 WinChildKiller inverts TerminateProcess's
+                                    // return value. Require the original child handle to signal
+                                    // exit instead of trusting either result or reopening by PID.
+                                    let _ = killer.kill();
+                                    if !matches!(exit_rx.recv_timeout(std::time::Duration::from_secs(1)), Ok(true)) {
+                                        return fail("shell exit unconfirmed");
+                                    }
+                                }
                                 done.store(true, Ordering::Release);
                                 Ok(Reply::yes("ending"))
                             }
@@ -407,12 +443,12 @@ mod platform {
         }
     }
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn main() -> khor_protocol::Result<()> {
     platform::main()
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn main() {
-    eprintln!("local runtime currently requires Unix");
+    eprintln!("unsupported local runtime platform");
     std::process::exit(1);
 }
