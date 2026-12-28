@@ -66,6 +66,7 @@ fi
 
 source apps/mobile/android/ci/terminal.sh
 source apps/mobile/android/ci/apk.sh
+source apps/mobile/android/ci/remote.sh
 
 # 'no' declines custom hardware. Only avdmanager receives this answer.
 printf 'no\n' | avdmanager create avd --name KhorIsolated --package "$image" --device pixel_6
@@ -88,3 +89,4 @@ page=$(adb shell getconf PAGE_SIZE | tr -d '\r')
 echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 [[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
 source apps/mobile/android/ci/probe.sh
+timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"

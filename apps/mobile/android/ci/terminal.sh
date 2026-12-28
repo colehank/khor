@@ -50,15 +50,20 @@ cargo build --locked --target "$triple" -p khor-mobile-ffi --features libghostty
 native="$CARGO_TARGET_DIR/$triple/debug/libkhor_mobile_ffi.a"
 [[ -s "$native" ]] || die "Missing Android Rust archive"
 echo "Rust mobile ABI and pinned libghostty-vt built for $triple"
-mkdir -p "$target/apk/lib/x86_64"
-so="$target/apk/lib/x86_64/libkhor_terminal.so"
-"$CC_x86_64_linux_android" -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
-    -fPIC -O2 -shared -Wl,-z,max-page-size=16384 -Wl,-z,defs -Wl,--exclude-libs,ALL \
-    -Wl,-soname,libkhor_terminal.so -Wl,--gc-sections \
-    -Iapps/mobile-ffi/include "$android/ghostty.c" "$native" -ldl -lm -llog -landroid -latomic -o "$so"
-"$llvm/llvm-strip" --strip-unneeded "$so"
-"$llvm/llvm-readelf" -Wl "$so" | python3 -c 'import sys
+link_jni() {
+    local dst="$1"
+    shift
+    mkdir -p "$dst/apk/lib/x86_64"
+    local so="$dst/apk/lib/x86_64/libkhor_terminal.so"
+    "$CC_x86_64_linux_android" -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
+        -fPIC -O2 -shared -Wl,-z,max-page-size=16384 -Wl,-z,defs -Wl,--exclude-libs,ALL \
+        -Wl,-soname,libkhor_terminal.so -Wl,--gc-sections \
+        -Iapps/mobile-ffi/include -Iapps/mobile-transport/include "$android/ghostty.c" "$@" "$native" -ldl -lm -llog -landroid -latomic -o "$so"
+    "$llvm/llvm-strip" --strip-unneeded "$so"
+    "$llvm/llvm-readelf" -Wl "$so" | python3 -c 'import sys
 loads = [int(row.split()[-1],16) for row in sys.stdin if row.strip().startswith("LOAD ")]
 if not loads or min(loads) < 16384:
     raise SystemExit("Invalid Android ELF alignment")
 print("JNI ELF LOAD alignment:", loads)'
+}
+link_jni "$target"

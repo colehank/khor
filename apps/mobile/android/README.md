@@ -39,3 +39,37 @@ These checks do not establish behavior with a particular installed IME,
 real hardware, API 24 devices, a locked screen, a network transition, or a
 remote session. The probe contains no credentials, release path or real
 terminal authority. Do not use it in a production manifest.
+
+## Android to Linux probe
+
+A second test-only APK in `remote/` links the authenticated Rust
+`khor-mobile-transport` host. The JNI bridge copies each page, checks
+bounds and keeps pointers on the native side. Calls from Java and Kotlin
+run on one worker thread. A pending input permits checking only its
+original receipt. A refused file read does not cancel terminal authority.
+
+Only this second APK requests network access. The disposable runner creates
+two independent fresh installations, one for a Task user and another for
+a reviewer. Each installation creates its own private device store. Only
+the public device ID, test steps and a public peer ID with a loopback port
+are exchanged with the runner through the app's sandbox. The probe accepts
+no Intent arguments for peers, commands or approvals. All actions and
+decisions are synthetic and limited to the lab. The APK may never be used
+as a release manifest or as authorization UI.
+
+The Task test connects from the emulator via its 10.0.2.2 alias to a
+Linux gateway bound to 127.0.0.1. It checks the paired but empty catalog
+before the runner grants access, creates a Task and binds its first
+revision to an existing PTY. Input goes through the Android editor and
+Rust parser. The runner checks the side effect once and verifies the shell
+PID after restarting the gateway. The original writer proof and file grant
+must fail. A fresh lookup and explicit open must recover the same Task and
+terminal, then a real terminal revocation must reject the next write.
+The reviewer test runs the existing approval harness with an Android
+reviewer. The owner checks decline, reissue, approval and withdrawal
+against the actual request, without publishing anything.
+
+The isolated workflow is the execution entry point. It checks both packages
+and their ABI alignment, boots one fresh API 36 AVD and runs the probes.
+A passing emulator test does not provide evidence for WAN routing, a
+production device picker or approval UI, installed keyboards or hardware.
