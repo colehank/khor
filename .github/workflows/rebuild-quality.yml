@@ -284,6 +284,13 @@ jobs:
           # The fixture creates a unique, SID-only subdirectory before it writes any records.
           .\tests\runtime\windows.ps1 -Node .\target\debug\khor-node.exe -HostBinary .\target\debug\khor-session-host.exe -Lab $env:RUNNER_TEMP
 
+      - name: Build the Windows Task client and check private records offline
+        shell: powershell
+        run: |
+          cargo +1.95.0 build --locked -p khor-cli --features tasks --bin khor-peer --bin khor-task
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\tasks\windows-client.ps1 -LocalOnly -Bin .\target\debug -Parent $env:RUNNER_TEMP
+
   core-msrv:
     name: Core Rust 1.95 minimum
     needs: changes
