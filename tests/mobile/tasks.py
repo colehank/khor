@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A mobile client creates and revisits an explicit Task on a real QUIC gateway."""
 import argparse
+import errno
 import json
+import socket
 from pathlib import Path
 import sys
 
@@ -9,7 +11,24 @@ sys.dont_write_bytecode = True
 from transport import Bridge, Request, devices, run, wait_for
 
 
-def verify(binary, parent):
+def unused_address():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()
+
+
+def released(address):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.bind(address)
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                return False
+            raise
+        return True
+
+
+def verify(binary, parent, leased=False, expiry=False):
     bridge = Bridge(binary)
     with devices(binary, parent, tasks=True) as (launch, lab, session, permit, source, restart):
         choice = launch["selection"]
@@ -27,6 +46,49 @@ def verify(binary, parent):
             assert view.code == expected, (view.code, expected)
             return view
 
+        if leased:
+            # Observe the bound UDP port directly. No test-only transport
+            # introspection and no credentials are added to the wire protocol.
+            address = unused_address()
+            pinned = dict(choice, bind="%s:%s" % address)
+            launch["epoch"] = bridge.task_epoch()
+            assert launch["epoch"] > 0
+            info = task("info", selected=pinned)
+            assert not released(address)
+            assert task("info", selected=pinned) == info
+            assert not released(address)
+            bridge.task_reset()
+            assert launch["epoch"] != bridge.task_epoch()
+            wait_for(lambda: released(address))
+            task("submit", store=info["store"], request="old-epoch",
+                 goal="never submitted", expected=-2)
+            lookup = source.parent / "lookup.json"
+            lookup.write_text(json.dumps(dict(op="lookup", request="old-epoch")))
+            lookup.chmod(0o600)
+            result = run(binary / "khor-task", "call", launch["store"], choice["bind"],
+                         choice["node"], choice["hint"], lookup)
+            assert result["state"] == "confirmed" and result.get("value") is None
+            launch["epoch"] = bridge.task_epoch()
+            assert task("info", selected=pinned) == info
+            task("info", selected=dict(choice, actor=choice["node"]), expected=-1)
+            wait_for(lambda: released(address))
+            # Changing the selected resource or pairing generation evicts a
+            # parked channel even if the remote public key stayed the same.
+            assert task("info", selected=pinned) == info
+            route = binary / "khor-route"
+            run(route, "revoke", launch["store"], choice["node"])
+            task("info", selected=pinned, expected=-7)
+            wait_for(lambda: released(address))
+            run(route, "pair", launch["store"], choice["node"])
+            assert task("info", selected=pinned) == info
+            assert task("info", selected=dict(choice, write=False)) == info
+            wait_for(lambda: released(address))
+            if expiry:
+                assert task("info", selected=pinned) == info
+                assert not released(address)
+                wait_for(lambda: released(address), timeout=17)
+                # The lifecycle epoch stays current after idle expiry.
+                assert launch["epoch"] == bridge.task_epoch()
         store = task("info")["store"]
         args = dict(store=store, request="mobile-once")
         submitted = task("submit", goal="A private mobile task", **args)
@@ -97,7 +159,13 @@ def verify(binary, parent):
         task("bind", task=ref, revision=2, expected=-1)
         open_view(active["binding"], expected=-1)
         assert (lab.root / "task-side-effect").read_bytes() == b"X"
-        print(json.dumps(dict(task="confirmed", revisions=2, gateway_restart="manual_same_shell",
+        if leased:
+            assert task("info", selected=pinned)["store"] == store
+            denied = task("inspect", selected=pinned, task=ref)
+            assert denied["terminal_denied"] and denied["binding"] is None
+            wait_for(lambda: released(address))
+            bridge.task_reset()
+        print(json.dumps(dict(task="confirmed", leased=leased, revisions=2, gateway_restart="manual_same_shell",
                               side_effects=1, file_read=True, old_file_after_restart="denied",
                               stale="blocked", revoked="blocked")))
 
@@ -106,5 +174,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for name in ("bin", "root"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--expiry", action="store_true", help="also observe real 12-second idle release")
     args = parser.parse_args()
     verify(args.bin.resolve(), args.root.resolve())
+    verify(args.bin.resolve(), args.root.resolve(), leased=True, expiry=args.expiry)

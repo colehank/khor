@@ -61,6 +61,25 @@ selection for actions. Only the chosen authenticated peer receives the request.
    The remote terminal and file services independently enforce their grants.
    A Task lookup is a separate RPC, not an atomic fence on execution.
 
+### Optional foreground transport reuse
+
+For a sequence of calls on one selection, read `khor_transport_task_epoch()`
+before the first operation. Set `launch.epoch` to this value on the Task
+calls and the final Task-bound open. Leave it absent for legacy one-shot
+operations. Use the same value for Info and Submit, including across
+local journal updates. It is process-local lifecycle state. Never persist it
+or infer a grant from it. On selection, pairing, path or foreground loss,
+call `khor_transport_task_reset()`. These two lifecycle calls may run on
+the main thread. The reset affects idle Task routing only. Active terminal
+handles still require their normal suspend or close.
+
+At most one idle channel occupies a slot for up to 12 seconds. A caller
+takes it exclusively and rechecks the store, network configuration,
+selection, pairing generation and live transport. Handoff to a terminal
+still requires a fresh binding check and a separate terminal attachment.
+No operation is replayed on failure. A stale lifecycle reply can arrive
+after a side effect. Look up the original request in that case.
+
 Run `cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks`
 and `cargo build --locked -p khor-mobile-transport --features p2p` before
 `python3 tests/mobile/tasks.py --bin target/debug --root "$HOME/Khor/m"`.
@@ -68,6 +87,9 @@ Choose an existing private, short fixture parent for the Unix sockets.
 This test uses separate local identities, a QUIC gateway and an actual Shell.
 It verifies gateway restart, explicit reopen of the same Shell PID, exactly
 one write effect, file access, a revision update and loss of authority.
+It runs both the legacy and opt-in launches. Add `--expiry` to observe
+real UDP port release after the idle interval, including when no further
+call is made.
 
 ## Local device enrollment and resources
 

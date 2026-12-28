@@ -196,7 +196,14 @@ pub struct HttpInput {
     pub path: String,
 }
 
+/// Opaque local identity/pairing fence. It is never a grant or a wire credential.
+#[derive(PartialEq, Eq)]
+pub struct TaskAdmission(Principal);
+
 impl PeerHost {
+    pub fn task_admission(&self, peer: DeviceId) -> Result<TaskAdmission> {
+        self.task_principal(Some(peer)).map(TaskAdmission)
+    }
     pub fn initialize_tasks(&self, path: &Path) -> Result<()> {
         let store = Store::initialize(path, &self.id.to_string())?;
         store.close()?;
@@ -463,6 +470,13 @@ impl PeerHost {
     }
 }
 impl RoutingClient {
+    /// A negative result requires a fresh dial. A positive result never
+    /// substitutes for the authorization and policy checks in request().
+    pub fn task_channel_open(&self, peer: DeviceId) -> bool {
+        self.connection.remote_id() == peer
+            && self.connection.close_reason().is_none()
+            && self.connection.check_policy().is_ok()
+    }
     // Keep exchange failures distinct from an authenticated application's reply.
     // The public client retains its established HTTP-denial presentation below.
     async fn task_reply(&self, action: &TaskAction) -> Result<TaskReply> {

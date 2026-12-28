@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// Device identities and resource generations are intent. Both endpoints
 /// independently check pairing and the executor checks the live grant.
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Open {
     pub actor: String,
@@ -28,7 +28,7 @@ pub struct Open {
     pub task: Option<SessionBinding>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileSelection {
     pub resource: String,
@@ -144,7 +144,29 @@ impl MobilePeer {
     /// Open only an existing private device store. Initialization, pairing,
     /// selecting another resource and granting access are separate user actions.
     pub async fn open(store: &Path, network: NetworkConfig, open: Open) -> Result<Self> {
-        let host = PeerHost::open(store)?.with_network(network);
+        Self::open_on(store, network, open, None).await
+    }
+
+    pub(crate) async fn open_on(
+        store: &Path,
+        network: NetworkConfig,
+        open: Open,
+        reuse: Option<tasks::Route>,
+    ) -> Result<Self> {
+        let (host, reuse) = match reuse {
+            Some(route) => {
+                route.check()?;
+                let tasks::Route {
+                    host,
+                    endpoint,
+                    client,
+                    admission,
+                    ..
+                } = route;
+                (host, Some((endpoint, client, admission)))
+            }
+            None => (PeerHost::open(store)?.with_network(network), None),
+        };
         if open.actor != host.id().to_string() {
             return refused();
         }
@@ -162,18 +184,30 @@ impl MobilePeer {
         )
         .ok_or("invalid terminal selection")?;
         let hint = open.hint.parse()?;
-        let endpoint = host.bind_address(open.bind.parse()?).await?;
-        let task_guard = match tasks::guard(
-            &host,
-            &endpoint,
-            target,
-            hint,
-            open.task.as_ref(),
-            open.write,
-            false,
-        )
-        .await
-        {
+        let (endpoint, warm, admission) = match reuse {
+            Some((endpoint, client, fence)) => (endpoint, Some(client), Some(fence)),
+            None => (host.bind_address(open.bind.parse()?).await?, None, None),
+        };
+        // Transferring a live channel does not transfer the previous decision.
+        // Always ask for the selected revision and terminal rights immediately
+        // before a fresh terminal attachment.
+        let checked = if let (Some(client), Some(binding)) = (warm, open.task.as_ref()) {
+            tasks::verify(&client, binding, open.write, false)
+                .await
+                .map(|()| Some(client))
+        } else {
+            tasks::guard(
+                &host,
+                &endpoint,
+                target,
+                hint,
+                open.task.as_ref(),
+                open.write,
+                false,
+            )
+            .await
+        };
+        let task_guard = match checked {
             Ok(guard) => guard,
             Err(error) => {
                 endpoint.close().await;
@@ -199,6 +233,15 @@ impl MobilePeer {
                 return Err(error);
             }
         };
+        // A new pairing of the same public keys is a different authority.
+        // Do not expose an attachment that straddled such a change.
+        if let Some(expected) = admission
+            && !host.task_admission(target).is_ok_and(|now| now == expected)
+        {
+            terminal.close();
+            endpoint.close().await;
+            return refused();
+        }
         Ok(Self {
             host,
             target,

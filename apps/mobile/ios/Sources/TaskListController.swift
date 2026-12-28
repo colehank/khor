@@ -1,9 +1,12 @@
 import UIKit
+import Network
 
 /// Every mutating operation comes from a tap on the selected target.
 /// A foreground refresh can recover the local index, never submit or bind.
 final class TaskListController: UITableViewController, UINavigationControllerDelegate {
     private let directory = TaskDirectory()
+    private var pathMonitor: NWPathMonitor?
+    private var networkPath: NWPath?
     private var epoch = UUID()
     private var job: Task<Void, Never>?
     private var foreground = false
@@ -46,9 +49,27 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         tableView.backgroundColor = UIColor(token: theme.canvas)
     }
 
+    private func watchPath() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            Task { @MainActor in
+                guard let self, let monitor, self.pathMonitor === monitor, self.foreground else { return }
+                if let previous = self.networkPath, previous != path { khor_transport_task_reset() }
+                self.networkPath = path
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.khor.task.path"))
+    }
+
     func active(_ value: Bool) {
         foreground = value
         if !value {
+            pathMonitor?.cancel()
+            pathMonitor = nil
+            networkPath = nil
+            khor_transport_task_reset()
             epoch = UUID()
             job?.cancel()
             job = nil
@@ -58,6 +79,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             clearPreview()
             navigationController?.view.isHidden = true
         } else {
+            watchPath()
             navigationController?.view.isHidden = false
             if let picker { picker.setActive(true) }
             else if let terminal {
@@ -121,6 +143,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func manageDevices() {
         guard ready, picker == nil, navigationController?.topViewController === self else { return }
+        khor_transport_task_reset()
         let screen = DevicePicker(style: .insetGrouped)
         picker = screen
         screen.onRemove = { [weak self, weak screen] node in
@@ -148,6 +171,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func choose(_ target: Selection) {
         guard ready, targets.contains(target) else { return }
+        if selected != target { khor_transport_task_reset() }
         selected = target
         current = nil
         entries = []
