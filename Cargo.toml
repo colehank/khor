@@ -6,6 +6,9 @@ exclude = ["vendor/iroh", "third_party/vte", "crates/browser-embed"]
 [profile.release.package.khor-cli]
 opt-level = "s"
 
+[profile.release.package.khor-runtime]
+opt-level = "s"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

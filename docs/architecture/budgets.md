@@ -42,8 +42,8 @@ bash tools/architecture/check-cli-budget.sh target/release/khor-cli
 ## CLI package dispatch 的体积证据
 
 插件目录安装与升级让 `khor-cli` 增加了 package directory 的校验和事务发布路径。
-为保持 P0 的 1 MiB 上限，只对 `khor-cli` 的 release profile 使用 `opt-level = "s"`，
-不改变 workspace 其他程序的优化级别，也不放宽预算。命令行为和 JSON 输出保持不变。
+为保持 P0 的 1 MiB 上限，只对 `khor-cli` 和 `khor-runtime` 的 release profile 使用
+`opt-level = "s"`，不改变 workspace 默认值，也不放宽预算。命令行为和 JSON 输出保持不变。
 
 在同一台 macOS 构建机上的 size diff 如下。Linux x86_64 的门禁仍以
 `tools/architecture/check-cli-budget.sh` 的原始产物检查为准。
@@ -52,7 +52,7 @@ bash tools/architecture/check-cli-budget.sh target/release/khor-cli
 |---|---:|---:|---|
 | `origin/rebuild`，默认 release | 977.3 KiB | 476.3 KiB | 既有基线 |
 | package directory，默认 release | 997.3 KiB | 488.4 KiB | 超出 Linux 预算 |
-| package directory，`khor-cli` 使用 `opt-level = "s"` | 952.7 KiB | 480.3 KiB | 低于 1 MiB |
+| package directory，`khor-cli` 与 `khor-runtime` 使用 `opt-level = "s"` | 951.7 KiB | 443.7 KiB | 低于 1 MiB |
 
 `cargo bloat` 显示新增体积主要集中在 `read_package_source`、`install_source` 和
 `upgrade_source`。目录枚举同时保留路径、符号链接、额外文件和总大小检查，避免通过
