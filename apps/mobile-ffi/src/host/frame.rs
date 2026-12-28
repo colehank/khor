@@ -320,7 +320,7 @@ mod tests {
             KHOR_MOBILE_INVALID_ARGUMENT
         );
         let capture = generation();
-        assert_eq!(khor_mobile_begin_reconnect(h), KHOR_MOBILE_OK);
+        assert_eq!(khor_mobile_begin_reconnect_for(h, 17), KHOR_MOBILE_OK);
         assert_eq!(khor_mobile_frame(h, 17, 1).code, KHOR_MOBILE_REJECTED);
         assert_eq!(khor_mobile_attach(h, 17), KHOR_MOBILE_REJECTED);
         assert_eq!(khor_mobile_finish_reconnect(h, 17), KHOR_MOBILE_OK);
@@ -345,14 +345,14 @@ mod tests {
         assert_eq!(khor_mobile_attach(h, 17), KHOR_MOBILE_OK);
         assert_eq!(khor_mobile_send_input(h, 17, 1, 1), KHOR_MOBILE_REJECTED);
         assert_eq!(
-            khor_mobile_set_access(h, KHOR_MOBILE_CONTROL),
+            khor_mobile_set_access_for(h, 17, KHOR_MOBILE_CONTROL),
             KHOR_MOBILE_OK
         );
         feed(h, b"private\r\nprivate\r\nprivate\r\nprivate\x1b[6n");
         assert_eq!(khor_mobile_send_input(h, 17, 1, 1), KHOR_MOBILE_OK);
         let captured = khor_mobile_frame(h, 17, 0);
         assert_eq!(
-            khor_mobile_set_access(h, KHOR_MOBILE_OBSERVE),
+            khor_mobile_set_access_for(h, 17, KHOR_MOBILE_OBSERVE),
             KHOR_MOBILE_OK
         );
         let status = khor_mobile_status(h);
@@ -369,7 +369,7 @@ mod tests {
         let blank = khor_mobile_frame(h, 20, 0);
         assert_eq!(blank.code, KHOR_MOBILE_OK);
         assert!(blank.byte_count <= 16);
-        assert_eq!(khor_mobile_detach(h), KHOR_MOBILE_OK);
+        assert_eq!(khor_mobile_detach_for(h, 20), KHOR_MOBILE_OK);
         assert_eq!(
             khor_mobile_frame(h, 20, 0).code,
             KHOR_MOBILE_STALE_AUTHORITY

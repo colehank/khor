@@ -8,6 +8,9 @@ write gating.
 
 ## ABI shape
 
+Version 2 uses authority-bound `_for` symbols for mutations and queue access.
+The unscoped symbols have been removed to prevent an older host from calling
+the changed ABI with missing arguments. Rebuild native hosts with this header.
 The checked-in C header is `apps/mobile-ffi/include/khor_mobile_ffi.h`. The ABI
 uses only `extern "C"` functions, opaque `uint64_t` handles, bounded integers and
 fixed-size status, frame, page and theme values. No borrowed pointer, socket address, Relay URL,
@@ -25,8 +28,8 @@ The bootstrap data path packs at most eight bytes in little-endian order into a
 `uint64_t`. The host repeats `khor_mobile_feed_chunk` for remote output and
 `khor_mobile_send_input` for user input. Generated terminal replies and user
 input are separate queues. Native code reads a queued message with
-`khor_mobile_pending_message_len` and `khor_mobile_pending_message_byte`, then
-calls `khor_mobile_clear_queue` after its authenticated transport has accepted
+`khor_mobile_pending_message_len_for` and `khor_mobile_pending_message_byte_for`, then
+calls `khor_mobile_clear_queue_for` after its authenticated transport has accepted
 the bytes. A future bulk-buffer ABI requires a separately audited ownership and
 lifetime contract. Each input and response queue is bounded to 128 messages and
 64 KiB, while resize events are bounded to 128 messages. A full queue returns
@@ -70,10 +73,11 @@ revocations itself.
    resize and terminal replies are rejected while suspended.
 5. On foreground, call `...FOREGROUND`, then `khor_mobile_finish_reconnect`
    with the still-current authority. The adapter remains reconnecting until
-   that check succeeds.
-6. On network changes, call `khor_mobile_begin_reconnect` and complete the
+   that check succeeds. The resumed view is read-only until the host explicitly
+   restores control with the validated authority and capability.
+6. On network changes, call `khor_mobile_begin_reconnect_for` and complete the
    same authority check after the host has rebuilt its transport.
-7. Call `khor_mobile_detach` and then `khor_mobile_destroy` when the view is
+7. Call `khor_mobile_detach_for` and then `khor_mobile_destroy` when the view is
    permanently released.
 
 The libghostty-vt object is thread-confined. All operations for one handle must

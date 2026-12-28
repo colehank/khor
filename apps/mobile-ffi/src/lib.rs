@@ -151,6 +151,7 @@ mod host {
         fn invalidate(&mut self) {
             self.frame = None;
             self.adapter.transport_mut().close();
+            self.adapter.set_access(MobileAccess::Observe);
         }
 
         // Replacement also discards scrollback, terminal modes and partial escape sequences.
@@ -227,6 +228,18 @@ mod host {
             return Err(KHOR_MOBILE_STALE_AUTHORITY);
         }
         Ok(())
+    }
+
+    fn with_authority(
+        handle: u64,
+        authority: u64,
+        operation: impl FnOnce(&mut FfiSession) -> i32,
+    ) -> Result<i32, i32> {
+        with_session(handle, |session| {
+            check_authority(session, authority)?;
+            Ok(operation(session))
+        })
+        .flatten()
     }
 
     fn result_for_bool(accepted: bool) -> i32 {
@@ -354,8 +367,8 @@ mod host {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn khor_mobile_detach(handle: u64) -> i32 {
-        with_session(handle, |session| {
+    pub extern "C" fn khor_mobile_detach_for(handle: u64, authority: u64) -> i32 {
+        with_authority(handle, authority, |session| {
             session
                 .reset()
                 .map_or_else(|code| code, |()| KHOR_MOBILE_OK)
@@ -381,8 +394,8 @@ mod host {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn khor_mobile_set_access(handle: u64, access: u8) -> i32 {
-        with_session(handle, |session| match access {
+    pub extern "C" fn khor_mobile_set_access_for(handle: u64, authority: u64, access: u8) -> i32 {
+        with_authority(handle, authority, |session| match access {
             KHOR_MOBILE_OBSERVE => {
                 session.invalidate();
                 session.adapter.set_access(MobileAccess::Observe);
@@ -402,8 +415,8 @@ mod host {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn khor_mobile_begin_reconnect(handle: u64) -> i32 {
-        with_session(handle, |session| {
+    pub extern "C" fn khor_mobile_begin_reconnect_for(handle: u64, authority: u64) -> i32 {
+        with_authority(handle, authority, |session| {
             session.invalidate();
             session.adapter.begin_reconnect();
             KHOR_MOBILE_OK
@@ -499,8 +512,13 @@ mod host {
     /// Return the length of a queued input or response message. Resize events
     /// are represented in the status counter and have no byte payload.
     #[unsafe(no_mangle)]
-    pub extern "C" fn khor_mobile_pending_message_len(handle: u64, queue: u8, index: u32) -> i32 {
-        with_session(handle, |session| {
+    pub extern "C" fn khor_mobile_pending_message_len_for(
+        handle: u64,
+        authority: u64,
+        queue: u8,
+        index: u32,
+    ) -> i32 {
+        with_authority(handle, authority, |session| {
             if !matches!(queue, KHOR_MOBILE_QUEUE_INPUT | KHOR_MOBILE_QUEUE_RESPONSE) {
                 return KHOR_MOBILE_INVALID_ARGUMENT;
             }
@@ -512,15 +530,16 @@ mod host {
     }
 
     /// Return one byte from a queued input or response message. The caller
-    /// drains the queue by calling `khor_mobile_clear_queue` after consuming it.
+    /// drains the queue by calling `khor_mobile_clear_queue_for` after consuming it.
     #[unsafe(no_mangle)]
-    pub extern "C" fn khor_mobile_pending_message_byte(
+    pub extern "C" fn khor_mobile_pending_message_byte_for(
         handle: u64,
+        authority: u64,
         queue: u8,
         message: u32,
         byte: u32,
     ) -> i32 {
-        with_session(handle, |session| {
+        with_authority(handle, authority, |session| {
             if !matches!(queue, KHOR_MOBILE_QUEUE_INPUT | KHOR_MOBILE_QUEUE_RESPONSE) {
                 return KHOR_MOBILE_INVALID_ARGUMENT;
             }
@@ -533,8 +552,8 @@ mod host {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn khor_mobile_clear_queue(handle: u64, queue: u8) -> i32 {
-        with_session(handle, |session| {
+    pub extern "C" fn khor_mobile_clear_queue_for(handle: u64, authority: u64, queue: u8) -> i32 {
+        with_authority(handle, authority, |session| {
             let transport = session.adapter.transport_mut();
             match queue {
                 KHOR_MOBILE_QUEUE_INPUT => {
@@ -560,7 +579,7 @@ mod host {
         fn attach_control(handle: u64, authority: u64) -> i32 {
             assert_eq!(khor_mobile_attach(handle, authority), KHOR_MOBILE_OK);
             assert_eq!(khor_mobile_status(handle).access, KHOR_MOBILE_OBSERVE);
-            khor_mobile_set_access(handle, KHOR_MOBILE_CONTROL)
+            khor_mobile_set_access_for(handle, authority, KHOR_MOBILE_CONTROL)
         }
 
         fn packed(bytes: &[u8]) -> (u64, u8) {
@@ -603,6 +622,15 @@ mod host {
                 KHOR_MOBILE_REJECTED
             );
             assert_eq!(khor_mobile_finish_reconnect(handle, 7), KHOR_MOBILE_OK);
+            assert_eq!(khor_mobile_status(handle).pending_input, 0);
+            assert_eq!(
+                khor_mobile_send_input(handle, 7, packed, len),
+                KHOR_MOBILE_REJECTED
+            );
+            assert_eq!(
+                khor_mobile_set_access_for(handle, 7, KHOR_MOBILE_CONTROL),
+                KHOR_MOBILE_OK
+            );
             assert_eq!(
                 khor_mobile_send_input(handle, 7, packed, len),
                 KHOR_MOBILE_OK
@@ -616,7 +644,7 @@ mod host {
             let handle = khor_mobile_create(80, 24);
             assert_eq!(khor_mobile_attach(handle, 11), KHOR_MOBILE_OK);
             assert_eq!(
-                khor_mobile_set_access(handle, KHOR_MOBILE_OBSERVE),
+                khor_mobile_set_access_for(handle, 11, KHOR_MOBILE_OBSERVE),
                 KHOR_MOBILE_OK
             );
             let (packed, len) = packed(b"x");
@@ -672,7 +700,7 @@ mod host {
             assert_eq!(after.pending_response, 0);
             assert_eq!(after.pending_resize, 0);
             assert_eq!(
-                khor_mobile_pending_message_len(handle, KHOR_MOBILE_QUEUE_INPUT, 0),
+                khor_mobile_pending_message_len_for(handle, 24, KHOR_MOBILE_QUEUE_INPUT, 0),
                 KHOR_MOBILE_NOT_FOUND
             );
             assert_eq!(
@@ -684,6 +712,45 @@ mod host {
                 KHOR_MOBILE_OK
             );
             khor_mobile_destroy(handle);
+        }
+
+        #[test]
+        fn stale_callbacks_cannot_control_or_drain_another_binding() {
+            let h = khor_mobile_create(24, 10);
+            assert_eq!(attach_control(h, 17), KHOR_MOBILE_OK);
+            assert_eq!(khor_mobile_attach(h, 18), KHOR_MOBILE_OK);
+            assert_eq!(
+                khor_mobile_set_access_for(h, 17, KHOR_MOBILE_CONTROL),
+                KHOR_MOBILE_STALE_AUTHORITY
+            );
+            assert_eq!(khor_mobile_send_input(h, 18, 65, 1), KHOR_MOBILE_REJECTED);
+            assert_eq!(
+                khor_mobile_set_access_for(h, 18, KHOR_MOBILE_CONTROL),
+                KHOR_MOBILE_OK
+            );
+            assert_eq!(khor_mobile_send_input(h, 18, 65, 1), KHOR_MOBILE_OK);
+            for result in [
+                khor_mobile_pending_message_byte_for(h, 17, KHOR_MOBILE_QUEUE_INPUT, 0, 0),
+                khor_mobile_pending_message_len_for(h, 17, KHOR_MOBILE_QUEUE_INPUT, 0),
+                khor_mobile_clear_queue_for(h, 17, KHOR_MOBILE_QUEUE_INPUT),
+                khor_mobile_begin_reconnect_for(h, 17),
+                khor_mobile_detach_for(h, 17),
+            ] {
+                assert_eq!(result, KHOR_MOBILE_STALE_AUTHORITY);
+            }
+            assert_eq!(
+                khor_mobile_pending_message_byte_for(h, 18, KHOR_MOBILE_QUEUE_INPUT, 0, 0),
+                65
+            );
+            assert_eq!(khor_mobile_begin_reconnect_for(h, 18), KHOR_MOBILE_OK);
+            assert_eq!(
+                khor_mobile_set_access_for(h, 18, KHOR_MOBILE_CONTROL),
+                KHOR_MOBILE_REJECTED
+            );
+            assert_eq!(khor_mobile_finish_reconnect(h, 18), KHOR_MOBILE_OK);
+            assert_eq!(khor_mobile_status(h).pending_input, 0);
+            assert_eq!(khor_mobile_send_input(h, 18, 65, 1), KHOR_MOBILE_REJECTED);
+            khor_mobile_destroy(h);
         }
 
         #[test]
@@ -706,7 +773,7 @@ mod host {
                 KHOR_MOBILE_MAX_QUEUE_MESSAGES as u32
             );
             assert_eq!(
-                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_INPUT),
+                khor_mobile_clear_queue_for(handle, 31, KHOR_MOBILE_QUEUE_INPUT),
                 KHOR_MOBILE_OK
             );
 
@@ -726,7 +793,7 @@ mod host {
                 KHOR_MOBILE_MAX_QUEUE_MESSAGES as u32
             );
             assert_eq!(
-                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_RESPONSE),
+                khor_mobile_clear_queue_for(handle, 31, KHOR_MOBILE_QUEUE_RESPONSE),
                 KHOR_MOBILE_OK
             );
 
@@ -739,7 +806,7 @@ mod host {
                 KHOR_MOBILE_MAX_QUEUE_MESSAGES as u32
             );
             assert_eq!(
-                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_RESIZE),
+                khor_mobile_clear_queue_for(handle, 31, KHOR_MOBILE_QUEUE_RESIZE),
                 KHOR_MOBILE_OK
             );
             assert_eq!(khor_mobile_status(handle).pending_resize, 0);
@@ -750,7 +817,10 @@ mod host {
         fn invalid_handle_chunk_and_queue_inputs_fail_closed() {
             let invalid = 0xfeed_u64;
             assert_eq!(khor_mobile_status(invalid).code, KHOR_MOBILE_INVALID_HANDLE);
-            assert_eq!(khor_mobile_detach(invalid), KHOR_MOBILE_INVALID_HANDLE);
+            assert_eq!(
+                khor_mobile_detach_for(invalid, 1),
+                KHOR_MOBILE_INVALID_HANDLE
+            );
             assert_eq!(
                 khor_mobile_feed_chunk(invalid, 1, 0, 9),
                 KHOR_MOBILE_INVALID_ARGUMENT
@@ -764,15 +834,15 @@ mod host {
                 KHOR_MOBILE_INVALID_ARGUMENT
             );
             assert_eq!(
-                khor_mobile_pending_message_len(handle, 99, 0),
+                khor_mobile_pending_message_len_for(handle, 19, 99, 0),
                 KHOR_MOBILE_INVALID_ARGUMENT
             );
             assert_eq!(
-                khor_mobile_pending_message_byte(handle, KHOR_MOBILE_QUEUE_INPUT, 0, 0),
+                khor_mobile_pending_message_byte_for(handle, 19, KHOR_MOBILE_QUEUE_INPUT, 0, 0),
                 KHOR_MOBILE_NOT_FOUND
             );
             assert_eq!(
-                khor_mobile_clear_queue(handle, 99),
+                khor_mobile_clear_queue_for(handle, 19, 99),
                 KHOR_MOBILE_INVALID_ARGUMENT
             );
 
@@ -783,19 +853,19 @@ mod host {
             );
             assert_eq!(khor_mobile_status(handle).pending_input, 1);
             assert_eq!(
-                khor_mobile_pending_message_len(handle, KHOR_MOBILE_QUEUE_INPUT, 0),
+                khor_mobile_pending_message_len_for(handle, 19, KHOR_MOBILE_QUEUE_INPUT, 0),
                 1
             );
             assert_eq!(
-                khor_mobile_pending_message_byte(handle, KHOR_MOBILE_QUEUE_INPUT, 0, 0),
+                khor_mobile_pending_message_byte_for(handle, 19, KHOR_MOBILE_QUEUE_INPUT, 0, 0),
                 i32::from(b'x')
             );
             assert_eq!(
-                khor_mobile_pending_message_byte(handle, KHOR_MOBILE_QUEUE_INPUT, 0, 1),
+                khor_mobile_pending_message_byte_for(handle, 19, KHOR_MOBILE_QUEUE_INPUT, 0, 1),
                 KHOR_MOBILE_NOT_FOUND
             );
             assert_eq!(
-                khor_mobile_clear_queue(handle, KHOR_MOBILE_QUEUE_INPUT),
+                khor_mobile_clear_queue_for(handle, 19, KHOR_MOBILE_QUEUE_INPUT),
                 KHOR_MOBILE_OK
             );
             assert_eq!(khor_mobile_status(handle).pending_input, 0);
