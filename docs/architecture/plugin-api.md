@@ -122,15 +122,29 @@ boundary for trusted local callers and is not an OS sandbox. Adding a backend
 must preserve the required-mode refusal whenever the host cannot enforce the
 requested scope.
 
-`Catalog::revoke_helper` writes a package-local and per-install external
-revocation marker. New calls are rejected immediately and a running helper is
-terminated at the next monitoring tick. Installing a new helper manifest
-rotates the token, so an old helper remains revoked while the new declaration
-can run. Upgrading and uninstalling perform the same rotation or revocation
-before changing package files. A fresh install receives a new token and is not
-blocked by markers from an older installation. Old external markers are
-intentionally retained until a future process-registry/epoch proof can safely
-reclaim them.
+The catalog serializes mutations, admission through process creation, and
+result handoff with a per-package file lock. Each execution carries its
+original generation. The monitor stops a helper whose generation disappears,
+changes, or becomes unreadable. Under the same lock the catalog checks the
+generation and revocation markers again after the child exits and before
+returning any output. The lock is released while the helper is executing.
+The caller must still validate current Trust authority at any later publication
+or storage boundary.
+
+`Catalog::revoke_helper` revokes the installed generation even when the helper
+declaration is missing or damaged. Revocation persists across declaration
+replacement, metadata updates and directory upgrades. Only uninstalling and
+freshly installing creates a clean grant boundary. A new call still needs all
+declared permissions. Old external markers are retained across removal.
+A failed replacement after retirement can leave the original version installed
+but disabled. A missing or corrupt generation never triggers implicit renewal.
+Stale catalogs without a generation require explicit administrative recovery.
+
+The helper executable must be a single package-local filename distinct from
+catalog control files. Installation rejects hidden identifiers, dot components
+and trailing dots. The catalog directory is owned by the trusted host. Its
+advisory lock coordinates cooperating callers and does not prevent direct
+changes by another process running as the same user.
 
 This is currently a subprocess/protocol boundary only. It does not load dynamic
 libraries, execute package code during discovery, provide a package market, or

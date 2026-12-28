@@ -11,7 +11,7 @@
 
 use crate::{
     PLUGIN_API_VERSION,
-    catalog::PackageManifest,
+    catalog::{self, PackageManifest},
     sandbox::{self, SandboxAvailability, SandboxError, SandboxRequirement},
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ impl HelperManifest {
         if self.api_version != PLUGIN_API_VERSION || self.api_version != HELPER_PROTOCOL_VERSION {
             return Err(HelperError::IncompatibleApi);
         }
-        validate_id(&self.package_id)?;
+        catalog::validate_id(&self.package_id).map_err(|_| HelperError::InvalidManifest)?;
         if parse_version(&self.package_version).is_none() {
             return Err(HelperError::InvalidManifest);
         }
@@ -220,45 +220,50 @@ impl From<io::Error> for HelperError {
 pub struct HelperRunner {
     package_root: PathBuf,
     policy: HelperPolicy,
-    revoked_marker: PathBuf,
-    external_revoked_marker: Option<PathBuf>,
+    external_marker: PathBuf,
+    generation: String,
 }
 
 impl HelperRunner {
-    pub(crate) fn with_external_revocation_marker(
+    pub(crate) fn new(
         package_root: PathBuf,
         policy: HelperPolicy,
-        external_revoked_marker: PathBuf,
+        external_marker: PathBuf,
+        generation: String,
     ) -> Self {
         Self {
-            revoked_marker: package_root.join(REVOKED),
             package_root,
             policy,
-            external_revoked_marker: Some(external_revoked_marker),
+            external_marker,
+            generation,
         }
     }
 
-    fn revoked(&self) -> bool {
-        self.revoked_marker.exists()
-            || self
-                .external_revoked_marker
-                .as_ref()
-                .is_some_and(|marker| marker.exists())
+    pub(crate) fn check_generation(&self) -> Result<(), HelperError> {
+        let absent = |path: &Path| {
+            fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        if !absent(&self.package_root.join(REVOKED))
+            || !absent(&self.external_marker)
+            || !catalog::generation(&self.package_root).is_ok_and(|token| token == self.generation)
+        {
+            return Err(HelperError::Revoked);
+        }
+        Ok(())
     }
 
-    pub fn invoke(
+    pub(crate) fn invoke(
         &self,
         package: &PackageManifest,
         manifest: &HelperManifest,
         request: serde_json::Value,
+        admission: fs::File,
     ) -> Result<HelperOutput, HelperError> {
         manifest.validate_for(package)?;
         if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
             return Err(HelperError::SandboxUnavailable(availability));
         }
-        if self.revoked() {
-            return Err(HelperError::Revoked);
-        }
+        self.check_generation()?;
         for permission in &manifest.permissions {
             if !self.policy.allowed_permissions.contains(permission) {
                 return Err(HelperError::PermissionDenied(permission.clone()));
@@ -299,6 +304,7 @@ impl HelperRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().map_err(HelperError::Io)?;
+        drop(admission);
         let stdout = child.stdout.take().ok_or(HelperError::Io(io::Error::other(
             "helper stdout was not piped",
         )))?;
@@ -318,7 +324,7 @@ impl HelperRunner {
 
         let started = Instant::now();
         let status = loop {
-            if self.revoked() {
+            if self.check_generation().is_err() {
                 stop_child(&mut child);
                 let _ = writer.join();
                 let _ = stdout_reader.join();
@@ -477,27 +483,21 @@ fn process_memory_bytes(pid: u32) -> Option<u64> {
 }
 
 fn validate_program(program: &str) -> Result<(), HelperError> {
-    let path = Path::new(program);
-    if program.is_empty()
-        || path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
-        return Err(HelperError::InvalidManifest);
-    }
-    Ok(())
-}
-
-fn validate_id(id: &str) -> Result<(), HelperError> {
-    if id.is_empty()
-        || id.len() > 128
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    // Only a package-local leaf can be checked without following intermediate
+    // symlinks. Keep catalog control files and staging names out of the slot.
+    if !matches!(Path::new(program).components().next(), Some(Component::Normal(name)) if name == program)
+        || program.starts_with('.')
+        || program.ends_with(['.', ' '])
+        || program.contains([':', '\\'])
+        || [
+            "manifest.json",
+            MANIFEST,
+            REVOKED,
+            "manifest.json.tmp",
+            "helper.json.tmp",
+        ]
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(program))
     {
         return Err(HelperError::InvalidManifest);
     }

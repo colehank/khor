@@ -299,7 +299,16 @@ fn uninstall_revokes_even_if_helper_manifest_becomes_corrupt() {
 #[test]
 fn rejects_absolute_and_parent_helper_program_paths() {
     let (_root, catalog) = setup();
-    for program in ["/bin/sh", "../helper", "nested/../../helper"] {
+    for program in [
+        "/bin/sh",
+        "../helper",
+        "nested/../../helper",
+        "nested/helper",
+        "helper.revoked",
+        "HELPER.JSON",
+        ".helper-revocation-token",
+        "helper.json.tmp",
+    ] {
         let mut helper = helper("echo");
         helper.program = program.into();
         assert!(matches!(
@@ -307,4 +316,175 @@ fn rejects_absolute_and_parent_helper_program_paths() {
             Err(CatalogError::InvalidManifest)
         ));
     }
+}
+
+fn start_barrier(
+    catalog: &Arc<Catalog>,
+    target: &std::path::Path,
+) -> thread::JoinHandle<Result<khor_runtime::helper::HelperOutput, HelperError>> {
+    let mut manifest = helper("barrier");
+    manifest.timeout_ms = 10_000;
+    install_helper(catalog, &manifest);
+    let running = catalog.clone();
+    let join = thread::spawn(move || {
+        running.run_helper(&package().id, json!("selected"), HelperPolicy::default())
+    });
+    let started = std::time::Instant::now();
+    while !target.join("entered").exists() {
+        assert!(started.elapsed() < Duration::from_secs(4));
+        thread::sleep(Duration::from_millis(5));
+    }
+    join
+}
+
+#[test]
+fn removing_the_declaration_cannot_defeat_revoke_or_uninstall() {
+    for uninstall in [false, true] {
+        let (root, catalog) = setup();
+        let target = root.path().join("packages").join(package().id);
+        let running = start_barrier(&catalog, &target);
+        fs::remove_file(target.join("helper.json")).unwrap();
+        if uninstall {
+            assert!(catalog.uninstall(&package().id).unwrap());
+        } else {
+            assert!(catalog.revoke_helper(&package().id).unwrap());
+            fs::write(target.join("release"), b"done").unwrap();
+        }
+        assert!(matches!(running.join().unwrap(), Err(HelperError::Revoked)));
+    }
+}
+
+#[test]
+fn revocation_survives_failed_and_successful_manifest_replacements() {
+    let (root, catalog) = setup();
+    let target = root.path().join("packages").join(package().id);
+    install_helper(&catalog, &helper("echo"));
+    catalog.revoke_helper(&package().id).unwrap();
+    fs::create_dir(target.join("helper.json.tmp")).unwrap();
+    let bytes = serde_json::to_vec(&helper("echo")).unwrap();
+    assert!(
+        catalog
+            .install_helper_manifest(&package().id, &bytes)
+            .is_err()
+    );
+    let denied = || {
+        assert!(matches!(
+            catalog.run_helper(&package().id, json!(null), HelperPolicy::default()),
+            Err(HelperError::Revoked)
+        ))
+    };
+    denied();
+    fs::remove_dir(target.join("helper.json.tmp")).unwrap();
+    catalog
+        .install_helper_manifest(&package().id, &bytes)
+        .unwrap();
+    denied();
+    let next = PackageManifest {
+        version: "1.1.0".into(),
+        ..package()
+    };
+    catalog.upgrade(&next).unwrap();
+    let mut declaration = helper("echo");
+    declaration.package_version = next.version;
+    install_helper(&catalog, &declaration);
+    denied();
+}
+
+#[test]
+fn missing_generation_cannot_reauthorize_or_publish_a_running_result() {
+    let (root, catalog) = setup();
+    let target = root.path().join("packages").join(package().id);
+    let running = start_barrier(&catalog, &target);
+    fs::remove_file(target.join(".helper-revocation-token")).unwrap();
+    fs::write(target.join("release"), b"done").unwrap();
+    assert!(matches!(running.join().unwrap(), Err(HelperError::Revoked)));
+    assert!(
+        catalog
+            .run_helper(&package().id, json!(null), HelperPolicy::default())
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_marker_denies_invocation_and_is_never_followed_for_writes() {
+    use std::os::unix::fs::symlink;
+    let (root, catalog) = setup();
+    install_helper(&catalog, &helper("echo"));
+    let target = root.path().join("packages").join(package().id);
+    let outside = root.path().join("untouched");
+    symlink(&outside, target.join("helper.revoked")).unwrap();
+    assert!(
+        catalog
+            .run_helper(&package().id, json!(null), HelperPolicy::default())
+            .is_err()
+    );
+    assert!(catalog.revoke_helper(&package().id).is_err());
+    assert!(!outside.exists());
+}
+
+#[test]
+fn replacing_a_declaration_retires_the_running_generation() {
+    let (root, catalog) = setup();
+    let target = root.path().join("packages").join(package().id);
+    let running = start_barrier(&catalog, &target);
+    install_helper(&catalog, &helper("echo"));
+    fs::write(target.join("release"), b"done").unwrap();
+    assert!(matches!(running.join().unwrap(), Err(HelperError::Revoked)));
+    assert!(
+        catalog
+            .run_helper(&package().id, json!(null), HelperPolicy::default())
+            .is_ok()
+    );
+}
+
+#[test]
+fn reserved_components_cannot_name_a_package() {
+    // Parsing only. Never issue a destructive command with a parent path.
+    for id in [".", "..", ".lock", "alias."] {
+        let mut invalid = package();
+        invalid.id = id.into();
+        assert!(matches!(
+            PackageManifest::from_json(&serde_json::to_vec(&invalid).unwrap()),
+            Err(CatalogError::InvalidId)
+        ));
+    }
+}
+
+#[test]
+fn result_handoff_waits_for_the_same_catalog_lock_and_rechecks_revoke() {
+    let (root, catalog) = setup();
+    let packages = root.path().join("packages");
+    let target = packages.join(package().id);
+    let running = start_barrier(&catalog, &target);
+    // Emulate an administrator holding the per-id transaction lock while
+    // the fixture finishes. Output must stay private until authorization.
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(packages.join(".fixture.helper.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    fs::write(target.join("release"), b"done").unwrap();
+    thread::sleep(Duration::from_millis(100));
+    assert!(!running.is_finished());
+    fs::write(target.join("helper.revoked"), b"revoked").unwrap();
+    drop(lock);
+    assert!(matches!(running.join().unwrap(), Err(HelperError::Revoked)));
+}
+
+#[test]
+fn concurrent_revoke_and_replacement_cannot_resurrect_authority() {
+    let (root, catalog) = setup();
+    let target = root.path().join("packages").join(package().id);
+    let running = start_barrier(&catalog, &target);
+    let other = Catalog::at(root.path().join("packages"));
+    let replacing = thread::spawn(move || install_helper(&other, &helper("echo")));
+    assert!(catalog.revoke_helper(&package().id).unwrap());
+    replacing.join().unwrap();
+    assert!(matches!(running.join().unwrap(), Err(HelperError::Revoked)));
+    assert!(matches!(
+        catalog.run_helper(&package().id, json!(null), HelperPolicy::default()),
+        Err(HelperError::Revoked)
+    ));
 }

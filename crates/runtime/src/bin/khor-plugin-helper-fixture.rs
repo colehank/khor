@@ -18,6 +18,15 @@ fn main() {
     assert_eq!(request.protocol_version, HELPER_PROTOCOL_VERSION);
 
     match mode.as_str() {
+        "barrier" => {
+            std::fs::write("entered", b"ready").unwrap();
+            for _ in 0..500 {
+                if std::path::Path::new("release").is_file() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
         "sleep" => thread::sleep(Duration::from_secs(5)),
         "memory" => {
             let mut memory = vec![0_u8; 128 * 1024 * 1024];
