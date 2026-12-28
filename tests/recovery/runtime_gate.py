@@ -56,11 +56,19 @@ class RuntimeGate:
     def call(self,client):
         try:
             client.settimeout(3);value=self.read(client)
-            if value.get('version')!=self.endpoint['version'] or value.get('cookie')!=self.endpoint['cookie']:
+            if (not isinstance(value,dict) or type(value.get('version')) is not int
+                    or value['version']!=self.endpoint['version'] or value.get('cookie')!=self.endpoint['cookie']):
                 raise ValueError('fixture IPC authorization failed')
-            op=value['op'];kind=next(iter(op));scope=op[kind]
-            if kind not in ['Read','Input','Receipt'] or self.sessions.get(scope['session'])!=scope['generation']:
+            op=value.get('op')
+            if not isinstance(op,dict) or len(op)!=1:
+                raise ValueError('fixture IPC requires one operation')
+            (kind,scope),=op.items()
+            if (kind not in ('Read','Input','Receipt','WriteOffer') or not isinstance(scope,dict)
+                    or not isinstance(scope.get('session'),str) or scope['session'] not in self.sessions
+                    or self.sessions[scope['session']]!=scope.get('generation')):
                 raise ValueError('fixture IPC scope rejected')
+            if kind=='WriteOffer' and set(scope)!={'session','generation'}:
+                raise ValueError('fixture IPC writer preflight requires only the session scope')
             self.calls.append((kind,scope.get('request')))
             if kind=='Read' and self.on_read is not None:self.on_read(scope)
             with socket.create_connection(('127.0.0.1',self.original['port']),2) as backend:
