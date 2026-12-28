@@ -23,8 +23,14 @@ mod selected_terminal;
 #[cfg(feature = "tasks")]
 pub mod tasks;
 mod tunnel;
+mod zed;
 pub use journal::{Fetch, HttpResult, Outcome};
 pub use selected_terminal::SelectedTerminal;
+pub(crate) use zed::ZedRegistry;
+pub use zed::{
+    ZED_WORKSPACE_VERSION, ZedWorkspaceDiff, ZedWorkspaceDiffReply, ZedWorkspaceDocument,
+    ZedWorkspaceOpen, ZedWorkspaceRelease, ZedWorkspaceSave,
+};
 
 // Vec<u8> JSON needs at most four bytes per byte, plus bounded identity metadata.
 const BODY: usize = 32 * 1024 * 4 + 8192;
@@ -166,7 +172,12 @@ impl PeerHost {
             return error("unsupported routing operation");
         }
         let path = request.uri().path().to_owned();
-        let bytes = Limited::new(request.into_body(), 8192)
+        let body_limit = if path.starts_with("/zed/workspace/") {
+            zed::MAX_CONTENT + 16 * 1024
+        } else {
+            8192
+        };
+        let bytes = Limited::new(request.into_body(), body_limit)
             .collect()
             .await?
             .to_bytes();
@@ -183,6 +194,47 @@ impl PeerHost {
                 .routing_blocking(move || host.execution_routes(peer))
                 .await?;
             return Ok(response(StatusCode::OK, serde_json::to_vec(&routes)?));
+        }
+        if path == "/zed/workspace/open"
+            || path == "/zed/workspace/save"
+            || path == "/zed/workspace/diff"
+            || path == "/zed/workspace/release"
+        {
+            let reply = match path.as_str() {
+                "/zed/workspace/open" => {
+                    let request: ZedWorkspaceOpen = serde_json::from_slice(&bytes)?;
+                    let host = self.clone();
+                    let reply = self
+                        .routing_blocking(move || host.zed_open(peer, request))
+                        .await?;
+                    serde_json::to_vec(&reply)?
+                }
+                "/zed/workspace/save" => {
+                    let request: ZedWorkspaceSave = serde_json::from_slice(&bytes)?;
+                    let host = self.clone();
+                    let reply = self
+                        .routing_blocking(move || host.zed_save(peer, request))
+                        .await?;
+                    serde_json::to_vec(&reply)?
+                }
+                "/zed/workspace/diff" => {
+                    let request: ZedWorkspaceDiff = serde_json::from_slice(&bytes)?;
+                    let host = self.clone();
+                    let reply = self
+                        .routing_blocking(move || host.zed_diff(peer, request))
+                        .await?;
+                    serde_json::to_vec(&reply)?
+                }
+                "/zed/workspace/release" => {
+                    let request: ZedWorkspaceRelease = serde_json::from_slice(&bytes)?;
+                    let host = self.clone();
+                    self.routing_blocking(move || host.zed_release(peer, request))
+                        .await?;
+                    Vec::new()
+                }
+                _ => unreachable!("Zed workspace route matched above"),
+            };
+            return Ok(response(StatusCode::OK, reply));
         }
         if path == "/fetch" || path == "/receipt" {
             let request: Fetch = serde_json::from_slice(&bytes)?;
@@ -374,6 +426,89 @@ impl RoutingClient {
         }
         Ok(routes)
     }
+    /// Open a file in a registered execution-device Zed workspace. The
+    /// returned lease is required for subsequent save/diff/release calls.
+    pub async fn zed_open(&self, request: ZedWorkspaceOpen) -> Result<ZedWorkspaceDocument> {
+        if request.version != ZED_WORKSPACE_VERSION
+            || request.node != self.connection.remote_id().to_string()
+        {
+            return error("invalid Zed workspace open target");
+        }
+        let bytes = self
+            .request("/zed/workspace/open", serde_json::to_vec(&request)?)
+            .await?;
+        let reply: ZedWorkspaceDocument = serde_json::from_slice(&bytes)?;
+        validate_zed_document(
+            &reply,
+            &request.node,
+            &request.resource,
+            &request.generation,
+            None,
+        )?;
+        Ok(reply)
+    }
+    /// Save through the execution-device workspace. The server performs the
+    /// revision check immediately before writing and returns its confirmation.
+    pub async fn zed_save(&self, request: ZedWorkspaceSave) -> Result<ZedWorkspaceDocument> {
+        if request.version != ZED_WORKSPACE_VERSION
+            || request.node != self.connection.remote_id().to_string()
+            || request.expected_revision.is_empty()
+            || request.lease.is_empty()
+        {
+            return error("invalid Zed workspace save request");
+        }
+        let bytes = self
+            .request("/zed/workspace/save", serde_json::to_vec(&request)?)
+            .await?;
+        let reply: ZedWorkspaceDocument = serde_json::from_slice(&bytes)?;
+        validate_zed_document(
+            &reply,
+            &request.node,
+            &request.resource,
+            &request.generation,
+            Some(&request.lease),
+        )?;
+        if reply.content != request.content {
+            return error("Zed workspace save confirmation mismatch");
+        }
+        Ok(reply)
+    }
+    /// Compute Git diff in the execution-device repository.
+    pub async fn zed_diff(&self, request: ZedWorkspaceDiff) -> Result<ZedWorkspaceDiffReply> {
+        if request.version != ZED_WORKSPACE_VERSION
+            || request.node != self.connection.remote_id().to_string()
+            || request.lease.is_empty()
+        {
+            return error("invalid Zed workspace diff request");
+        }
+        let bytes = self
+            .request("/zed/workspace/diff", serde_json::to_vec(&request)?)
+            .await?;
+        let reply: ZedWorkspaceDiffReply = serde_json::from_slice(&bytes)?;
+        if reply.version != ZED_WORKSPACE_VERSION
+            || reply.node != request.node
+            || reply.resource != request.resource
+            || reply.generation != request.generation
+            || reply.patch.len() > zed::MAX_CONTENT
+        {
+            return error("invalid Zed workspace diff reply");
+        }
+        Ok(reply)
+    }
+    /// Release the server-side lease. Dropping the RoutingClient does not
+    /// implicitly release independent document leases, so callers can make
+    /// cleanup explicit and observable.
+    pub async fn zed_release(&self, request: ZedWorkspaceRelease) -> Result<()> {
+        if request.version != ZED_WORKSPACE_VERSION
+            || request.node != self.connection.remote_id().to_string()
+            || request.lease.is_empty()
+        {
+            return error("invalid Zed workspace release request");
+        }
+        self.request("/zed/workspace/release", serde_json::to_vec(&request)?)
+            .await
+            .map(|_| ())
+    }
     pub async fn fetch(&mut self, request: Fetch, receipt: bool) -> Result<Outcome> {
         request.validate()?;
         let target = |node: String, resource: String, generation: String, capability: &str| {
@@ -560,6 +695,27 @@ impl RoutingClient {
     pub fn close(&self) {
         self.connection.close(0u32.into(), b"finished");
     }
+}
+
+fn validate_zed_document(
+    reply: &ZedWorkspaceDocument,
+    node: &str,
+    resource: &str,
+    generation: &str,
+    lease: Option<&str>,
+) -> Result<()> {
+    if reply.version != ZED_WORKSPACE_VERSION
+        || reply.node != node
+        || reply.resource != resource
+        || reply.generation != generation
+        || !khor_protocol::valid_id(&reply.lease)
+        || lease.is_some_and(|expected| expected != reply.lease)
+        || reply.revision.is_empty()
+        || reply.content.len() > zed::MAX_CONTENT
+    {
+        return error("invalid Zed workspace document reply");
+    }
+    Ok(())
 }
 
 #[derive(Debug)]

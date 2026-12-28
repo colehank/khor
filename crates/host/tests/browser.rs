@@ -221,6 +221,237 @@ async fn prepare_is_read_only_and_fixed_connect_preserves_half_close() {
     lab.no_target_connection().await;
     lab.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zed_workspace_rpc_executes_on_the_owner_and_fails_closed_on_revoke_or_path_escape() {
+    use khor_host::peer::routing::{
+        ZED_WORKSPACE_VERSION, ZedWorkspaceDiff, ZedWorkspaceOpen, ZedWorkspaceRelease,
+        ZedWorkspaceSave,
+    };
+    use std::{fs, process::Command};
+
+    let lab = Lab::new().await;
+    let repository = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(repository.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.email", "khor@example.invalid"]);
+    git(&["config", "user.name", "Khor Test"]);
+    fs::write(repository.path().join("README.md"), "base\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "--quiet", "-m", "base"]);
+
+    let generation = lab
+        .c
+        .register_zed_workspace("zed", repository.path())
+        .unwrap();
+    // Pairing alone is insufficient. The explicit short-lived workspace grant
+    // is required by every RPC and is removed by revoke below.
+    let client = lab
+        .a
+        .routing_connect_address(
+            &lab.ae,
+            lab.c.id(),
+            lab.ce.addresses()[0].to_string().parse().unwrap(),
+        )
+        .await
+        .unwrap();
+    let resource = "zed/README.md".to_owned();
+    let denied = client
+        .zed_open(ZedWorkspaceOpen {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            writable: true,
+        })
+        .await;
+    assert!(
+        denied.is_err(),
+        "pairing must not imply workspace authority"
+    );
+    lab.c
+        .grant_zed_workspace("zed", lab.a.id(), 60_000)
+        .unwrap();
+
+    let opened = client
+        .zed_open(ZedWorkspaceOpen {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            writable: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(opened.content, "base\n");
+    assert!(!opened.lease.is_empty());
+    let readonly = client
+        .zed_open(ZedWorkspaceOpen {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            writable: false,
+        })
+        .await
+        .unwrap();
+    assert!(
+        client
+            .zed_save(ZedWorkspaceSave {
+                version: ZED_WORKSPACE_VERSION,
+                node: lab.c.id().to_string(),
+                resource: resource.clone(),
+                generation: generation.clone(),
+                lease: readonly.lease,
+                expected_revision: opened.revision.clone(),
+                content: "must-deny\n".into(),
+            })
+            .await
+            .is_err(),
+        "read-only lease must not write"
+    );
+
+    // The executor checks the revision immediately before writing. A changed
+    // file is rejected and remains untouched by the stale request.
+    fs::write(repository.path().join("README.md"), "outside\n").unwrap();
+    let stale = client
+        .zed_save(ZedWorkspaceSave {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            lease: opened.lease.clone(),
+            expected_revision: opened.revision.clone(),
+            content: "stale\n".into(),
+        })
+        .await;
+    assert!(stale.is_err(), "stale saves must fail closed");
+    assert_eq!(
+        fs::read_to_string(repository.path().join("README.md")).unwrap(),
+        "outside\n"
+    );
+    fs::write(repository.path().join("README.md"), "base\n").unwrap();
+
+    let saved = client
+        .zed_save(ZedWorkspaceSave {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            lease: opened.lease.clone(),
+            expected_revision: opened.revision.clone(),
+            content: "changed\n".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.content, "changed\n");
+    assert_eq!(
+        fs::read_to_string(repository.path().join("README.md")).unwrap(),
+        "changed\n",
+        "save must write on the executor repository"
+    );
+    let diff = client
+        .zed_diff(ZedWorkspaceDiff {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            lease: opened.lease.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(diff.patch.contains("+changed"));
+
+    lab.c.grant_zed_workspace("zed", lab.a.id(), 1).unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert!(
+        client
+            .zed_diff(ZedWorkspaceDiff {
+                version: ZED_WORKSPACE_VERSION,
+                node: lab.c.id().to_string(),
+                resource: resource.clone(),
+                generation: generation.clone(),
+                lease: opened.lease.clone(),
+            })
+            .await
+            .is_err(),
+        "expired grants must invalidate existing leases"
+    );
+    lab.c
+        .grant_zed_workspace("zed", lab.a.id(), 60_000)
+        .unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        fs::write(outside.path(), "outside\n").unwrap();
+        symlink(outside.path(), repository.path().join("link.md")).unwrap();
+        let symlinked = client
+            .zed_open(ZedWorkspaceOpen {
+                version: ZED_WORKSPACE_VERSION,
+                node: lab.c.id().to_string(),
+                resource: "zed/link.md".into(),
+                generation: generation.clone(),
+                writable: false,
+            })
+            .await;
+        assert!(symlinked.is_err(), "symlink targets must fail closed");
+    }
+
+    let traversal = client
+        .zed_open(ZedWorkspaceOpen {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: "zed/../README.md".into(),
+            generation: generation.clone(),
+            writable: false,
+        })
+        .await;
+    assert!(
+        traversal.is_err(),
+        "path traversal must fail before filesystem access"
+    );
+
+    lab.c.revoke_zed_workspace("zed", Some(lab.a.id())).unwrap();
+    let revoked = client
+        .zed_diff(ZedWorkspaceDiff {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            lease: opened.lease.clone(),
+        })
+        .await;
+    assert!(
+        revoked.is_err(),
+        "revocation must invalidate an existing lease"
+    );
+    assert!(
+        client
+            .zed_release(ZedWorkspaceRelease {
+                version: ZED_WORKSPACE_VERSION,
+                node: lab.c.id().to_string(),
+                resource,
+                generation,
+                lease: opened.lease,
+            })
+            .await
+            .is_err()
+    );
+    lab.close().await;
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn withdrawn_or_repaired_authority_cannot_revive_an_old_browser_binding() {
     let lab = Lab::new().await;
