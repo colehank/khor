@@ -161,3 +161,25 @@ fn directory_upgrade_inherits_explicit_revocation_until_uninstalled() {
             .is_ok()
     );
 }
+
+#[test]
+fn upgrading_a_legacy_directory_without_a_generation_keeps_it_disabled() {
+    let files = tempfile::tempdir().unwrap();
+    let catalog = Catalog::at(files.path().join("catalog"));
+    let first = write_package(files.path(), "1.0.0", "1.0.0");
+    let next = write_package(files.path(), "1.1.0", "1.1.0");
+    let id = catalog.install_package_dir(&first).unwrap().id;
+    fs::remove_file(
+        files
+            .path()
+            .join("catalog")
+            .join(&id)
+            .join(".helper-revocation-token"),
+    )
+    .unwrap();
+    catalog.upgrade_package_dir(&next).unwrap();
+    assert!(matches!(
+        catalog.run_helper(&id, json!(null), HelperPolicy::default()),
+        Err(khor_runtime::helper::HelperError::Revoked)
+    ));
+}

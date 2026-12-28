@@ -533,3 +533,65 @@ fn helper_receives_clean_environment_and_package_working_directory() {
         .unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn tokenless_legacy_install_is_manageable_but_never_implicitly_enabled() {
+    for revoke_first in [false, true] {
+        let (root, catalog) = setup();
+        install_helper(&catalog, &helper("echo"));
+        let target = root.path().join("packages").join(package().id);
+        let token = target.join(".helper-revocation-token");
+        fs::remove_file(&token).unwrap();
+        let invoke = || catalog.run_helper(&package().id, json!(null), HelperPolicy::default());
+        assert!(invoke().is_err());
+        assert!(!token.exists());
+        if revoke_first {
+            assert!(catalog.revoke_helper(&package().id).unwrap());
+            assert!(!token.exists());
+            assert!(target.join("helper.revoked").exists());
+        }
+        let next = PackageManifest {
+            version: "1.1.0".into(),
+            ..package()
+        };
+        catalog.upgrade(&next).unwrap();
+        let mut declaration = helper("echo");
+        declaration.package_version = next.version;
+        install_helper(&catalog, &declaration);
+        assert!(matches!(invoke(), Err(HelperError::Revoked)));
+        assert!(catalog.uninstall(&package().id).unwrap());
+
+        catalog.install(&package()).unwrap();
+        fs::copy(fixture(), target.join(helper_program())).unwrap();
+        install_helper(&catalog, &helper("echo"));
+        assert!(invoke().is_ok());
+        fs::remove_file(&token).unwrap();
+        assert!(catalog.uninstall(&package().id).unwrap());
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn relative_catalog_root_resolves_executable_once_in_the_callers_directory() {
+    let root = tempfile::Builder::new()
+        .prefix("relative-catalog-")
+        .tempdir_in(".")
+        .unwrap();
+    let relative = std::path::Path::new(".")
+        .join(root.path().file_name().unwrap())
+        .join("catalog");
+    let catalog = Catalog::at(&relative);
+    catalog.install(&package()).unwrap();
+    let target = relative.join(package().id);
+    fs::copy(fixture(), target.join(helper_program())).unwrap();
+    install_helper(&catalog, &helper("context"));
+    let result = catalog
+        .run_helper(&package().id, json!(null), HelperPolicy::default())
+        .unwrap();
+    let context = result.response.output.unwrap();
+    let actual = std::path::Path::new(context["cwd"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(actual, target.canonicalize().unwrap());
+    assert_eq!(context["package"], package().id);
+}

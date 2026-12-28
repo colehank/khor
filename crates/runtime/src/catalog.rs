@@ -495,6 +495,12 @@ impl Catalog {
     /// Invalidate before replacement. Never clear a previously revoked
     /// package, even if publication fails or the only marker is external.
     fn retire_generation(&self, target: &Path, id: &str) -> Result<(), Error> {
+        // Catalogs installed before generation tracking have no token.
+        // Absence cannot grant execution. Mark the package locally before
+        // any update so even a successfully published upgrade stays inert.
+        if symlink_metadata(&target.join(crate::helper::REVOCATION_TOKEN))?.is_none() {
+            return mark_revoked(&target.join(crate::helper::REVOKED));
+        }
         let token = generation(target)?;
         let marker = self.revocation_marker(id, &token);
         if symlink_metadata(&marker)?.is_some() {

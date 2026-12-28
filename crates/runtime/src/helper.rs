@@ -280,7 +280,11 @@ impl HelperRunner {
             return Err(HelperError::RequestTooLarge);
         }
 
-        let program = self.package_root.join(&manifest.program);
+        // Command resolves relative executables against its own working
+        // directory on some targets. Resolve against the caller first.
+        let program = std::env::current_dir()?
+            .join(&self.package_root)
+            .join(&manifest.program);
         let metadata = fs::symlink_metadata(&program).map_err(HelperError::Io)?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(HelperError::InvalidManifest);

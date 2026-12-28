@@ -138,7 +138,11 @@ freshly installing creates a clean grant boundary. A new call still needs all
 declared permissions. Old external markers are retained across removal.
 A failed replacement after retirement can leave the original version installed
 but disabled. A missing or corrupt generation never triggers implicit renewal.
-Stale catalogs without a generation require explicit administrative recovery.
+Catalogs installed before generation tracking can still be revoked, upgraded
+and uninstalled. A tokenless package starts disabled and remains disabled
+after an upgrade, including a declaration-only replacement. Stop any old
+host that predates generation checks before migrating. To enable the helper,
+uninstall the old package, inspect the replacement and install it afresh.
 
 The helper executable must be a single package-local filename distinct from
 catalog control files. Installation rejects hidden identifiers, dot components
