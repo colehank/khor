@@ -488,3 +488,48 @@ fn concurrent_revoke_and_replacement_cannot_resurrect_authority() {
         Err(HelperError::Revoked)
     ));
 }
+
+#[test]
+fn helper_receives_clean_environment_and_package_working_directory() {
+    const SENTINEL: &str = "KHOR_HELPER_TEST_PARENT_SENTINEL";
+    // Set only the child test runner's environment. This leaves parallel
+    // tests alone and avoids assuming a platform injects no other variables.
+    if std::env::var_os(SENTINEL).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "helper_receives_clean_environment_and_package_working_directory",
+            ])
+            .env(SENTINEL, "present")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let (root, catalog) = setup();
+    let mut declaration = helper("context");
+    declaration
+        .args
+        .extend(["fixture-argument".into(), "two words".into()]);
+    install_helper(&catalog, &declaration);
+    let result = catalog
+        .run_helper(&package().id, json!(null), HelperPolicy::default())
+        .unwrap();
+    let context = result.response.output.unwrap();
+    assert_eq!(context["inherited_sentinel"], false);
+    assert_eq!(
+        context["arguments"],
+        json!(["fixture-argument", "two words"])
+    );
+    assert_eq!(context["package"], package().id);
+    let actual = std::path::Path::new(context["cwd"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    let expected = root
+        .path()
+        .join("packages")
+        .join(package().id)
+        .canonicalize()
+        .unwrap();
+    assert_eq!(actual, expected);
+}
