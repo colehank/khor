@@ -65,6 +65,10 @@ jobs:
           persist-credentials: false
       - name: Load pinned toolchain
         run: rustup show active-toolchain
+      - name: Load pinned Zig for libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check architecture

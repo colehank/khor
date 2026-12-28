@@ -9,6 +9,41 @@ use khor_terminal::{GridSnapshot, TerminalEngine};
 
 pub use khor_theme::{Appearance, Color, Density, Material, Palette, Spacing, Theme};
 
+#[cfg(feature = "libghostty-vt")]
+pub mod ghostty_vt {
+    //! Explicit mobile terminal-engine seam backed by libghostty-vt.
+    //!
+    //! Platform views remain outside this crate. Swift/Kotlin bindings must
+    //! still enforce lifecycle, authority, and transport policy through
+    //! [`MobileAdapter`]. This feature proves only that the shared adapter can
+    //! host the same libghostty-vt engine as desktop.
+    pub use khor_terminal::ghostty_vt::GhosttyEngine;
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use khor_terminal::TerminalEngine;
+
+        #[test]
+        fn shared_engine_accepts_mobile_stream_and_geometry() {
+            let mut engine = GhosttyEngine::new(80, 24).expect("valid mobile geometry");
+            assert_eq!(engine.dimensions(), (80, 24));
+            engine.feed_in_epoch("khor中".as_bytes(), Some(1));
+            assert!(
+                engine
+                    .snapshot()
+                    .rows
+                    .iter()
+                    .flatten()
+                    .any(|cell| cell.text == "k" || cell.text == "中")
+            );
+            assert!(engine.resize(100, 30));
+            assert_eq!(engine.dimensions(), (100, 30));
+            assert!(engine.feed_in_epoch(b"\x1b[6n", None).is_empty());
+        }
+    }
+}
+
 mod adapter;
 pub use adapter::{
     MobileAdapter, MobileRouteEgress, MobileRouteEvidence, MobileRouteExecutor, MobileRouteState,
