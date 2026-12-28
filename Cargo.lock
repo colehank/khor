@@ -3956,6 +3956,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "khor-mobile-ffi"
+version = "0.1.0"
+dependencies = [
+ "khor-mobile",
+]
+
+[[package]]
 name = "khor-network"
 version = "0.1.0"
 dependencies = [
