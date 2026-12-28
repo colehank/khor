@@ -8,4 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+ghostty-vt = ["dep:ghostty-vt"]
+
 [dependencies]
+
+ghostty-vt = { version = "0.9", default-features = false, optional = true }

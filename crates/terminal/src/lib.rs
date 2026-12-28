@@ -4,6 +4,9 @@
 //! identity, authorization or transport state. Platform adapters can implement
 //! [`TerminalEngine`] with libghostty-vt, Alacritty or a native renderer.
 
+#[cfg(feature = "ghostty-vt")]
+pub mod ghostty_vt;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalColor {
     Spec { r: u8, g: u8, b: u8 },

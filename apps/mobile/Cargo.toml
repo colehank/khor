@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+libghostty-vt = ["khor-terminal/ghostty-vt"]
+
 [dependencies]
 khor-terminal.workspace = true
 khor-theme.workspace = true

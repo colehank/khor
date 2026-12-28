@@ -11,8 +11,13 @@ use ghostty_vt::screen::CellWide;
 use ghostty_vt::terminal::{Mode, ScrollViewport};
 use ghostty_vt::{Event, RenderState, Terminal, TerminalOptions};
 
-use crate::terminal_grid::{CellFlags, GridCell, GridSnapshot, TerminalColor, TerminalEngine};
+use crate::{CellFlags, GridCell, GridSnapshot, TerminalColor, TerminalEngine};
 
+/// libghostty-vt-backed terminal state for desktop and mobile adapters.
+///
+/// This engine never owns PTYs, identity, authorization, or transport. The caller
+/// supplies the authority epoch for each feed and forwards returned device replies
+/// through its own write policy.
 pub struct GhosttyEngine {
     terminal: RefCell<Terminal>,
     render_state: RefCell<RenderState>,

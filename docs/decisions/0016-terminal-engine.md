@@ -28,11 +28,12 @@ Khor 的新终端视图统一以 **libghostty-vt** 作为终端状态机和解�
 
 ## 当前实现状态
 
-`TerminalEngine` 已经在桌面端接管渲染层的终端契约。`ghostty-vt` 适配器位于
-`apps/desktop/src/ghostty_backend.rs`，通过 `ghostty-vt` feature 编译，默认发行配置仍使用
-Alacritty 兼容实现。适配器已覆盖 VT 输入、Unicode、宽字符、替代屏、滚动、尺寸调整、光标模式和
-CPR 设备回包，并复用 Khor 的 authority epoch 规则。移动端渲染、双后端快照对照、输入法和真机验收
-仍然是后续迁移门槛。
+`TerminalEngine` 已经在桌面端接管渲染层的终端契约。共享的 `ghostty-vt` 适配器位于
+`crates/terminal/src/ghostty_vt.rs`，桌面通过 `ghostty-vt` feature，移动端通过
+`khor-mobile` 的 `libghostty-vt` feature 选择它，默认发行配置仍使用 Alacritty 兼容实现。
+适配器已覆盖 VT 输入、Unicode、宽字符、替代屏、滚动、尺寸调整、光标模式和 CPR 设备回包，并
+复用 Khor 的 authority epoch 规则。移动端原生视图、双后端快照对照、输入法和真机验收仍然是后续
+迁移门槛。Rust feature 测试只证明共享引擎契约，不代表 iOS 或 Android 已接入。
 
 ## 验收
 

@@ -28,11 +28,24 @@ second terminal responder or writing through a stale view.
 The package has compileable unit tests for foreground/background gating,
 authority visibility, resize, renderer snapshots, response-channel separation,
 read-only observation, repeated rebind cycles and explicit reconnect gating.
-These are not iOS or Android device results. P4.5 still needs native Swift and
-Kotlin adapters, libghostty-vt/complete view integration, input method/scroll
-checks, lock-screen recovery, Wi-Fi/5G switching and real-device energy
-measurements. The adapter boundary is intentionally the next integration point,
-while those platform projects remain separate from the Rust shared core.
+
+## libghostty-vt engine seam
+
+`khor-terminal` exposes an optional `ghostty-vt` feature containing the shared
+`GhosttyEngine` implementation. Desktop enables it through its existing
+`ghostty-vt` feature, and the mobile crate exposes the opt-in
+`libghostty-vt` feature. Both paths implement the same `TerminalEngine` contract,
+so a native Swift or Kotlin view can consume the mobile adapter without creating
+a second Rust parser or changing Khor's authority and response policy. The
+engine remains transport-free and receives the authority epoch only as an input
+argument. Device replies are returned to `MobileAdapter`, which applies its
+lifecycle and access gates before any transport write.
+
+The feature test proves shared stream parsing, Unicode cells and geometry
+changes on the host. It is a host-side Rust test only. It does not claim an iOS
+or Android view, native input method, scrolling or selection behavior, lock-screen
+recovery, network switching or real-device energy measurements. Those remain
+native adapter and real-device acceptance work.
 
 ## Shared theme boundary
 
