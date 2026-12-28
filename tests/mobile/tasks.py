@@ -89,6 +89,13 @@ def verify(binary, parent, leased=False, expiry=False):
                 wait_for(lambda: released(address), timeout=17)
                 # The lifecycle epoch stays current after idle expiry.
                 assert launch["epoch"] == bridge.task_epoch()
+                # Retire more transports than the eight-slot runtime budget.
+                # A leaked slot would eventually reject the next operation.
+                for _ in range(10):
+                    assert task("info", selected=pinned) == info
+                    bridge.task_reset()
+                    wait_for(lambda: released(address))
+                    launch["epoch"] = bridge.task_epoch()
         store = task("info")["store"]
         args = dict(store=store, request="mobile-once")
         submitted = task("submit", goal="A private mobile task", **args)

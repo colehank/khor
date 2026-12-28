@@ -29,6 +29,8 @@ impl Parked {
         } = self;
         let handle = runtime.handle().clone();
         handle.spawn(async move {
+            // DirectEndpoint::close already limits the carrier drain to
+            // WITHIN (5s). Hold admission until drain or that timeout.
             route.close().await;
             runtime.shutdown_background();
             drop(slot);
@@ -111,34 +113,70 @@ pub(super) fn checkout(
     Ok((slot, worker()?, network, None))
 }
 
+// The timer must be armed under the same lock as publication: it can
+// wake immediately after a process suspension. The closure only spawns
+// the timer and moves ownership; all endpoint teardown happens outside.
+fn register<T>(
+    cache: &Mutex<Option<T>>,
+    epoch: u64,
+    expires: Instant,
+    arm: impl FnOnce() -> T,
+) -> Result<Option<T>, i32> {
+    let mut cache = cache.lock().map_err(|_| BUSY)?;
+    let parked = arm();
+    if current(Some(epoch)) && Instant::now() < expires {
+        Ok(cache.replace(parked))
+    } else {
+        Ok(Some(parked))
+    }
+}
+
 pub(super) fn park(runtime: Runtime, route: Route, slot: Slot, epoch: u64) -> Result<(), i32> {
     let id = reserve()?;
     let expires = Instant::now() + IDLE;
-    let timer = runtime
-        .spawn(async move {
-            tokio::time::sleep_until(expires.into()).await;
-            expire(id);
-        })
-        .abort_handle();
-    let parked = Parked {
-        epoch,
-        id,
-        expires,
-        timer,
-        route,
-        runtime,
-        slot,
-    };
-    let previous = {
-        let mut cache = PARKED.lock().map_err(|_| BUSY)?;
-        if current(Some(epoch)) {
-            cache.replace(parked)
-        } else {
-            Some(parked)
+    let previous = register(&PARKED, epoch, expires, || {
+        let timer = runtime
+            .spawn(async move {
+                tokio::time::sleep_until(expires.into()).await;
+                expire(id);
+            })
+            .abort_handle();
+        Parked {
+            epoch,
+            id,
+            expires,
+            timer,
+            route,
+            runtime,
+            slot,
         }
-    };
+    })?;
     if let Some(previous) = previous {
         previous.retire();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::TryLockError;
+
+    #[test]
+    fn immediate_expiry_cannot_run_before_publication_or_replace_a_live_route() {
+        let cache = Mutex::new(Some(1));
+        let epoch = khor_transport_task_epoch();
+        let arm = |id| {
+            // expire() takes this same mutex. It must still be held even
+            // if the timer is already due at the instant it is armed.
+            assert!(matches!(cache.try_lock(), Err(TryLockError::WouldBlock)));
+            id
+        };
+        let due = Instant::now();
+        assert_eq!(register(&cache, epoch, due, || arm(2)), Ok(Some(2)));
+        assert_eq!(*cache.lock().unwrap(), Some(1));
+        let future = Instant::now() + IDLE;
+        assert_eq!(register(&cache, epoch, future, || arm(3)), Ok(Some(1)));
+        assert_eq!(*cache.lock().unwrap(), Some(3));
+    }
 }
