@@ -38,6 +38,7 @@ fn now_ms() -> Result<u64> {
 fn capability(kind: &str) -> Result<&'static str> {
     match kind {
         "file" => Ok("read"),
+        "workspace" => Ok("edit"),
         "agent" => Ok("invoke"),
         "quota" => Ok("inspect"),
         _ => error("unsupported resource kind"),
@@ -93,6 +94,47 @@ fn load(path: &Path, node: DeviceId) -> Result<Record> {
     }
     Ok(record)
 }
+
+/// Durable metadata needed to restore the host-side Zed registry after a
+/// process restart. Filesystem paths never leave the executor, and the caller
+/// must still revalidate each grant before serving an operation.
+pub(crate) struct WorkspacePublication {
+    pub id: String,
+    pub generation: String,
+    pub source: PathBuf,
+    pub grants: Vec<(DeviceId, u64)>,
+}
+
+pub(crate) fn workspace_publications(
+    root: &Path,
+    node: DeviceId,
+) -> Result<Vec<WorkspacePublication>> {
+    let record = load(root, node)?;
+    Ok(record
+        .publications
+        .into_iter()
+        .filter(|publication| publication.kind == "workspace")
+        .map(|publication| {
+            let grants = publication
+                .grants
+                .into_iter()
+                .filter_map(|grant| {
+                    grant
+                        .subject
+                        .parse::<DeviceId>()
+                        .ok()
+                        .map(|subject| (subject, grant.until_ms))
+                })
+                .collect();
+            WorkspacePublication {
+                id: publication.id,
+                generation: publication.generation,
+                source: publication.source,
+                grants,
+            }
+        })
+        .collect())
+}
 fn edit(path: &Path, node: DeviceId, change: impl FnOnce(&mut Record) -> Result<()>) -> Result<()> {
     let deadline = std::time::Instant::now() + REQUEST;
     let _lock = loop {
@@ -146,7 +188,7 @@ fn read_counter(path: &Path) -> Result<u64> {
     }
     Ok(value.trim().parse()?)
 }
-fn require_live_gateway(root: &Path) -> Result<()> {
+pub(crate) fn require_live_gateway(root: &Path) -> Result<()> {
     match khor_protocol::lock(&root.join("catalog-gateway.lock")) {
         Ok(_) => error("catalog service is not running; start it before granting"),
         Err(error) if terminal::contended(error.as_ref()) => Ok(()),
@@ -184,10 +226,18 @@ impl PeerHost {
             Err(error) => return Err(error),
         };
         let gateway = khor_protocol::token()?;
+        let now = now_ms()?;
         edit(root, self.id, |record| {
             record.gateway = gateway.clone();
             for publication in &mut record.publications {
-                publication.grants.clear();
+                if publication.kind == "workspace" {
+                    publication.grants.retain(|grant| grant.until_ms > now);
+                    for grant in &mut publication.grants {
+                        grant.gateway = gateway.clone();
+                    }
+                } else {
+                    publication.grants.clear();
+                }
             }
             Ok(())
         })?;
@@ -202,6 +252,10 @@ impl PeerHost {
     pub fn with_catalog(mut self, path: &Path) -> Result<Self> {
         PrivateStore::open(path)?;
         self.catalog_root = Some(path.canonicalize()?);
+        // A damaged optional catalog must not prevent status or other
+        // authenticated services from starting. Zed requests re-read and
+        // validate the catalog before execution, failing closed there.
+        let _ = self.sync_zed_workspaces();
         Ok(self)
     }
     /// Stop peer gateways first. Existing Node and PTY state are untouched.
@@ -229,6 +283,9 @@ impl PeerHost {
         }
         let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
         let source = source.canonicalize()?;
+        if kind == "workspace" && !source.is_dir() {
+            return error("workspace source is not a directory");
+        }
         let generation = khor_protocol::token()?;
         edit(root, self.id, |record| {
             if let Some(existing) = record
@@ -367,6 +424,26 @@ impl PeerHost {
             return error("admission changed; retry grant");
         }
         Ok(())
+    }
+
+    /// Revoke one subject or every subject for a durable publication.
+    pub fn revoke_resource(&self, kind: &str, id: &str, subject: Option<DeviceId>) -> Result<()> {
+        capability(kind)?;
+        let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
+        edit(root, self.id, |record| {
+            let publication = record
+                .publications
+                .iter_mut()
+                .find(|p| p.kind == kind && p.id == id)
+                .ok_or("resource not published")?;
+            match subject {
+                Some(subject) => publication
+                    .grants
+                    .retain(|grant| grant.subject != subject.to_string()),
+                None => publication.grants.clear(),
+            }
+            Ok(())
+        })
     }
 }
 
@@ -582,6 +659,7 @@ pub(super) fn snapshot(
             },
             kind: match publication.kind.as_str() {
                 "file" => ResourceKind::File,
+                "workspace" => ResourceKind::Workspace,
                 "agent" => ResourceKind::Agent,
                 _ => ResourceKind::Quota,
             },
@@ -619,6 +697,9 @@ pub(super) fn snapshot(
                 }
                 _ => ("unknown", "unsupported"),
             },
+            Ok(metadata) if metadata.is_dir() && publication.kind == "workspace" => {
+                ("available", "workspace_present")
+            }
             Ok(_) => ("unavailable", "not_a_file"),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ("unavailable", "source_missing"),
             Err(_) => ("unknown", "source_unreadable"),
@@ -759,5 +840,42 @@ mod tests {
             std::fs::remove_file(directory.path().join(name)).unwrap();
         }
         assert!(PeerHost::initialize(directory.path()).is_err());
+    }
+
+    #[test]
+    fn workspace_publication_is_visible_as_an_editable_resource() {
+        let root = tempfile::tempdir().unwrap();
+        let owner_root = root.path().join("owner");
+        let visitor_root = root.path().join("visitor");
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let owner = PeerHost::initialize(&owner_root)
+            .unwrap()
+            .with_catalog(&owner_root)
+            .unwrap();
+        let visitor = PeerHost::initialize(&visitor_root).unwrap();
+        owner.set_pair(visitor.id(), true).unwrap();
+        visitor.set_pair(owner.id(), true).unwrap();
+        let _service = owner.prepare_catalog_service().unwrap().unwrap();
+        owner
+            .publish_resource("workspace", "zed", &workspace)
+            .unwrap();
+        owner
+            .grant_resource("workspace", "zed", visitor.id(), 60_000)
+            .unwrap();
+        let gateway = owner.catalog_gateway.lock().unwrap().clone();
+        let entries = snapshot(
+            &owner_root,
+            &owner.store,
+            owner.id(),
+            visitor.id(),
+            now_ms().unwrap(),
+            gateway.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, "workspace");
+        assert_eq!(entries[0].capability, "edit");
+        assert_eq!(entries[0].availability, "available");
     }
 }

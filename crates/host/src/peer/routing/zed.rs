@@ -107,8 +107,9 @@ struct Lease {
     writable: bool,
 }
 
-/// Process-local registry. Publication and grants are deliberately explicit
-/// and temporary until a durable ResourceGraph publication is added.
+/// In-memory execution handles restored from the durable ResourceGraph
+/// publication. The catalog remains the authority. This registry only keeps
+/// open GitWorkspace handles and short-lived leases out of the wire format.
 #[derive(Default)]
 pub(crate) struct ZedRegistry {
     workspaces: BTreeMap<String, Workspace>,
@@ -154,56 +155,88 @@ fn document_target(node: &str, resource: &str, generation: &str) -> Result<Docum
 }
 
 impl ZedRegistry {
-    fn register(&mut self, id: String, git: GitWorkspace) -> Result<String> {
-        if !khor_protocol::valid_id(&id) {
-            return invalid("invalid Zed workspace id");
+    fn restore(
+        &mut self,
+        publication: crate::peer::catalog::sources::WorkspacePublication,
+    ) -> Result<()> {
+        if !khor_protocol::valid_id(&publication.id)
+            || !khor_protocol::valid_id(&publication.generation)
+        {
+            return invalid("invalid Zed workspace publication");
         }
-        let generation = khor_protocol::token()?;
-        self.leases.retain(|_, lease| lease.workspace != id);
-        self.workspaces.insert(
-            id,
-            Workspace {
-                generation: generation.clone(),
-                git,
-                grants: BTreeMap::new(),
-            },
-        );
-        Ok(generation)
-    }
-
-    fn grant(&mut self, id: &str, peer: DeviceId, ttl: u64) -> Result<()> {
-        if ttl == 0 || ttl > 86_400_000 {
-            return invalid("Zed workspace grant lifetime limit");
-        }
-        let workspace = self
-            .workspaces
-            .get_mut(id)
-            .ok_or("Zed workspace not found")?;
-        workspace.grants.insert(
-            peer.to_string(),
-            Grant {
-                peer: peer.to_string(),
-                until: SystemTime::now() + Duration::from_millis(ttl),
-            },
-        );
-        Ok(())
-    }
-
-    fn revoke(&mut self, id: &str, peer: Option<DeviceId>) -> Result<()> {
-        let workspace = self
-            .workspaces
-            .get_mut(id)
-            .ok_or("Zed workspace not found")?;
-        if let Some(peer) = peer {
-            workspace.grants.remove(&peer.to_string());
-            let peer = peer.to_string();
+        let Ok(git) = GitWorkspace::open(&publication.source) else {
+            self.workspaces.remove(&publication.id);
             self.leases
-                .retain(|_, lease| lease.workspace != id || lease.peer != peer);
+                .retain(|_, lease| lease.workspace != publication.id);
+            return Ok(());
+        };
+        let grants = publication
+            .grants
+            .into_iter()
+            .map(|(peer, until_ms)| {
+                let peer = peer.to_string();
+                (
+                    peer.clone(),
+                    Grant {
+                        peer,
+                        until: SystemTime::UNIX_EPOCH + Duration::from_millis(until_ms),
+                    },
+                )
+            })
+            .collect();
+        let id = publication.id;
+        let generation = publication.generation;
+        if let Some(workspace) = self.workspaces.get_mut(&id) {
+            if workspace.generation != generation {
+                self.leases.retain(|_, lease| lease.workspace != id);
+            }
+            workspace.generation = generation;
+            workspace.git = git;
+            workspace.grants = grants;
         } else {
-            workspace.grants.clear();
-            self.leases.retain(|_, lease| lease.workspace != id);
+            self.workspaces.insert(
+                id,
+                Workspace {
+                    generation,
+                    git,
+                    grants,
+                },
+            );
         }
         Ok(())
+    }
+
+    fn sync(
+        &mut self,
+        publications: Vec<crate::peer::catalog::sources::WorkspacePublication>,
+    ) -> Result<()> {
+        let mut ids = BTreeMap::new();
+        for publication in publications {
+            let id = publication.id.clone();
+            self.restore(publication)?;
+            ids.insert(id, ());
+        }
+        self.workspaces.retain(|id, _| ids.contains_key(id));
+        let now = SystemTime::now();
+        self.leases.retain(|_, lease| {
+            self.workspaces
+                .get(&lease.workspace)
+                .is_some_and(|workspace| {
+                    workspace.generation == lease.generation
+                        && workspace
+                            .grants
+                            .get(&lease.peer)
+                            .is_some_and(|grant| grant.until > now)
+                })
+        });
+        Ok(())
+    }
+
+    fn generation(&self, id: &str) -> Result<String> {
+        self.workspaces
+            .get(id)
+            .map(|workspace| workspace.generation.clone())
+            .ok_or_else(|| "Zed workspace not found".into())
     }
 
     fn authorization(
@@ -365,33 +398,48 @@ impl ZedRegistry {
 }
 
 impl PeerHost {
+    pub(crate) fn sync_zed_workspaces(&self) -> Result<()> {
+        let Some(root) = self.catalog_root.as_ref() else {
+            return error("catalog disabled");
+        };
+        let publications = crate::peer::catalog::sources::workspace_publications(root, self.id)?;
+        self.zed_workspaces
+            .lock()
+            .map_err(|_| "Zed workspace registry poisoned")?
+            .sync(publications)
+    }
+
+    fn sync_live_zed_workspaces(&self) -> Result<()> {
+        let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
+        crate::peer::catalog::sources::require_live_gateway(root)?;
+        self.sync_zed_workspaces()
+    }
+
     /// Register a repository on this execution device and return its generation.
     pub fn register_zed_workspace(&self, id: &str, path: impl AsRef<Path>) -> Result<String> {
-        let git = GitWorkspace::open(path).map_err(|e| format!("Zed workspace: {e:?}"))?;
-        let mut registry = self
-            .zed_workspaces
+        GitWorkspace::open(path.as_ref()).map_err(|e| format!("Zed workspace: {e:?}"))?;
+        self.publish_resource("workspace", id, path.as_ref())?;
+        self.sync_zed_workspaces()?;
+        self.zed_workspaces
             .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?;
-        registry.register(id.to_owned(), git)
+            .map_err(|_| "Zed workspace registry poisoned")?
+            .generation(id)
     }
 
     /// Grant a paired accessor temporary access to a registered workspace.
     pub fn grant_zed_workspace(&self, id: &str, peer: DeviceId, ttl: u64) -> Result<()> {
+        if ttl == 0 || ttl > 86_400_000 {
+            return invalid("Zed workspace grant lifetime limit");
+        }
         self.admission(peer)?;
-        let mut registry = self
-            .zed_workspaces
-            .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?;
-        registry.grant(id, peer, ttl)
+        self.grant_resource("workspace", id, peer, ttl)?;
+        self.sync_zed_workspaces()
     }
 
     /// Revoke one accessor, or every accessor when `peer` is `None`.
     pub fn revoke_zed_workspace(&self, id: &str, peer: Option<DeviceId>) -> Result<()> {
-        let mut registry = self
-            .zed_workspaces
-            .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?;
-        registry.revoke(id, peer)
+        self.revoke_resource("workspace", id, peer)?;
+        self.sync_zed_workspaces()
     }
 
     pub(super) fn zed_open(
@@ -400,6 +448,7 @@ impl PeerHost {
         request: ZedWorkspaceOpen,
     ) -> Result<ZedWorkspaceDocument> {
         check_node(&request.node, self.id)?;
+        self.sync_live_zed_workspaces()?;
         self.zed_workspaces
             .lock()
             .map_err(|_| "Zed workspace registry poisoned")?
@@ -412,6 +461,7 @@ impl PeerHost {
         request: ZedWorkspaceSave,
     ) -> Result<ZedWorkspaceDocument> {
         check_node(&request.node, self.id)?;
+        self.sync_live_zed_workspaces()?;
         self.zed_workspaces
             .lock()
             .map_err(|_| "Zed workspace registry poisoned")?
@@ -424,6 +474,7 @@ impl PeerHost {
         request: ZedWorkspaceDiff,
     ) -> Result<ZedWorkspaceDiffReply> {
         check_node(&request.node, self.id)?;
+        self.sync_live_zed_workspaces()?;
         self.zed_workspaces
             .lock()
             .map_err(|_| "Zed workspace registry poisoned")?
@@ -432,9 +483,118 @@ impl PeerHost {
 
     pub(super) fn zed_release(&self, peer: DeviceId, request: ZedWorkspaceRelease) -> Result<()> {
         check_node(&request.node, self.id)?;
+        self.sync_live_zed_workspaces()?;
         self.zed_workspaces
             .lock()
             .map_err(|_| "Zed workspace registry poisoned")?
             .release(peer, &request)
+    }
+}
+
+#[cfg(test)]
+mod durable_tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn workspace_publication_and_grant_survive_host_restart_until_revoke() {
+        let root = tempfile::tempdir().unwrap();
+        let owner_root = root.path().join("owner");
+        let visitor_root = root.path().join("visitor");
+        let repository = root.path().join("repository");
+        std::fs::create_dir_all(&repository).unwrap();
+        for args in [
+            &["init", "--quiet"][..],
+            &["config", "user.email", "khor@example.invalid"][..],
+            &["config", "user.name", "Khor Test"][..],
+        ] {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&repository)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+        }
+        std::fs::write(repository.join("README.md"), "persisted\n").unwrap();
+        let output = Command::new("git")
+            .args(["add", "README.md"])
+            .current_dir(&repository)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let output = Command::new("git")
+            .args(["commit", "--quiet", "-m", "base"])
+            .current_dir(&repository)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+
+        let visitor = PeerHost::initialize(&visitor_root).unwrap();
+        let owner = PeerHost::initialize(&owner_root)
+            .unwrap()
+            .with_catalog(&owner_root)
+            .unwrap();
+        owner.set_pair(visitor.id(), true).unwrap();
+        visitor.set_pair(owner.id(), true).unwrap();
+        let service = owner.prepare_catalog_service().unwrap().unwrap();
+        let generation = owner
+            .register_zed_workspace("persisted", &repository)
+            .unwrap();
+        owner
+            .grant_zed_workspace("persisted", visitor.id(), 60_000)
+            .unwrap();
+        drop(service);
+        drop(owner);
+
+        let restarted = PeerHost::open(&owner_root)
+            .unwrap()
+            .with_catalog(&owner_root)
+            .unwrap();
+        let service = restarted.prepare_catalog_service().unwrap().unwrap();
+        let restored = restarted
+            .zed_workspaces
+            .lock()
+            .unwrap()
+            .generation("persisted")
+            .unwrap();
+        assert_eq!(restored, generation);
+        let opened = restarted
+            .zed_workspaces
+            .lock()
+            .unwrap()
+            .open(
+                visitor.id(),
+                &ZedWorkspaceOpen {
+                    version: ZED_WORKSPACE_VERSION,
+                    node: restarted.id().to_string(),
+                    resource: "persisted/README.md".into(),
+                    generation: restored,
+                    writable: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(opened.content, "persisted\n");
+        drop(service);
+
+        restarted
+            .revoke_zed_workspace("persisted", Some(visitor.id()))
+            .unwrap();
+        assert!(
+            restarted
+                .zed_workspaces
+                .lock()
+                .unwrap()
+                .open(
+                    visitor.id(),
+                    &ZedWorkspaceOpen {
+                        version: ZED_WORKSPACE_VERSION,
+                        node: restarted.id().to_string(),
+                        resource: "persisted/README.md".into(),
+                        generation,
+                        writable: false,
+                    },
+                )
+                .is_err()
+        );
     }
 }

@@ -104,8 +104,8 @@ pub struct PeerHost {
     routing_epoch: Arc<std::sync::Mutex<Option<String>>>,
     routing_owner: Option<Arc<std::fs::File>>,
     /// Versioned execution-device workspaces exposed through the authenticated
-    /// routing endpoint. The registry is process-local by design. A future
-    /// durable publication can restore the same resource/generation contract.
+    /// routing endpoint. Handles are restored from the durable catalog
+    /// publication when a catalog is configured.
     zed_workspaces: Arc<std::sync::Mutex<routing::ZedRegistry>>,
     #[cfg(feature = "peer-relay")]
     forwarding: Option<Arc<peer_relay::Gateway>>,
