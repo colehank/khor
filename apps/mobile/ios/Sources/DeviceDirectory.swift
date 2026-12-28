@@ -58,6 +58,7 @@ actor DeviceDirectory {
         var proposal: UInt64?
         var offset: Int?
         var cursor: Cursor?
+        var query: ReviewQuery?
     }
     private struct Envelope: Encodable {
         let version = Int(KHOR_TRANSPORT_VERSION)
@@ -116,6 +117,11 @@ actor DeviceDirectory {
     func remove(_ actor: String, node: String) throws {
         let state: Confirmation = try run(Action(op: "remove", actor: actor, node: node))
         guard !state.paired else { throw TerminalError.staleBinding }
+    }
+
+    func review(_ actor: String, route: DeviceRoute, query: ReviewQuery) throws -> ReviewPage {
+        try run(Action(op: "review", actor: actor, node: route.node, bind: route.bind,
+                       hint: route.hint, query: query))
     }
 
     func inspect(_ actor: String, route: DeviceRoute) throws -> DeviceCatalog {

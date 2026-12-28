@@ -6,6 +6,8 @@ final class DevicePicker: UITableViewController {
     var onSelect: ((Selection) -> Void)?
     var onRemove: ((String) -> Void)?
     private let directory = DeviceDirectory()
+    private(set) weak var inbox: ApprovalInbox?
+
     private var epoch = UUID()
     private var job: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
@@ -52,6 +54,7 @@ final class DevicePicker: UITableViewController {
 
     func setActive(_ value: Bool) {
         active = value
+        inbox?.setActive(value)
         if value {
             loadIdentity()
         } else {
@@ -201,8 +204,17 @@ final class DevicePicker: UITableViewController {
         onSelect?(choice)
     }
 
+    func approvals(_ route: DeviceRoute) {
+        guard active, idle, let actorID, pending == nil, peers.contains(route.node),
+              navigationController?.topViewController === self else { return }
+        routes[route.node] = route
+        let screen = ApprovalInbox(directory: directory, actor: actorID, route: route)
+        inbox = screen
+        navigationController?.pushViewController(screen, animated: true)
+    }
+
     private func routePrompt(_ node: String? = nil) {
-        let dialog = UIAlertController(title: node == nil ? "配对执行设备" : "读取授权目录",
+        let dialog = UIAlertController(title: node == nil ? "配对执行设备" : "访问已配对设备",
             message: "直连时填写本机 IP:0 和对端 IP:端口。仅中继模式下两项都填 relay", preferredStyle: .alert)
         let saved = node.flatMap { routes[$0] }
         for (label, value) in [("执行设备 ID", node), ("本机地址", saved?.bind), ("对端地址", saved?.hint)] {
@@ -217,13 +229,20 @@ final class DevicePicker: UITableViewController {
             }
         }
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
-        dialog.addAction(UIAlertAction(title: node == nil ? "验证" : "读取", style: .default) {
+        dialog.addAction(UIAlertAction(title: node == nil ? "验证" : "终端和文件", style: .default) {
             [weak self, weak dialog] _ in
             guard let fields = dialog?.textFields, fields.count == 3 else { return }
             let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             let route = DeviceRoute(node: node ?? values[0], bind: values[1], hint: values[2])
             if node == nil { self?.preview(route) } else { self?.inspect(route) }
         })
+        if let node {
+            dialog.addAction(UIAlertAction(title: "查看审批", style: .default) { [weak self, weak dialog] _ in
+                guard let fields = dialog?.textFields, fields.count == 3 else { return }
+                let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                self?.approvals(DeviceRoute(node: node, bind: values[1], hint: values[2]))
+            })
+        }
         present(dialog, animated: true)
     }
 
@@ -264,7 +283,7 @@ final class DevicePicker: UITableViewController {
             return result
         }
         var nodes = peers.map { node in
-            Row(title: node, detail: "选择已授权的终端和文件", image: "desktopcomputer",
+            Row(title: node, detail: "查看审批、终端和文件", image: "desktopcomputer",
                 checked: catalog?.route.node == node) { $0.routePrompt(node) }
         }
         nodes.append(Row(title: "添加执行设备", image: "plus") { $0.routePrompt() })

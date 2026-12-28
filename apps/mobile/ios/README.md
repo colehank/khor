@@ -225,3 +225,16 @@ markers. Both commands execute on the granted machine.
 
 `task-test` enforces the same one-shot approval and checks both wrong-target
 and duplicate-start rejection before driving the loopback test.
+
+## Review an authorized request
+
+Build the ordinary `simulator` or unsigned `device` target. From **执行设备**
+choose the paired Task authority, enter its address and choose **查看审批**.
+This does not require a Shell or file grant. The approver can accept or
+decline a specific, unexpired request. Review status survives a lost reply
+on the authority. Returning to the screen only queries the existing request.
+The current operation is an isolated fixture publication. No publishing
+adapter is enabled or invoked by the app.
+
+The [cross-machine walkthrough](../../../docs/architecture/approval-inbox.md)
+describes owner setup and independent receipt lookup with the regular CLI.

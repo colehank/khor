@@ -53,7 +53,7 @@ if [[ "$sdk" == iphoneos ]]; then
 fi
 codesign --force --sign - "$app"
 if [[ "${1:-test}" == simulator ]]; then
-  cargo build --locked -p khor-cli --features khor-cli/tasks --bin khor-peer --bin khor-route
+  cargo build --locked -p khor-cli --features khor-cli/tasks --bin khor-peer --bin khor-route --bin khor-task
   echo "Simulator application without test commands: $app"
   exit 0
 elif [[ "${1:-test}" == task-fixture ]]; then

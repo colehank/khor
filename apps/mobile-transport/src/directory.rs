@@ -1,6 +1,7 @@
 //! Mobile enrollment is an explicit local administrator action. A candidate
 //! can prove mutual identity but never receives a PeerClient or any resources.
 use super::session::Refused;
+mod review;
 use khor_host::peer::{DeviceId, NetworkConfig, PeerHost, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,6 +40,13 @@ pub(super) enum Action {
         actor: String,
         node: String,
     },
+    Review {
+        actor: String,
+        node: String,
+        bind: String,
+        hint: String,
+        query: review::Query,
+    },
     Catalog {
         actor: String,
         node: String,
@@ -50,7 +58,10 @@ pub(super) enum Action {
 
 impl Action {
     pub(super) fn network(&self) -> bool {
-        matches!(self, Self::Preview { .. } | Self::Catalog { .. })
+        matches!(
+            self,
+            Self::Preview { .. } | Self::Catalog { .. } | Self::Review { .. }
+        )
     }
 }
 
@@ -274,6 +285,17 @@ pub(super) async fn run(
             }
             host.set_pair(peer, false)?;
             Ok(json!({"paired":false}))
+        }
+        Action::Review {
+            actor: local,
+            node,
+            bind,
+            hint,
+            query,
+        } => {
+            let host = actor(store, &local)?.with_network(network);
+            let peer = target(&host, &node)?;
+            review::inspect(host, peer, bind, hint, query).await
         }
         Action::Catalog {
             actor: local,
