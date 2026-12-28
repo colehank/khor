@@ -1,4 +1,6 @@
-//! Explicit durable commands; private operation files are never echoed or retried.
+#[cfg(unix)]
+mod terminal_input;
+// Explicit durable commands; private operation files are never echoed or retried.
 #[cfg(unix)]
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> khor_host::peer::Result<()> {
@@ -24,7 +26,7 @@ async fn main() -> khor_host::peer::Result<()> {
         Default::default()
     };
     if args.len() < 2 {
-        return Err("khor-task init DATA; serve DATA BIND [RUNTIME]; admin DATA PRIVATE_ACTION_FILE; call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE; result DATA BIND DEVICE HINT TASK_JSON RUN [ARTIFACT_INDEX]; takeover DATA BIND DEVICE HINT TASK_JSON RUN".into());
+        return Err("khor-task init DATA; serve DATA BIND [RUNTIME]; admin DATA PRIVATE_ACTION_FILE; call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE; result DATA BIND DEVICE HINT TASK_JSON RUN [ARTIFACT_INDEX]; takeover DATA BIND DEVICE HINT TASK_JSON RUN; terminal DATA BIND DEVICE HINT TASK_JSON ATTACHMENT read|write|resume".into());
     }
     let data = Path::new(&args[1]);
     let host = PeerHost::open(data)?
@@ -60,6 +62,117 @@ async fn main() -> khor_host::peer::Result<()> {
         return Ok(());
     }
 
+    // Task binding is resolved on every attach. It conveys no terminal grant.
+    if args[0] == "terminal" && args.len() == 8 {
+        use khor_host::peer::routing::tasks::SessionBinding;
+        use khor_workbench::routing::{Selection, Target};
+        use std::io::Write;
+        if args[5].len() > 4096 {
+            return Err("task reference too large".into());
+        }
+        let task: khor_host::peer::routing::tasks::durable::TaskRef =
+            serde_json::from_str(&args[5])?;
+        task.validate()?;
+        let endpoint = host.bind_address(args[2].parse()?).await?;
+        let client = host
+            .routing_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
+            .await?;
+        let write = match args[7].as_str() {
+            "read" => false,
+            "write" | "resume" => true,
+            _ => return Err("terminal mode is read|write|resume".into()),
+        };
+        let reply = client
+            .task(&TaskAction::Session {
+                task: task.clone(),
+                write,
+            })
+            .await;
+        if reply.state != "confirmed" {
+            println!("{}", serde_json::to_value(reply)?);
+            return Ok(());
+        }
+        let value = reply
+            .value
+            .filter(|v| !v.is_null())
+            .ok_or("task has no bound session for its current revision")?;
+        let binding: SessionBinding = serde_json::from_value(value)?;
+        if binding.task != task || binding.node != args[3] {
+            return Err("task execution device mismatch".into());
+        }
+        let context = serde_json::to_value(&binding)?;
+        let capability = match args[7].as_str() {
+            "read" => "view",
+            "write" | "resume" => "input",
+            _ => return Err("terminal mode is read|write|resume".into()),
+        };
+        let selection = Selection::new(
+            host.id().to_string(),
+            Target::new(
+                binding.node,
+                binding.session,
+                capability.into(),
+                binding.generation,
+            ),
+            None,
+        )
+        .ok_or("invalid task selection")?;
+        client.close();
+        let (mut terminal, mut attached) = host
+            .connect_selected_terminal(
+                &endpoint,
+                selection,
+                args[4].parse()?,
+                args[6].clone(),
+                args[7] == "resume",
+            )
+            .await?;
+        if let Some(value) = attached.value.as_object_mut() {
+            value.remove("grant");
+            value.insert("task_context".into(), context);
+            value.insert(
+                "recovery".into(),
+                serde_json::json!(if attached.ok {
+                    if args[7] == "resume" {
+                        "resumed"
+                    } else {
+                        "attached"
+                    }
+                } else {
+                    "denied"
+                }),
+            );
+        }
+        println!("{}", serde_json::to_value(&attached)?);
+        std::io::stdout().flush()?;
+        if attached.ok {
+            let mut input = terminal_input::Input::new(65536, true);
+            loop {
+                let line = match input
+                    .next(terminal.supports_renewal(), terminal.keep_alive_at())
+                    .await?
+                {
+                    terminal_input::Event::Command(line) => line,
+                    terminal_input::Event::Renew => {
+                        if !terminal.keep_alive().await? {
+                            eprintln!("task terminal renewal denied");
+                        }
+                        continue;
+                    }
+                    terminal_input::Event::Eof => break,
+                };
+                let mut reply = terminal.act(serde_json::from_slice(&line)?).await?;
+                if let Some(value) = reply.value.as_object_mut() {
+                    value.remove("grant");
+                }
+                println!("{}", serde_json::to_value(reply)?);
+                std::io::stdout().flush()?;
+            }
+        }
+        terminal.close();
+        endpoint.close().await;
+        return Ok(());
+    }
     // Cross-device result viewing is intentionally read-only. The run summary is
     // fetched first and an optional artifact body is fetched by its exact returned
     // reference, so a caller cannot substitute a newer result or an arbitrary ID.

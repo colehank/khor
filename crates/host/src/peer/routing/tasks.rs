@@ -1,8 +1,8 @@
 //! One authoritative store with explicitly requested, bounded Host execution.
 use super::*;
 use durable::{ArtifactKind, ArtifactRef, Definition, Principal, RunPhase, TaskRef};
-pub use khor_task_store::durable;
 use khor_task_store::{Output, Store};
+pub use khor_task_store::{SessionBinding, durable};
 use serde_json::{Value, json};
 mod admin;
 mod coordination;
@@ -27,6 +27,14 @@ pub(in crate::peer) struct Service {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskAction {
     Info,
+    BindSession {
+        binding: SessionBinding,
+    },
+    Session {
+        task: TaskRef,
+        #[serde(default)]
+        write: bool,
+    },
     Delegation {
         action: DelegationAction,
     },
@@ -293,7 +301,11 @@ impl PeerHost {
     }
     async fn task_action(&self, peer: Option<DeviceId>, action: TaskAction) -> Result<Value> {
         let authority_task = match &action {
-            TaskAction::Inspect { task }
+            TaskAction::BindSession {
+                binding: SessionBinding { task, .. },
+            }
+            | TaskAction::Session { task, .. }
+            | TaskAction::Inspect { task }
             | TaskAction::Revise { task, .. }
             | TaskAction::Start { task, .. }
             | TaskAction::Run { task, .. }
@@ -329,6 +341,17 @@ impl PeerHost {
         self.task_blocking(move |store, host| {
             let principal = host.task_principal(peer)?;
             let result = match action {
+                TaskAction::BindSession { binding } => {
+                    host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, true)?;
+                    let value = store.bind_session(&principal, &binding)?;
+                    host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, true)?;
+                    serde_json::to_value(value)?
+                },
+                TaskAction::Session { task, write } => {
+                    let value = store.task_session(&principal, &task)?;
+                    if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
+                    serde_json::to_value(value)?
+                },
                 TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
