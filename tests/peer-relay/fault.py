@@ -103,7 +103,7 @@ try:
     while not (runtime/'node.json').exists():
         if time.monotonic()>until:raise TimeoutError('node startup')
         time.sleep(.02)
-    session=run(node,'request',runtime,json.dumps({'Create':{'request':'forward-fault','cwd':str(work_root),'program':'/bin/sh','args':['-i']}}))[0]['value'];sessions.append(session)
+    session=create_session(node, runtime, {'request':'forward-fault','cwd':str(work_root),'program':'/bin/sh','args':['-i']}, sessions.append)
     a,m,b=[work_root/x for x in ['source','middle','target']]
     aid,mid,bid=[run(peer,'init',d)[0]['id'] for d in [a,m,b]]
     for data,ids in [(a,[mid,bid]),(m,[aid,bid]),(b,[aid,mid])]:

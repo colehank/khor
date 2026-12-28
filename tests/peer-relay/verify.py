@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import time
+from create_receipt import create_session
 
 if not __debug__:
     raise RuntimeError('run without Python -O; assertions are acceptance checks')
@@ -123,8 +124,7 @@ try:
         if time.monotonic()>end:raise TimeoutError('node startup')
         time.sleep(.02)
     for i in range(2):
-        created=run(node,'request',runtime,json.dumps({'Create':{'request':f'forward{i}','cwd':str(work_root),'program':'/bin/sh','args':['-i']}}))[0]
-        assert created['ok'];sessions.append(created['value'])
+        create_session(node, runtime, {'request':f'forward{i}','cwd':str(work_root),'program':'/bin/sh','args':['-i']}, sessions.append)
     s,t=sessions
     a,m,b=[work_root/x for x in ['source','middle','target']]
     aid,mid,bid=[run(peer,'init',d)[0]['id'] for d in [a,m,b]]
