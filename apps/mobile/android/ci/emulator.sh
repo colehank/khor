@@ -58,6 +58,8 @@ fi
 [[ -s "$sdk/system-images/android-36/google_apis_ps16k/x86_64/package.xml" ]] ||
     die "16 KiB image unavailable under the hosted runner's existing licenses"
 
+source apps/mobile/android/ci/terminal.sh
+
 # 'no' declines custom hardware. Only avdmanager receives this answer.
 printf 'no\n' | avdmanager create avd --name KhorIsolated --package "$image" --device pixel_6
 export ANDROID_SERIAL=emulator-5554
