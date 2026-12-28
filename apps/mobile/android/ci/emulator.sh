@@ -22,7 +22,7 @@ revision=$(awk '/^Pkg.Revision/ {print $3}' "$ndk/source.properties")
 for tool in aapt2 d8 zipalign apksigner; do
     [[ -x "$tools/$tool" ]] || die "Missing build-tools 36.0.0/$tool"
 done
-for tool in sdkmanager avdmanager adb emulator java javac; do
+for tool in sdkmanager avdmanager adb java javac; do
     command -v "$tool" >/dev/null || die "Missing $tool"
 done
 [[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android36-clang" ]] || die "Missing API 36 clang"
@@ -44,7 +44,12 @@ fi
 work=$(mktemp -d "${RUNNER_TEMP:?}/khor-android.XXXXXXXX")
 export ANDROID_USER_HOME="$work/user" ANDROID_AVD_HOME="$work/avd" ANDROID_EMULATOR_HOME="$work/emulator"
 mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$ANDROID_EMULATOR_HOME"
-emulator -accel-check
+if [[ ! -x "$sdk/emulator/emulator" ]]; then
+    timeout 3m sdkmanager --sdk_root="$sdk" --install emulator </dev/null
+fi
+emulator_bin="$sdk/emulator/emulator"
+[[ -x "$emulator_bin" ]] || die "Emulator unavailable under the hosted runner's existing licenses"
+"$emulator_bin" -accel-check
 if [[ ! -s "$sdk/system-images/android-36/google_apis_ps16k/x86_64/package.xml" ]]; then
     # No stdin is offered to any license prompt. SDK Manager can return
     # success after declining a missing license, so require the image file.
@@ -58,7 +63,7 @@ printf 'no\n' | avdmanager create avd --name KhorIsolated --package "$image" --d
 export ANDROID_SERIAL=emulator-5554
 adb start-server
 [[ -z $(adb devices | tail -n +2 | tr -d '[:space:]') ]] || die "Unexpected attached device"
-emulator -avd KhorIsolated -port 5554 -accel on -no-window -no-snapshot \
+"$emulator_bin" -avd KhorIsolated -port 5554 -accel on -no-window -no-snapshot \
     -gpu swiftshader -no-audio -no-boot-anim -no-metrics -cores 2 >"$work/boot.log" 2>&1 &
 pid=$!
 cleanup() {
