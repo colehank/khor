@@ -71,6 +71,17 @@ func packet<T: Encodable>(_ value: T) throws -> KhorTransportRequest {
 }
 
 
+func decodePage<T: Decodable>(_ response: KhorTransportPage) throws -> T {
+    var page = response
+    guard page.code == 0 else { throw TerminalError.rejected(page.code) }
+    let prefix = 2 * MemoryLayout<UInt32>.size
+    let count = Int(page.length)
+    guard count > 0, count <= MemoryLayout<KhorTransportPage>.size - prefix
+    else { throw TerminalError.invalidFrame }
+    let data = withUnsafeBytes(of: &page) { Data($0.dropFirst(prefix).prefix(count)) }
+    return try JSONDecoder().decode(T.self, from: data)
+}
+
 /// All blocking foreign calls run off the main actor. This lane alone owns
 /// the handle, the current route and the pending input receipt.
 protocol RemoteOperations: Actor {

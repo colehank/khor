@@ -9,6 +9,8 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     private var foreground = false
     private var message = ""
     private var selected: Selection?
+    private var chosen: Selection?
+    private(set) weak var picker: DevicePicker?
     private(set) var targets: [Selection] = []
     private(set) var entries: [TaskEntry] = []
     private(set) var current: TaskView?
@@ -22,6 +24,10 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         super.viewDidLoad()
         title = "任务"
         navigationItem.backButtonTitle = "任务"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(primaryAction: UIAction(
+            title: "执行设备", image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
+                self?.manageDevices()
+            })
         applyTheme()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self]) {
             (controller: TaskListController, _) in controller.applyTheme()
@@ -46,13 +52,15 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             epoch = UUID()
             job?.cancel()
             job = nil
+            picker?.setActive(false)
             link?.sceneInactive()
             terminal?.session.setActive(false)
             clearPreview()
             navigationController?.view.isHidden = true
         } else {
             navigationController?.view.isHidden = false
-            if let terminal {
+            if let picker { picker.setActive(true) }
+            else if let terminal {
                 terminal.session.setActive(true)
                 if link?.status == .unavailable { link?.retry() }
             } else { loadLocalProfiles() }
@@ -64,7 +72,8 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             let options = try await list.directory.profiles()
             guard !Task.isCancelled else { return }
             list.targets = options
-            if let selected = list.selected, options.contains(selected) {
+            if let chosen = list.chosen { list.targets.insert(chosen, at: 0) }
+            if let selected = list.selected, list.targets.contains(selected) {
                 return
             }
             list.selected = nil
@@ -110,6 +119,33 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         tableView.reloadData()
     }
 
+    func manageDevices() {
+        guard ready, picker == nil, navigationController?.topViewController === self else { return }
+        let screen = DevicePicker(style: .insetGrouped)
+        picker = screen
+        screen.onRemove = { [weak self, weak screen] node in
+            guard let self, let screen, self.picker === screen else { return }
+            self.targets.removeAll { $0.node == node }
+            if self.chosen?.node == node { self.chosen = nil }
+            if self.selected?.node == node {
+                self.selected = nil
+                self.current = nil
+                self.entries = []
+            }
+            self.tableView.reloadData()
+        }
+        screen.onSelect = { [weak self, weak screen] target in
+            guard let self, let screen, self.picker === screen, self.ready,
+                  self.navigationController?.topViewController === screen else { return }
+            self.targets.removeAll { $0 == self.chosen }
+            self.chosen = target
+            self.targets.insert(target, at: 0)
+            self.navigationController?.popViewController(animated: true)
+            self.choose(target)
+        }
+        navigationController?.pushViewController(screen, animated: true)
+    }
+
     func choose(_ target: Selection) {
         guard ready, targets.contains(target) else { return }
         selected = target
@@ -146,7 +182,8 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     }
 
     func bind() {
-        guard ready, let selected, let view = current, view.binding == nil, selected.write else { return }
+        guard ready, let selected, let view = current, !view.terminalDenied,
+              view.binding == nil, selected.write else { return }
         current = nil
         perform("正在绑定终端…") { list in
             let result = try await list.directory.bind(selected, view: view)
@@ -189,7 +226,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController, animated: Bool) {
-        if viewController === self && terminal != nil { releaseTerminal() }
+        if viewController === self {
+            picker?.setActive(false)
+            picker = nil
+            if terminal != nil { releaseTerminal() }
+        }
     }
 
     func releaseTerminal() {
@@ -259,12 +300,12 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard section == 0 else { return nil }
         if !message.isEmpty { return message }
-        if targets.isEmpty { return "请先配对执行设备，并选择获准的终端" }
+        if targets.isEmpty { return "先添加执行设备，再选择已授权的终端" }
         return nil
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 { return targets.count }
+        if section == 0 { return max(1, targets.count) }
         if section == 1 { return current == nil ? 0 : 1 }
         return 2 + entries.count
     }
@@ -272,7 +313,10 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         var content = cell.defaultContentConfiguration()
-        if path.section == 0 {
+        if path.section == 0 && targets.isEmpty {
+            content.text = "添加执行设备"
+            content.image = UIImage(systemName: "plus")
+        } else if path.section == 0 {
             let target = targets[path.row]
             content.text = target.node
             content.textProperties.lineBreakMode = .byTruncatingMiddle
@@ -283,9 +327,17 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             if selected == target { cell.accessoryType = .checkmark }
         } else if path.section == 1, let current {
             content.text = current.entry.label
-            let action = current.binding != nil ? "打开终端" : (selected?.write == true ? "绑定所选终端" : "尚未绑定")
-            content.secondaryText = "版本 " + String(current.revision) + " · " + action
-            if current.binding != nil || selected?.write == true { cell.accessoryType = .disclosureIndicator }
+            var state = "版本 " + String(current.revision) + " · " + current.phase.label
+            if let run = current.latestRun, run.label != current.phase.label { state += " · " + run.label }
+            let action: String
+            if current.terminalDenied { action = "终端未获授权" }
+            else if current.binding != nil { action = "打开终端" }
+            else { action = selected?.write == true ? "绑定所选终端" : "尚未绑定" }
+            content.secondaryText = state + " · " + action
+            content.secondaryTextProperties.numberOfLines = 0
+            if !current.terminalDenied && (current.binding != nil || selected?.write == true) {
+                cell.accessoryType = .disclosureIndicator
+            }
         } else if path.row < 2 {
             content.text = path.row == 0 ? "新建任务" : "按 ID 打开"
             content.image = UIImage(systemName: path.row == 0 ? "plus" : "magnifyingglass")
@@ -303,9 +355,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: false)
-        if path.section == 0 { choose(targets[path.row]) }
+        if path.section == 0 && targets.isEmpty { manageDevices() }
+        else if path.section == 0 { choose(targets[path.row]) }
         else if path.section == 1 {
-            if current?.binding != nil { open() } else { bind() }
+            if let current, current.terminalDenied { inspect(current.entry) }
+            else if current?.binding != nil { open() } else { bind() }
         } else if path.row < 2 { ask(new: path.row == 0) }
         else { inspect(entries[path.row - 2]) }
     }

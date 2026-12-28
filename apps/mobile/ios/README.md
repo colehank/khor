@@ -2,10 +2,10 @@
 
 This source-only UIKit adapter mounts the shared Rust terminal engine. It
 targets arm64 iOS 18 or later. The device build uses the [authenticated mobile client](../../mobile-transport/README.md).
-It needs a paired private identity in Application Support/device and an
-explicit selection in Application Support/mobile-selection.json or a list of
-choices in Application Support/mobile-targets.json. Onboarding
-is separate. No endpoint, grant or shell is built into the app.
+A new installation can create its own private identity and select authorized
+resources without an imported profile. The lab still supports explicit
+selections in Application Support/mobile-selection.json or mobile-targets.json.
+No endpoint, grant or shell is built into the app.
 
 ## Build on the Mac builder
 
@@ -18,6 +18,7 @@ apps/mobile/ios/build.sh device
 apps/mobile/ios/build.sh test
 apps/mobile/ios/build.sh remote-test
 apps/mobile/ios/build.sh task-test
+apps/mobile/ios/build.sh enroll-test
 apps/mobile/ios/build.sh simulator
 ```
 
@@ -82,13 +83,46 @@ does not resubmit a command. The UI preserves the old frame only during a
 foreground reconnect to the same authority. Backgrounding always hides it.
 
 Physical typing, hardware keyboards, text selection, a real lock/unlock,
-Wi-Fi ↔ cellular, in-app pairing, cross-host acceptance, remote resize,
+Wi-Fi ↔ cellular, cross-host onboarding, remote resize,
 device replies and energy use remain separate acceptance items.
+
+## Pair a new installation
+
+1. Open **添加执行设备** on the task list, choose **创建设备身份** and copy
+   the public ID. The private key stays in the installation's private store.
+   Have the other operator verify and admit that public ID, for example
+   with `khor-peer pair "$store" "$phone_id"` on an isolated executor.
+2. Choose **添加执行设备** and provide the executor's public ID, local bind
+   address and executor address. Direct access needs an explicit local
+   unicast IP with port zero and a reachable peer IP and port. A provisioned
+   relay-only policy requires `relay` for both. The form accepts no secret,
+   trust token, command or private key. Network-policy setup remains external.
+3. Check the full ID returned on the confirmation page against the trusted
+   device. Confirm within 60 seconds. Cancellation or leaving the app before
+   confirmation discards the pending local admission. The operator can remove
+   the pair locally by swiping the row and confirming removal.
+4. Select an admitted device and verify its route. The live catalog only
+   offers granted sessions and confirmed files. Choose a read-only view or
+   control when available. Optionally select a file. Tap Done to return to
+   the task list. No task, writer or file read starts on selection.
+
+The isolated `enroll-test` starts with an empty simulator installation. It
+drives the native controller actions, including a cancelled preview, explicit
+confirmation and a separately granted real Shell and file over loopback QUIC.
+It captures `device-picker.png` only on the new disposable simulator. It
+also checks terminal withdrawal, task progress without terminal authority
+and local pair removal. This does not exercise physical touches or a remote
+approval flow. All paired IDs and session IDs in the capture are disposable.
 
 ## Task workbench
 
 The device and normal simulator builds start in the same UIKit task list.
-The user selects a paired executor and a terminal. Creating a task records
+The user selects a paired executor and a terminal. The list displays the
+executor's Task phase and the current revision's latest Run phase when known.
+A denied terminal does not by itself hide independently authorized progress.
+The client rechecks the same task and revision before showing this status.
+A pending Run is never displayed as a pending approval.
+Creating a task records
 its request ID on the phone before Submit. The list can look up a pending
 request, inspect a saved task, or open a known Task by store generation and
 ID. It never retries a submission or changes devices on its own. A local

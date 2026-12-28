@@ -22,8 +22,44 @@ struct TaskEntry: Codable, Equatable {
     }
 }
 
+enum TaskPhase: String, Decodable {
+    case draft, ready, running, blocked
+    case reconcile = "needs_reconciliation"
+    case results = "results_available"
+
+    var label: String {
+        switch self {
+        case .draft: "草稿"
+        case .ready: "就绪"
+        case .running: "执行中"
+        case .reconcile: "待核实"
+        case .results: "已有结果"
+        case .blocked: "受阻"
+        }
+    }
+}
+
+enum RunPhase: String, Decodable {
+    case pending, working, completed, denied, failed
+    case reconcile = "needs_reconciliation"
+
+    var label: String {
+        switch self {
+        case .pending: "等待执行"
+        case .working: "执行中"
+        case .completed: "已完成"
+        case .denied: "执行被拒绝"
+        case .failed: "执行失败"
+        case .reconcile: "结果待核实"
+        }
+    }
+}
+
 struct TaskView: Equatable {
     let entry: TaskEntry
+    let phase: TaskPhase
+    let latestRun: RunPhase?
+    let terminalDenied: Bool
     let revision: UInt64
     let binding: TaskBinding?
 }
@@ -44,6 +80,9 @@ private struct Envelope: Encodable {
 
 private struct ResultEnvelope: Decodable {
     let store: String
+    let phase: TaskPhase?
+    let latest_run: RunPhase?
+    let terminal_denied: Bool
     let task: TaskRef?
     let revision: UInt64?
     let binding: TaskBinding?
@@ -97,18 +136,12 @@ actor TaskDirectory {
     private func run(_ target: Selection, _ action: Action) throws -> ResultEnvelope {
         let request = try packet(Envelope(launch: Launch(target), action: action))
         try Task.checkCancellation()
-        var page = khor_transport_task(request)
-        guard page.code == 0 else { throw TerminalError.rejected(page.code) }
-        let prefix = 2 * MemoryLayout<UInt32>.size
-        let count = Int(page.length)
-        guard count > 0, count <= MemoryLayout<KhorTransportPage>.size - prefix
-        else { throw TerminalError.invalidFrame }
-        let data = withUnsafeBytes(of: &page) { Data($0.dropFirst(prefix).prefix(count)) }
-        return try JSONDecoder().decode(ResultEnvelope.self, from: data)
+        return try decodePage(khor_transport_task(request))
     }
 
     private func update(_ target: Selection, _ entry: TaskEntry, _ result: ResultEnvelope) throws -> TaskView {
-        guard let ref = result.task, let revision = result.revision, revision > 0,
+        guard let ref = result.task, let phase = result.phase, let revision = result.revision, revision > 0,
+              !result.terminal_denied || result.binding == nil,
               result.store == entry.store, ref.node == target.node, ref.store == entry.store,
               entry.reference == nil || entry.reference == ref else { throw TerminalError.staleBinding }
         if let binding = result.binding {
@@ -119,7 +152,8 @@ actor TaskDirectory {
         var confirmed = entry
         confirmed.reference = ref
         if confirmed != entry { try save(confirmed) }
-        return TaskView(entry: confirmed, revision: revision, binding: result.binding)
+        return TaskView(entry: confirmed, phase: phase, latestRun: result.latest_run,
+                        terminalDenied: result.terminal_denied, revision: revision, binding: result.binding)
     }
 
     func create(_ target: Selection, goal: String) throws -> TaskView {
@@ -158,7 +192,7 @@ actor TaskDirectory {
     }
 
     func bind(_ target: Selection, view: TaskView) throws -> TaskView {
-        guard target.write, view.entry.matches(target), view.binding == nil,
+        guard target.write, view.entry.matches(target), view.binding == nil, !view.terminalDenied,
               let ref = view.entry.reference else { throw TerminalError.staleBinding }
         let action = Action(op: "bind", task: ref, revision: view.revision)
         let confirmed = try update(target, view.entry, run(target, action))
