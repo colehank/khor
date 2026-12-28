@@ -45,6 +45,7 @@ impl Resource {
     pub fn authorization_scope(&self) -> Scope {
         let tag = match self.kind {
             ResourceKind::File => "file",
+            ResourceKind::Workspace => "workspace",
             ResourceKind::Session => "session",
             ResourceKind::Agent => "agent",
             ResourceKind::Quota => "quota",
@@ -60,6 +61,7 @@ impl Resource {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceKind {
     File,
+    Workspace,
     Session,
     Agent,
     Quota,
