@@ -61,6 +61,7 @@ def main() -> int:
     commands = [
         ["cargo", "test", "--locked", "-p", "khor-markdown-export"],
         ["cargo", "test", "--locked", "-p", "khor-runtime", "--test", "helper_boundary"],
+        ["cargo", "test", "--locked", "-p", "khor-runtime", "--test", "package_directory"],
         ["cargo", "test", "--locked", "-p", "khor-cli", "--test", "package"],
     ]
     checks = [run(command) for command in commands]
