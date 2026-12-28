@@ -62,6 +62,11 @@ class DiagnosticHarnessTests(unittest.TestCase):
         self.assertNotIn("secret-path-id", encoded)
         self.assertNotIn("192.0.2.7", encoded)
         self.assertNotIn("secret-token", encoded)
+        self.assertRegex(encoded, r'"path_fingerprint": "[0-9a-f]{32}"')
+        self.assertEqual(
+            result["route_contract"]["stale_to_fresh"],
+            {"observed": False, "passed": False, "result": "not_recorded"},
+        )
 
     def test_revoke_and_offline_are_not_claimed_without_annotations(self):
         result = build_evidence([line()], "fixture")
@@ -87,6 +92,89 @@ class DiagnosticHarnessTests(unittest.TestCase):
         del value["_network"]["after"]["route_evidence"]["route_generation"]
         with self.assertRaises(ValueError):
             build_evidence([json.dumps(value)], "fixture")
+
+    def test_stale_route_requires_new_generation_and_path(self):
+        stale = json.loads(line())
+        stale["_network"]["after"]["route_evidence"].update(
+            route_generation=8,
+            route_state="stale",
+        )
+        fresh = json.loads(line())
+        fresh["_network"]["after"]["route_evidence"].update(
+            route_generation=9,
+            route_state="fresh",
+        )
+        fresh["_network"]["after"]["paths"][0]["id"] = "fresh-path-id"
+        result = build_evidence(
+            [json.dumps(stale), json.dumps(fresh)],
+            "fixture",
+        )
+        contract = result["route_contract"]["stale_to_fresh"]
+        self.assertTrue(contract["observed"])
+        self.assertTrue(contract["passed"])
+        self.assertEqual(contract["result"], "fresh_generation_and_path_observed")
+        self.assertNotEqual(
+            contract["transitions"][0]["stale_path"],
+            contract["transitions"][0]["fresh_path"],
+        )
+        encoded = json.dumps(result)
+        self.assertNotIn("secret-path-id", encoded)
+        self.assertNotIn("fresh-path-id", encoded)
+
+    def test_stale_route_reuse_fails_closed(self):
+        stale = json.loads(line())
+        stale["_network"]["after"]["route_evidence"].update(
+            route_generation=8,
+            route_state="stale",
+        )
+        fresh = json.loads(line())
+        fresh["_network"]["after"]["route_evidence"].update(
+            route_generation=9,
+            route_state="fresh",
+        )
+        result = build_evidence(
+            [json.dumps(stale), json.dumps(fresh)],
+            "fixture",
+        )
+        contract = result["route_contract"]["stale_to_fresh"]
+        self.assertTrue(contract["observed"])
+        self.assertFalse(contract["passed"])
+        self.assertEqual(contract["result"], "stale_path_reused")
+
+    def test_fixed_route_policy_rejects_silent_egress_fallback(self):
+        expected = {
+            "selected_executor": "primary_endpoint",
+            "selected_egress": "configured_relay",
+        }
+        first = json.loads(line())
+        first["_network"]["route_policy"] = expected
+        second = json.loads(line())
+        second["_network"]["route_policy"] = expected
+        second["_network"]["after"]["route_evidence"]["selected_egress"] = "relay"
+        result = build_evidence(
+            [json.dumps(first), json.dumps(second)],
+            "fixture",
+        )
+        contract = result["route_contract"]["fixed_route_policy"]
+        self.assertTrue(contract["observed"])
+        self.assertFalse(contract["passed"])
+        self.assertEqual(contract["result"], "selected_route_did_not_match_policy")
+
+    def test_fixed_route_policy_passes_when_every_sample_matches(self):
+        expected = {
+            "selected_executor": "primary_endpoint",
+            "selected_egress": "configured_relay",
+        }
+        rows = []
+        for _ in range(2):
+            sample = json.loads(line())
+            sample["_network"]["route_policy"] = expected
+            rows.append(json.dumps(sample))
+        result = build_evidence(rows, "fixture")
+        contract = result["route_contract"]["fixed_route_policy"]
+        self.assertTrue(contract["observed"])
+        self.assertTrue(contract["passed"])
+        self.assertEqual(contract["result"], "selected_route_matches_policy")
 
 
 if __name__ == "__main__":

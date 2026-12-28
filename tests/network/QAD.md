@@ -25,10 +25,17 @@ CI 使用 `qad_namespace.py` 创建一次性的私有网络命名空间，只给
 `khor-peer --observe-network` 的每个 `_network.before/after` 现在包含
 `route_evidence`。它是脱敏的本地观测，记录 `route_generation`、`route_state`、
 `selected_executor`、`selected_egress`、最近一次 `fresh_redial_ms` 和认证重连计数。
-`tests/network/diagnostic_harness.py` 会移除 path id、地址和 Relay URL，并输出
-`khor.netlab.evidence/v1` 报告。报告固定带有 `real_device_verified: false`，所以
-loopback/netlab 结果不会被误标成 iPhone 或跨网验收。撤权和离线必须由实际夹具在
-动作完成后写入场景事件，没有事件时保持 `not_recorded`。
+`tests/network/diagnostic_harness.py` 会移除地址和 Relay URL，并将 path id 变成
+不可逆的短指纹，然后输出 `khor.netlab.evidence/v1` 报告。报告固定带有
+`real_device_verified: false`，所以 loopback/netlab 结果不会被误标成 iPhone 或
+跨网验收。撤权和离线必须由实际夹具在动作完成后写入场景事件，没有事件时保持
+`not_recorded`。
+
+报告还包含两个 fail-closed 合约。`route_contract.stale_to_fresh` 需要观察到旧
+路径的 `stale` 状态后，`route_generation` 严格增加、且新拨号选择不同的 path
+指纹。`route_contract.fixed_route_policy` 需要 netlab wrapper 在每个样本写入
+`_network.route_policy`，并验证 `selected_executor` 与 `selected_egress` 没有
+静默改投。未提供这些观测时合约保持 `not_recorded`，不会伪造通过。
 
 ## 专用端口观察器
 
