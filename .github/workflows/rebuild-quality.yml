@@ -304,6 +304,9 @@ jobs:
 
   desktop:
     name: Native macOS desktop
+    # Both this job and Native ACP Runtime use hosted macOS capacity. Run the
+    # ACP matrix first so the two macOS jobs do not starve one another in the
+    # hosted queue and turn capacity pressure into a false quality failure.
     needs: [changes, native_runtime]
     if: needs.changes.outputs.code == 'true' && needs.native_runtime.result == 'success'
     runs-on: macos-15
