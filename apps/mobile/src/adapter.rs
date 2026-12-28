@@ -8,6 +8,46 @@
 use crate::{Lifecycle, MobileAccess, MobileSnapshot, MobileTerminal, TouchAction};
 use khor_terminal::TerminalEngine;
 
+/// A deliberately transport-neutral route snapshot for mobile diagnostics.
+///
+/// This DTO contains only bounded enums and counters. It has no identity,
+/// socket address, relay URL, credential, or path identifier. Native bindings
+/// may export it as diagnostics, but the absence of a snapshot is explicit and
+/// must not be treated as a successful network observation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MobileRouteEvidence {
+    pub route_generation: Option<u64>,
+    pub route_state: MobileRouteState,
+    pub selected_executor: MobileRouteExecutor,
+    pub selected_egress: MobileRouteEgress,
+    pub fresh_redial_ms: Option<u64>,
+    pub authenticated_reconnections: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileRouteState {
+    Fresh,
+    Stale,
+    Unknown,
+    Unmanaged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileRouteExecutor {
+    PrimaryEndpoint,
+    IsolatedCarrier,
+    PeerRelay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileRouteEgress {
+    Direct,
+    ConfiguredRelay,
+    Relay,
+    PeerRelay,
+    Unknown,
+}
+
 /// The small transport surface required by a native mobile view.
 ///
 /// Implementations are expected to bridge to Khor's authenticated session
@@ -30,6 +70,16 @@ pub trait MobileTransport {
         columns: usize,
         lines: usize,
     ) -> Result<(), Self::Error>;
+
+    /// Return a local-only, already-sanitized route snapshot.
+    ///
+    /// The default is deliberately unavailable. A platform transport must
+    /// explicitly map its network diagnostics into [`MobileRouteEvidence`]
+    /// before exporting anything. This keeps the shared mobile crate free of
+    /// network identities and makes missing diagnostics fail closed.
+    fn route_evidence(&self) -> Option<MobileRouteEvidence> {
+        None
+    }
 
     fn close(&mut self);
 }
@@ -164,6 +214,12 @@ where
     pub fn transport_mut(&mut self) -> &mut T {
         &mut self.transport
     }
+
+    /// Read the current sanitized route snapshot without changing lifecycle,
+    /// authority, or transport state.
+    pub fn route_evidence(&self) -> Option<MobileRouteEvidence> {
+        self.transport.route_evidence()
+    }
 }
 
 #[cfg(test)]
@@ -227,6 +283,7 @@ mod tests {
         inputs: Vec<(u64, Vec<u8>)>,
         responses: Vec<(u64, Vec<u8>)>,
         resizes: Vec<(u64, usize, usize)>,
+        route: Option<MobileRouteEvidence>,
         closed: bool,
         close_count: usize,
     }
@@ -252,6 +309,10 @@ mod tests {
         ) -> Result<(), Self::Error> {
             self.resizes.push((authority, columns, lines));
             Ok(())
+        }
+
+        fn route_evidence(&self) -> Option<MobileRouteEvidence> {
+            self.route
         }
 
         fn close(&mut self) {
@@ -336,5 +397,57 @@ mod tests {
         assert!(adapter.transport().resizes.is_empty());
         assert_eq!(adapter.snapshot().columns, 100);
         assert_eq!(adapter.snapshot().lines, 30);
+    }
+
+    #[test]
+    fn route_evidence_is_read_only_and_missing_by_default() {
+        let adapter = MobileAdapter::new(Engine::new(), Transport::default());
+        assert_eq!(adapter.route_evidence(), None);
+        assert_eq!(adapter.transport().inputs.len(), 0);
+        assert_eq!(adapter.transport().responses.len(), 0);
+        assert_eq!(adapter.transport().resizes.len(), 0);
+        assert_eq!(adapter.transport().close_count, 0);
+    }
+
+    #[test]
+    fn route_evidence_exposes_only_sanitized_fields() {
+        let route = MobileRouteEvidence {
+            route_generation: Some(4),
+            route_state: MobileRouteState::Fresh,
+            selected_executor: MobileRouteExecutor::PrimaryEndpoint,
+            selected_egress: MobileRouteEgress::ConfiguredRelay,
+            fresh_redial_ms: Some(23),
+            authenticated_reconnections: 2,
+        };
+        let transport = Transport {
+            route: Some(route),
+            ..Transport::default()
+        };
+        let adapter = MobileAdapter::new(Engine::new(), transport);
+        assert_eq!(adapter.route_evidence(), Some(route));
+        assert_eq!(adapter.transport().close_count, 0);
+    }
+
+    #[test]
+    fn route_evidence_remains_read_only_while_backgrounded() {
+        let route = MobileRouteEvidence {
+            route_generation: None,
+            route_state: MobileRouteState::Unknown,
+            selected_executor: MobileRouteExecutor::PeerRelay,
+            selected_egress: MobileRouteEgress::PeerRelay,
+            fresh_redial_ms: None,
+            authenticated_reconnections: 0,
+        };
+        let transport = Transport {
+            route: Some(route),
+            ..Transport::default()
+        };
+        let mut adapter = MobileAdapter::new(Engine::new(), transport);
+        adapter.set_lifecycle(Lifecycle::Background);
+        assert_eq!(adapter.route_evidence(), Some(route));
+        assert_eq!(adapter.transport().inputs.len(), 0);
+        assert_eq!(adapter.transport().responses.len(), 0);
+        assert_eq!(adapter.transport().resizes.len(), 0);
+        assert_eq!(adapter.transport().close_count, 0);
     }
 }
