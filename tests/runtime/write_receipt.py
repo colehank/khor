@@ -7,7 +7,8 @@ if not __debug__:
     raise RuntimeError("run acceptance without -O")
 
 
-def submit_once(invoke, operation, remember, timeout=8, clock=time.monotonic, pause=time.sleep):
+def submit_once(invoke, operation, remember, timeout=8, clock=time.monotonic, pause=time.sleep,
+                *, receipt_only=False):
     deadline = clock() + timeout
     (kind, body), = operation.items()
     assert kind in ("Create", "Input")
@@ -27,7 +28,8 @@ def submit_once(invoke, operation, remember, timeout=8, clock=time.monotonic, pa
             raise TimeoutError("original " + kind + " was not confirmed before the deadline")
         return left
 
-    action = operation
+    assert not (receipt_only and create)
+    action = query if receipt_only else operation
     while True:
         remaining()
         reply = invoke(action, deadline)
@@ -78,7 +80,7 @@ def controls():
     def pending(kind, token, query):
         return dict(ok=False, value=dict(operation=kind, request=token, state="unknown", reconcile=query))
 
-    def check(op, query, replies, error=None, delay=0):
+    def check(op, query, replies, error=None, delay=0, receipt_only=False):
         now, calls, remembered = [0.0], [], []
         def advance(seconds):
             now[0] += seconds
@@ -91,13 +93,15 @@ def controls():
                 raise reply
             return reply
         try:
-            result = submit_once(send, op, remembered.append, .1, lambda: now[0], advance)
+            result = submit_once(send, op, remembered.append, .1, lambda: now[0], advance,
+                                 receipt_only=receipt_only)
         except (AssertionError, TimeoutError, OSError) as caught:
             assert error and isinstance(caught, error), caught
         else:
             assert error is None and result == (session if op == create else delivered)
             assert remembered == ([session] if op == create else [])
-        assert calls and calls[0] == op and all(call == query for call in calls[1:]), calls
+        assert calls and calls[0] == (query if receipt_only else op)
+        assert all(call == query for call in calls[1:]), calls
         return calls, remembered
 
     ready = confirmed(dict(request="make", state="confirmed", session=session))
@@ -127,9 +131,15 @@ def controls():
     check(create, creation, [unknown, missing, ready])
     check(create, creation, [unknown, missing], TimeoutError)
     pending_input = pending("input", "7", receipt)
-    check(write, receipt, [confirmed(dict(delivered, state="unknown")), confirmed(delivered)])
+    writing = confirmed(dict(delivered, state="unknown"))
+    check(write, receipt, [writing, confirmed(delivered)])
+    check(write, receipt, [writing, confirmed(delivered)], receipt_only=True)
+    check(write, receipt, [writing], TimeoutError, receipt_only=True)
+    check(write, receipt, [pending_input], AssertionError, receipt_only=True)
+    check(write, receipt, [confirmed(delivered)], TimeoutError, delay=.11, receipt_only=True)
     for bad in (dict(generation="stale"), dict(digest="other"), dict(state="not_accepted")):
         check(write, receipt, [pending_input, confirmed(dict(delivered, **bad))], AssertionError)
+        check(write, receipt, [confirmed(dict(delivered, **bad))], AssertionError, receipt_only=True)
     for bad in (dict(generation="stale"), dict(session="other"), dict(request="8")):
         wrong = pending("input", "7", {"Receipt": dict(target, **bad)})
         assert len(check(write, receipt, [wrong], AssertionError)[0]) == 1

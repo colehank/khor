@@ -98,6 +98,15 @@ class Lab:
             return wire(self.endpoint(), op, discard=True)
         return self.write(op)
 
+    def confirm_discarded_input(self, session, sequence, text):
+        endpoint = self.endpoint()
+        target = self.target(session, request=str(sequence))
+        def receipt(action, deadline):
+            assert action == {"Receipt": target}
+            return wire(endpoint, action, deadline=deadline)
+        return submit_once(receipt, {"Input": dict(target, bytes=list(text.encode()))},
+                           self.sessions.append, receipt_only=True)
+
     def receipt_delivered(self,session,sequence):
         result=self.call({'Receipt':self.target(session,request=str(sequence))})
         return result if result['state']=='delivered' else None
@@ -217,12 +226,14 @@ def verify(lab, alternate):
     lab.input(session, 1, "test -t 0 && printf 'PTY-OK\\n'\n")
     lab.until_text(session, 'PTY-OK\r\n')
     cursor = lab.read(session)['next']
-    # Drop the response after fully submitting the frame, then query and retry.
+    # The effect can be visible before the final receipt directory fsync.
+    # Losing the reply must trigger only a read of the original receipt.
     command = "printf x >> count; printf 'ONCE-DONE\\n'\n"
     lab.input(session, 2, command, discard=True)
     wait_for(lambda: (lab.root/'count').exists())
-    receipt = lab.call({'Receipt':lab.target(session, request='2')})
+    receipt = lab.confirm_discarded_input(session, 2, command)
     assert receipt['state'] == 'delivered'
+    # Separate idempotency control, only after the first write was confirmed.
     lab.input(session, 2, command)
     lab.until_text(session, 'ONCE-DONE\r\n', cursor)
     assert (lab.root/'count').read_text() == 'x'
