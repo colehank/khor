@@ -7,6 +7,8 @@
 
 use khor_terminal::{GridSnapshot, TerminalEngine};
 
+pub use khor_theme::{Appearance, Color, Density, Material, Palette, Spacing, Theme};
+
 mod adapter;
 pub use adapter::{
     MobileAdapter, MobileRouteEgress, MobileRouteEvidence, MobileRouteExecutor, MobileRouteState,
@@ -17,6 +19,19 @@ pub use adapter::{
 pub enum Lifecycle {
     Foreground,
     Background,
+}
+
+/// Transport readiness for a mobile view.
+///
+/// Returning from the background deliberately enters `Reconnecting`. Native
+/// bindings must revalidate the authority and call `MobileAdapter::finish_reconnect`
+/// before input, resize or terminal-generated replies can reach a remote host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileConnectionState {
+    Detached,
+    Ready,
+    Suspended,
+    Reconnecting,
 }
 
 /// The capability held by a mobile view for its attached session.

@@ -16,6 +16,7 @@
 
 | 模块 | 控制的状态与操作 | 允许直接依赖的核心模块 |
 | --- | --- | --- |
+| [Theme](../../crates/theme/src/lib.rs) | 跨平台语义主题、材质和密度令牌，不依赖渲染器 | 无 |
 | [Runtime](../../crates/runtime/src/lib.rs) | 注册、首次调用时初始化、复用和释放插件实例 | 无 |
 | [Trust](../../crates/trust/src/lib.rs) | 操作范围、授权有效期、撤销 | 无 |
 | [Network](../../crates/network/src/lib.rs) | 进程内端点，以及可选的 iroh 身份、私有直连与内存地址提示 | 无 |
@@ -31,7 +32,7 @@
 ## 如何扩展
 
 - 新增可信文本操作时，参考 `plugins/text-stats` 和[插件接口](plugin-api.md)。插件只依赖 Runtime，在应用入口注册。`PluginManifest` 提供稳定标识、实现版本、接口版本和能力清单；版本不兼容时在首次初始化前拒绝。当前的 `TextPlugin` 仍是受信任的进程内接口，不承诺社区 SDK 兼容性，第三方扩展优先沿用 Zed、ACP 或 MCP 的边界。
-- 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。
+- 桌面、移动、Web 和常驻节点分别规划在 `apps/desktop`、`apps/mobile`、`apps/web`、`apps/node`。各端按需组装，业务逻辑留在领域模块。当前已有 CLI、Node 与独立 Session Host；其他入口等有实际功能时再加入工作区。桌面和移动端共享 `khor-theme` 的语义令牌，原生渲染器只负责转换，不在各端复制主题值。
 - [私有设备连接](device-network.md)通过显式 `p2p` feature 接入 iroh，Host 将完成握手的设备身份绑定到 Trust 配对判定。`Host::client` 仍只供本地示例标签，远端不会调用它。后续恢复能力按[网络继承审计](network-inheritance.md)推进。
 - [远端终端](remote-terminal.md)通过显式会话授权接回已有P1 PTY。Host可选依赖Protocol，只映射有界读写与回执，不把传输依赖引入Protocol或Session Host。边界见[决策0004](../decisions/0004-remote-terminal.md)。
 - Workbench声明持久Task/Run/Artifact领域模型，Task Store提供有界事务存储，Host从认证身份与当前授权组装执行。默认CLI样例仍为一次性内存任务；可选 [P5.1入口](durable-tasks.md)保存输入版本、原操作号和成果，未知时仅查原回执，不宣称任意外部写操作恰好一次。

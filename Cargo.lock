@@ -3907,6 +3907,7 @@ dependencies = [
  "khor-protocol",
  "khor-terminal",
  "khor-text-stats",
+ "khor-theme",
  "khor-workbench",
  "serde_json",
  "tempfile",
@@ -3952,6 +3953,7 @@ name = "khor-mobile"
 version = "0.1.0"
 dependencies = [
  "khor-terminal",
+ "khor-theme",
 ]
 
 [[package]]
@@ -4047,6 +4049,10 @@ version = "0.1.0"
 dependencies = [
  "khor-runtime",
 ]
+
+[[package]]
+name = "khor-theme"
+version = "0.1.0"
 
 [[package]]
 name = "khor-trust"
