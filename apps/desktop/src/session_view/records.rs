@@ -510,6 +510,41 @@ impl Render for RecordsView {
 mod tests {
     use super::*;
 
+    fn binding(
+        id: &str,
+        generation: &str,
+        native_id: &str,
+    ) -> khor_protocol::CliObservationBinding {
+        khor_protocol::CliObservationBinding {
+            version: 1,
+            id: id.into(),
+            generation: generation.into(),
+            native_id: native_id.into(),
+        }
+    }
+
+    fn page(
+        binding: khor_protocol::CliObservationBinding,
+        revision: u64,
+        text: &str,
+    ) -> Result<CliObservationReadReply> {
+        Ok(CliObservationReadReply::Window {
+            window: khor_protocol::CliTranscriptWindow {
+                binding,
+                revision,
+                start: 0,
+                next: 1,
+                end: 1,
+                events: vec![CliTranscriptEvent::Message {
+                    role: TranscriptRole::Assistant,
+                    text: text.into(),
+                }],
+                state: CliReadState::Ready,
+                observed_at_millis: Some(revision),
+            },
+        })
+    }
+
     #[test]
     fn authority_reload_keeps_snapshot_until_first_success() {
         assert!(!replacement_reply_ready(
@@ -524,5 +559,70 @@ mod tests {
             true,
             &Ok(CliObservationReadReply::ReaderClosed)
         ));
+    }
+
+    #[test]
+    fn authority_rotation_keeps_active_records_until_complete_replacement() {
+        let old_binding = binding("source-one", "generation-one", "native-one");
+        let mut active = CliStream::new(old_binding.clone());
+        let first_epoch = active.attach(false);
+        assert_eq!(
+            active.apply(first_epoch, page(old_binding.clone(), 7, "before")),
+            Advance::Changed
+        );
+        assert!(active.visible);
+
+        // The old reader is detached for reloading, but its confirmed page is
+        // deliberately kept visible while a new authority is negotiated.
+        let reload_epoch = active.attach(true);
+        assert!(active.visible);
+        assert!(!active.confirmed);
+        assert_eq!(active.records().count(), 1);
+        assert_eq!(
+            active.apply(first_epoch, page(old_binding, 7, "late old")),
+            Advance::Ignored
+        );
+        assert!(active.records().any(|record| matches!(
+            record,
+            CliTranscriptEvent::Message { text, .. } if text == "before"
+        )));
+
+        // An incomplete replacement never replaces the active stream.
+        assert!(!replacement_reply_ready(
+            true,
+            &Err(ReadFailure::Unconfirmed)
+        ));
+        assert_eq!(active.records().count(), 1);
+        assert_eq!(active.epoch, reload_epoch);
+
+        // A complete first reply is the only point where the caller may swap
+        // in a stream bound to the new identity, even if its revision reset.
+        let new_binding = binding("source-two", "generation-two", "native-two");
+        let mut replacement = CliStream::new(new_binding.clone());
+        let replacement_epoch = replacement.attach(false);
+        assert!(replacement_reply_ready(
+            true,
+            &page(new_binding, 1, "after")
+        ));
+        assert_eq!(
+            replacement.apply(
+                replacement_epoch,
+                page(
+                    binding("source-two", "generation-two", "native-two"),
+                    1,
+                    "after"
+                )
+            ),
+            Advance::Changed
+        );
+        assert!(replacement.visible);
+        assert!(replacement.records().any(|record| matches!(
+            record,
+            CliTranscriptEvent::Message { text, .. } if text == "after"
+        )));
+        assert!(active.records().any(|record| matches!(
+            record,
+            CliTranscriptEvent::Message { text, .. } if text == "before"
+        )));
     }
 }
