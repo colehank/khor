@@ -161,6 +161,56 @@ impl SessionView {
         );
     }
 
+    fn markdown_select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.markdown_available()
+            && let Stage::Choose(_, lines) = &mut self.markdown.stage
+        {
+            lines.select(index);
+            cx.notify();
+        }
+    }
+
+    // QA can exercise the same actions as the UI. It cannot provide new text,
+    // give approval, read the document, or bypass the system save picker.
+    #[cfg(feature = "qa")]
+    pub(super) fn markdown_command(
+        &mut self,
+        action: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action.as_str() {
+            Some("open") => self.markdown_begin(window, cx),
+            Some("preview") => self.markdown_preview(window, cx),
+            Some("cancel") => {
+                self.markdown.cancel();
+                cx.notify();
+            }
+            _ => {
+                if let Some(index) = action.as_u64().and_then(|i| usize::try_from(i).ok()) {
+                    self.markdown_select(index, cx);
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "qa")]
+    pub(super) fn markdown_state(&self) -> &'static str {
+        if !self.markdown_available() || self.plain.is_empty() {
+            return "hidden";
+        }
+        if self.markdown.pending {
+            return "busy";
+        }
+        match &self.markdown.stage {
+            Stage::Idle => "ready",
+            Stage::Choose(_, lines) if lines.selected().is_some() => "selected",
+            Stage::Choose(_, _) => "choose",
+            Stage::Preview(_, _) => "preview",
+            Stage::Note(_) => "notice",
+        }
+    }
+
     fn markdown_lines(&self, lines: &Lines, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
         gpui::uniform_list(
             "markdown-selection",
@@ -196,12 +246,7 @@ impl SessionView {
                                 .whitespace_nowrap()
                                 .child(format!("{}  {}", index + 1, text))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.markdown_available()
-                                        && let Stage::Choose(_, lines) = &mut this.markdown.stage
-                                    {
-                                        lines.select(index);
-                                        cx.notify();
-                                    }
+                                    this.markdown_select(index, cx);
                                 })),
                         )
                     })

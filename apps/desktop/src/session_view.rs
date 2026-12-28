@@ -1030,6 +1030,11 @@ impl SessionView {
             native.update(cx, |native, cx| native.command(command, window, cx));
             return;
         }
+        #[cfg(feature = "markdown-export")]
+        if let Some(action) = command.get("markdown") {
+            self.markdown_command(action, window, cx);
+            return;
+        }
         if let Some(open) = command.get("records").and_then(|value| value.as_bool())
             && open != self.records_open
         {
@@ -1149,7 +1154,7 @@ impl SessionView {
             snapshot["shell_pid"] = self.handle.shell_pid().into();
             return snapshot;
         }
-        serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
+        let snapshot = serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
             "host_pid":self.handle.host_pid(),"shell_pid":self.handle.shell_pid(),"cursor":self.transcript.cursor,
             "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
             "raw_events":self.raw_events.len(),"raw_event_bytes":self.raw_event_bytes,"raw_input_painted":self.raw_input.read(cx).painted(),"raw_input_focused":self.raw_input.read(cx).focus_handle(cx).is_focused(window),"raw_control":self.raw.report(),"grid_open":self.grid_open,"grid_loading":self.grid_loading,"grid_dimensions":self.grid_geometry,"grid":self.grid_report,
@@ -1157,7 +1162,14 @@ impl SessionView {
             "input_revision":self.input.read(cx).revision(),"input_focused":self.input.read(cx).focus_handle(cx).is_focused(window),
             "scroll_y":f32::from(self.scroll.offset().y),"output_width":self.list_scroll.0.borrow().last_item_size.map(|size|f32::from(size.item.width)),"row_cells":self.row_cells,"retired":self.stream==StreamState::Revoked,
             "stream_confirmed":matches!(self.stream,StreamState::Live|StreamState::Ended),"pending":self.pending.is_some(),
-            "sending":self.sending,"checking":self.checking,"ready_sequence":self.offer.as_ref().filter(|_|self.offer_fresh()).map(|offer|offer.sequence)})
+            "sending":self.sending,"checking":self.checking,"ready_sequence":self.offer.as_ref().filter(|_|self.offer_fresh()).map(|offer|offer.sequence)});
+        #[cfg(feature = "markdown-export")]
+        let snapshot = {
+            let mut snapshot = snapshot;
+            snapshot["markdown"] = self.markdown_state().into();
+            snapshot
+        };
+        snapshot
     }
 }
 impl Render for SessionView {

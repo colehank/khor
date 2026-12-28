@@ -164,3 +164,23 @@ the terminal is held, busy or reserved by a gateway. No control lease is
 claimed. The grant binds the owner UID, pinned source directory, session,
 generation, controller epoch and one local action. This is local owner
 approval, not a remote export grant or a server-side document signing API.
+
+### Native GPUI acceptance on macOS
+
+The explicit QA build adds status-only commands for open, row selection,
+preview and cancel. The probe cannot inject document text, retrieve the
+preview contents or pass a save path. The existing owned-window suite first
+runs its normal assertions. With the extra switch it opens three additional
+windows on an isolated PTY. It attempts direct invocation without an opt-in,
+checks a wrong digest, refuses empty selection, captures the real preview
+and rejects a revoke between selection and helper invocation.
+
+```sh
+cargo build --locked -p khor-node -p khor-session-host -p khor-markdown-export --bins
+cargo build --locked -p khor-cli --bin khor-cli
+cargo build --locked -p khor-desktop --features qa,markdown-export
+python3 tests/desktop/sessions.py "${CARGO_TARGET_DIR:-target}/debug" "$PRIVATE_LAB/new-run" --markdown
+```
+
+The new directory must be absent. `markdown-preview.png` is a capture of
+the synthetic test window. The native picker still needs a manual check.
