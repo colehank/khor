@@ -1,0 +1,284 @@
+package dev.khor.rebuild.terminal;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+
+/** Main-thread native view. The authenticated client owns the PTY and grants. */
+final class TerminalView extends View {
+    interface InputSink {
+        // Only enqueue on the selected, already authenticated route. Never block or retry here.
+        boolean enqueue(Binding binding, byte[] bytes);
+    }
+
+    static final class Binding {
+        private final long authority;
+        private Binding(long authority) { this.authority = authority; }
+    }
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final ArrayList<Cell> cells = new ArrayList<>();
+    private final boolean dark;
+    private final int paper, accent;
+    private final float advance, line, baseline;
+    private int columns = 80, rows = 24;
+    private long handle;
+    private Binding binding;
+    private InputSink sink;
+    private boolean active, ready, write;
+    private TerminalInput editor;
+    private float anchorY;
+    private boolean dragged;
+
+    TerminalView(Context context) {
+        super(context);
+        setFocusableInTouchMode(true);
+        setContentDescription("终端");
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            setImportantForContentCapture(IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int[] theme = Ghostty.theme(dark);
+        paper = Integer.rotateRight(theme[0], 8);
+        accent = Integer.rotateRight(theme[2], 8);
+        setBackgroundColor(paper);
+        paint.setTypeface(Typeface.MONOSPACE);
+        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, theme[4],
+                getResources().getDisplayMetrics()));
+        advance = paint.measureText("M");
+        line = (float)Math.ceil(paint.getFontSpacing());
+        baseline = -paint.ascent();
+        handle = Ghostty.create(columns, rows);
+        if (handle == 0) throw new IllegalStateException("terminal unavailable");
+    }
+
+    /** Call only after the host confirms this session. Replacement retires all old callbacks. */
+    Binding attach(long authority, boolean control, InputSink output) {
+        if (!active || authority <= 0 || output == null) return null;
+        revoke(binding);
+        if (Ghostty.attach(handle, authority) != 0) return null;
+        binding = new Binding(authority);
+        sink = output;
+        return authorize(control);
+    }
+
+    private Binding authorize(boolean control) {
+        if (Ghostty.access(handle, binding.authority, control) != 0) {
+            revoke(binding);
+            return null;
+        }
+        ready = true;
+        write = control;
+        if (!updateSize() || !snapshot()) return null;
+        resetEditor();
+        return binding;
+    }
+
+    void revoke(Binding expected) {
+        if (expected == null || expected != binding) return;
+        binding = null;
+        sink = null;
+        clear();
+        Ghostty.detach(handle, expected.authority);
+    }
+
+    Binding lifecycle(boolean foreground) {
+        if (active == foreground || handle == 0) return null;
+        active = foreground;
+        clear();
+        if (Ghostty.lifecycle(handle, active) != 0) revoke(binding);
+        // A verification issued before suspension must not restore this view.
+        if (!active && binding != null) binding = new Binding(binding.authority);
+        return binding;
+    }
+
+    /** A foreground transition alone cannot restore even read access. */
+    Binding resume(Binding previous, boolean control) {
+        if (!active || ready || previous == null || previous != binding) return null;
+        if (Ghostty.resume(handle, previous.authority) != 0) return null;
+        binding = new Binding(previous.authority);
+        return authorize(control);
+    }
+
+    void close() {
+        revoke(binding);
+        active = false;
+        if (handle != 0) Ghostty.destroy(handle);
+        handle = 0;
+    }
+
+    private void clear() {
+        ready = write = false;
+        cells.clear();
+        dragged = false;
+        resetEditor();
+        invalidate();
+    }
+
+    private void resetEditor() {
+        if (editor != null) editor.retire();
+        editor = null;
+        if (isAttachedToWindow()) getContext().getSystemService(InputMethodManager.class).restartInput(this);
+    }
+
+    boolean receive(Binding current, byte[] bytes) {
+        if (!ready || current != binding) return false;
+        if (Ghostty.feed(handle, binding.authority, bytes) != 0) {
+            revoke(current);
+            return false;
+        }
+        return snapshot();
+    }
+
+    boolean submit(TerminalInput caller, String value) {
+        if (!write || caller == null || caller != editor || value.length() > 1024) return false;
+        if (value.isEmpty()) return true;
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 1024) return false;
+        byte[] accepted = Ghostty.input(handle, binding.authority, bytes);
+        if (accepted != null && sink.enqueue(binding, accepted)) return true;
+        // A full or uncertain sink cannot inherit further writes or replay input.
+        write = false;
+        Ghostty.access(handle, binding.authority, false);
+        resetEditor();
+        return false;
+    }
+
+    @Override public boolean onCheckIsTextEditor() { return write; }
+
+    @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+        if (!write) return null;
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        if (editor != null) editor.retire();
+        editor = new TerminalInput(this);
+        return editor;
+    }
+
+    @Override public boolean onKeyDown(int code, KeyEvent event) {
+        if (!write) return super.onKeyDown(code, event);
+        if (editor == null) editor = new TerminalInput(this);
+        return editor.key(event) || super.onKeyDown(code, event);
+    }
+
+    @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        if (ready && updateSize()) snapshot();
+    }
+
+    private boolean updateSize() {
+        if (getWidth() == 0 || getHeight() == 0) return true;
+        int cols = Math.max(2, Math.min(512, (int)(getWidth() / advance)));
+        int lines = Math.max(1, Math.min(256, (int)(getHeight() / line)));
+        if (columns == cols && rows == lines) return true;
+        if (Ghostty.resize(handle, binding.authority, cols, lines) != 0) {
+            revoke(binding);
+            return false;
+        }
+        columns = cols;
+        rows = lines;
+        return true;
+    }
+
+    private static final class Cell {
+        final int x, y, width, color, background;
+        final boolean bold, cursor;
+        final String text;
+        Cell(ByteBuffer bytes) {
+            y = bytes.getShort() & 0xffff;
+            x = bytes.getShort() & 0xffff;
+            width = bytes.get() & 0xff;
+            int style = bytes.get();
+            bold = (style & 1) != 0;
+            cursor = (style & 2) != 0;
+            color = Integer.rotateRight(bytes.getInt(), 8);
+            background = Integer.rotateRight(bytes.getInt(), 8);
+            int size = bytes.getShort() & 0xffff;
+            if (size > bytes.remaining()) throw new IllegalArgumentException("truncated cell");
+            text = new String(bytes.array(), bytes.position(), size, StandardCharsets.UTF_8);
+            bytes.position(bytes.position() + size);
+        }
+    }
+
+    private boolean snapshot() {
+        byte[] frame = Ghostty.frame(handle, binding.authority, dark);
+        cells.clear();
+        try {
+            if (frame == null) throw new IllegalArgumentException("stale frame");
+            ByteBuffer data = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
+            while (data.hasRemaining()) {
+                if (data.remaining() < 16) throw new IllegalArgumentException("truncated frame");
+                Cell cell = new Cell(data);
+                if (cell.width < 1 || cell.width > 2 || cell.y >= rows || cell.x >= columns)
+                    throw new IllegalArgumentException("invalid geometry");
+                cells.add(cell);
+            }
+        } catch (IllegalArgumentException e) {
+            revoke(binding);
+            return false;
+        }
+        invalidate();
+        return true;
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        if (!ready) return;
+        for (Cell cell : cells) {
+            float left = cell.x * advance, top = cell.y * line;
+            if (cell.background != paper || cell.cursor) {
+                paint.setColor(cell.cursor ? accent : cell.background);
+                canvas.drawRect(left, top, left + cell.width * advance, top + line, paint);
+            }
+            paint.setColor(cell.cursor ? paper : cell.color);
+            paint.setFakeBoldText(cell.bold);
+            canvas.drawText(cell.text, left, top + baseline, paint);
+        }
+    }
+
+    @Override public boolean performClick() {
+        super.performClick();
+        if (!write) return false;
+        requestFocus();
+        getContext().getSystemService(InputMethodManager.class).showSoftInput(this, 0);
+        return true;
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!ready) return false;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                anchorY = event.getY();
+                dragged = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                int lines = (int)((anchorY - event.getY()) / line);
+                if (lines != 0) {
+                    dragged = true;
+                    anchorY -= lines * line;
+                    if (Ghostty.scroll(handle, binding.authority, lines) == 0) snapshot();
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!dragged) performClick();
+                return true;
+            default:
+                return false;
+        }
+    }
+}

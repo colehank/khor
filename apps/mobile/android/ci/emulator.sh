@@ -65,6 +65,7 @@ fi
     die "16 KiB image unavailable under the hosted runner's existing licenses"
 
 source apps/mobile/android/ci/terminal.sh
+source apps/mobile/android/ci/apk.sh
 
 # 'no' declines custom hardware. Only avdmanager receives this answer.
 printf 'no\n' | avdmanager create avd --name KhorIsolated --package "$image" --device pixel_6
@@ -86,3 +87,4 @@ abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
 page=$(adb shell getconf PAGE_SIZE | tr -d '\r')
 echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 [[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
+source apps/mobile/android/ci/probe.sh
