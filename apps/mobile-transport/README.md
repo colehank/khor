@@ -45,7 +45,11 @@ selection for actions. Only the chosen authenticated peer receives the request.
    Look up a missing response with `{"op":"lookup","store":"…","request":"…"}`.
    A timeout does not permit another submit or switching executors.
 3. `{"op":"inspect","task":{"node":"…","store":"…","task":"…"}}` returns
-   the current revision and optional binding. A user can explicitly request
+   the current revision, `phase`, the current revision’s `latest_run` phase
+   if known, and an optional binding. When Session is denied, a fresh
+   authenticated inspection of that same Task revision is required before
+   reporting `terminal_denied` with no binding. Losing Task access prevents
+   this response. A transport failure cannot stand in for a denial. A user can explicitly request
    `{"op":"bind","task":{…},"revision":1}` for the selected, already granted
    terminal. Binding does not create a PTY, change a grant or replace an
    existing binding.

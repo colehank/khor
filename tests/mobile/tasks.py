@@ -32,6 +32,8 @@ def verify(binary, parent):
         submitted = task("submit", goal="A private mobile task", **args)
         ref = submitted["task"]
         assert submitted["binding"] is None and submitted["revision"] == 1
+        assert submitted["phase"] == "draft" and submitted["latest_run"] is None
+        assert not submitted["terminal_denied"]
         assert task("lookup", **args) == submitted
         task("bind", task=ref, revision=1, expected=-1)
         task("inspect", task=dict(ref, node=choice["actor"]), expected=-1)
@@ -88,7 +90,12 @@ def verify(binary, parent):
             bridge.act(view, "file", offset=0, expected=-1)
         finally:
             assert bridge.close(view.handle) == 0
-        task("inspect", task=ref, expected=-1)
+        denied = task("inspect", task=ref)
+        assert denied["terminal_denied"] and denied["binding"] is None
+        assert denied["task"] == ref and denied["revision"] == 2 and denied["phase"] == "draft"
+        assert session["id"] not in json.dumps(denied)
+        task("bind", task=ref, revision=2, expected=-1)
+        open_view(active["binding"], expected=-1)
         assert (lab.root / "task-side-effect").read_bytes() == b"X"
         print(json.dumps(dict(task="confirmed", revisions=2, gateway_restart="manual_same_shell",
                               side_effects=1, file_read=True, old_file_after_restart="unavailable",

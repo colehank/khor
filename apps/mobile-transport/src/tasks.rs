@@ -10,7 +10,7 @@ use khor_host::peer::{
     terminal::AuthorityLost,
 };
 use khor_workbench::durable::{
-    Definition, Error, Execution, Progress, SessionBinding, TaskRef, valid_id,
+    Definition, Error, Execution, Progress, RunPhase, SessionBinding, TaskPhase, TaskRef, valid_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,6 +44,45 @@ pub(crate) struct Status {
     task: Option<TaskRef>,
     revision: Option<u64>,
     binding: Option<SessionBinding>,
+    terminal_denied: bool,
+    phase: Option<TaskPhase>,
+    latest_run: Option<RunPhase>,
+}
+
+impl Status {
+    fn from_progress(
+        progress: Progress,
+        binding: Option<SessionBinding>,
+        terminal_denied: bool,
+    ) -> Self {
+        Self {
+            store: progress.task.store.clone(),
+            task: Some(progress.task),
+            revision: Some(progress.revision),
+            phase: Some(progress.phase),
+            latest_run: progress
+                .latest_run
+                .filter(|run| run.task_revision == progress.revision)
+                .map(|run| run.phase),
+            binding,
+            terminal_denied,
+        }
+    }
+}
+
+/// Check task visibility independently, including after an unavailable
+/// binding. Never use a saved revision or a session grant as evidence.
+async fn recheck(client: &RoutingClient, expected: &SessionBinding) -> Result<Progress> {
+    let reply = client
+        .task(&TaskAction::Inspect {
+            task: expected.task.clone(),
+        })
+        .await;
+    let progress: Progress = serde_json::from_value(confirmed(reply, false)?)?;
+    if progress.task != expected.task || progress.revision != expected.revision {
+        return Err(StaleTask.into());
+    }
+    Ok(progress)
 }
 
 #[derive(Debug)]
@@ -187,6 +226,9 @@ async fn run_connected(client: &RoutingClient, selected: &Open, action: Intent) 
                 task: None,
                 revision: None,
                 binding: None,
+                terminal_denied: false,
+                phase: None,
+                latest_run: None,
             });
         }
         Intent::Submit {
@@ -247,13 +289,9 @@ async fn run_connected(client: &RoutingClient, selected: &Open, action: Intent) 
             if returned != binding {
                 return Err(StaleTask.into());
             }
+            let progress = recheck(client, &binding).await?;
             verify(client, &binding, true, false).await?;
-            return Ok(Status {
-                store: task.store.clone(),
-                task: Some(task),
-                revision: Some(revision),
-                binding: Some(binding),
-            });
+            return Ok(Status::from_progress(progress, Some(binding), false));
         }
     };
     let value = confirmed(client.task(&operation).await, false)?;
@@ -271,14 +309,25 @@ async fn run_connected(client: &RoutingClient, selected: &Open, action: Intent) 
         return Err(StaleTask.into());
     }
     let expected = bind(selected, progress.task.clone(), progress.revision)?;
-    let binding = current(client, &progress.task, selected.write, false).await?;
+    let reply = client
+        .task(&TaskAction::Session {
+            task: progress.task.clone(),
+            write: selected.write,
+        })
+        .await;
+    if reply.state == "denied" {
+        // The caller may retain Task progress but lose the independently
+        // granted Shell. A second live Inspect must still authorize this
+        // exact Task revision. No binding or grant details leave this path.
+        return Ok(Status::from_progress(
+            recheck(client, &expected).await?,
+            None,
+            true,
+        ));
+    }
+    let binding: Option<SessionBinding> = serde_json::from_value(confirmed(reply, false)?)?;
     if binding.as_ref().is_some_and(|b| b != &expected) {
         return Err(StaleTask.into());
     }
-    Ok(Status {
-        store,
-        task: Some(progress.task),
-        revision: Some(progress.revision),
-        binding,
-    })
+    Ok(Status::from_progress(progress, binding, false))
 }
