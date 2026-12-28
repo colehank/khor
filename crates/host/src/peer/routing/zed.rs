@@ -104,6 +104,7 @@ struct Lease {
     peer: String,
     workspace: String,
     generation: String,
+    writable: bool,
 }
 
 /// Process-local registry. Publication and grants are deliberately explicit
@@ -249,6 +250,7 @@ impl ZedRegistry {
                 peer: peer.to_string(),
                 workspace: workspace_id.to_owned(),
                 generation: request.generation.clone(),
+                writable: request.writable,
             },
         );
         Ok(ZedWorkspaceDocument {
@@ -268,6 +270,7 @@ impl ZedRegistry {
         resource: &str,
         generation: &str,
         lease: &str,
+        write: bool,
     ) -> Result<GitWorkspace> {
         let (workspace_id, _) = parse_resource(resource)?;
         let current = self
@@ -280,6 +283,9 @@ impl ZedRegistry {
         {
             return invalid("Zed workspace lease mismatch");
         }
+        if write && !current.writable {
+            return invalid("Zed workspace lease is read-only");
+        }
         self.authorization(peer, workspace_id, generation)
     }
 
@@ -288,7 +294,13 @@ impl ZedRegistry {
         if request.content.len() > MAX_CONTENT {
             return invalid("Zed document exceeds size limit");
         }
-        let git = self.lease_git(peer, &request.resource, &request.generation, &request.lease)?;
+        let git = self.lease_git(
+            peer,
+            &request.resource,
+            &request.generation,
+            &request.lease,
+            true,
+        )?;
         let (_, path) = parse_resource(&request.resource)?;
         let target = document_target(&request.node, path, &request.generation)?;
         let remote = git
@@ -311,7 +323,13 @@ impl ZedRegistry {
 
     fn diff(&self, peer: DeviceId, request: &ZedWorkspaceDiff) -> Result<ZedWorkspaceDiffReply> {
         check_version(request.version)?;
-        let git = self.lease_git(peer, &request.resource, &request.generation, &request.lease)?;
+        let git = self.lease_git(
+            peer,
+            &request.resource,
+            &request.generation,
+            &request.lease,
+            false,
+        )?;
         let (_, path) = parse_resource(&request.resource)?;
         let patch = git
             .diff(Path::new(path))

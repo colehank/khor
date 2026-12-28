@@ -296,6 +296,31 @@ async fn zed_workspace_rpc_executes_on_the_owner_and_fails_closed_on_revoke_or_p
         .unwrap();
     assert_eq!(opened.content, "base\n");
     assert!(!opened.lease.is_empty());
+    let readonly = client
+        .zed_open(ZedWorkspaceOpen {
+            version: ZED_WORKSPACE_VERSION,
+            node: lab.c.id().to_string(),
+            resource: resource.clone(),
+            generation: generation.clone(),
+            writable: false,
+        })
+        .await
+        .unwrap();
+    assert!(
+        client
+            .zed_save(ZedWorkspaceSave {
+                version: ZED_WORKSPACE_VERSION,
+                node: lab.c.id().to_string(),
+                resource: resource.clone(),
+                generation: generation.clone(),
+                lease: readonly.lease,
+                expected_revision: opened.revision.clone(),
+                content: "must-deny\n".into(),
+            })
+            .await
+            .is_err(),
+        "read-only lease must not write"
+    );
 
     // The executor checks the revision immediately before writing. A changed
     // file is rejected and remains untouched by the stale request.
