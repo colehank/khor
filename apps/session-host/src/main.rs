@@ -179,13 +179,20 @@ mod platform {
             result
         });
         let mut highwater: u64 = 0;
+        let mut stopping = false;
         loop {
-            if done.load(Ordering::Acquire) {
+            // Natural exit must not tear down a pending post-write receipt. End
+            // remains an explicit escape from a writer blocked in filesystem I/O.
+            if done.load(Ordering::Acquire)
+                && (stopping || !state.lock().expect("writer state mutex").busy)
+            {
                 break;
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    if done.load(Ordering::Acquire) {
+                    if done.load(Ordering::Acquire)
+                        && (stopping || !state.lock().expect("writer state mutex").busy)
+                    {
                         break;
                     }
                     let reply = (|| -> Result<Reply> {
@@ -213,15 +220,15 @@ mod platform {
                         let controlled=match &request.op{Op::InputControlled{proof,..}=>Some(proof.clone()),_=>None};
                         match request.op {
                             Op::Read { cursor, .. } => {
-                                let mut output = snapshot(&buffer, cursor, false);
+                                let mut output = snapshot(&buffer, cursor, done.load(Ordering::Acquire) && capture_thread.is_finished());
                                 if cursor == u64::MAX {
                                     output.input_ready =
-                                        Some(!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now()));
+                                        Some(!done.load(Ordering::Acquire)&&!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now()));
                                 }
                                 Ok(Reply::yes(output))
                             }
                             Op::WriteOffer { .. } => {
-                                let ready = !state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now());
+                                let ready = !done.load(Ordering::Acquire)&&!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now());
                                 let offer = highwater.checked_add(1).filter(|_| ready).map(|sequence| InputOffer { sequence, nonce: current_offer.clone() });
                                 Ok(Reply::yes(WriteOffer { input_ready: ready && offer.is_some(), offer }))
                             }
@@ -294,6 +301,7 @@ mod platform {
                                         None => Ok(Reply::yes(old.legacy_receipt()?)),
                                     };
                                 }
+                                if done.load(Ordering::Acquire) { return fail("shell exited; query the original input receipt"); }
                                 let permitted=match &controlled{Some(proof)=>controller.owns(proof,Instant::now()),None=>!controller.held(Instant::now())};
                                 if !permitted {
                                     if let Some((_,intent))=&offered_input && request.parse::<u64>().is_ok_and(|sequence|sequence>highwater){return Ok(input_refused(&session.generation,&request,intent));}
@@ -354,7 +362,8 @@ mod platform {
                                 }
                             }
                             Op::End { .. } => {
-                                killer.kill()?;
+                                if !done.load(Ordering::Acquire) { killer.kill()?; }
+                                stopping = true;
                                 done.store(true, Ordering::Release);
                                 Ok(Reply::yes("ending"))
                             }
@@ -382,6 +391,7 @@ mod platform {
             output.start = b.end - b.bytes.len() as u64;
             output.bytes = b.bytes.iter().copied().collect();
             output.next = b.end;
+            output.exited = true;
         }
         save(&dir.join("final.json"), &output)?;
         Ok(())
@@ -397,12 +407,13 @@ mod platform {
             .take(CHUNK)
             .copied()
             .collect();
+        let next = start + bytes.len() as u64;
         Output {
             start,
-            next: start + bytes.len() as u64,
+            next,
             gap: cursor < oldest || cursor > b.end,
             bytes,
-            exited,
+            exited: exited && next == b.end,
             input_ready: None,
         }
     }

@@ -130,6 +130,14 @@ impl Writer {
                 state.busy = false;
             }
             let _ = job.reply.send(result);
+            // The child may have exited while its delivered record was syncing.
+            // Wake the ingress loop to release the Host after publication settles.
+            if self.done.load(Ordering::Acquire) {
+                let _ = std::net::TcpStream::connect((
+                    std::net::Ipv4Addr::LOCALHOST,
+                    self.session.endpoint.port,
+                ));
+            }
         }
     }
 }

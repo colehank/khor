@@ -7,11 +7,15 @@ import shlex
 import socket
 from verify import Lab, wait_for, wire
 from input_reservation import CASES, check_reservation
+from exit_receipt import check as check_exit_receipt
 
-MODES = ('publish-pause', 'publish-error', 'owner-close', *CASES)
+MODES = ('publish-pause', 'publish-error', 'owner-close', *CASES,
+         'exit-natural', 'exit-stop', 'exit-error', 'exit-capture')
 
 
 def check(root, node, host, interposer, mode):
+    if mode.startswith('exit-'):
+        return check_exit_receipt(root, node, host, interposer, mode[5:])
     root.mkdir(mode=0o700)
     gate = root/'gate'
     wrapper = root/'host'
