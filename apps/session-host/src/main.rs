@@ -15,7 +15,6 @@ mod platform {
     use std::time::Instant;
     use std::{
         collections::VecDeque,
-        fs,
         io::Read,
         net::TcpListener,
         path::PathBuf,
@@ -46,30 +45,12 @@ mod platform {
         })
     }
     fn gateway_active(dir: &std::path::Path) -> Result<bool> {
-        use std::os::unix::fs::MetadataExt;
-        let runtime = dir
-            .parent()
-            .and_then(std::path::Path::parent)
-            .ok_or("missing runtime scope")?;
-        let path = runtime.join("remote-terminal.lock");
-        match fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-            Ok(meta)
-                if !meta.is_file()
-                    || meta.uid() != dir.metadata()?.uid()
-                    || meta.mode() & 0o077 != 0 =>
-            {
-                return fail("unsafe gateway ownership record");
-            }
-            Ok(_) => {}
-        }
-        let file = fs::File::open(path)?;
-        match file.try_lock() {
-            Ok(()) => Ok(false),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-            Err(error) => Err(error.into()),
-        }
+        let sessions = dir.parent().ok_or("missing session scope")?;
+        let runtime = sessions.parent().ok_or("missing runtime scope")?;
+        check_private_dir(runtime)?;
+        check_private_dir(sessions)?;
+        check_private_dir(dir)?;
+        private_lock_held(&runtime.join("remote-terminal.lock"))
     }
     fn control_info(
         control: &mut Controller,
