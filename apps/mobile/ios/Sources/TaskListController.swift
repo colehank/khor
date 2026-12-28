@@ -169,14 +169,15 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         screen.onRetry = { [weak transport] in transport?.retry() }
         if choice.file != nil {
             screen.navigationItem.rightBarButtonItem = UIBarButtonItem(primaryAction:
-                UIAction(title: "文件", image: UIImage(systemName: "doc.text")) { [weak self] _ in
-                    self?.readFile()
+                UIAction(title: "文件", image: UIImage(systemName: "doc.text")) { [weak self, weak screen] _ in
+                    guard let self, let screen, self.terminal === screen else { return }
+                    self.readFile()
                 })
             screen.navigationItem.rightBarButtonItem?.isEnabled = false
         }
         screen.onBindingChanged = { [weak self, weak screen] in
-            self?.clearPreview()
-            guard let screen else { return }
+            guard let self, let screen, self.terminal === screen else { return }
+            self.clearPreview()
             if case .ready = screen.session.state { screen.navigationItem.rightBarButtonItem?.isEnabled = true }
             else { screen.navigationItem.rightBarButtonItem?.isEnabled = false }
         }
@@ -202,9 +203,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         tableView.reloadData()
     }
 
-    func readFile() {
-        guard let terminal, let link, let target = selected?.file, let binding = terminal.session.binding,
-              case .ready = terminal.session.state, preview == nil else { return }
+    @discardableResult
+    func readFile() -> FilePreview? {
+        guard foreground, let terminal, let link, let target = selected?.file,
+              let binding = terminal.session.binding, case .ready = terminal.session.state,
+              terminal.presentedViewController == nil, preview == nil else { return nil }
         terminal.view.endEditing(true)
         let sheet = FilePreview()
         preview = sheet
@@ -214,14 +217,16 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         }
         terminal.present(UINavigationController(rootViewController: sheet), animated: true)
         Task { [weak self, weak sheet] in
-            do {
-                let chunk = try await link.readFile(offset: 0, for: binding)
-                guard let sheet, self?.preview === sheet, terminal.session.binding == binding else { return }
-                sheet.display(chunk)
-            } catch {
-                if self?.preview === sheet { sheet?.unavailable() }
-            }
+            guard let sheet, self?.preview === sheet else { return }
+            let response: Result<RemoteFile, Error>
+            do { response = .success(try await link.readFile(offset: 0, for: binding)) }
+            catch { response = .failure(error) }
+            guard self?.preview === sheet, self?.terminal === terminal,
+                  self?.link === link, terminal.session.binding == binding,
+                  case .ready = terminal.session.state else { return }
+            sheet.complete(response)
         }
+        return sheet
     }
 
     private func clearPreview() {
@@ -313,29 +318,41 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
 /// A bounded, in-memory text preview of the separately selected file grant.
 final class FilePreview: UIViewController {
+    enum Outcome: String { case loading, content, denied, unavailable, retired }
+    private(set) var outcome = Outcome.loading
     let text = UITextView()
     var onDismiss: (() -> Void)?
 
     override func loadView() {
         text.isEditable = false
         text.font = .preferredFont(forTextStyle: .body)
-        text.text = "正在读取文件…"
+        text.text = outcome == .loading ? "正在读取文件…" : nil
         view = text
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
     }
 
-    func display(_ chunk: RemoteFile) {
+    func complete(_ response: Result<RemoteFile, Error>) {
+        guard outcome == .loading else { return }
         loadViewIfNeeded()
-        let body = String(decoding: chunk.bytes, as: UTF8.self)
-        text.text = chunk.eof ? body : body + "\n\n仅显示文件开头"
+        switch response {
+        case .success(let chunk):
+            outcome = .content
+            let body = String(decoding: chunk.bytes, as: UTF8.self)
+            text.text = chunk.eof ? body : body + "\n\n仅显示文件开头"
+        case .failure(TerminalError.rejected(let code)) where code == KHOR_TRANSPORT_FILE_DENIED:
+            outcome = .denied
+            text.text = "执行设备拒绝了文件读取，请检查文件版本和授权"
+        case .failure:
+            outcome = .unavailable
+            text.text = "暂时无法读取文件，请稍后重试"
+        }
     }
 
-    func unavailable() {
-        loadViewIfNeeded()
-        text.text = "无法读取文件，请检查连接和文件授权"
+    func clear() {
+        outcome = .retired
+        text.text = nil
     }
-    func clear() { text.text = nil }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)

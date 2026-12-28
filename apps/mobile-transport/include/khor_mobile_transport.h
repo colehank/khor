@@ -17,6 +17,8 @@ extern "C" {
 #define KHOR_TRANSPORT_UNCONFIRMED (-6)
 #define KHOR_TRANSPORT_UNAVAILABLE (-7)
 #define KHOR_TRANSPORT_STALE_TASK (-8)
+/* File operation refused by executor. Independent of terminal access. */
+#define KHOR_TRANSPORT_FILE_DENIED (-9)
 typedef struct KhorTransportRequest {
     uint32_t length;
     uint8_t bytes[8192];

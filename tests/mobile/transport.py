@@ -206,7 +206,7 @@ def verify(binary, parent):
             second = act("file", offset=16384)["value"]
             assert bytes(first["bytes"] + second["bytes"]) == source.read_bytes()
             source.write_bytes(b"changed")
-            act("file", offset=0, expected=-7)
+            act("file", offset=0, expected=-9)
             act("suspend")
             permit(False)
             permit()

@@ -89,6 +89,19 @@ func runTaskTests(_ list: TaskListController) async {
     let root = URL.documentsDirectory
     let result = root.appendingPathComponent("task-result")
     var step = "profiles"
+    var attempt: FilePreview?
+    var fileResult = "not_requested"
+    func recordPhase(_ phase: String) throws {
+        // Allowlisted states only. Never log an error description, request,
+        // user data, device, authority, route, or identifier.
+        let state = [
+            "phase": phase, "outcome": attempt?.outcome.rawValue ?? "not_requested",
+            "expired_file": fileResult, "link": String(describing: list.link?.status ?? .idle),
+            "binding": list.terminal?.session.binding == nil ? "absent" : "present",
+            "preview": list.preview == nil ? "absent" : "present",
+        ]
+        try JSONEncoder().encode(state).write(to: root.appendingPathComponent("task-phase.json"), options: .atomic)
+    }
     do {
         try await eventually { list.idle && list.targets.count == 1 }
         guard let target = list.targets.first, list.current == nil, list.terminal == nil
@@ -106,6 +119,14 @@ func runTaskTests(_ list: TaskListController) async {
         let blank = UIGraphicsImageRenderer(bounds: area).image { _ in }
         guard let pixels = blank.cgImage, !hasContrast(pixels, in: area, scale: blank.scale)
         else { throw TerminalError.invalidFrame }
+        step = "transient file control"
+        let transient = FilePreview()
+        transient.complete(.failure(TerminalError.rejected(Int32(KHOR_TRANSPORT_UNAVAILABLE))))
+        guard transient.outcome == .unavailable else { throw TerminalError.invalidFrame }
+        let retired = FilePreview()
+        retired.clear()
+        retired.complete(.success(RemoteFile(offset: 0, length: 1, bytes: [65], revision: "1", eof: true)))
+        guard retired.outcome == .retired, retired.text.text.isEmpty else { throw TerminalError.staleBinding }
         list.choose(target)
         try await eventually { list.idle }
         step = "create"
@@ -137,15 +158,21 @@ func runTaskTests(_ list: TaskListController) async {
         }
         try await eventually { first.transitionCoordinator == nil }
         try await capture(list.navigationController, "task-terminal")
-        step = "file"
-        list.readFile()
-        try await eventually {
-            list.preview?.text.text == "Khor mobile preview\n" && list.preview?.transitionCoordinator == nil
-        }
+        step = "file request"
+        attempt = list.readFile()
+        guard let firstPreview = attempt else { throw TerminalError.staleBinding }
+        step = "file response"
+        try recordPhase(step)
+        try await eventually { firstPreview.outcome != .loading }
+        guard firstPreview.outcome == .content, list.preview === firstPreview,
+              firstPreview.text.text == "Khor mobile preview\n" else { throw TerminalError.invalidFrame }
+        try await eventually { firstPreview.transitionCoordinator == nil }
         try await capture(list.preview?.navigationController, "task-file")
         step = "background"
         list.active(false)
-        guard list.preview == nil, first.canvas.viewport == nil else { throw TerminalError.invalidFrame }
+        guard list.preview == nil, first.canvas.viewport == nil,
+              firstPreview.outcome == .retired, firstPreview.text.text.isEmpty else { throw TerminalError.invalidFrame }
+        attempt = nil
         try Data().write(to: root.appendingPathComponent("restart"), options: .atomic)
         step = "gateway restart"
         try await eventually(seconds: 180) { FileManager.default.fileExists(atPath: root.appendingPathComponent("restarted").path) }
@@ -170,18 +197,38 @@ func runTaskTests(_ list: TaskListController) async {
             second.refresh()
             return second.canvas.viewport?.cells.map(\.text).joined().contains("REOPEN_OK") == true
         }
-        step = "expired file grant"
-        try await eventually { second.transitionCoordinator == nil }
-        list.readFile()
-        try await eventually { list.preview?.text.text.hasPrefix("无法读取文件") == true }
+        step = "expired file ready"
+        try recordPhase(step)
+        try await eventually {
+            second.transitionCoordinator == nil && second.presentedViewController == nil &&
+            second.session.state == .ready(.control) && list.link?.status == .ready
+        }
+        step = "expired file request"
+        attempt = list.readFile()
+        guard let expired = attempt else { throw TerminalError.staleBinding }
+        step = "expired file response"
+        try recordPhase(step)
+        // An old terminal can finish resetting after the next one is visible.
+        // Its callback must not dismiss the new binding's file sheet.
+        first.onBindingChanged?()
+        try await eventually { expired.outcome != .loading }
+        fileResult = expired.outcome.rawValue
+        guard expired.outcome == .denied, list.preview === expired else { throw TerminalError.invalidFrame }
+        try await eventually { expired.transitionCoordinator == nil }
+        guard list.preview === expired, expired.outcome == .denied else { throw TerminalError.staleBinding }
         step = "withdraw"
+        try recordPhase(step)
         try Data().write(to: root.appendingPathComponent("revoke"), options: .atomic)
         try await eventually(seconds: 180) { list.link?.status == .revoked }
         guard list.preview == nil, second.session.state == .detached, second.canvas.viewport == nil,
               (try? second.session.send(Data([65]), for: secondID)) == nil else { throw TerminalError.staleBinding }
+        guard expired.outcome == .retired, expired.text.text.isEmpty else { throw TerminalError.staleBinding }
+        try recordPhase("complete")
         try Data("PASS".utf8).write(to: result, options: .atomic)
     } catch {
-        try? Data(("FAIL " + step).utf8).write(to: result, options: .atomic)
+        try? recordPhase(step)
+        try? Data(("FAIL " + step + " " + (attempt?.outcome.rawValue ?? "not_requested")).utf8)
+            .write(to: result, options: .atomic)
     }
 }
 #endif

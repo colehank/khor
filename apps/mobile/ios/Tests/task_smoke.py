@@ -61,6 +61,9 @@ def main(sim, binary, evidence):
             else:
                 raise RuntimeError("missing simulator result")
             assert restarted and revoked
+            phase = json.loads((docs / "task-phase.json").read_text())
+            assert phase == dict(phase="complete", expired_file="denied", outcome="retired",
+                                 binding="absent", link="revoked", preview="absent"), phase
             assert (lab.root / "task-output").read_bytes() == b"X"
             history = lab.call({"History": {"session": session["id"]}})
             assert history["session"]["shell_pid"] == session["shell_pid"]
@@ -70,8 +73,11 @@ def main(sim, binary, evidence):
             print(json.dumps(dict(simulator=True, route="authenticated loopback QUIC",
                                   task="selected, created, bound, reopened", gateway_restart=True,
                                   same_pid=True, one_input_effect=True, file_preview=True,
-                                  revoked="cleared", file_after_restart="unavailable")))
+                                  revoked="cleared", file_after_restart=phase["expired_file"])))
         finally:
+            if (docs / "task-phase.json").exists():
+                evidence.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(docs / "task-phase.json", evidence / "task-phase.json")
             subprocess.run(["xcrun", "simctl", "terminate", sim, BUNDLE], timeout=15, check=False)
 
 

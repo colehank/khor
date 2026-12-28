@@ -24,8 +24,11 @@ const REVOKED: i32 = -5;
 const UNCONFIRMED: i32 = -6;
 const UNAVAILABLE: i32 = -7;
 const STALE_TASK: i32 = -8;
+const FILE_DENIED: i32 = -9;
 fn failure_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> i32 {
-    if error.is::<super::tasks::StaleTask>() {
+    if error.is::<khor_host::peer::routing::FileReadDenied>() {
+        FILE_DENIED
+    } else if error.is::<super::tasks::StaleTask>() {
         STALE_TASK
     } else if error.is::<khor_host::peer::terminal::AuthorityLost>() {
         REVOKED
