@@ -29,3 +29,22 @@ Kotlin adapters, libghostty-vt/complete view integration, input method/scroll
 checks, lock-screen recovery, Wi-Fi/5G switching and real-device energy
 measurements. The adapter boundary is intentionally the next integration point,
 while those platform projects remain separate from the Rust shared core.
+
+## Mobile route evidence boundary
+
+`MobileTransport::route_evidence` is an optional, read-only hook for a native
+transport to provide a [`MobileRouteEvidence`](../../apps/mobile/src/adapter.rs)
+snapshot. The DTO contains only route generation, bounded route/executor/egress
+enums, a fresh-redial duration and an authenticated-reconnection counter. It
+cannot carry an endpoint ID, socket address, Relay URL, path ID or credential.
+The default implementation returns `None`, and `MobileAdapter::route_evidence`
+does not change lifecycle, authority or transport state. A missing snapshot is
+therefore an unobserved result and must fail closed in any diagnostic export.
+
+The shared crate does not depend on `khor-network` and does not claim that a
+mobile build emits route evidence yet. A future Swift/Kotlin binding must map
+the network layer's already-sanitized local diagnostics into this DTO and keep
+the raw network object private. Until that binding exists, physical iPhone
+evidence must be correlated from the desktop-side `--observe-network` JSONL and
+an explicit mobile action timeline. Loopback or netlab output remains
+`real_device_verified: false`.
