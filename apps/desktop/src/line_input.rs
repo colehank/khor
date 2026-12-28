@@ -83,7 +83,16 @@ impl LineInput {
         input.placeholder = placeholder.into();
         input
     }
-    #[cfg(feature = "browser")]
+    /// A document input currently reuses the mature native input/IME path.
+    /// The P4.3 mount is intentionally a one-line editor shell until the Zed
+    /// text surface is attached. Keeping this constructor separate prevents
+    /// the browser's URL field from becoming the editor's public contract.
+    pub fn document(cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(cx);
+        input.placeholder = "编辑远程文件（Zed 适配器）".into();
+        input
+    }
+
     pub fn replace_if_revision(
         &mut self,
         revision: u64,
