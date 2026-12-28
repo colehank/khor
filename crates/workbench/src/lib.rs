@@ -6,6 +6,7 @@ pub mod durable;
 pub mod editor;
 pub mod git;
 pub mod routing;
+pub mod zed;
 
 pub struct Task {
     pub goal: String,
