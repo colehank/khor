@@ -24,6 +24,7 @@ mod selected_terminal;
 pub mod tasks;
 mod tunnel;
 mod zed;
+mod zed_client;
 pub use journal::{Fetch, HttpResult, Outcome};
 pub use selected_terminal::SelectedTerminal;
 pub(crate) use zed::ZedRegistry;
@@ -31,6 +32,7 @@ pub use zed::{
     ZED_WORKSPACE_VERSION, ZedWorkspaceDiff, ZedWorkspaceDiffReply, ZedWorkspaceDocument,
     ZedWorkspaceOpen, ZedWorkspaceRelease, ZedWorkspaceSave,
 };
+pub use zed_client::RoutingZedWorkspace;
 
 // Vec<u8> JSON needs at most four bytes per byte, plus bounded identity metadata.
 const BODY: usize = 32 * 1024 * 4 + 8192;

@@ -18,8 +18,8 @@ It is not the official Zed editor surface.
 | Save | Revision-checked `SaveRequest` and exact-content confirmation are modeled. | A concrete executor service must compare the remote revision immediately before writing and return the committed revision. |
 | Conflict | Refresh retains a dirty draft and records the remote version. | The remote service and adapter must test stale saves, refresh conflicts, explicit keep-local/accept-remote and revoked grants. |
 | Git diff | The trait asks the backend for a patch. | Git must run in the executor's worktree, with the target and authorization checked there. |
-| Resource lifetime | `ZedAdapter` owns the generic backend, with no lease/revoke protocol. | Open, disconnect, revoke and drop must release remote handles and credentials deterministically. |
-| Transport | The host exposes versioned `/zed/workspace/{open,save,diff,release}` RPCs over the existing authenticated routing QUIC stream. `PeerHost::register_zed_workspace` publishes a `workspace` ResourceGraph entry, and `GitWorkspace` handles are restored from that durable publication. Short-lived grants and leases are revalidated on every request, including after a host restart. | A Workbench-side async transport adapter can implement `ZedRemoteWorkspace` without changing the UI boundary. A real cross-device run remains. |
+| Resource lifetime | `ZedAdapter` owns the generic backend. `AsyncZedAdapter` adds an explicit remote lease release and keeps a revoked view closeable. | Open, disconnect, revoke and drop must release remote handles and credentials deterministically. |
+| Transport | The host exposes versioned `/zed/workspace/{open,save,diff,release}` RPCs over the existing authenticated routing QUIC stream. `PeerHost::register_zed_workspace` publishes a `workspace` ResourceGraph entry, and `GitWorkspace` handles are restored from that durable publication. Short-lived grants and leases are revalidated on every request, including after a host restart. `khor_workbench::AsyncZedAdapter` provides the headless async boundary and explicit lease release without requiring a UI executor. `peer::routing::RoutingZedWorkspace` maps the authenticated `RoutingClient` RPCs to that boundary and retains the lease until explicit release. | The existing GPUI shell uses the synchronous `GitRemoteWorkspace` mount. Replace that shell with the Zed text surface driven by the authenticated async adapter. A real cross-device run remains. |
 | UI | `khor-desktop` has an opt-in GPUI editor window backed by `GitRemoteWorkspace`. It is a minimal one-line shell for the local execution-device path and intentionally does not vendor Zed or pretend to be a remote editor. | Replace the shell with the Zed text surface and mount a real authenticated transport adapter. |
 
 ## Test boundary
@@ -30,6 +30,13 @@ Keep the existing fake transport tests for pure state behavior. They cover
 target-node rejection, call routing, stale-save retention and refresh conflict.
 They remain unit evidence and must not be reported as remote editing
 acceptance.
+
+`AsyncZedAdapter` adds the transport-shaped version of this contract. Its
+deterministic tests prove that an asynchronous open/save/diff sequence keeps
+the same remote-only state rules and calls `release` exactly once when the
+view closes. A target for another execution node is rejected before the
+transport future is created. The tests use an in-memory future and therefore
+remain headless evidence, not a network or device result.
 
 ### Executor integration tests
 
