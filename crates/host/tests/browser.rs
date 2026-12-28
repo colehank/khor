@@ -373,6 +373,25 @@ async fn zed_workspace_rpc_executes_on_the_owner_and_fails_closed_on_revoke_or_p
         .unwrap();
     assert!(diff.patch.contains("+changed"));
 
+    lab.c.grant_zed_workspace("zed", lab.a.id(), 1).unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert!(
+        client
+            .zed_diff(ZedWorkspaceDiff {
+                version: ZED_WORKSPACE_VERSION,
+                node: lab.c.id().to_string(),
+                resource: resource.clone(),
+                generation: generation.clone(),
+                lease: opened.lease.clone(),
+            })
+            .await
+            .is_err(),
+        "expired grants must invalidate existing leases"
+    );
+    lab.c
+        .grant_zed_workspace("zed", lab.a.id(), 60_000)
+        .unwrap();
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
