@@ -193,7 +193,10 @@ impl PeerHost {
                 .map(|s| self.store.session_lock(s))
                 .collect::<Result<_>>()?
         };
-        self.store.update_record::<PairRecord>(|record| {
+        // Pairing changes are low-frequency administrator actions. A routing
+        // flow may briefly hold the same record lock, so wait for bounded
+        // contention instead of surfacing a transient `WouldBlock` to the UI.
+        self.store.update_record_retry::<PairRecord>(|record| {
             if record.node.is_empty() {
                 record.node = self.id.to_string();
             }

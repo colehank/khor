@@ -7,10 +7,22 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
 const MAX_RECORD: u64 = 16 * 1024;
+const ADMIN_LOCK_RETRY: Duration = Duration::from_secs(5);
+const ADMIN_LOCK_BACKOFF: Duration = Duration::from_millis(20);
+
+fn lock_contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    matches!(
+        error.downcast_ref::<std::fs::TryLockError>(),
+        Some(std::fs::TryLockError::WouldBlock)
+    ) || error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+}
 
 #[derive(Clone)]
 pub struct PrivateStore {
@@ -255,6 +267,27 @@ impl PrivateStore {
         edit(&mut record)?;
         self.write_bytes("peers.json", &serde_json::to_vec(&record)?)
     }
+
+    /// Retry only transient administrator-lock contention for a bounded period.
+    /// High-frequency internal updates continue to use the fail-fast
+    /// [`Self::update_record`] path. This is for low-frequency local policy
+    /// transitions, such as pairing changes, that should not lose a user action
+    /// because a routing flow briefly owns the same record lock.
+    pub fn update_record_retry<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        mut edit: impl FnMut(&mut T) -> Result<()>,
+    ) -> Result<()> {
+        let deadline = Instant::now() + ADMIN_LOCK_RETRY;
+        loop {
+            match self.update_record(|record| edit(record)) {
+                Ok(()) => return Ok(()),
+                Err(error) if lock_contended(error.as_ref()) && Instant::now() < deadline => {
+                    std::thread::sleep(ADMIN_LOCK_BACKOFF);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
 }
 
 pub struct Identity(SecretKey);
@@ -264,5 +297,40 @@ impl Identity {
     }
     pub(super) fn key(&self) -> SecretKey {
         self.0.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default, Serialize, serde::Deserialize)]
+    struct Record {
+        value: u32,
+    }
+
+    #[test]
+    fn update_record_retry_waits_for_transient_admin_lock_contention() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            root.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let store = PrivateStore::initialize(root.path()).unwrap();
+        let held = store.lock().unwrap();
+        let writer = store.clone();
+        let thread = std::thread::spawn(move || {
+            writer.update_record_retry::<Record>(|record| {
+                record.value = 1;
+                Ok(())
+            })
+        });
+
+        std::thread::sleep(Duration::from_millis(40));
+        drop(held);
+        thread.join().unwrap().unwrap();
+
+        assert_eq!(store.read_record::<Record>().unwrap().unwrap().value, 1);
     }
 }
