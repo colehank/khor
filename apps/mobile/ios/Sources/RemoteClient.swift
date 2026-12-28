@@ -16,8 +16,10 @@ struct Launch: Encodable {
     let store: String
     let network: Bool
     let selection: Selection
+    let epoch: UInt64?
 
-    init(_ selection: Selection) {
+    init(_ selection: Selection, epoch: UInt64? = nil) {
+        self.epoch = epoch
         let device = URL.applicationSupportDirectory.appendingPathComponent("device", isDirectory: true)
         store = device.path
         network = FileManager.default.fileExists(atPath: device.appendingPathComponent("network.json").path)
@@ -118,7 +120,9 @@ actor RemoteClient: RemoteOperations {
             throw TerminalError.staleBinding
             #endif
         }
-        let reply = khor_transport_open(try packet(Launch(choice)))
+        let launch = Launch(choice, epoch: choice.task == nil ? nil : khor_transport_task_epoch())
+        try Task.checkCancellation()
+        let reply = khor_transport_open(try packet(launch))
         guard reply.code == 0, reply.handle != 0 else { throw TerminalError.rejected(reply.code) }
         handle = reply.handle
         pending = 0

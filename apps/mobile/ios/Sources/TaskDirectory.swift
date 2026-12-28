@@ -133,8 +133,9 @@ actor TaskDirectory {
         try body.write(to: journal, options: [.atomic, .completeFileProtection])
     }
 
-    private func run(_ target: Selection, _ action: Action) throws -> ResultEnvelope {
-        let request = try packet(Envelope(launch: Launch(target), action: action))
+    private func run(_ target: Selection, _ action: Action,
+                     epoch: UInt64 = khor_transport_task_epoch()) throws -> ResultEnvelope {
+        let request = try packet(Envelope(launch: Launch(target, epoch: epoch), action: action))
         try Task.checkCancellation()
         return try decodePage(khor_transport_task(request))
     }
@@ -159,14 +160,17 @@ actor TaskDirectory {
     func create(_ target: Selection, goal: String) throws -> TaskView {
         let title = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title.utf8.count <= 512 else { throw TerminalError.invalidFrame }
-        let store = try run(target, Action(op: "info")).store
+        // A path or lifecycle change between Info and Submit invalidates this
+        // operation. Its original journal entry can only be looked up.
+        let epoch = khor_transport_task_epoch()
+        let store = try run(target, Action(op: "info"), epoch: epoch).store
         try Task.checkCancellation()
         let entry = TaskEntry(actor: target.actor, node: target.node, session: target.session,
                               generation: target.generation, label: title, store: store,
                               request: UUID().uuidString.lowercased())
         try save(entry)
         let action = Action(op: "submit", store: store, request: entry.request, goal: title)
-        return try update(target, entry, run(target, action))
+        return try update(target, entry, run(target, action, epoch: epoch))
     }
 
     func inspect(_ target: Selection, entry: TaskEntry) throws -> TaskView {

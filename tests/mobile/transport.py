@@ -141,6 +141,8 @@ class Bridge:
         for method, args, result in (
             ("directory", [Request], Page),
             ("task", [Request], Page),
+            ("task_epoch", [], c.c_uint64),
+            ("task_reset", [], None),
             ("open", [Request], Reply),
             ("call", [c.c_uint64, c.c_uint64, Request], Reply),
             ("page", [c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint32], Page),

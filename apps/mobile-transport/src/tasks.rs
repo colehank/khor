@@ -5,7 +5,7 @@ use khor_host::peer::{
     Address, DeviceId, DirectEndpoint, NetworkConfig, PeerHost, Result,
     routing::{
         RoutingClient,
-        tasks::{TaskAction, TaskReply},
+        tasks::{TaskAction, TaskAdmission, TaskReply},
     },
     terminal::AuthorityLost,
 };
@@ -14,7 +14,7 @@ use khor_workbench::durable::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -50,6 +50,10 @@ pub(crate) struct Status {
 }
 
 impl Status {
+    pub(crate) fn can_park(&self) -> bool {
+        !self.terminal_denied
+    }
+
     fn from_progress(
         progress: Progress,
         binding: Option<SessionBinding>,
@@ -182,31 +186,86 @@ pub(crate) fn validate_selection(selection: &Open) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn run(
-    store: &Path,
-    network: NetworkConfig,
+/// Only the transport survives between operations. Task metadata, bindings,
+/// file grants and authorization checks are never retained here.
+pub(crate) struct Route {
+    pub(crate) host: PeerHost,
+    pub(crate) endpoint: DirectEndpoint,
+    pub(crate) client: RoutingClient,
+    store: PathBuf,
     selected: Open,
-    action: Intent,
-) -> Result<Status> {
-    let host = PeerHost::open(store)?.with_network(network);
-    if selected.actor != host.id().to_string() || selected.task.is_some() {
-        return Err(Refused.into());
+    target: DeviceId,
+    pub(crate) admission: TaskAdmission,
+    network: NetworkConfig,
+}
+
+impl Route {
+    pub(crate) fn matches(&self, store: &Path, network: &NetworkConfig, selected: &Open) -> bool {
+        let mut target = selected.clone();
+        target.task = None;
+        self.store == store
+            && self.network.same_configuration(network)
+            && self.selected == target
+            && self.check().is_ok()
     }
-    let target = selected.node.parse::<DeviceId>()?;
-    if target.to_string() != selected.node {
-        return Err(Refused.into());
+
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.host.task_admission(self.target)? != self.admission
+            || !self.client.task_channel_open(self.target)
+        {
+            return Err("task channel retired".into());
+        }
+        Ok(())
     }
-    let hint = selected.hint.parse()?;
-    let endpoint = host.bind_address(selected.bind.parse()?).await?;
-    let result = async {
-        let client = host
-            .routing_connect_address(&endpoint, target, hint)
-            .await?;
-        run_connected(&client, &selected, action).await
+
+    pub(crate) async fn dial(
+        store: &Path,
+        network: NetworkConfig,
+        selected: &Open,
+    ) -> Result<Self> {
+        let host = PeerHost::open(store)?.with_network(network.clone());
+        if selected.actor != host.id().to_string() || selected.task.is_some() {
+            return Err(Refused.into());
+        }
+        let target = selected.node.parse::<DeviceId>()?;
+        if target.to_string() != selected.node {
+            return Err(Refused.into());
+        }
+        let admission = host.task_admission(target)?;
+        let hint = selected.hint.parse()?;
+        let endpoint = host.bind_address(selected.bind.parse()?).await?;
+        let client = match host.routing_connect_address(&endpoint, target, hint).await {
+            Ok(client) => client,
+            Err(e) => {
+                endpoint.close().await;
+                return Err(e);
+            }
+        };
+        Ok(Self {
+            host,
+            endpoint,
+            client,
+            store: store.into(),
+            selected: selected.clone(),
+            target,
+            admission,
+            network,
+        })
     }
-    .await;
-    endpoint.close().await;
-    result
+
+    pub(crate) async fn execute(&self, action: Intent) -> Result<Status> {
+        self.check()?;
+        let status = run_connected(&self.client, &self.selected, action).await?;
+        if self.host.task_admission(self.target)? != self.admission {
+            return Err(Refused.into());
+        }
+        Ok(status)
+    }
+
+    pub(crate) async fn close(self) {
+        self.client.close();
+        self.endpoint.close().await;
+    }
 }
 
 async fn run_connected(client: &RoutingClient, selected: &Open, action: Intent) -> Result<Status> {

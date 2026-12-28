@@ -2,6 +2,7 @@
 //! caller memory, credentials, writer epochs or terminal lease objects.
 
 use super::{Command, MobilePeer, Open};
+mod lease;
 use khor_host::peer::NetworkConfig;
 use serde::Deserialize;
 use std::{
@@ -76,6 +77,7 @@ struct Launch {
     store: PathBuf,
     network: bool,
     selection: Open,
+    epoch: Option<u64>,
 }
 
 struct Client {
@@ -138,20 +140,23 @@ fn reserve() -> Result<u64, i32> {
     }
 }
 
-fn prepare(
+fn configuration(
     version: u32,
     store: &std::path::Path,
     use_network: bool,
-) -> Result<(Slot, Runtime, NetworkConfig), i32> {
+) -> Result<NetworkConfig, i32> {
     if version != 1 || !store.is_absolute() || tokio::runtime::Handle::try_current().is_ok() {
         return Err(MALFORMED);
     }
-    let slot = Slot::take()?;
     let network = if use_network {
         NetworkConfig::load(&store.join("network.json")).map_err(|_| REJECTED)?
     } else {
         NetworkConfig::default()
     };
+    Ok(network)
+}
+
+fn worker() -> Result<Runtime, i32> {
     let runtime = Builder::new_multi_thread()
         // Swift cooperative workers have a small stack. Never poll nested
         // transport futures there, including on the first dial after resume.
@@ -161,7 +166,7 @@ fn prepare(
         .enable_all()
         .build()
         .map_err(|_| REJECTED)?;
-    Ok((slot, runtime, network))
+    Ok(runtime)
 }
 
 #[derive(Deserialize)]
@@ -173,13 +178,45 @@ struct TaskRequest {
 
 fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
     let TaskRequest { launch, action } = request.parse()?;
-    let (_slot, runtime, network) = prepare(launch.version, &launch.store, launch.network)?;
-    let result = runtime
+    if launch.selection.task.is_some() {
+        return Err(REJECTED);
+    }
+    let epoch = launch.epoch;
+    let (slot, runtime, network, route) = lease::checkout(&launch)?;
+    let (result, reusable) = runtime
         .block_on(runtime.spawn(async move {
-            super::tasks::run(&launch.store, network, launch.selection, action).await
+            let route = match route {
+                Some(route) => route,
+                None => super::tasks::Route::dial(&launch.store, network, &launch.selection)
+                    .await
+                    .map_err(|e| failure_code(e.as_ref()))?,
+            };
+            if !lease::current(epoch) {
+                route.close().await;
+                return Err(STALE);
+            }
+            let result = route.execute(action).await;
+            // Fail closed. An uncertain write can only be reconciled by its
+            // original request. Never redial and retry it in this operation.
+            if epoch.is_some()
+                && result.as_ref().is_ok_and(super::tasks::Status::can_park)
+                && lease::current(epoch)
+                && route.check().is_ok()
+            {
+                Ok((result, Some(route)))
+            } else {
+                route.close().await;
+                Ok((result, None))
+            }
         }))
-        .map_err(|_| UNAVAILABLE)?
-        .map_err(|error| failure_code(error.as_ref()))?;
+        .map_err(|_| UNAVAILABLE)??;
+    if let (Some(route), Some(epoch)) = (reusable, epoch) {
+        lease::park(runtime, route, slot, epoch)?;
+    }
+    if !lease::current(epoch) {
+        return Err(STALE);
+    }
+    let result = result.map_err(|error| failure_code(error.as_ref()))?;
     serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)
 }
 
@@ -202,7 +239,9 @@ fn directory(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
             .join("network.json")
             .try_exists()
             .map_err(|_| REJECTED)?;
-    let (_slot, runtime, network) = prepare(version, &store, with_network)?;
+    let _slot = Slot::take()?;
+    let network = configuration(version, &store, with_network)?;
+    let runtime = worker()?;
     let id = reserve()?;
     let result = runtime
         .block_on(
@@ -242,15 +281,27 @@ fn page_result(response: Result<Vec<u8>, i32>) -> KhorTransportPage {
 
 fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
     let launch: Launch = request.parse()?;
-    let (slot, runtime, network) = prepare(launch.version, &launch.store, launch.network)?;
+    let epoch = launch.epoch;
+    if epoch.is_some() && launch.selection.task.is_none() {
+        return Err(REJECTED);
+    }
+    let (slot, runtime, network, route) = lease::checkout(&launch)?;
     let handle = reserve()?;
-    let peer =
-        runtime
-            .block_on(runtime.spawn(async move {
-                MobilePeer::open(&launch.store, network, launch.selection).await
-            }))
-            .map_err(|_| REJECTED)?
-            .map_err(|err| failure_code(err.as_ref()))?;
+    let peer = runtime
+        .block_on(runtime.spawn(async move {
+            if !lease::current(epoch) {
+                return Err(STALE);
+            }
+            let mut peer = MobilePeer::open_on(&launch.store, network, launch.selection, route)
+                .await
+                .map_err(|err| failure_code(err.as_ref()))?;
+            if !lease::current(epoch) {
+                peer.close().await;
+                return Err(STALE);
+            }
+            Ok(peer)
+        }))
+        .map_err(|_| REJECTED)??;
     let client = Client {
         runtime,
         peer: Some(peer),

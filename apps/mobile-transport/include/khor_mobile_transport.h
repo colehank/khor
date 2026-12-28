@@ -42,6 +42,11 @@ typedef struct KhorTransportPage {
 /* Code 0 is success. Other values indicate a failed call. A pending number
  * means only that numbered receipt may be queried. Never resubmit input. */
 KhorTransportPage khor_transport_directory(KhorTransportRequest request);
+/* Optional Launch.epoch enables a single short-lived Task channel. The
+ * value is local lifecycle state, never a credential. Invalidate on path,
+ * selection, pairing or application state changes. These two calls do no I/O. */
+uint64_t khor_transport_task_epoch(void);
+void khor_transport_task_reset(void);
 KhorTransportPage khor_transport_task(KhorTransportRequest request);
 KhorTransportReply khor_transport_open(KhorTransportRequest request);
 KhorTransportReply khor_transport_call(uint64_t handle, uint64_t route, KhorTransportRequest request);
