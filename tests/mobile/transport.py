@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import ctypes as c
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -18,6 +19,29 @@ if not __debug__:
     raise RuntimeError("fixture requires assertions")
 
 BIND = "127.0.0.1:0"
+
+
+def exited(pid):
+    assert isinstance(pid, int) and pid > 1
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def finish_sessions(lab):
+    # End acknowledges the kill request. The host still drains the PTY and
+    # publishes final.json. Keep the Node alive to reap it before deleting the
+    # fixture, and require both processes to be gone on macOS as well as Linux.
+    for session in lab.sessions:
+        final = lab.root / "sessions" / session["id"] / "final.json"
+        if not final.is_file():
+            lab.call({"End": lab.target(session)})
+        wait_for(final.is_file)
+        for key in ("shell_pid", "host_pid"):
+            wait_for(lambda: exited(session[key]))
+    lab.sessions.clear()
 
 
 @contextmanager
@@ -83,7 +107,10 @@ def devices(binary, parent, app_store=None, tasks=False, payload=None):
                 if service.poll() is None:
                     service.terminate()
                 service.wait(timeout=10)
-            lab.cleanup()
+            try:
+                finish_sessions(lab)
+            finally:
+                lab.cleanup()
 
 
 class Request(c.Structure):
