@@ -251,6 +251,11 @@ where
         Ok(true)
     }
 
+    /// Geometry queries must not materialize the entire terminal grid.
+    pub fn dimensions(&self) -> (usize, usize) {
+        self.terminal.engine().dimensions()
+    }
+
     pub fn snapshot(&self) -> MobileSnapshot {
         self.terminal.snapshot()
     }

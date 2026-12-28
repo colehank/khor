@@ -26,6 +26,9 @@ mod host {
         Lifecycle, MobileAccess, MobileAdapter, MobileConnectionState, MobileTransport,
     };
 
+    mod frame;
+    pub use frame::*;
+
     pub const KHOR_MOBILE_OK: i32 = 0;
     pub const KHOR_MOBILE_REJECTED: i32 = 1;
     pub const KHOR_MOBILE_INVALID_HANDLE: i32 = -1;
@@ -130,9 +133,57 @@ mod host {
 
     struct FfiSession {
         adapter: MobileAdapter<GhosttyEngine, FfiTransport>,
+        frame: Option<frame::CachedFrame>,
+        reset_failed: bool,
+    }
+
+    impl FfiSession {
+        fn new(engine: GhosttyEngine) -> Self {
+            let mut adapter = MobileAdapter::new(engine, FfiTransport::default());
+            adapter.set_access(MobileAccess::Observe);
+            Self {
+                adapter,
+                frame: None,
+                reset_failed: false,
+            }
+        }
+
+        fn invalidate(&mut self) {
+            self.frame = None;
+            self.adapter.transport_mut().close();
+        }
+
+        // Replacement also discards scrollback, terminal modes and partial escape sequences.
+        fn reset(&mut self) -> Result<(), i32> {
+            let (columns, lines) = self.adapter.dimensions();
+            let lifecycle = self.adapter.lifecycle();
+            self.frame = None;
+            self.adapter.detach();
+            self.reset_failed = true;
+            let engine = GhosttyEngine::new(columns, lines).ok_or(KHOR_MOBILE_INTERNAL_ERROR)?;
+            *self = Self::new(engine);
+            self.adapter.set_lifecycle(lifecycle);
+            Ok(())
+        }
     }
 
     static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+
+    // Never wrap back to a live handle or generation, even across UI threads.
+    fn next_id(counter: &AtomicU64) -> Option<u64> {
+        let mut id = counter.load(Ordering::Relaxed);
+        loop {
+            match counter.compare_exchange_weak(
+                id,
+                id.checked_add(1)?,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(id),
+                Err(actual) => id = actual,
+            }
+        }
+    }
 
     // libghostty-vt is intentionally thread-confined. Native hosts must call all
     // functions for a handle on the thread that created it, normally the UI
@@ -187,11 +238,11 @@ mod host {
     }
 
     fn status_for(session: &FfiSession, code: i32) -> KhorMobileStatus {
-        let snapshot = session.adapter.snapshot();
+        let (columns, lines) = session.adapter.dimensions();
         let transport = session.adapter.transport();
         KhorMobileStatus {
             code,
-            lifecycle: match snapshot.lifecycle {
+            lifecycle: match session.adapter.lifecycle() {
                 Lifecycle::Foreground => KHOR_MOBILE_FOREGROUND,
                 Lifecycle::Background => KHOR_MOBILE_BACKGROUND,
             },
@@ -206,9 +257,9 @@ mod host {
                 MobileAccess::Control => KHOR_MOBILE_CONTROL,
             },
             reserved: 0,
-            authority: snapshot.authority.unwrap_or(0),
-            columns: snapshot.columns as u32,
-            lines: snapshot.lines as u32,
+            authority: session.adapter.authority().unwrap_or(0),
+            columns: columns as u32,
+            lines: lines as u32,
             pending_input: transport.input.len() as u32,
             pending_response: transport.responses.len() as u32,
             pending_resize: transport.resizes.len() as u32,
@@ -241,10 +292,10 @@ mod host {
         let Some(engine) = GhosttyEngine::new(columns as usize, lines as usize) else {
             return 0;
         };
-        let session = FfiSession {
-            adapter: MobileAdapter::new(engine, FfiTransport::default()),
+        let session = FfiSession::new(engine);
+        let Some(handle) = next_id(&NEXT_HANDLE) else {
+            return 0;
         };
-        let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed).max(1);
         SESSIONS.with(|sessions| {
             let Ok(mut sessions) = sessions.try_borrow_mut() else {
                 return 0;
@@ -283,6 +334,19 @@ mod host {
             if authority == 0 {
                 return KHOR_MOBILE_INVALID_ARGUMENT;
             }
+            if session.adapter.lifecycle() != Lifecycle::Foreground {
+                return KHOR_MOBILE_REJECTED;
+            }
+            if session.adapter.authority() == Some(authority) {
+                return result_for_bool(
+                    session.adapter.connection_state() == MobileConnectionState::Ready,
+                );
+            }
+            if (session.reset_failed || session.adapter.authority().is_some())
+                && session.reset().is_err()
+            {
+                return KHOR_MOBILE_INTERNAL_ERROR;
+            }
             session.adapter.attach(authority);
             KHOR_MOBILE_OK
         })
@@ -292,8 +356,9 @@ mod host {
     #[unsafe(no_mangle)]
     pub extern "C" fn khor_mobile_detach(handle: u64) -> i32 {
         with_session(handle, |session| {
-            session.adapter.detach();
-            KHOR_MOBILE_OK
+            session
+                .reset()
+                .map_or_else(|code| code, |()| KHOR_MOBILE_OK)
         })
         .unwrap_or_else(|code| code)
     }
@@ -306,6 +371,7 @@ mod host {
                 KHOR_MOBILE_OK
             }
             KHOR_MOBILE_BACKGROUND => {
+                session.invalidate();
                 session.adapter.set_lifecycle(Lifecycle::Background);
                 KHOR_MOBILE_OK
             }
@@ -318,10 +384,15 @@ mod host {
     pub extern "C" fn khor_mobile_set_access(handle: u64, access: u8) -> i32 {
         with_session(handle, |session| match access {
             KHOR_MOBILE_OBSERVE => {
+                session.invalidate();
                 session.adapter.set_access(MobileAccess::Observe);
                 KHOR_MOBILE_OK
             }
             KHOR_MOBILE_CONTROL => {
+                if session.adapter.connection_state() != MobileConnectionState::Ready {
+                    return KHOR_MOBILE_REJECTED;
+                }
+                session.frame = None;
                 session.adapter.set_access(MobileAccess::Control);
                 KHOR_MOBILE_OK
             }
@@ -333,6 +404,7 @@ mod host {
     #[unsafe(no_mangle)]
     pub extern "C" fn khor_mobile_begin_reconnect(handle: u64) -> i32 {
         with_session(handle, |session| {
+            session.invalidate();
             session.adapter.begin_reconnect();
             KHOR_MOBILE_OK
         })
@@ -366,6 +438,7 @@ mod host {
             if let Err(code) = check_authority(session, authority) {
                 return code;
             }
+            session.frame = None;
             session
                 .adapter
                 .feed_output(&bytes[..len as usize])
@@ -410,6 +483,7 @@ mod host {
             if let Err(code) = check_authority(session, authority) {
                 return code;
             }
+            session.frame = None;
             session
                 .adapter
                 .apply_touch(khor_mobile::TouchAction::Resize {
@@ -483,6 +557,12 @@ mod host {
     mod tests {
         use super::*;
 
+        fn attach_control(handle: u64, authority: u64) -> i32 {
+            assert_eq!(khor_mobile_attach(handle, authority), KHOR_MOBILE_OK);
+            assert_eq!(khor_mobile_status(handle).access, KHOR_MOBILE_OBSERVE);
+            khor_mobile_set_access(handle, KHOR_MOBILE_CONTROL)
+        }
+
         fn packed(bytes: &[u8]) -> (u64, u8) {
             assert!(bytes.len() <= 8);
             let mut value = [0; 8];
@@ -498,7 +578,7 @@ mod host {
                 khor_mobile_send_input(handle, 7, 0x61, 1),
                 KHOR_MOBILE_STALE_AUTHORITY
             );
-            assert_eq!(khor_mobile_attach(handle, 7), KHOR_MOBILE_OK);
+            assert_eq!(attach_control(handle, 7), KHOR_MOBILE_OK);
             let (packed, len) = packed(b"ls");
             assert_eq!(
                 khor_mobile_send_input(handle, 7, packed, len),
@@ -555,7 +635,7 @@ mod host {
         #[test]
         fn terminal_output_and_resize_are_available_to_native_host() {
             let handle = khor_mobile_create(80, 24);
-            assert_eq!(khor_mobile_attach(handle, 13), KHOR_MOBILE_OK);
+            assert_eq!(attach_control(handle, 13), KHOR_MOBILE_OK);
             let (packed, len) = packed(b"ok");
             assert_eq!(
                 khor_mobile_feed_chunk(handle, 13, packed, len),
@@ -570,7 +650,7 @@ mod host {
         #[test]
         fn replacing_authority_clears_old_transport_queues() {
             let handle = khor_mobile_create(80, 24);
-            assert_eq!(khor_mobile_attach(handle, 23), KHOR_MOBILE_OK);
+            assert_eq!(attach_control(handle, 23), KHOR_MOBILE_OK);
             let (input, input_len) = packed(b"old");
             assert_eq!(
                 khor_mobile_send_input(handle, 23, input, input_len),
@@ -585,7 +665,7 @@ mod host {
             assert_eq!(before.pending_input, 1);
             assert_eq!(before.pending_response, 1);
 
-            assert_eq!(khor_mobile_attach(handle, 24), KHOR_MOBILE_OK);
+            assert_eq!(attach_control(handle, 24), KHOR_MOBILE_OK);
             let after = khor_mobile_status(handle);
             assert_eq!(after.authority, 24);
             assert_eq!(after.pending_input, 0);
@@ -609,7 +689,7 @@ mod host {
         #[test]
         fn queues_reject_before_unbounded_growth() {
             let handle = khor_mobile_create(80, 24);
-            assert_eq!(khor_mobile_attach(handle, 31), KHOR_MOBILE_OK);
+            assert_eq!(attach_control(handle, 31), KHOR_MOBILE_OK);
             let (input, input_len) = packed(b"x");
             for _ in 0..KHOR_MOBILE_MAX_QUEUE_MESSAGES {
                 assert_eq!(
@@ -678,7 +758,7 @@ mod host {
 
             let handle = khor_mobile_create(80, 24);
             assert_ne!(handle, 0);
-            assert_eq!(khor_mobile_attach(handle, 19), KHOR_MOBILE_OK);
+            assert_eq!(attach_control(handle, 19), KHOR_MOBILE_OK);
             assert_eq!(
                 khor_mobile_send_input(handle, 19, 0, 9),
                 KHOR_MOBILE_INVALID_ARGUMENT

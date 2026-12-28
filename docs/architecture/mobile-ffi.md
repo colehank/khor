@@ -10,7 +10,7 @@ write gating.
 
 The checked-in C header is `apps/mobile-ffi/include/khor_mobile_ffi.h`. The ABI
 uses only `extern "C"` functions, opaque `uint64_t` handles, bounded integers and
-a `KhorMobileStatus` value. No Rust pointer, string, socket address, Relay URL,
+fixed-size status, frame, page and theme values. No borrowed pointer, socket address, Relay URL,
 credential or transport object crosses the boundary.
 
 `khor_mobile_create(columns, lines)` returns a handle, or zero for invalid
@@ -33,6 +33,32 @@ lifetime contract. Each input and response queue is bounded to 128 messages and
 `KHOR_MOBILE_REJECTED` and never grows. Replacing an authority, detaching or
 destroying a host clears all queued messages before the next authority can
 write, so an old session's bytes cannot be drained through a new session.
+Suspension, reconnect and downgrade discard pending writes too. Every fresh
+attachment starts in observe mode. Replacing an authority or detaching resets
+the parser, visible cells and scrollback. A foreground host must explicitly
+grant control after validating the current capability.
+
+## Visible frames
+
+Call `khor_mobile_frame(handle, authority, dark)` once per redraw, then read
+`khor_mobile_frame_page(handle, authority, generation, index)` from zero
+until exactly `byte_count` bytes have arrived. Each page owns up to 1024 bytes.
+The [C header](../../apps/mobile-ffi/include/khor_mobile_ffi.h) defines the
+little-endian record layout. Cells may span pages. The frame is capped at
+4 MiB and only one capture is cached per handle. A new capture, terminal
+output, scroll, resize, capability or lifecycle change invalidates that cache.
+A detached, suspended, reconnecting or mismatched reader receives no bytes.
+Discard the entire result on an error, including pages already read. Clear
+native copies and uncommitted text immediately upon revocation or replacement.
+
+The frame contains visible cells only. Hidden glyphs are omitted, inverse is
+resolved, widths are terminal columns, and foreground/background colors are
+packed sRGB values. `khor_mobile_theme` exports shared opaque-surface tokens.
+`khor_mobile_scroll` applies signed libghostty viewport deltas locally.
+`khor_mobile_scroll_to_bottom` returns to live output. Both work in observe
+mode. Native bindings must also bind asynchronous callbacks to the current
+transport generation, since the renderer cannot authenticate sessions or
+revocations itself.
 
 ## Lifecycle contract
 
