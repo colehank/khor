@@ -116,13 +116,33 @@ impl GitWorkspace {
         Ok(Self { root })
     }
 
+    /// Keep the exact, canonical directory that was published, including
+    /// when it is a subdirectory of a larger repository.
+    pub fn open_published(path: &Path) -> Result<Self, GitError> {
+        if fs::canonicalize(path).map_err(GitError::Io)? != path {
+            return Err(GitError::InvalidPath);
+        }
+        let repository = Self::open(path)?;
+        if path
+            .strip_prefix(repository.root())
+            .map_err(|_| GitError::InvalidPath)?
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+        {
+            return Err(GitError::InvalidPath);
+        }
+        Ok(Self {
+            root: path.to_owned(),
+        })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
 
     /// Return the repository state using porcelain v1's machine-readable form.
     pub fn status(&self) -> Result<Vec<GitFile>, GitError> {
-        let output = Self::git_at(&self.root, ["status", "--porcelain=v1", "-z"])?;
+        let output = Self::git_at(&self.root, ["status", "--porcelain=v1", "-z", "--", "."])?;
         let bytes = output.into_bytes();
         let mut fields = bytes.split(|byte| *byte == 0).peekable();
         let mut files = Vec::new();
@@ -195,6 +215,7 @@ impl GitWorkspace {
             vec![
                 "diff".into(),
                 "--no-ext-diff".into(),
+                "--no-textconv".into(),
                 "--no-color".into(),
                 "--".into(),
                 relative.as_os_str().to_owned(),
@@ -217,12 +238,18 @@ impl GitWorkspace {
     }
 
     fn relative_file(&self, path: &Path) -> Result<PathBuf, GitError> {
-        if path.as_os_str().is_empty() || path.is_absolute() {
+        if path.as_os_str().is_empty()
+            || path.is_absolute()
+            || fs::canonicalize(&self.root).map_err(GitError::Io)? != self.root
+        {
             return Err(GitError::InvalidPath);
         }
         let mut relative = PathBuf::new();
         for component in path.components() {
             match component {
+                Component::Normal(value) if value.eq_ignore_ascii_case(".git") => {
+                    return Err(GitError::InvalidPath);
+                }
                 Component::Normal(value) => relative.push(value),
                 Component::CurDir => {}
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
@@ -246,7 +273,12 @@ impl GitWorkspace {
                 return Err(GitError::NotFile);
             }
         }
-        if fs::symlink_metadata(&full).map_err(GitError::Io)?.is_file() {
+        let metadata = fs::symlink_metadata(&full).map_err(GitError::Io)?;
+        #[cfg(unix)]
+        if metadata.is_file() && std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+            return Err(GitError::InvalidPath);
+        }
+        if metadata.is_file() {
             Ok(relative)
         } else {
             Err(GitError::NotFile)
@@ -265,6 +297,7 @@ impl GitWorkspace {
             .collect::<Vec<_>>()
             .join(" ");
         let output = Command::new("git")
+            .arg("--literal-pathspecs")
             .args(&args)
             .current_dir(directory)
             .output()
@@ -416,6 +449,50 @@ mod tests {
                 DocumentTarget::new("node".into(), "link.txt".into(), "generation".into()).unwrap(),
                 true
             ),
+            Err(GitError::InvalidPath)
+        ));
+    }
+
+    #[test]
+    fn published_subdirectory_never_expands_to_the_repository() {
+        let dir = repository();
+        let child = dir.path().canonicalize().unwrap().join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("README.md"), "selected").unwrap();
+        fs::write(dir.path().join("README.md"), "outside").unwrap();
+        let workspace = GitWorkspace::open_published(&child).unwrap();
+        assert_eq!(workspace.root(), child);
+        assert_eq!(
+            workspace.open_buffer(target(), false).unwrap().content(),
+            "selected"
+        );
+        assert_eq!(workspace.status().unwrap().len(), 1);
+        assert_eq!(workspace.diff("README.md").unwrap(), "");
+    }
+
+    #[test]
+    fn git_metadata_cannot_be_a_document() {
+        let dir = repository();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut chosen = target();
+        chosen.resource = ".git/config".into();
+        assert!(matches!(
+            workspace.open_buffer(chosen, false),
+            Err(GitError::InvalidPath)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn published_file_names_are_literal_pathspecs_and_never_hard_links() {
+        let dir = repository();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        fs::write(dir.path().join("*"), "literal").unwrap();
+        fs::write(dir.path().join("README.md"), "unrelated change").unwrap();
+        assert_eq!(workspace.diff("*").unwrap(), "");
+        fs::hard_link(dir.path().join("README.md"), dir.path().join("link")).unwrap();
+        assert!(matches!(
+            workspace.open_buffer(target(), false),
             Err(GitError::InvalidPath)
         ));
     }
