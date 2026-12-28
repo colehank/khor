@@ -38,3 +38,22 @@ bash tools/architecture/check-cli-budget.sh target/release/khor-cli
 ## P1 · 首个 Linux 基线
 
 真实 Unix Node／PTY 宿主的空闲、10000 条合成历史、1／10／50 路及镜像引用释放已经建立 [实测基线](runtime-validation.md#2026-12-19-linux-x86_64-实测)。原始 `/proc` 数据、分角色 PSS／RSS、创建和交互分位数、采样限制及复现命令一并保留。该数据来自隔离 tmpfs 的短测；不能当作持久盘、跨平台或长稳门通过。原 P0 CLI 上限保持不变。
+
+## CLI package dispatch 的体积证据
+
+插件目录安装与升级让 `khor-cli` 增加了 package directory 的校验和事务发布路径。
+为保持 P0 的 1 MiB 上限，只对 `khor-cli` 和 `khor-runtime` 的 release profile 使用
+`opt-level = "s"`，不改变 workspace 默认值，也不放宽预算。命令行为和 JSON 输出保持不变。
+
+在同一台 macOS 构建机上的 size diff 如下。Linux x86_64 的门禁仍以
+`tools/architecture/check-cli-budget.sh` 的原始产物检查为准。
+
+| 构建 | CLI 文件 | `.text` | 备注 |
+|---|---:|---:|---|
+| `origin/rebuild`，默认 release | 977.3 KiB | 476.3 KiB | 既有基线 |
+| package directory，默认 release | 997.3 KiB | 488.4 KiB | 超出 Linux 预算 |
+| package directory，`khor-cli` 与 `khor-runtime` 使用 `opt-level = "s"` | 951.7 KiB | 443.7 KiB | 低于 1 MiB |
+
+`cargo bloat` 显示新增体积主要集中在 `read_package_source`、`install_source` 和
+`upgrade_source`。目录枚举同时保留路径、符号链接、额外文件和总大小检查，避免通过
+删除安全边界来换取体积。Linux CI 通过后再把该测量作为当前提交的门禁证据。

@@ -136,7 +136,7 @@ and `KHOR_PACKAGE_ROOT` supplies the default when present. Otherwise the
 default is `~/.khor/packages`.
 
 ```sh
-khor-cli --root ./catalog package install package.json
+khor-cli --root ./catalog package install author-package/
 khor-cli --root ./catalog helper install author.local helper.json
 khor-cli --root ./catalog package list
 khor-cli --root ./catalog helper inspect author.local
@@ -144,12 +144,33 @@ khor-cli --root ./catalog helper run author.local request.json \
   --allow package.read --timeout-ms 1000 \
   --max-output-bytes 65536 --max-memory-bytes 16777216
 khor-cli --root ./catalog helper revoke author.local
-khor-cli --root ./catalog package upgrade package-1.1.0.json
+khor-cli --root ./catalog package upgrade author-package-1.1.0/
 khor-cli --root ./catalog package uninstall author.local
 ```
 
-Package and helper source files must be regular, non-symlink files and are
-bounded to 256 KiB before parsing. Commands emit deterministic JSON records so
-an audit log can capture the manifest, selected policy and lifecycle result.
-The CLI does not add a download path or a dynamic loader. `plugin` is accepted
-as an alias for `package` to keep the local author vocabulary explicit.
+`package install` and `package upgrade` accept either the legacy manifest file
+or a complete local package directory. A directory contains `manifest.json`,
+an optional `helper.json`, and the one regular executable named by that helper
+manifest. Symlinks, extra files, absolute or parent paths, oversized files,
+incompatible versions, and malformed metadata are rejected before a staging
+directory is published. An upgrade validates the complete replacement first
+and retains the old package if validation or publication fails. Once the new
+directory is published and the parent directory is synced, the new version
+stays active even if best-effort cleanup of a hidden backup is temporarily
+unavailable. Hidden backups are ignored by discovery and can be reclaimed by a
+later maintenance pass. Package and helper source files are bounded to 256 KiB before parsing, while a helper
+executable has a separate package size budget. Commands emit deterministic JSON
+records so an audit log can capture the manifest, selected policy and lifecycle
+result.
+
+The CLI does not add a download path, signature verifier, dynamic loader or OS
+sandbox. A local package directory gives an independent author a distribution
+boundary without requiring the author to compile Khor, while the Host still
+owns authorization and execution. Revoking a helper stops a monitored in-flight
+call. The current catalog does not yet maintain a process registry that can
+force-kill an already-running helper during package uninstall. That is a
+separate runtime-reclamation requirement and is not claimed by this package
+directory boundary.
+
+`plugin` is accepted as an alias for `package` to keep the local author
+vocabulary explicit.

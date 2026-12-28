@@ -10,10 +10,13 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MANIFEST: &str = "manifest.json";
+const MAX_PACKAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PACKAGE_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,6 +124,57 @@ impl Catalog {
         self.install_manifest(&read_manifest_file(path.as_ref())?)
     }
 
+    /// Install either a legacy manifest file or a complete local package
+    /// directory. Directory packages are validated and published atomically.
+    pub fn install_source(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
+        let path = path.as_ref();
+        let metadata = fs::symlink_metadata(path)?;
+        if metadata.is_dir() {
+            self.install_package_dir(path)
+        } else {
+            self.install_manifest_file(path)
+        }
+    }
+
+    /// Install a complete local package directory without executing it.
+    ///
+    /// The directory is limited to the package manifest, an optional helper
+    /// manifest, and the one helper program named by that manifest. All
+    /// entries are copied into a private staging directory and published with
+    /// one rename, so a malformed package cannot leave a partial install.
+    pub fn install_package_dir(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
+        let source = read_package_source(path.as_ref())?;
+        self.ensure_root()?;
+        let target = self.package_dir(&source.package.id)?;
+        if symlink_metadata(&target)?.is_some() {
+            return Err(Error::AlreadyInstalled);
+        }
+        let temporary = self.staging_dir(&source.package.id)?;
+        let result = (|| {
+            copy_package_source(&source, &temporary)?;
+            fs::rename(&temporary, &target)?;
+            // A directory rename is the publication point.  If persisting the
+            // parent directory fails, remove the newly published target before
+            // returning so an error never leaves a package that the caller was
+            // told was not installed.
+            if let Err(error) = sync_directory(&self.root) {
+                let _ = fs::remove_dir_all(&target);
+                return Err(error);
+            }
+            Ok(source.package.clone())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&temporary);
+            // `temporary` no longer exists after a successful rename.  This
+            // covers a failure from the fsync above when the best-effort
+            // rollback in the closure could not remove the target.
+            if symlink_metadata(&target).is_ok_and(|entry| entry.is_some()) {
+                let _ = fs::remove_dir_all(&target);
+            }
+        }
+        result
+    }
+
     /// Install a package-local helper declaration after the package metadata
     /// exists. The declaration is metadata only and never starts a process.
     pub fn install_helper_manifest(&self, id: &str, bytes: &[u8]) -> Result<HelperManifest, Error> {
@@ -222,6 +276,61 @@ impl Catalog {
         Ok(package)
     }
 
+    /// Upgrade either a legacy manifest file or a complete local package
+    /// directory. Directory upgrades retain the old package on any failure.
+    pub fn upgrade_source(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
+        let path = path.as_ref();
+        let metadata = fs::symlink_metadata(path)?;
+        if metadata.is_dir() {
+            self.upgrade_package_dir(path)
+        } else {
+            self.upgrade_manifest_file(path)
+        }
+    }
+
+    /// Upgrade a package directory transactionally. The old directory is
+    /// retained until the fully validated replacement has been published.
+    pub fn upgrade_package_dir(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
+        let source = read_package_source(path.as_ref())?;
+        self.ensure_root()?;
+        let target = self.package_dir(&source.package.id)?;
+        let current = self.read(&source.package.id)?.ok_or(Error::NotInstalled)?;
+        if parse_version(&source.package.version) <= parse_version(&current.version) {
+            return Err(Error::Downgrade);
+        }
+        let temporary = self.staging_dir(&source.package.id)?;
+        let backup = self
+            .root
+            .join(format!(".{}.backup-{}", source.package.id, unique_suffix()));
+        let result = (|| {
+            copy_package_source(&source, &temporary)?;
+            fs::rename(&target, &backup)?;
+            if let Err(error) = fs::rename(&temporary, &target) {
+                let _ = fs::rename(&backup, &target);
+                return Err(Error::Io(error));
+            }
+            if let Err(error) = sync_directory(&self.root) {
+                let _ = fs::remove_dir_all(&target);
+                let _ = fs::rename(&backup, &target);
+                return Err(error);
+            }
+            // Publication has succeeded.  Keep the new version active even if
+            // deleting the hidden backup is temporarily unavailable.  A
+            // stale hidden backup is ignored by discovery and can be removed
+            // by a later maintenance pass without exposing a half-upgraded
+            // package to callers.
+            let _ = fs::remove_dir_all(&backup);
+            Ok(source.package.clone())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&temporary);
+            if symlink_metadata(&backup)?.is_some() && symlink_metadata(&target)?.is_none() {
+                let _ = fs::rename(&backup, &target);
+            }
+        }
+        result
+    }
+
     pub fn uninstall(&self, id: &str) -> Result<bool, Error> {
         validate_id(id)?;
         let target = self.package_dir(id)?;
@@ -308,6 +417,15 @@ impl Catalog {
         validate_id(id)?;
         Ok(self.root.join(id))
     }
+
+    fn staging_dir(&self, id: &str) -> Result<PathBuf, Error> {
+        let path = self.root.join(format!(".{id}.install-{}", unique_suffix()));
+        if symlink_metadata(&path)?.is_some() {
+            return Err(Error::Corrupt);
+        }
+        fs::create_dir(&path)?;
+        Ok(path)
+    }
 }
 
 fn validate_id(id: &str) -> Result<(), Error> {
@@ -359,6 +477,115 @@ fn write_helper_manifest(path: &Path, helper: &HelperManifest) -> Result<(), Err
 }
 
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
+
+#[derive(Debug)]
+struct PackageSource {
+    package: PackageManifest,
+    helper: Option<HelperManifest>,
+    program: Option<PathBuf>,
+}
+
+fn read_package_source(path: &Path) -> Result<PackageSource, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(Error::Io)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(Error::Corrupt);
+    }
+    let package = PackageManifest::from_json(&read_manifest_file(&path.join(MANIFEST))?)?;
+    let helper_path = path.join(crate::helper::MANIFEST);
+    let helper = match symlink_metadata(&helper_path)? {
+        None => None,
+        Some(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(Error::Corrupt);
+        }
+        Some(_) => Some(
+            HelperManifest::from_json(&read_manifest_file(&helper_path)?)
+                .map_err(map_helper_error)
+                .and_then(|helper| {
+                    helper.validate_for(&package).map_err(map_helper_error)?;
+                    validate_package_program(&helper.program)?;
+                    Ok(helper)
+                })?,
+        ),
+    };
+    let program = helper.as_ref().map(|helper| path.join(&helper.program));
+    let program_name = helper.as_ref().map(|helper| helper.program.as_str());
+    let mut total = 0_u64;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or(Error::Corrupt)?;
+        let entry_type = entry.file_type()?;
+        if entry_type.is_symlink()
+            || (name != MANIFEST && name != crate::helper::MANIFEST && Some(name) != program_name)
+        {
+            return Err(Error::InvalidManifest);
+        }
+        let entry_metadata = entry.metadata()?;
+        if !entry_metadata.is_file() {
+            return Err(Error::InvalidManifest);
+        }
+        total = total.saturating_add(entry_metadata.len());
+        if total > MAX_PACKAGE_BYTES || entry_metadata.len() > MAX_PACKAGE_FILE_BYTES {
+            return Err(Error::InvalidManifest);
+        }
+    }
+    Ok(PackageSource {
+        package,
+        helper,
+        program,
+    })
+}
+
+fn copy_package_source(source: &PackageSource, destination: &Path) -> Result<(), Error> {
+    write_manifest(&destination.join(MANIFEST), &source.package)?;
+    if let Some(helper) = &source.helper {
+        write_helper_manifest(&destination.join(crate::helper::MANIFEST), helper)?;
+    }
+    if let Some(program) = &source.program {
+        let target = destination.join(program.file_name().ok_or(Error::InvalidManifest)?);
+        copy_package_file(program, &target)?;
+    }
+    sync_directory(destination)?;
+    Ok(())
+}
+
+fn copy_package_file(source: &Path, destination: &Path) -> Result<(), Error> {
+    let metadata = fs::symlink_metadata(source).map_err(Error::Io)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::InvalidManifest);
+    }
+    if metadata.len() > MAX_PACKAGE_FILE_BYTES {
+        return Err(Error::InvalidManifest);
+    }
+    fs::copy(source, destination)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            destination,
+            fs::Permissions::from_mode(metadata.permissions().mode()),
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_package_program(program: &str) -> Result<(), Error> {
+    if program == MANIFEST || program == crate::helper::MANIFEST {
+        return Err(Error::InvalidManifest);
+    }
+    let mut components = Path::new(program).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err(Error::InvalidManifest),
+    }
+}
+
+fn unique_suffix() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_else(|_| std::process::id() as u128)
+}
 
 fn read_manifest_file(path: &Path) -> Result<Vec<u8>, Error> {
     let metadata = fs::symlink_metadata(path).map_err(Error::Io)?;

@@ -113,3 +113,74 @@ fn package_and_helper_lifecycle_is_a_local_auditable_cli_surface() {
         json!([])
     );
 }
+
+#[test]
+fn cli_installs_and_upgrades_a_local_package_directory_transactionally() {
+    let files = tempfile::tempdir().unwrap();
+    let catalog = files.path().join("catalog");
+    let first = files.path().join("package-1");
+    fs::create_dir(&first).unwrap();
+    fs::write(
+        first.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "id": "directory.author",
+            "version": "1.0.0",
+            "api_version": 1,
+            "capabilities": ["author.run"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let installed = run(&catalog, &["package", "install", first.to_str().unwrap()]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&installed.stdout).unwrap()["version"],
+        "1.0.0"
+    );
+
+    let invalid = files.path().join("package-invalid");
+    fs::create_dir(&invalid).unwrap();
+    fs::write(
+        invalid.join("manifest.json"),
+        br#"{"id":"directory.author","version":"2.0.0","api_version":99,"capabilities":["author.run"]}"#,
+    )
+    .unwrap();
+    let failed = Command::new(env!("CARGO_BIN_EXE_khor-cli"))
+        .args([
+            "--root",
+            catalog.to_str().unwrap(),
+            "package",
+            "upgrade",
+            invalid.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let listed = run(&catalog, &["package", "list"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&listed.stdout).unwrap()[0]["version"],
+        "1.0.0"
+    );
+
+    let upgraded = files.path().join("package-2");
+    fs::create_dir(&upgraded).unwrap();
+    fs::write(
+        upgraded.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "id": "directory.author",
+            "version": "2.0.0",
+            "api_version": 1,
+            "capabilities": ["author.run"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    run(
+        &catalog,
+        &["package", "upgrade", upgraded.to_str().unwrap()],
+    );
+    run(&catalog, &["package", "uninstall", "directory.author"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&run(&catalog, &["package", "list"]).stdout).unwrap(),
+        json!([])
+    );
+}

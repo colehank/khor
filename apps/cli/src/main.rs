@@ -19,7 +19,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const USAGE: &str = "usage: khor-cli [--root PATH] demo [text]\n       khor-cli [--root PATH] package install MANIFEST.json\n       khor-cli [--root PATH] package upgrade MANIFEST.json\n       khor-cli [--root PATH] package uninstall PACKAGE_ID\n       khor-cli [--root PATH] package list\n       khor-cli [--root PATH] helper install PACKAGE_ID HELPER.json\n       khor-cli [--root PATH] helper inspect PACKAGE_ID\n       khor-cli [--root PATH] helper revoke PACKAGE_ID\n       khor-cli [--root PATH] helper run PACKAGE_ID REQUEST.json [--allow PERMISSION] [--timeout-ms N] [--max-output-bytes N] [--max-memory-bytes N]";
+const USAGE: &str = "usage: khor-cli [--root PATH] demo [text]\n       khor-cli [--root PATH] package install MANIFEST.json|PACKAGE_DIR\n       khor-cli [--root PATH] package upgrade MANIFEST.json|PACKAGE_DIR\n       khor-cli [--root PATH] package uninstall PACKAGE_ID\n       khor-cli [--root PATH] package list\n       khor-cli [--root PATH] helper install PACKAGE_ID HELPER.json\n       khor-cli [--root PATH] helper inspect PACKAGE_ID\n       khor-cli [--root PATH] helper revoke PACKAGE_ID\n       khor-cli [--root PATH] helper run PACKAGE_ID REQUEST.json [--allow PERMISSION] [--timeout-ms N] [--max-output-bytes N] [--max-memory-bytes N]";
 const MAX_CLI_REQUEST_BYTES: usize = 256 * 1024;
 
 fn main() -> Result<(), String> {
@@ -73,14 +73,16 @@ fn run_demo(args: &[String]) -> Result<(), String> {
 fn run_package(args: &[String], catalog: &Catalog) -> Result<(), String> {
     match (args.first().map(String::as_str), args.get(1), args.len()) {
         (Some("install"), Some(manifest), 2) => {
+            let source = Path::new(manifest);
             let package = catalog
-                .install_manifest_file(manifest)
+                .install_source(source)
                 .map_err(|error| format!("package install failed: {error:?}"))?;
             print_json(&package)
         }
         (Some("upgrade"), Some(manifest), 2) => {
+            let source = Path::new(manifest);
             let package = catalog
-                .upgrade_manifest_file(manifest)
+                .upgrade_source(source)
                 .map_err(|error| format!("package upgrade failed: {error:?}"))?;
             print_json(&package)
         }

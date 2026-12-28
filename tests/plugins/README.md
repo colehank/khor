@@ -15,11 +15,15 @@ The harness runs the three authoritative suites for the current P6 slice.
 
 - `khor-markdown-export` proves deterministic fenced Markdown output, Unicode
   preservation, and manifest compatibility.
-- `khor-runtime::helper_boundary` proves metadata-only installation, permission
-  denial before spawn, timeout/output/RSS budgets, package-version matching,
-  running-helper revocation, and uninstall cleanup.
+- `khor-runtime::helper_boundary` proves metadata-only installation, clean
+  helper execution context, permission denial before spawn, timeout/output/RSS
+  budgets, package-version matching, running-helper revocation, and uninstall
+  cleanup.
+- `khor-runtime::package_directory` proves an independent package directory
+  can copy and run a helper, rejects symlinks and extra files, and retains the
+  old version after a failed upgrade.
 - `khor-cli::package` proves an author can install, inspect, revoke, upgrade,
-  and uninstall a local package through JSON CLI records.
+  and uninstall a local package or package directory through JSON CLI records.
 
 The JSON summary includes `real_device_verified: false` and
 `os_sandbox_verified: false` deliberately. Declared permissions are checked by
