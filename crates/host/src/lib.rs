@@ -130,5 +130,5 @@ impl Executor for Client<'_> {
     }
 }
 
-#[cfg(all(feature = "p2p", unix))]
+#[cfg(all(feature = "p2p", any(unix, windows)))]
 pub mod peer;

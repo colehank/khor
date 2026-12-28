@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use cargo_metadata::{Metadata, MetadataCommand};
+use cargo_metadata::{Dependency, DependencyKind, Metadata, MetadataCommand, Package};
 
 // Direct local dependencies only. Keep entries in dependency-first order.
 const RULES: &[(&str, &[&str])] = &[
@@ -61,6 +61,33 @@ fn read_workspace(manifest: &Path) -> Metadata {
         .expect("cargo metadata must report declared dependencies")
 }
 
+// ADR 0017. This is a Windows ACL adapter exception, not a general domain edge.
+fn windows_private_records(caller: &Package, dep: &Dependency, target: &str) -> bool {
+    caller.name.as_str() == "khor-network"
+        && target == "khor-protocol"
+        && dep.name == "khor-protocol"
+        && dep.kind == DependencyKind::Normal
+        && dep.rename.as_deref() == Some("khor-private-files")
+        && dep.optional
+        && !dep.uses_default_features
+        && dep.features.is_empty()
+        && dep
+            .target
+            .as_ref()
+            .is_some_and(|t| t.to_string() == "cfg(windows)")
+        && caller.features.get("default").is_none_or(Vec::is_empty)
+        && caller
+            .features
+            .get("p2p")
+            .is_some_and(|deps| deps.iter().any(|d| d == "dep:khor-private-files"))
+        && caller.features.iter().all(|(feature, deps)| {
+            deps.iter().all(|d| {
+                !d.contains("khor-private-files")
+                    || (feature == "p2p" && d == "dep:khor-private-files")
+            })
+        })
+}
+
 fn violations(metadata: &Metadata, rules: &[(&str, &[&str])]) -> Vec<String> {
     let packages = metadata.workspace_packages();
     let mut allowed = BTreeMap::new();
@@ -108,6 +135,7 @@ fn violations(metadata: &Metadata, rules: &[(&str, &[&str])]) -> Vec<String> {
             let path = path.canonicalize().expect("local dependency must exist");
             match members.get(&path) {
                 None => errors.push(format!("{name} -> {} outside this workspace", dep.name)),
+                Some(target) if windows_private_records(pkg, dep, target) => {}
                 Some(target) if !deps.contains(target) => {
                     errors.push(format!("{name} -> {target} forbidden ({:?})", dep.kind));
                 }
@@ -169,4 +197,114 @@ external = { path = "../external" }
             .any(|e| e.contains("caller -> external outside this workspace")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn only_optional_windows_private_records_are_permitted() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("windows-files");
+    let manifest = root.join("Cargo.toml");
+    for dir in ["network", "protocol"] {
+        let package = root.join(dir);
+        std::fs::create_dir_all(package.join("src")).unwrap();
+        std::fs::write(package.join("src/lib.rs"), "").unwrap();
+    }
+    std::fs::write(
+        &manifest,
+        "[workspace]\nmembers=['network','protocol']\nresolver='3'",
+    )
+    .unwrap();
+    let header =
+        |name: &str| format!("[package]\nname='khor-{name}'\nversion='0.1.0'\nedition='2024'\n");
+    let check = |extra: &str, reverse: &str| {
+        std::fs::write(root.join("network/Cargo.toml"), header("network") + extra).unwrap();
+        std::fs::write(
+            root.join("protocol/Cargo.toml"),
+            header("protocol") + reverse,
+        )
+        .unwrap();
+        violations(
+            &read_workspace(&manifest),
+            &[("khor-protocol", &[]), ("khor-network", &[])],
+        )
+    };
+    let ok = r#"[features]
+p2p=['dep:khor-private-files']
+[target.'cfg(windows)'.dependencies]
+khor-private-files={package='khor-protocol',path='../protocol',optional=true,default-features=false}"#;
+    assert!(check(ok, "").is_empty());
+    let required = ok
+        .replace("p2p=['dep:khor-private-files']", "p2p=[]")
+        .replace("optional=true", "optional=false");
+    for forbidden in [
+        ok.replace("windows", "unix"),
+        ok.replace("target.'cfg(windows)'.", ""),
+        ok.replace(".dependencies]", ".build-dependencies]"),
+        required.replace(".dependencies]", ".dev-dependencies]"),
+        required,
+        ok.replace("khor-private-files", "alias"),
+        ok.replace("default-features=false", "default-features=true"),
+        ok.replace("[features]", "[features]\ndefault=['p2p']"),
+        ok.replace("[features]", "[features]\nother=['dep:khor-private-files']"),
+    ] {
+        let errors = check(&forbidden, "");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("khor-network -> khor-protocol forbidden")),
+            "{forbidden}: {errors:?}"
+        );
+    }
+    let reverse = check("", "[dependencies]\nkhor-network={path='../network'}");
+    assert!(
+        reverse
+            .iter()
+            .any(|e| e.contains("khor-protocol -> khor-network forbidden"))
+    );
+}
+
+// Enforce a single, reviewable import of the private-files facade. Cargo's
+// package-level edges alone cannot distinguish Session/IPC imports.
+fn valid_network_source(adapter: bool, source: &str) -> bool {
+    let imports = source
+        .lines()
+        .filter(|l| l.contains("khor_private_files") || l.contains("khor_protocol"))
+        .map(str::trim);
+    if adapter {
+        imports.eq(["use khor_private_files::private_records;"])
+    } else {
+        imports.count() == 0
+    }
+}
+
+#[test]
+fn network_does_not_import_sessions_or_runtime_ipc() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/network/src");
+    let adapter = root.join("p2p/windows_io.rs");
+    assert!(adapter.is_file());
+    let mut paths = vec![root];
+    while let Some(dir) = paths.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let file = entry.unwrap().path();
+            if file.is_dir() {
+                paths.push(file);
+            } else if file.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&file).unwrap();
+                assert!(
+                    valid_network_source(file == adapter, &source),
+                    "out-of-scope Protocol import in {file:?}"
+                );
+            }
+        }
+    }
+    let ok = "use khor_private_files::private_records;";
+    assert!(!valid_network_source(false, ok));
+    for invalid in [
+        "use khor_protocol::Session;",
+        "use khor_private_files::Session;",
+        "extern crate khor_private_files as ipc;",
+        "use khor_private_files::{private_records, Op};",
+    ] {
+        assert!(!valid_network_source(true, &format!("{ok}\n{invalid}")));
+        assert!(!valid_network_source(false, invalid));
+    }
 }

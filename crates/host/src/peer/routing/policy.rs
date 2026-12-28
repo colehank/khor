@@ -525,6 +525,7 @@ impl PeerHost {
     }
     // Same-user metadata only. A configured reference grants no browser access;
     // the existing endpoint must independently confirm C's A/A connect grant.
+    #[cfg(unix)]
     pub(super) fn browser_references(&self) -> Result<Vec<(String, ExitInfo, String)>> {
         let policy = self.routing_load()?;
         self.live_routing(&policy, true)?;

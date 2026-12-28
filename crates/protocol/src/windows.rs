@@ -99,6 +99,9 @@ fn keep_name() -> u32 {
 
 fn require_kind(file: &File, directory: bool) -> Result<()> {
     let meta = file.metadata()?;
+    if !directory && winapi_util::file::information(file)?.number_of_links() != 1 {
+        return fail("linked private record");
+    }
     if meta.file_attributes() & u32::from(co::FILE_ATTRIBUTE::REPARSE_POINT) != 0
         || if directory {
             !meta.is_dir()
@@ -281,15 +284,39 @@ pub fn sync_record(path: &Path) -> Result<()> {
 }
 
 pub fn save(path: &Path, value: &impl Serialize) -> Result<()> {
+    publish(path, |file| {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+        Ok(())
+    })
+}
+
+// Network can share the OS boundary but has no need for Runtime frames or sessions.
+pub mod private_records {
+    use super::*;
+    pub use super::{lock, pin_runtime};
+
+    pub fn open(path: &Path, limit: u64) -> Result<File> {
+        let _parent = parent(path)?;
+        let file = private(options().read(true).open(path)?, false, false)?;
+        if file.metadata()?.len() > limit {
+            return fail("oversized private record");
+        }
+        Ok(file)
+    }
+
+    pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+        publish(path, |file| Ok(file.write_all(bytes)?))
+    }
+}
+
+fn publish(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let _parent = parent(path)?;
     let tmp = path.with_extension(format!("{}.new", token()?));
     let mut file = create(&tmp)?;
     let result = (|| -> Result<()> {
-        {
-            let mut writer = BufWriter::new(&mut file);
-            serde_json::to_writer(&mut writer, value)?;
-            writer.flush()?;
-        }
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         // Only replace an existing, validated private regular record.
@@ -310,10 +337,6 @@ pub fn save(path: &Path, value: &impl Serialize) -> Result<()> {
 }
 
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let _parent = parent(path)?;
-    let file = private(options().read(true).open(path)?, false, false)?;
-    if file.metadata()?.len() > MAX_FRAME as u64 * 32 {
-        return fail("oversized record");
-    }
+    let file = private_records::open(path, MAX_FRAME as u64 * 32)?;
     Ok(serde_json::from_reader(BufReader::new(file))?)
 }

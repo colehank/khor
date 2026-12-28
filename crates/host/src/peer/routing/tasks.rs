@@ -4,14 +4,16 @@ use durable::{ArtifactKind, ArtifactRef, Definition, Principal, RunPhase, TaskRe
 use khor_task_store::{Output, Store};
 pub use khor_task_store::{SessionBinding, durable};
 use serde_json::{Value, json};
+#[cfg(unix)]
 mod admin;
 mod coordination;
 mod delegation;
 mod execution;
 pub use coordination::CoordinationAction;
 pub use delegation::{DelegationAction, EffectOffer};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+#[cfg(unix)]
 pub use admin::TaskAdmin;
 
 pub(in crate::peer) struct Service {
@@ -20,6 +22,7 @@ pub(in crate::peer) struct Service {
     execution: Arc<Semaphore>,
     receipts: Arc<Semaphore>,
     jobs: std::sync::Mutex<JoinSet<()>>,
+    #[cfg(unix)]
     admin: admin::Listener,
 }
 
@@ -98,6 +101,37 @@ pub enum TaskAction {
     },
 }
 impl TaskAction {
+    /// Only client-side Task binding operations are enabled on Windows.
+    #[cfg(windows)]
+    pub fn terminal_file(path: &Path, target: &str) -> Result<Self> {
+        use khor_protocol::private_records;
+        use std::io::Read;
+        const LIMIT: u64 = 128 * 1024;
+        let _pins =
+            private_records::pin_runtime(path.parent().ok_or("private directory required")?)?;
+        let file = private_records::open(path, LIMIT)?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return error("task action file exceeded budget");
+        }
+        let action: Self =
+            serde_json::from_slice(&bytes).map_err(|_| "invalid private task action")?;
+        let allowed = match &action {
+            Self::Info | Self::Lookup { .. } | Self::Session { .. } => true,
+            Self::BindSession { binding } => binding.node == target,
+            Self::Submit { definition, .. } => definition
+                .execution
+                .as_ref()
+                .is_some_and(|e| e.node == target && e.capability == "terminal"),
+            _ => false,
+        };
+        if !allowed {
+            return error("Windows client supports only terminal task binding operations");
+        }
+        Ok(action)
+    }
+
     fn request(&self) -> Option<String> {
         let request = match self {
             Self::Delegation { action } => return action.request(),
@@ -170,6 +204,7 @@ impl PeerHost {
         store.close()?;
         Ok(())
     }
+    #[cfg(unix)]
     pub fn with_tasks(mut self, path: &Path) -> Result<Self> {
         if self.routing_endpoint.is_none() {
             return error("task execution needs the selected routing endpoint");
