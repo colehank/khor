@@ -162,6 +162,16 @@ impl<W: AsyncZedRemoteWorkspace> AsyncZedAdapter<W> {
             .map_err(ZedAdapterError::Editor)
     }
 
+    /// Resolve the reviewed conflict locally. Persisting a retained draft
+    /// still requires a separate explicit save with the reviewed revision.
+    pub fn keep_local(&mut self) -> Result<(), SaveError> {
+        self.buffer.keep_local()
+    }
+
+    pub fn accept_remote(&mut self) -> Result<(), SaveError> {
+        self.buffer.accept_remote()
+    }
+
     /// Save the current draft through the execution-device transport.
     pub async fn save(&mut self) -> Result<RemoteVersion, ZedAdapterError<W::Error>> {
         let request = self
@@ -578,6 +588,57 @@ mod tests {
                 Call::Release(target),
             ]
         );
+    }
+
+    #[test]
+    fn conflict_choices_never_dispatch_and_another_remote_edit_still_wins() {
+        let remote = FakeRemote::new();
+        let mut adapter = block_on(AsyncZedAdapter::open(
+            remote.clone(),
+            FakeRemote::target(),
+            true,
+        ))
+        .unwrap();
+        adapter.edit("local".into()).unwrap();
+        remote.set_remote("r2", "outside");
+        assert_eq!(block_on(adapter.refresh()).unwrap(), RemoteUpdate::Conflict);
+        adapter.keep_local().unwrap();
+        assert_eq!(adapter.buffer().content(), "local");
+        assert_eq!(adapter.buffer().revision(), "r2");
+        assert_eq!(remote.calls.lock().unwrap().len(), 2);
+        remote.set_remote("r3", "later");
+        assert!(matches!(
+            block_on(adapter.save()),
+            Err(ZedAdapterError::Remote(_))
+        ));
+        assert_eq!(block_on(adapter.refresh()).unwrap(), RemoteUpdate::Conflict);
+        adapter.keep_local().unwrap();
+        assert_eq!(block_on(adapter.save()).unwrap().revision, "r3+saved");
+        adapter.edit("second".into()).unwrap();
+        remote.set_remote("r4", "remote");
+        assert_eq!(block_on(adapter.refresh()).unwrap(), RemoteUpdate::Conflict);
+        adapter.accept_remote().unwrap();
+        assert_eq!(adapter.buffer().content(), "remote");
+        assert_eq!(adapter.buffer().state(), crate::editor::BufferState::Clean);
+        assert_eq!(remote.calls.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn a_read_only_view_rejects_edits_and_saves_before_dispatch() {
+        let remote = FakeRemote::new();
+        let mut adapter = block_on(AsyncZedAdapter::open(
+            remote.clone(),
+            FakeRemote::target(),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(adapter.edit("changed".into()), Err(SaveError::NotWritable));
+        assert!(matches!(
+            block_on(adapter.save()),
+            Err(ZedAdapterError::Editor(SaveError::NotWritable))
+        ));
+        assert_eq!(adapter.buffer().content(), "base\n");
+        assert_eq!(remote.calls.lock().unwrap().len(), 1);
     }
 
     #[test]
