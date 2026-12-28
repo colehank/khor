@@ -132,6 +132,41 @@ takes and releases the actual terminal controller, checks stale approval
 and revocation, then proves the original PTY still accepts input. It never
 opens a GUI and does not exercise the OS save picker.
 
+### Shell under helper faults
+
+Run `python3 tests/plugins/desktop.py --pressure` for the same test plus six
+trusted-local, single-process fixtures installed into a second private
+catalog. They cover active package revocation, timeout, nonzero exit, signal
+termination, a change of terminal controller and closure of the export view.
+The last two release a valid delayed document after the original permission
+has expired. Both must return an explicit authorization denial. The Host suite
+also demotes a previously authorized source to read-only while exporting
+and checks that another attempt cannot read the selection again.
+
+Before invoking each fixture the test checks that the startup marker is
+absent. It checks the complete JSON wire for only the selected text, monitors
+the recorded PID and requires the runner to reap it before returning. It
+uninstalls every fixture and checks the package directory is gone. While a
+helper is blocked, the desktop adapter writes a unique command to the same
+Shell, requires both a delivered receipt and a Shell-generated ACK within
+two seconds, and confirms the helper is still alive. Only the original
+receipt may be polled. It checks input again after each failure. The
+measurement includes local IPC and storage. It excludes UI painting. It
+does not cover arbitrary trusted descendants, killing the app itself, or a
+remote guest device.
+
+On Turing on 2026-12-29, the Linux desktop model on `489b3facd` with this
+Markdown feature passed all six cases. A debug run measured 380 ms before
+the faults and 252, 526, 413 and 227 ms during the four blocked requests.
+The recorded PID was gone 241 ms after starting revocation and 5.19 s after
+starting a deliberately hung call. These are individual samples on the home
+filesystem, not an interactive latency target. The raw pressure log has
+SHA-256 `5a8587a9f94151a68d6f51c5fd679be0f3a18ba9100188ecd46b60cd00339fbb`.
+The updated Host suite passed seven trusted-local and six optional-profile
+tests. Its log has SHA-256 `7bdc7cfbda16e81209c459aa8e4a48bb77f37f59a15b8a4e016b958a41112b44`.
+
+### Manual desktop check
+
 For the native UI, use macOS with a disposable local Shell and a reviewed
 local build. There is no macOS OS sandbox in this feature. Build a trusted
 local example, obtain its hash independently of the package and install
@@ -176,11 +211,14 @@ checks a wrong digest, refuses empty selection, captures the real preview
 and rejects a revoke between selection and helper invocation.
 
 ```sh
-cargo build --locked -p khor-node -p khor-session-host -p khor-markdown-export --bins
-cargo build --locked -p khor-cli --bin khor-cli
-cargo build --locked -p khor-desktop --features qa,markdown-export
-python3 tests/desktop/sessions.py "${CARGO_TARGET_DIR:-target}/debug" "$PRIVATE_LAB/new-run" --markdown
+python3 tests/plugins/desktop.py --macos-gpui "${PRIVATE_LAB:?set PRIVATE_LAB}/new-run"
 ```
+
+This command runs the PTY test, builds the CLI, builds the desktop with
+`qa,markdown-export`, then runs `tests/desktop/sessions.py --markdown`.
+An integration test can overwrite the desktop executable in a shared target
+directory. Keep this order or use separate targets. The macOS PTY test also
+enables QA to keep the expected executable features.
 
 The new directory must be absent. `markdown-preview.png` is a capture of
 the synthetic test window. The native picker still needs a manual check.

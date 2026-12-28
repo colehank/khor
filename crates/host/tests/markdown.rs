@@ -247,7 +247,12 @@ fn stale_actor_grant_or_owner_cannot_publish_even_if_it_has_new_permission() {
 
 #[test]
 fn revocation_during_execution_discards_late_result_and_never_reads_new_data() {
-    for revoke_package in [false, true] {
+    enum Loss {
+        Package,
+        Unconfirmed,
+        ReadOnly,
+    }
+    for loss in [Loss::Package, Loss::Unconfirmed, Loss::ReadOnly] {
         let lab = Lab::script(&format!("while [ ! -f release ]; do :; done\n{OK}"));
         let action = lab.prepare().unwrap();
         let next = lab.prepare().unwrap();
@@ -258,15 +263,23 @@ fn revocation_during_execution_discards_late_result_and_never_reads_new_data() {
             thread::sleep(Duration::from_millis(5));
         }
         let started = Instant::now();
-        if revoke_package {
+        if matches!(loss, Loss::Package) {
             assert!(lab.catalog.revoke_helper(ID).unwrap());
+            assert!(matches!(worker.join().unwrap(), Err(Error::Unavailable)));
         } else {
-            *lab.view.access.lock().unwrap() = None;
+            *lab.view.access.lock().unwrap() = match loss {
+                Loss::ReadOnly => Some(Access::ReadOnly),
+                Loss::Unconfirmed => None,
+                Loss::Package => unreachable!(),
+            };
+            // The helper is allowed to finish normally. Its valid document
+            // must still be rejected by the live authorization check.
             fs::write(lab.root.join(ID).join("release"), "").unwrap();
+            assert!(matches!(worker.join().unwrap(), Err(Error::Denied)));
         }
-        assert!(worker.join().unwrap().is_err());
         assert!(started.elapsed() < Duration::from_secs(4));
         assert!(next.preview().is_err());
+        assert!(lab.prepare().is_err());
         assert_eq!(lab.view.reads.load(Ordering::Relaxed), 1);
         lab.check_empty();
     }

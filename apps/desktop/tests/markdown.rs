@@ -1,5 +1,8 @@
 //! Invoked by tests/plugins/desktop.py with a fresh real Unix PTY.
 #![cfg(all(unix, feature = "markdown-export"))]
+#[path = "markdown/pressure.rs"]
+mod pressure;
+
 use khor_desktop::{
     local_sessions::{
         LocalSessions,
@@ -73,4 +76,7 @@ fn markdown_live_session() {
     assert!(doc.save_new(&base.join("revoked.md")).is_err());
     assert!(!base.join("revoked.md").exists());
     assert!(catalog.uninstall("markdown.export").unwrap());
+    if let Ok(digest) = env::var("KHOR_MARKDOWN_FAULT_DIGEST") {
+        pressure::verify(&base, &handle, &lines, &digest);
+    }
 }
