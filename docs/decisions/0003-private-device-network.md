@@ -68,7 +68,7 @@ chrono 版本、安全公告、全局许可和 unmaintained 政策维持原值�
 RUSTSEC-2026-0543 仍为停止维护的信息公告，覆盖所有 chrono 版本，无已修补版本。
 本次不改变豁免、版本、适用范围或 2027-01-31 复核提醒。
 
-[ADR 0017](0017-windows-task-client.md) 允许显式启用 Windows 终端任务客户端。
+[ADR 0018](0018-windows-task-client.md) 允许显式启用 Windows 终端任务客户端。
 本次实测默认 Windows CLI 正常依赖树不含 iroh、netwatch、wmi、chrono 和 khor-protocol。
 显式启用 tasks 后，chrono 0.4.46 仅经 netwatch 0.20.3 和其依赖 wmi 0.18.4 进入
 iroh 1.7.0，再由 Network、Host、CLI 引用。全特性下 Linux x86_64 和 macOS arm64

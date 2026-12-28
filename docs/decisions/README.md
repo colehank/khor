@@ -46,4 +46,4 @@
 
 - [0015 · 按需浏览器与受权出口](0015-browser-egress.md)（P4.4实现中）
 - [0016 · libghostty-vt 作为终端状态机](0016-terminal-engine.md)（P4.5选型）
-- [0017 · Windows 接续远端 Task 的 Shell](0017-windows-task-client.md)（QA.2 客户端）
+- [0018 · Windows 接续远端 Task 的 Shell](0018-windows-task-client.md)（QA.2 客户端）

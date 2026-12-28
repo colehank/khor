@@ -61,7 +61,7 @@ fn read_workspace(manifest: &Path) -> Metadata {
         .expect("cargo metadata must report declared dependencies")
 }
 
-// ADR 0017. This is a Windows ACL adapter exception, not a general domain edge.
+// ADR 0018. This is a Windows ACL adapter exception, not a general domain edge.
 fn windows_private_records(caller: &Package, dep: &Dependency, target: &str) -> bool {
     caller.name.as_str() == "khor-network"
         && target == "khor-protocol"

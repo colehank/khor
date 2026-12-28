@@ -1,4 +1,4 @@
-# ADR 0017　Windows 接续远端 Task 的 Shell
+# ADR 0018　Windows 接续远端 Task 的 Shell
 
 Windows 客户端复用现有的 iroh、Task 查询、终端授权和输入回执。开发构建只需启用 `tasks`。Windows 上的 `khor-peer` 仅接受 `init`、`id`、`pair`、`revoke`。`khor-task` 接受远端 `terminal` 和一组受限的 `call` 操作，含查询存储代次、向指定执行机提交 terminal 任务、按原号查回执、绑定和读取会话。Windows 端拒绝提供远端服务、执行 Run、本地 Task 管理或发布文件。此次未增加终端引擎。
 

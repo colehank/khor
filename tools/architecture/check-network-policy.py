@@ -160,7 +160,7 @@ def check_configuration():
 
 
 def check_client_boundary(sources, default):
-    # ADR 0017 permits an explicit Windows Task client only. Runtime refusal
+    # ADR 0018 permits an explicit Windows Task client only. Runtime refusal
     # tests complement these source guards in the native Windows job.
     require({"khor-cli", "khor-network", "khor-host"} <= default, "missing default CLI graph")
     require(default.isdisjoint({"iroh", "netwatch", "wmi", "chrono", "khor-protocol"}),

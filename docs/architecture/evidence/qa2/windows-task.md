@@ -1,6 +1,6 @@
 # QA.2 Windows 发起并接续 Linux Shell
 
-2026-12-29，在独立 Windows x64 和 Linux x64 实验目录验证。复验步骤与权限范围见 [ADR 0017](../../../decisions/0017-windows-task-client.md)。Windows 使用原生 PowerShell 5.1 和 MSVC，Linux 端复用 `fb6e021c5` 上的开发二进制，未更改已安装应用。网络使用 iroh 1.7.0，显式指定 `https://aps1-1.relay.n0.iroh.link./`，双方均只允许中继。
+2026-12-29，在独立 Windows x64 和 Linux x64 实验目录验证。复验步骤与权限范围见 [ADR 0018](../../../decisions/0018-windows-task-client.md)。Windows 使用原生 PowerShell 5.1 和 MSVC，Linux 端复用 `fb6e021c5` 上的开发二进制，未更改已安装应用。网络使用 iroh 1.7.0，显式指定 `https://aps1-1.relay.n0.iroh.link./`，双方均只允许中继。
 
 ## 可重跑的结果
 
