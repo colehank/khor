@@ -9,6 +9,13 @@ extern "C" {
 /* Serialized background calls only. The renderer itself stays on the UI thread.
  * Header and response schema are versioned together. Every byte is copied. */
 #define KHOR_TRANSPORT_VERSION 1
+#define KHOR_TRANSPORT_REJECTED (-1)
+#define KHOR_TRANSPORT_STALE (-2)
+#define KHOR_TRANSPORT_BUSY (-3)
+#define KHOR_TRANSPORT_MALFORMED (-4)
+#define KHOR_TRANSPORT_REVOKED (-5)
+#define KHOR_TRANSPORT_UNCONFIRMED (-6)
+#define KHOR_TRANSPORT_UNAVAILABLE (-7)
 typedef struct KhorTransportRequest {
     uint32_t length;
     uint8_t bytes[8192];

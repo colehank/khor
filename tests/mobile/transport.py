@@ -135,6 +135,7 @@ def verify(binary, parent):
         permit()
         wrong = dict(launch, selection=dict(selection, actor=selection["node"]))
         assert bridge.open(Request.packet(wrong)).code == -1
+        lab.input(session, 99, "printf BASE\n")
         view = bridge.open(Request.packet(launch))
         assert view.code == 0, view.code
 
@@ -147,17 +148,17 @@ def verify(binary, parent):
             old_route, old_page = view.route, view.sequence
             payload = list(b"printf X >> side-effect; printf 'MOBILE_%s\\n' READY\n")
             # Lose the native callback without replaying the operation.
-            bridge.call(view.handle, view.route, Request.packet(dict(op="input", request=100, bytes=payload)))
+            bridge.call(view.handle, view.route, Request.packet(dict(op="input", bytes=payload)))
             wait_for(lambda: (lab.root / "side-effect").read_bytes() == b"X")
             assert act("suspend")["kind"] == "suspended"
             assert bridge.page(view.handle, old_route, old_page, 0).code == -2
             act("read", cursor=0, expected=-1)
-            act("reconnect", bind=BIND, hint="not-an-address", expected=-1)
+            act("reconnect", bind=BIND, hint="not-an-address", expected=-7)
             assert act("reconnect", bind=BIND, hint=selection["hint"])["write"]
             assert bridge.call(view.handle, old_route, Request.packet(dict(op="read", cursor=0))).code == -2
             assert act("receipt", request=100)["delivered"]
             act("receipt", request=101, expected=-1)
-            act("input", request=100, bytes=payload, expected=-1)
+            act("input", request=100, bytes=payload, expected=-4)
             output = act("read", cursor=0)["value"]
             assert b"MOBILE_READY" in bytes(output["bytes"])
             assert act("read", cursor=output["next"])["kind"] == "output"
@@ -166,11 +167,11 @@ def verify(binary, parent):
             second = act("file", offset=16384)["value"]
             assert bytes(first["bytes"] + second["bytes"]) == source.read_bytes()
             source.write_bytes(b"changed")
-            act("file", offset=0, expected=-1)
+            act("file", offset=0, expected=-7)
             act("suspend")
             permit(False)
             permit()
-            act("reconnect", bind=BIND, hint=selection["hint"], expected=-1)
+            act("reconnect", bind=BIND, hint=selection["hint"], expected=-5)
             act("read", cursor=0, expected=-1)
         finally:
             assert bridge.close(view.handle) == 0
@@ -182,7 +183,7 @@ def verify(binary, parent):
             assert view.code == 0
             try:
                 act("read", cursor=0)
-                act("input", request=1, bytes=[65], expected=-1)
+                act("input", bytes=[65], expected=-1)
                 assert act("detach")["kind"] == "detached"
                 act("read", cursor=0, expected=-1)
             finally:
@@ -191,6 +192,9 @@ def verify(binary, parent):
         view = bridge.open(Request.packet(launch))
         assert view.code == 0
         try:
+            receipt = act("input", bytes=list(b"printf AFTER_REOPEN\n"))
+            assert receipt["request"] == 101
+            wait_for(lambda: act("receipt", request=101)["delivered"])
             assert act("detach")["kind"] == "detached"
             act("read", cursor=0, expected=-1)
         finally:

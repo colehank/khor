@@ -36,7 +36,7 @@ pub struct FileSelection {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Read { cursor: u64 },
-    Input { request: u64, bytes: Vec<u8> },
+    Input { bytes: Vec<u8> },
     Receipt { request: u64 },
     File { offset: u64 },
     Suspend,
@@ -53,6 +53,18 @@ pub enum Response {
     File { value: FileChunk },
     Suspended,
     Detached,
+}
+
+#[derive(Debug)]
+pub(crate) struct Refused;
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("mobile operation refused")
+    }
+}
+impl std::error::Error for Refused {}
+fn refused<T>() -> Result<T> {
+    Err(Refused.into())
 }
 
 #[derive(Default)]
@@ -129,7 +141,7 @@ impl MobilePeer {
     pub async fn open(store: &Path, network: NetworkConfig, open: Open) -> Result<Self> {
         let host = PeerHost::open(store)?.with_network(network);
         if open.actor != host.id().to_string() {
-            return Err("local actor changed".into());
+            return refused();
         }
         let target = open.node.parse::<DeviceId>()?;
         let selection = Selection::new(
@@ -157,7 +169,7 @@ impl MobilePeer {
             Ok((terminal, _)) => {
                 terminal.close();
                 endpoint.close().await;
-                return Err("terminal attachment rejected".into());
+                return refused();
             }
             Err(error) => {
                 endpoint.close().await;
@@ -195,7 +207,7 @@ impl MobilePeer {
 
     pub async fn act(&mut self, route: u64, command: Command) -> Result<Response> {
         if route != self.route {
-            return Err("retired route".into());
+            return refused();
         }
         match command {
             Command::Suspend => self.suspend().await,
@@ -222,7 +234,7 @@ impl MobilePeer {
 
     async fn perform(&mut self, command: Command) -> Result<Response> {
         let Link::Ready(link) = &mut self.link else {
-            return Err("inactive route".into());
+            return refused();
         };
         if link
             .terminal
@@ -235,8 +247,9 @@ impl MobilePeer {
         match command {
             Command::Read { cursor } => {
                 let reply = link.terminal.act(Action::Read { cursor }).await?;
+                reply.check_authority()?;
                 if !reply.ok {
-                    return Err("read denied".into());
+                    return Err("read temporarily unavailable".into());
                 }
                 let value: Output = serde_json::from_value(reply.value)?;
                 if value.bytes.len() > khor_protocol::CHUNK || value.next < cursor {
@@ -244,20 +257,22 @@ impl MobilePeer {
                 }
                 Ok(Response::Output { value })
             }
-            Command::Input { request, bytes } => {
-                if !self.write {
-                    return Err("read-only terminal".into());
+            Command::Input { bytes } => {
+                if !self.write || self.fence.pending || !(1..=1024).contains(&bytes.len()) {
+                    return refused();
                 }
-                self.fence.begin(request, &bytes)?;
-                let action = Action::Input {
-                    request: request.to_string(),
-                    bytes,
-                };
-                let reply = link.terminal.act_foreground(action).await?;
+                let fence = &mut self.fence;
+                let reply = link
+                    .terminal
+                    .input_next(bytes, |request, data| fence.begin(request, data))
+                    .await?;
+                let request = self.pending().ok_or("missing input fence")?;
                 self.record(request, reply)
             }
             Command::Receipt { request } => {
-                self.fence.original(request)?;
+                if self.fence.original(request).is_err() {
+                    return refused();
+                }
                 let reply = link
                     .terminal
                     .act(Action::Receipt {
@@ -269,7 +284,7 @@ impl MobilePeer {
             Command::File { offset } => {
                 let file = self.file.as_ref().ok_or("file not selected")?;
                 if offset != 0 && self.revision.is_none() {
-                    return Err("original revision required".into());
+                    return refused();
                 }
                 let mut client = self
                     .host
@@ -297,6 +312,7 @@ impl MobilePeer {
         request: u64,
         reply: khor_host::peer::terminal::Reply,
     ) -> Result<Response> {
+        reply.check_authority()?;
         if !reply.ok {
             return Err("input outcome not confirmed".into());
         }
@@ -314,7 +330,7 @@ impl MobilePeer {
             .checked_add(1)
             .ok_or("route generation exhausted")?;
         let Link::Ready(link) = std::mem::replace(&mut self.link, Link::Detached) else {
-            return Err("inactive route".into());
+            return refused();
         };
         let token = link.terminal.suspend();
         link.endpoint.close().await;
@@ -324,7 +340,7 @@ impl MobilePeer {
 
     async fn reconnect(&mut self, bind: Address, hint: Address) -> Result<Response> {
         let Link::Suspended(proof) = &self.link else {
-            return Err("no live recovery proof".into());
+            return refused();
         };
         let next = self
             .route

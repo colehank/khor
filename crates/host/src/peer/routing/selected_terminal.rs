@@ -33,8 +33,9 @@ impl SuspendedTerminal {
                 scope: self.scope.clone(),
                 client,
             }),
-            _ => {
+            other => {
                 client.close();
+                other?.check_authority()?;
                 error("original terminal authority no longer recoverable")
             }
         }
@@ -64,6 +65,13 @@ impl SelectedTerminal {
     }
     pub fn selection(&self) -> &Selection {
         &self.selection
+    }
+    pub async fn input_next(
+        &mut self,
+        bytes: Vec<u8>,
+        fence: impl FnOnce(u64, &[u8]) -> Result<()>,
+    ) -> Result<terminal::Reply> {
+        self.client.input_next(bytes, fence).await
     }
     pub async fn act(&mut self, action: terminal::Action) -> Result<terminal::Reply> {
         if matches!(action, terminal::Action::Attach { .. }) {

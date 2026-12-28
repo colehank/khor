@@ -20,6 +20,18 @@ const REJECTED: i32 = -1;
 const STALE: i32 = -2;
 const BUSY: i32 = -3;
 const MALFORMED: i32 = -4;
+const REVOKED: i32 = -5;
+const UNCONFIRMED: i32 = -6;
+const UNAVAILABLE: i32 = -7;
+fn failure_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> i32 {
+    if error.is::<khor_host::peer::terminal::AuthorityLost>() {
+        REVOKED
+    } else if error.is::<super::session::Refused>() {
+        REJECTED
+    } else {
+        UNAVAILABLE
+    }
+}
 
 #[repr(C)]
 pub struct KhorTransportRequest {
@@ -62,22 +74,23 @@ struct Launch {
 
 struct Client {
     runtime: Runtime,
-    peer: MobilePeer,
+    peer: Option<MobilePeer>,
     sequence: u64,
     reply: Vec<u8>,
     _slot: Slot,
 }
 
 impl Client {
-    fn metadata(&self, handle: u64, code: i32) -> KhorTransportReply {
-        KhorTransportReply {
+    fn metadata(&self, handle: u64, code: i32) -> Result<KhorTransportReply, i32> {
+        let peer = self.peer.as_ref().ok_or(REJECTED)?;
+        Ok(KhorTransportReply {
             code,
             length: self.reply.len() as u32,
             handle,
-            route: self.peer.route(),
+            route: peer.route(),
             sequence: self.sequence,
-            pending: self.peer.pending().unwrap_or(0),
-        }
+            pending: peer.pending().unwrap_or(0),
+        })
     }
 }
 
@@ -135,22 +148,29 @@ fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
     };
     let handle = reserve()?;
     let runtime = Builder::new_multi_thread()
+        // Swift cooperative workers have a small stack. Never poll nested
+        // transport futures there, including on the first dial after resume.
         .worker_threads(1)
+        .thread_stack_size(4 * 1024 * 1024)
         .max_blocking_threads(4)
         .enable_all()
         .build()
         .map_err(|_| REJECTED)?;
-    let peer = runtime
-        .block_on(MobilePeer::open(&launch.store, network, launch.selection))
-        .map_err(|_| REJECTED)?;
+    let peer =
+        runtime
+            .block_on(runtime.spawn(async move {
+                MobilePeer::open(&launch.store, network, launch.selection).await
+            }))
+            .map_err(|_| REJECTED)?
+            .map_err(|err| failure_code(err.as_ref()))?;
     let client = Client {
         runtime,
-        peer,
+        peer: Some(peer),
         sequence: 0,
         reply: Vec::new(),
         _slot: slot,
     };
-    let reply = client.metadata(handle, 0);
+    let reply = client.metadata(handle, 0)?;
     let mut registry = CLIENTS.lock().map_err(|_| BUSY)?;
     registry.insert(handle, Arc::new(Mutex::new(client)));
     Ok(reply)
@@ -189,22 +209,44 @@ pub extern "C" fn khor_transport_call(
     request: KhorTransportRequest,
 ) -> KhorTransportReply {
     with_client(handle, |client| {
-        if client.peer.route() != route {
+        if client.peer.as_ref().ok_or(REJECTED)?.route() != route {
             return Err(STALE);
         }
         let command: Command = request.parse()?;
         client.sequence = client.sequence.checked_add(1).ok_or(REJECTED)?;
         client.reply.clear();
-        let result = client.runtime.block_on(client.peer.act(route, command));
-        let Some(reply) = result
+        let mut peer = client.peer.take().ok_or(REJECTED)?;
+        let worker = client.runtime.spawn(async move {
+            let result = peer.act(route, command).await;
+            if result
+                .as_ref()
+                .is_err_and(|error| failure_code(error.as_ref()) == REVOKED)
+            {
+                peer.close().await;
+            }
+            (peer, result)
+        });
+        let (peer, result) = client.runtime.block_on(worker).map_err(|_| REJECTED)?;
+        client.peer = Some(peer);
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                let code = failure_code(error.as_ref());
+                let mut metadata = client.metadata(handle, code)?;
+                if code == UNAVAILABLE && metadata.pending != 0 {
+                    metadata.code = UNCONFIRMED;
+                }
+                return Ok(metadata);
+            }
+        };
+        let Some(reply) = serde_json::to_vec(&response)
             .ok()
-            .and_then(|response| serde_json::to_vec(&response).ok())
             .filter(|bytes| bytes.len() <= MAX_REPLY)
         else {
-            return Ok(client.metadata(handle, REJECTED));
+            return client.metadata(handle, REJECTED);
         };
         client.reply = reply;
-        Ok(client.metadata(handle, 0))
+        client.metadata(handle, 0)
     })
     .unwrap_or_else(failure)
 }
@@ -222,7 +264,7 @@ pub extern "C" fn khor_transport_page(
         bytes: [0; 4096],
     };
     let result = with_client(handle, |client| {
-        if client.peer.route() != route || client.sequence != sequence {
+        if client.peer.as_ref().ok_or(REJECTED)?.route() != route || client.sequence != sequence {
             return Err(STALE);
         }
         let chunk = client
@@ -250,7 +292,10 @@ fn close(handle: u64) -> Result<(), i32> {
     registry.remove(&handle);
     drop(registry);
     let Client { runtime, peer, .. } = &mut *locked;
-    runtime.block_on(peer.close());
+    if let Some(mut peer) = peer.take() {
+        let worker = runtime.spawn(async move { peer.close().await });
+        runtime.block_on(worker).map_err(|_| REJECTED)?;
+    }
     Ok(())
 }
 
