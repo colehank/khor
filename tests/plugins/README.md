@@ -74,3 +74,51 @@ peak RSS under the existing 1 MiB and 8 MiB CLI gates. The experimental
 feature build measured 1,061,112 bytes, above that binary budget. It stays
 opt-in. No remote Trust delegation, other OS or arbitrary native plugin
 safety has been certified.
+
+## Markdown export
+
+`python3 tests/plugins/verify.py` includes the Unix trusted-local integration.
+Run the standalone and optional Linux profile independently with
+
+```sh
+python3 tests/plugins/markdown.py
+python3 tests/plugins/markdown.py --linux-sandbox
+```
+
+These commands build a separate package executable and exercise the Host
+with actual installed copies. The Linux variant requires the profile above.
+Both verify denial after upgrade, uninstall, identical reinstall and revoke,
+then explicitly reinstall to save the exact selected Unicode document.
+A synthetic owner source separately verifies grant changes and unconfirmed
+reads, including loss of permission between staging and publication.
+A controlled helper records its actual JSON request and proves lazy startup,
+read-only denial, cancellation while running and rejection of injected
+content. These fixtures do not demonstrate real remote Trust delegation.
+
+To stage a reviewed local package without rebuilding Khor itself, use a
+private scratch directory. Substitute the location of an existing CLI.
+
+```sh
+cargo build --locked -p khor-markdown-export --bin khor-markdown-export
+target="${CARGO_TARGET_DIR:-target}"
+python3 plugins/markdown-export/package.py "$target/debug/khor-markdown-export" ./export-v1
+khor-cli --root ./catalog package install ./export-v1
+python3 plugins/markdown-export/package.py "$target/debug/khor-markdown-export" ./export-v2 --version 0.2.0
+khor-cli --root ./catalog package upgrade ./export-v2
+khor-cli --root ./catalog package uninstall markdown.export
+```
+
+The example intentionally reuses one binary across two package versions to
+exercise catalog rotation. Trust decisions must use an independent digest
+of the reviewed build, never a digest self-attested by a downloaded plugin.
+
+### Local evidence · Markdown package · 2026-12-29
+
+Turing, Rust 1.100.1 x86_64 Linux. The trusted-local run passed all seven
+tests, including refusal to launch without a requested backend. The explicit
+Bubblewrap run passed six tests, including the installed Rust executable
+under the required profile. The synthetic-control scripts deliberately
+execute only in trusted-local mode. The unmodified CLI also installed and
+invoked the new package. Before and after rebuilding the default CLI, the
+release measured 1,046,360 bytes. The latter recorded 2,496 KiB peak RSS,
+and its normal/build dependency tree excluded the Markdown executable.

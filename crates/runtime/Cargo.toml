@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [features]
+helper-session = []
 linux-sandbox = []
 
 [dependencies]

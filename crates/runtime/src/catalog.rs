@@ -15,6 +15,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(feature = "helper-session")]
+mod pinned;
+#[cfg(feature = "helper-session")]
+pub use pinned::PinnedHelper;
+
 const MANIFEST: &str = "manifest.json";
 const MAX_PACKAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PACKAGE_BYTES: u64 = 128 * 1024 * 1024;
