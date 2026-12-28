@@ -90,7 +90,7 @@ cross-thread claim while the upstream engine remains non-`Send`.
 Rust unit tests exercise authority replacement, background/foreground recovery,
 read-only response suppression, terminal output and resize through the C ABI
 functions. The crate builds `cdylib`, `staticlib` and `rlib` artifacts for a
-native packaging pipeline. This slice does not include Swift or Kotlin source,
-JNI/Swift module generation, IME/selection behavior, lock-screen recovery,
-network switching, simulator runs, or real-device acceptance. Those remain
-explicit P4.5 work after a platform host is wired to this contract.
+native packaging pipeline. The [iPhone host](../../apps/mobile/ios/README.md)
+uses this ABI with UIKit and includes a simulator test against a Mac PTY.
+It does not certify real-device IME, lock-screen recovery, authenticated
+remote Shell access or network switching.
