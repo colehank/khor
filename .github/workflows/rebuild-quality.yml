@@ -73,6 +73,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Verify P6 plugin and helper acceptance evidence
+        run: python3 tests/plugins/verify.py
       - name: Test optional browser lifecycle without a GUI
         run: cargo test --locked -p khor-desktop --features browser --lib browser_client
       - name: Test authenticated private network feature
