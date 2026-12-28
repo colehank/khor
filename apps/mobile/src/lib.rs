@@ -7,6 +7,8 @@
 
 use khor_terminal::{GridSnapshot, TerminalEngine};
 
+pub use khor_theme::{Appearance, Color, Density, Material, Palette, Spacing, Theme};
+
 mod adapter;
 pub use adapter::{
     MobileAdapter, MobileRouteEgress, MobileRouteEvidence, MobileRouteExecutor, MobileRouteState,

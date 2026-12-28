@@ -1,0 +1,14 @@
+{
+  "scope": "renderer-neutral mobile and desktop theme contract",
+  "implementation": "crates/theme plus desktop GPUI mapping and mobile re-export",
+  "passed": true,
+  "unit_tests": 4,
+  "mobile_core_tests": 10,
+  "architecture_boundary_tests": "passed",
+  "theme_roles": ["canvas", "ink", "muted", "hairline", "fill", "selected", "accent", "terminal_ansi_0_15"],
+  "material_options": ["opaque", "glass_0_to_100"],
+  "density_options": ["compact", "comfortable"],
+  "real_device_verified": false,
+  "simulator_verified": false,
+  "limits": "Token consistency and lifecycle authority gating only. Native rendering, IME, touch latency, lock-screen recovery, network switching, energy and visual parity still require platform acceptance."
+}

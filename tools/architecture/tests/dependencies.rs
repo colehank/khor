@@ -7,6 +7,7 @@ use cargo_metadata::{Metadata, MetadataCommand};
 
 // Direct local dependencies only. Keep entries in dependency-first order.
 const RULES: &[(&str, &[&str])] = &[
+    ("khor-theme", &[]),
     ("khor-terminal", &[]),
     ("khor-protocol", &[]),
     ("khor-node", &["khor-protocol"]),
@@ -16,7 +17,7 @@ const RULES: &[(&str, &[&str])] = &[
     ("khor-network", &[]),
     ("khor-resource-graph", &["khor-trust"]),
     ("khor-workbench", &["khor-resource-graph"]),
-    ("khor-mobile", &["khor-terminal"]),
+    ("khor-mobile", &["khor-theme", "khor-terminal"]),
     ("khor-task-store", &["khor-workbench"]),
     (
         "khor-host",
@@ -39,6 +40,7 @@ const RULES: &[(&str, &[&str])] = &[
     (
         "khor-desktop",
         &[
+            "khor-theme",
             "khor-terminal",
             "khor-protocol",
             "khor-host",

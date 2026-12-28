@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 khor-terminal.workspace = true
+khor-theme.workspace = true

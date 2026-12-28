@@ -30,6 +30,22 @@ checks, lock-screen recovery, Wi-Fi/5G switching and real-device energy
 measurements. The adapter boundary is intentionally the next integration point,
 while those platform projects remain separate from the Rust shared core.
 
+## Shared theme boundary
+
+`khor-theme` is the renderer-neutral source of truth for the mobile and desktop
+semantic palette, terminal ANSI 0–15 palette, material choice and density
+geometry. It has no GPUI, UIKit, Android or network dependency. The desktop
+appearance adapter maps the same values to GPUI, while future Swift and Kotlin
+bindings should map them to native colors and dimensions. `Material::Glass`
+stores a bounded strength only. It does not assume a compositor or promise a
+specific translucency effect on a platform that cannot provide one.
+
+The theme tests cover light/dark role separation, bounded glass strength and
+compact versus comfortable geometry without requiring a simulator or a native
+window. They prove token consistency, not visual parity. P4.5 still requires
+real iPhone and Android checks for rendering, IME, touch, lock-screen recovery,
+network switching and energy use.
+
 ## Mobile route evidence boundary
 
 `MobileTransport::route_evidence` is an optional, read-only hook for a native
