@@ -19,6 +19,7 @@ apps/mobile/ios/build.sh test
 apps/mobile/ios/build.sh remote-test
 apps/mobile/ios/build.sh task-test
 apps/mobile/ios/build.sh enroll-test
+apps/mobile/ios/build.sh approval-test
 apps/mobile/ios/build.sh simulator
 ```
 
@@ -238,3 +239,9 @@ adapter is enabled or invoked by the app.
 
 The [cross-machine walkthrough](../../../docs/architecture/approval-inbox.md)
 describes owner setup and independent receipt lookup with the regular CLI.
+
+The simulator-only `approval-test` uses a separate, newly paired reviewer
+with no Task body, Shell or file rights. It exercises the production UIKit
+controller handlers over authenticated loopback QUIC, including decline,
+replacement, stale confirmation, approval, foreground lookup and withdrawal.
+It does not simulate physical touches or authorize real publication.

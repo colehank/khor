@@ -10,11 +10,13 @@ case "${1:-test}" in
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift) ;;
+  approval-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
+        extra=(-D KHOR_APPROVAL_TEST apps/mobile/ios/Tests/ApprovalTests.swift) ;;
   enroll-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_ENROLL_TEST apps/mobile/ios/Tests/EnrollmentTests.swift) ;;
   task-test|task-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_TASK_TEST apps/mobile/ios/Tests/TaskTests.swift) ;;
-  *) echo "Usage: $0 [test|remote-test|enroll-test|task-test|task-fixture|simulator|device]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [test|remote-test|enroll-test|approval-test|task-test|task-fixture|simulator|device]" >&2; exit 2 ;;
 esac
 root="${CARGO_TARGET_DIR:-$PWD/target}"
 app="$root/khor-ios/$sdk/KhorTerminal.app"
@@ -65,7 +67,10 @@ sim="$(xcrun simctl create "Khor-P45-$$" "${KHOR_SIM_DEVICE:-iPhone 17e}")"
 trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true; xcrun simctl delete "$sim"' EXIT
 xcrun simctl bootstatus "$sim" -b
 xcrun simctl install "$sim" "$app"
-if [[ "${1:-test}" == enroll-test ]]; then
+if [[ "${1:-test}" == approval-test ]]; then
+  cargo build --locked -p khor-cli --features khor-cli/tasks --bin khor-task --bin khor-route
+  python3 apps/mobile/ios/Tests/approval_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+elif [[ "${1:-test}" == enroll-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
   python3 apps/mobile/ios/Tests/enroll_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
 elif [[ "${1:-test}" == task-test ]]; then

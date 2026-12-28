@@ -76,7 +76,7 @@ final class TerminalScene: UIResponder, UIWindowSceneDelegate {
 final class TerminalScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var tasks: TaskListController?
-    #if (KHOR_TASK_TEST || KHOR_ENROLL_TEST) && targetEnvironment(simulator)
+    #if (KHOR_TASK_TEST || KHOR_ENROLL_TEST || KHOR_APPROVAL_TEST) && targetEnvironment(simulator)
     private var started = false
     #endif
 
@@ -95,10 +95,12 @@ final class TerminalScene: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         tasks?.active(true)
-        #if (KHOR_TASK_TEST || KHOR_ENROLL_TEST) && targetEnvironment(simulator)
+        #if (KHOR_TASK_TEST || KHOR_ENROLL_TEST || KHOR_APPROVAL_TEST) && targetEnvironment(simulator)
         guard !started, let tasks else { return }
         started = true
-        #if KHOR_ENROLL_TEST
+        #if KHOR_APPROVAL_TEST
+        Task { await runApprovalTests(tasks) }
+        #elseif KHOR_ENROLL_TEST
         Task { await runEnrollmentTests(tasks) }
         #else
         Task { await runTaskTests(tasks) }
