@@ -431,6 +431,9 @@ mod platform {
                 .collect();
             output.start = start;
             output.next = start + output.bytes.len() as u64;
+            // The final snapshot can span several bounded Read replies. As in
+            // the live Host, only the reply containing its tail marks EOF.
+            output.exited = output.exited && output.next == end;
             return Ok(Reply::yes(output));
         }
         if Instant::now() >= deadline {
