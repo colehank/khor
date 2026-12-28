@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import owned_process
@@ -28,8 +29,18 @@ def child(name):
         env={'HOME': str(root), 'PATH': '/usr/bin:/bin'},
     )
     children.append(process)
-    fields = original_snapshot(process.pid)
-    assert fields is not None and len(fields) == 2 and marker in fields[1]
+    # macOS can publish the child before its complete argv is visible through
+    # `ps`. Retry the observation boundary briefly instead of turning that
+    # scheduling race into a false ownership failure.
+    deadline = time.monotonic() + 1
+    fields = None
+    while time.monotonic() < deadline:
+        candidate = original_snapshot(process.pid)
+        if candidate is not None and len(candidate) == 2 and marker in candidate[1]:
+            fields = candidate
+            break
+        time.sleep(.02)
+    assert fields is not None
     return process, marker, fields
 
 

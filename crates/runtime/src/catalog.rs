@@ -9,9 +9,10 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
-    path::{Component, Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -91,22 +92,22 @@ impl Catalog {
 
     pub fn install(&self, package: &PackageManifest) -> Result<(), Error> {
         package.validate()?;
-        self.ensure_root()?;
+        let _guard = self.lock(&package.id)?;
         let target = self.package_dir(&package.id)?;
         if symlink_metadata(&target)?.is_some() {
             return Err(Error::AlreadyInstalled);
         }
-        let temporary = self
-            .root
-            .join(format!(".{}.install-{}", package.id, std::process::id()));
-        if symlink_metadata(&temporary)?.is_some() {
-            fs::remove_dir_all(&temporary)?;
+        let temporary = self.staging_dir(&package.id)?;
+        let result = (|| {
+            write_manifest(&temporary.join(MANIFEST), package)?;
+            self.write_new_revocation_token(&temporary, &package.id)?;
+            fs::rename(&temporary, &target)?;
+            sync_directory(&self.root)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&temporary);
         }
-        fs::create_dir(&temporary)?;
-        write_manifest(&temporary.join(MANIFEST), package)?;
-        fs::rename(&temporary, &target)?;
-        sync_directory(&self.root)?;
-        Ok(())
+        result
     }
 
     /// Install only the validated metadata from an untrusted manifest.
@@ -144,7 +145,7 @@ impl Catalog {
     /// one rename, so a malformed package cannot leave a partial install.
     pub fn install_package_dir(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
         let source = read_package_source(path.as_ref())?;
-        self.ensure_root()?;
+        let _guard = self.lock(&source.package.id)?;
         let target = self.package_dir(&source.package.id)?;
         if symlink_metadata(&target)?.is_some() {
             return Err(Error::AlreadyInstalled);
@@ -152,6 +153,7 @@ impl Catalog {
         let temporary = self.staging_dir(&source.package.id)?;
         let result = (|| {
             copy_package_source(&source, &temporary)?;
+            self.write_new_revocation_token(&temporary, &source.package.id)?;
             fs::rename(&temporary, &target)?;
             // A directory rename is the publication point.  If persisting the
             // parent directory fails, remove the newly published target before
@@ -165,12 +167,6 @@ impl Catalog {
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(&temporary);
-            // `temporary` no longer exists after a successful rename.  This
-            // covers a failure from the fsync above when the best-effort
-            // rollback in the closure could not remove the target.
-            if symlink_metadata(&target).is_ok_and(|entry| entry.is_some()) {
-                let _ = fs::remove_dir_all(&target);
-            }
         }
         result
     }
@@ -178,16 +174,14 @@ impl Catalog {
     /// Install a package-local helper declaration after the package metadata
     /// exists. The declaration is metadata only and never starts a process.
     pub fn install_helper_manifest(&self, id: &str, bytes: &[u8]) -> Result<HelperManifest, Error> {
+        let _guard = self.lock(id)?;
         let package = self.read(id)?.ok_or(Error::NotInstalled)?;
         let helper = HelperManifest::from_json(bytes).map_err(map_helper_error)?;
         helper.validate_for(&package).map_err(map_helper_error)?;
         let target = self.package_dir(id)?;
+        self.retire_generation(&target, id)?;
         write_helper_manifest(&target.join(crate::helper::MANIFEST), &helper)?;
-        let revoked = target.join(crate::helper::REVOKED);
-        if symlink_metadata(&revoked)?.is_some() {
-            fs::remove_file(revoked)?;
-        }
-        sync_directory(&target)?;
+        self.write_new_revocation_token(&target, id)?;
         Ok(helper)
     }
 
@@ -216,7 +210,7 @@ impl Catalog {
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(Error::Corrupt);
         }
-        let bytes = fs::read(path)?;
+        let bytes = read_manifest_file(&path)?;
         HelperManifest::from_json(&bytes)
             .map(Some)
             .map_err(map_helper_error)
@@ -226,15 +220,17 @@ impl Catalog {
     /// in-flight invocation observes the marker while its bounded process is
     /// being monitored.
     pub fn revoke_helper(&self, id: &str) -> Result<bool, Error> {
+        let _guard = self.lock(id)?;
         let target = self.package_dir(id)?;
-        if self.read(id)?.is_none() {
+        let Some(metadata) = symlink_metadata(&target)? else {
             return Err(Error::NotInstalled);
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(Error::Corrupt);
         }
-        if self.read_helper_manifest(id)?.is_none() {
-            return Ok(false);
-        }
-        fs::write(target.join(crate::helper::REVOKED), b"revoked\n")?;
-        sync_directory(&target)?;
+        // A removed or corrupt declaration cannot prove that no process is live.
+        mark_revoked(&target.join(crate::helper::REVOKED))?;
+        self.retire_generation(&target, id)?;
         Ok(true)
     }
 
@@ -245,6 +241,7 @@ impl Catalog {
         request: serde_json::Value,
         policy: HelperPolicy,
     ) -> Result<HelperOutput, HelperError> {
+        let guard = self.lock(id).map_err(map_catalog_helper_error)?;
         let package = self
             .read(id)
             .map_err(map_catalog_helper_error)?
@@ -254,18 +251,29 @@ impl Catalog {
             .map_err(map_catalog_helper_error)?
             .ok_or(HelperError::NoHelper)?;
         let target = self.package_dir(id).map_err(map_catalog_helper_error)?;
-        HelperRunner::new(target, policy).invoke(&package, &helper, request)
+        let token = generation(&target).map_err(map_catalog_helper_error)?;
+        let marker = self.revocation_marker(id, &token);
+        let runner = HelperRunner::new(target, policy, marker, token);
+        // Cover admission through spawn, but never hold the catalog lock over
+        // the wait for plugin output. Recheck at the result handoff so a
+        // revoke during child exit, pipe draining or parsing wins.
+        let output = runner.invoke(&package, &helper, request, guard)?;
+        let _guard = self.lock(id).map_err(map_catalog_helper_error)?;
+        runner.check_generation()?;
+        Ok(output)
     }
 
     pub fn upgrade(&self, package: &PackageManifest) -> Result<(), Error> {
         package.validate()?;
+        let _guard = self.lock(&package.id)?;
         let target = self.package_dir(&package.id)?;
         let current = self.read(&package.id)?.ok_or(Error::NotInstalled)?;
         if parse_version(&package.version) <= parse_version(&current.version) {
             return Err(Error::Downgrade);
         }
+        self.retire_generation(&target, &package.id)?;
         write_manifest(&target.join(MANIFEST), package)?;
-        sync_directory(&target)?;
+        self.write_new_revocation_token(&target, &package.id)?;
         Ok(())
     }
 
@@ -292,7 +300,7 @@ impl Catalog {
     /// retained until the fully validated replacement has been published.
     pub fn upgrade_package_dir(&self, path: impl AsRef<Path>) -> Result<PackageManifest, Error> {
         let source = read_package_source(path.as_ref())?;
-        self.ensure_root()?;
+        let _guard = self.lock(&source.package.id)?;
         let target = self.package_dir(&source.package.id)?;
         let current = self.read(&source.package.id)?.ok_or(Error::NotInstalled)?;
         if parse_version(&source.package.version) <= parse_version(&current.version) {
@@ -304,6 +312,11 @@ impl Catalog {
             .join(format!(".{}.backup-{}", source.package.id, unique_suffix()));
         let result = (|| {
             copy_package_source(&source, &temporary)?;
+            self.write_new_revocation_token(&temporary, &source.package.id)?;
+            self.retire_generation(&target, &source.package.id)?;
+            if symlink_metadata(&target.join(crate::helper::REVOKED))?.is_some() {
+                mark_revoked(&temporary.join(crate::helper::REVOKED))?;
+            }
             fs::rename(&target, &backup)?;
             if let Err(error) = fs::rename(&temporary, &target) {
                 let _ = fs::rename(&backup, &target);
@@ -332,11 +345,15 @@ impl Catalog {
     }
 
     pub fn uninstall(&self, id: &str) -> Result<bool, Error> {
-        validate_id(id)?;
+        let _guard = self.lock(id)?;
         let target = self.package_dir(id)?;
-        if symlink_metadata(&target)?.is_none() {
+        let Some(metadata) = symlink_metadata(&target)? else {
             return Ok(false);
+        };
+        if !metadata.is_dir() {
+            return Err(Error::Corrupt);
         }
+        self.retire_generation(&target, id)?;
         fs::remove_dir_all(target)?;
         sync_directory(&self.root)?;
         Ok(true)
@@ -396,10 +413,41 @@ impl Catalog {
         if manifest_metadata.file_type().is_symlink() || !manifest_metadata.is_file() {
             return Err(Error::Corrupt);
         }
-        let bytes = fs::read(manifest)?;
-        PackageManifest::from_json(&bytes)
-            .map(Some)
-            .map_err(|_| Error::Corrupt)
+        let bytes = read_manifest_file(&manifest)?;
+        let package = PackageManifest::from_json(&bytes).map_err(|_| Error::Corrupt)?;
+        if package.id != id {
+            return Err(Error::Corrupt);
+        }
+        Ok(Some(package))
+    }
+
+    /// One short-lived cross-process lock per package. Its path must outlive
+    /// every install so replacing a directory cannot split the lock.
+    fn lock(&self, id: &str) -> Result<fs::File, Error> {
+        validate_id(id)?;
+        self.ensure_root()?;
+        let path = self.root.join(format!(".{id}.lock"));
+        if symlink_metadata(&path)?.is_some_and(|m| !m.is_file()) {
+            return Err(Error::Corrupt);
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        // A blocking NFS lock can wait an entire lease interval even after
+        // the holder exits. Retry only WouldBlock, and bound contention.
+        let started = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::WouldBlock) if started.elapsed() < Duration::from_secs(2) => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => return Err(Error::Io(error.into())),
+            }
+        }
     }
 
     fn ensure_root(&self) -> Result<(), Error> {
@@ -426,10 +474,75 @@ impl Catalog {
         fs::create_dir(&path)?;
         Ok(path)
     }
+
+    fn revocation_marker(&self, id: &str, token: &str) -> PathBuf {
+        self.root.join(format!(".{id}.helper-revoked-{token}"))
+    }
+
+    fn write_new_revocation_token(&self, target: &Path, id: &str) -> Result<String, Error> {
+        let token = unique_suffix().to_string();
+        if symlink_metadata(&self.revocation_marker(id, &token))?.is_some() {
+            return Err(Error::Corrupt);
+        }
+        write_atomic(
+            &target.join(crate::helper::REVOCATION_TOKEN),
+            token.as_bytes(),
+        )?;
+        sync_directory(target)?;
+        Ok(token)
+    }
+
+    /// Invalidate before replacement. Never clear a previously revoked
+    /// package, even if publication fails or the only marker is external.
+    fn retire_generation(&self, target: &Path, id: &str) -> Result<(), Error> {
+        // Catalogs installed before generation tracking have no token.
+        // Absence cannot grant execution. Mark the package locally before
+        // any update so even a successfully published upgrade stays inert.
+        if symlink_metadata(&target.join(crate::helper::REVOCATION_TOKEN))?.is_none() {
+            return mark_revoked(&target.join(crate::helper::REVOKED));
+        }
+        let token = generation(target)?;
+        let marker = self.revocation_marker(id, &token);
+        if symlink_metadata(&marker)?.is_some() {
+            mark_revoked(&target.join(crate::helper::REVOKED))?;
+        }
+        mark_revoked(&marker)
+    }
 }
 
-fn validate_id(id: &str) -> Result<(), Error> {
+pub(crate) fn generation(target: &Path) -> Result<String, Error> {
+    let path = target.join(crate::helper::REVOCATION_TOKEN);
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_file() || metadata.len() > 128 {
+        return Err(Error::Corrupt);
+    }
+    let token = fs::read_to_string(path)?;
+    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::Corrupt);
+    }
+    Ok(token)
+}
+
+fn mark_revoked(path: &Path) -> Result<(), Error> {
+    match fs::File::create_new(path) {
+        Ok(mut marker) => {
+            marker.write_all(b"revoked\n")?;
+            marker.sync_all()?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            if !fs::symlink_metadata(path)?.is_file() {
+                return Err(Error::Corrupt);
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+    sync_directory(path.parent().ok_or(Error::Corrupt)?)
+}
+
+pub(crate) fn validate_id(id: &str) -> Result<(), Error> {
     if id.is_empty()
+        || id.starts_with('.')
+        || id.ends_with('.')
         || id.len() > 128
         || !id
             .bytes()
@@ -455,25 +568,28 @@ fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
 }
 
 fn write_manifest(path: &Path, package: &PackageManifest) -> Result<(), Error> {
-    let temporary = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(package).map_err(|_| Error::InvalidManifest)?;
-    fs::write(&temporary, bytes)?;
-    let file = fs::OpenOptions::new().read(true).open(&temporary)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temporary, path)?;
-    Ok(())
+    write_atomic(path, &bytes)
 }
 
 fn write_helper_manifest(path: &Path, helper: &HelperManifest) -> Result<(), Error> {
-    let temporary = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(helper).map_err(|_| Error::InvalidManifest)?;
-    fs::write(&temporary, bytes)?;
-    let file = fs::OpenOptions::new().read(true).open(&temporary)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temporary, path)?;
-    Ok(())
+    write_atomic(path, &bytes)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let temporary = path.with_extension("json.tmp");
+    let mut file = fs::File::create_new(&temporary)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(Error::Io)
 }
 
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
@@ -502,7 +618,6 @@ fn read_package_source(path: &Path) -> Result<PackageSource, Error> {
                 .map_err(map_helper_error)
                 .and_then(|helper| {
                     helper.validate_for(&package).map_err(map_helper_error)?;
-                    validate_package_program(&helper.program)?;
                     Ok(helper)
                 })?,
         ),
@@ -569,18 +684,7 @@ fn copy_package_file(source: &Path, destination: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_package_program(program: &str) -> Result<(), Error> {
-    if program == MANIFEST || program == crate::helper::MANIFEST {
-        return Err(Error::InvalidManifest);
-    }
-    let mut components = Path::new(program).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(_)), None) => Ok(()),
-        _ => Err(Error::InvalidManifest),
-    }
-}
-
-fn unique_suffix() -> u128 {
+pub(crate) fn unique_suffix() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())

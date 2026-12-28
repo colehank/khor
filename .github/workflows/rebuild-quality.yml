@@ -80,7 +80,7 @@ jobs:
     # Reuse the warm target across p2p/tasks/fixture variants and legacy checks.
     # Keep one build graph while allowing the long delegation checks to finish
     # on hosted runners instead of cancelling at the old outer budget.
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,6 +315,9 @@ jobs:
 
   desktop:
     name: Native macOS desktop
+    # Both this job and Native ACP Runtime use hosted macOS capacity. Run the
+    # ACP matrix first so the two macOS jobs do not starve one another in the
+    # hosted queue and turn capacity pressure into a false quality failure.
     needs: [changes, native_runtime]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.mac_route == 'hosted' && needs.native_runtime.result == 'success'
     runs-on: macos-15
