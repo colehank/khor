@@ -101,6 +101,7 @@ fn invalid_upgrade_keeps_the_previous_package_intact() {
     let catalog_entries = fs::read_dir(files.path().join("catalog"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
+        .filter(|name| !name.to_string_lossy().starts_with('.'))
         .collect::<Vec<_>>();
     assert_eq!(
         catalog_entries,

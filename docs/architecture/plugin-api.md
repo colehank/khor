@@ -122,12 +122,13 @@ boundary for trusted local callers and is not an OS sandbox. Adding a backend
 must preserve the required-mode refusal whenever the host cannot enforce the
 requested scope.
 
-`Catalog::revoke_helper` writes a package-local revocation marker. New calls
-are rejected immediately and a running helper is terminated at the next
-monitoring tick. Installing a new helper manifest clears the marker. Upgrading
-the package leaves an old helper declaration in place but it cannot run until
-its package version is replaced with a matching helper manifest. Uninstalling
-the package removes both metadata and helper state.
+`Catalog::revoke_helper` writes a package-local and per-install external
+revocation marker. New calls are rejected immediately and a running helper is
+terminated at the next monitoring tick. Installing a new helper manifest
+rotates the token, so an old helper remains revoked while the new declaration
+can run. Upgrading and uninstalling perform the same rotation or revocation
+before changing package files. A fresh install receives a new token and is not
+blocked by markers from an older installation.
 
 This is currently a subprocess/protocol boundary only. It does not load dynamic
 libraries, execute package code during discovery, provide a package market, or
@@ -177,10 +178,9 @@ The CLI does not add a download path, signature verifier, dynamic loader or OS
 sandbox. A local package directory gives an independent author a distribution
 boundary without requiring the author to compile Khor, while the Host still
 owns authorization and execution. Revoking a helper stops a monitored in-flight
-call. The current catalog does not yet maintain a process registry that can
-force-kill an already-running helper during package uninstall. That is a
-separate runtime-reclamation requirement and is not claimed by this package
-directory boundary.
+call, including when uninstall removes its package directory. This remains a
+subprocess/protocol boundary rather than an OS sandbox, and it does not claim
+isolation from a helper that has escaped its bounded subprocess.
 
 `plugin` is accepted as an alias for `package` to keep the local author
 vocabulary explicit.

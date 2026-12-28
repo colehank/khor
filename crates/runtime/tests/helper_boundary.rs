@@ -229,6 +229,44 @@ fn uninstall_removes_helper_and_execution_boundary() {
 }
 
 #[test]
+fn uninstall_stops_running_helper_and_fresh_install_gets_a_new_revocation_token() {
+    let (root, catalog) = setup();
+    install_helper(&catalog, &helper("sleep"));
+    let running = Arc::clone(&catalog);
+    let join = thread::spawn(move || {
+        running.run_helper(
+            "fixture.helper",
+            json!(null),
+            HelperPolicy::default().with_limits(
+                Duration::from_secs(10),
+                128 * 1024,
+                64 * 1024 * 1024,
+            ),
+        )
+    });
+    thread::sleep(Duration::from_millis(100));
+
+    assert!(catalog.uninstall("fixture.helper").unwrap());
+    assert!(matches!(join.join().unwrap(), Err(HelperError::Revoked)));
+
+    let package = package();
+    catalog.install(&package).unwrap();
+    fs::copy(
+        fixture(),
+        root.path()
+            .join("packages")
+            .join(&package.id)
+            .join(helper_program()),
+    )
+    .unwrap();
+    install_helper(&catalog, &helper("echo"));
+    let output = catalog
+        .run_helper(&package.id, json!("fresh"), HelperPolicy::default())
+        .unwrap();
+    assert_eq!(output.response.output, Some(json!("fresh")));
+}
+
+#[test]
 fn rejects_absolute_and_parent_helper_program_paths() {
     let (_root, catalog) = setup();
     for program in ["/bin/sh", "../helper", "nested/../../helper"] {

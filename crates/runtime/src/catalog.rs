@@ -104,6 +104,7 @@ impl Catalog {
         }
         fs::create_dir(&temporary)?;
         write_manifest(&temporary.join(MANIFEST), package)?;
+        self.write_new_revocation_token(&temporary, &package.id)?;
         fs::rename(&temporary, &target)?;
         sync_directory(&self.root)?;
         Ok(())
@@ -152,6 +153,7 @@ impl Catalog {
         let temporary = self.staging_dir(&source.package.id)?;
         let result = (|| {
             copy_package_source(&source, &temporary)?;
+            self.write_new_revocation_token(&temporary, &source.package.id)?;
             fs::rename(&temporary, &target)?;
             // A directory rename is the publication point.  If persisting the
             // parent directory fails, remove the newly published target before
@@ -182,6 +184,7 @@ impl Catalog {
         let helper = HelperManifest::from_json(bytes).map_err(map_helper_error)?;
         helper.validate_for(&package).map_err(map_helper_error)?;
         let target = self.package_dir(id)?;
+        self.rotate_revocation_token(&target, id)?;
         write_helper_manifest(&target.join(crate::helper::MANIFEST), &helper)?;
         let revoked = target.join(crate::helper::REVOKED);
         if symlink_metadata(&revoked)?.is_some() {
@@ -233,8 +236,7 @@ impl Catalog {
         if self.read_helper_manifest(id)?.is_none() {
             return Ok(false);
         }
-        fs::write(target.join(crate::helper::REVOKED), b"revoked\n")?;
-        sync_directory(&target)?;
+        self.revoke_current_helper(&target, id)?;
         Ok(true)
     }
 
@@ -254,7 +256,12 @@ impl Catalog {
             .map_err(map_catalog_helper_error)?
             .ok_or(HelperError::NoHelper)?;
         let target = self.package_dir(id).map_err(map_catalog_helper_error)?;
-        HelperRunner::new(target, policy).invoke(&package, &helper, request)
+        let token = self
+            .read_or_create_revocation_token(&target, id)
+            .map_err(map_catalog_helper_error)?;
+        let marker = self.revocation_marker(id, &token);
+        HelperRunner::with_external_revocation_marker(target, policy, marker)
+            .invoke(&package, &helper, request)
     }
 
     pub fn upgrade(&self, package: &PackageManifest) -> Result<(), Error> {
@@ -264,6 +271,7 @@ impl Catalog {
         if parse_version(&package.version) <= parse_version(&current.version) {
             return Err(Error::Downgrade);
         }
+        self.rotate_revocation_token(&target, &package.id)?;
         write_manifest(&target.join(MANIFEST), package)?;
         sync_directory(&target)?;
         Ok(())
@@ -304,6 +312,8 @@ impl Catalog {
             .join(format!(".{}.backup-{}", source.package.id, unique_suffix()));
         let result = (|| {
             copy_package_source(&source, &temporary)?;
+            self.write_new_revocation_token(&temporary, &source.package.id)?;
+            self.rotate_revocation_token(&target, &source.package.id)?;
             fs::rename(&target, &backup)?;
             if let Err(error) = fs::rename(&temporary, &target) {
                 let _ = fs::rename(&backup, &target);
@@ -336,6 +346,9 @@ impl Catalog {
         let target = self.package_dir(id)?;
         if symlink_metadata(&target)?.is_none() {
             return Ok(false);
+        }
+        if self.read_helper_manifest(id)?.is_some() {
+            self.revoke_current_helper(&target, id)?;
         }
         fs::remove_dir_all(target)?;
         sync_directory(&self.root)?;
@@ -425,6 +438,58 @@ impl Catalog {
         }
         fs::create_dir(&path)?;
         Ok(path)
+    }
+
+    fn revocation_marker(&self, id: &str, token: &str) -> PathBuf {
+        self.root.join(format!(".{id}.helper-revoked-{token}"))
+    }
+
+    fn write_new_revocation_token(&self, target: &Path, id: &str) -> Result<String, Error> {
+        validate_id(id)?;
+        let token = unique_suffix().to_string();
+        fs::write(
+            target.join(crate::helper::REVOCATION_TOKEN),
+            token.as_bytes(),
+        )?;
+        sync_directory(target)?;
+        Ok(token)
+    }
+
+    fn read_or_create_revocation_token(&self, target: &Path, id: &str) -> Result<String, Error> {
+        let path = target.join(crate::helper::REVOCATION_TOKEN);
+        let Some(metadata) = symlink_metadata(&path)? else {
+            return self.write_new_revocation_token(target, id);
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 128 {
+            return Err(Error::Corrupt);
+        }
+        let token = String::from_utf8(fs::read(path)?).map_err(|_| Error::Corrupt)?;
+        if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::Corrupt);
+        }
+        Ok(token)
+    }
+
+    fn revoke_current_helper(&self, target: &Path, id: &str) -> Result<(), Error> {
+        let token = self.read_or_create_revocation_token(target, id)?;
+        fs::write(target.join(crate::helper::REVOKED), b"revoked\n")?;
+        fs::write(self.revocation_marker(id, &token), b"revoked\n")?;
+        sync_directory(target)?;
+        sync_directory(&self.root)?;
+        Ok(())
+    }
+
+    fn rotate_revocation_token(&self, target: &Path, id: &str) -> Result<(), Error> {
+        let old_token = self.read_or_create_revocation_token(target, id)?;
+        fs::write(self.revocation_marker(id, &old_token), b"revoked\n")?;
+        self.write_new_revocation_token(target, id)?;
+        let revoked = target.join(crate::helper::REVOKED);
+        if symlink_metadata(&revoked)?.is_some() {
+            fs::remove_file(revoked)?;
+        }
+        sync_directory(target)?;
+        sync_directory(&self.root)?;
+        Ok(())
     }
 }
 

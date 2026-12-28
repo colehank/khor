@@ -32,6 +32,12 @@ pub const HELPER_PROTOCOL_VERSION: u16 = 1;
 pub(crate) const MANIFEST: &str = "helper.json";
 /// Marker written by local administration to revoke a helper immediately.
 pub(crate) const REVOKED: &str = "helper.revoked";
+/// Per-install token persisted in the package directory. The catalog combines
+/// it with the package id to create an external revocation marker, so an
+/// uninstall can stop a running helper even after its package directory is
+/// removed. A fresh install receives a new token and is not blocked by an old
+/// marker.
+pub(crate) const REVOCATION_TOKEN: &str = ".helper-revocation-token";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -215,16 +221,29 @@ pub struct HelperRunner {
     package_root: PathBuf,
     policy: HelperPolicy,
     revoked_marker: PathBuf,
+    external_revoked_marker: Option<PathBuf>,
 }
 
 impl HelperRunner {
-    pub(crate) fn new(package_root: PathBuf, policy: HelperPolicy) -> Self {
-        let revoked_marker = package_root.join(REVOKED);
+    pub(crate) fn with_external_revocation_marker(
+        package_root: PathBuf,
+        policy: HelperPolicy,
+        external_revoked_marker: PathBuf,
+    ) -> Self {
         Self {
+            revoked_marker: package_root.join(REVOKED),
             package_root,
             policy,
-            revoked_marker,
+            external_revoked_marker: Some(external_revoked_marker),
         }
+    }
+
+    fn revoked(&self) -> bool {
+        self.revoked_marker.exists()
+            || self
+                .external_revoked_marker
+                .as_ref()
+                .is_some_and(|marker| marker.exists())
     }
 
     pub fn invoke(
@@ -237,7 +256,7 @@ impl HelperRunner {
         if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
             return Err(HelperError::SandboxUnavailable(availability));
         }
-        if self.revoked_marker.exists() {
+        if self.revoked() {
             return Err(HelperError::Revoked);
         }
         for permission in &manifest.permissions {
@@ -299,7 +318,7 @@ impl HelperRunner {
 
         let started = Instant::now();
         let status = loop {
-            if self.revoked_marker.exists() {
+            if self.revoked() {
                 stop_child(&mut child);
                 let _ = writer.join();
                 let _ = stdout_reader.join();
