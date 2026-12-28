@@ -4,14 +4,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 case "${1:-test}" in
   device) sdk=iphoneos; rust=aarch64-apple-ios; swift=arm64-apple-ios18.0; extra=() ;;
+  simulator) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
+             extra=() ;;
   test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift) ;;
-  *) echo "Usage: $0 [test|remote-test|device]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [test|remote-test|simulator|device]" >&2; exit 2 ;;
 esac
 root="${CARGO_TARGET_DIR:-$PWD/target}"
 app="$root/khor-ios/$sdk/KhorTerminal.app"
+if [[ "${1:-test}" == simulator ]]; then
+  app="$root/khor-ios/manual-simulator/KhorTerminal.app"
+fi
 mkdir -p "$app"
 export IPHONEOS_DEPLOYMENT_TARGET=18.0
 cargo build --locked --target "$rust" -p khor-mobile-transport --features native
@@ -41,6 +46,11 @@ if [[ "$sdk" == iphoneos ]]; then
   exit 0
 fi
 codesign --force --sign - "$app"
+if [[ "${1:-test}" == simulator ]]; then
+  cargo build --locked -p khor-cli --features khor-cli/tasks --bin khor-peer --bin khor-route
+  echo "Simulator application without test commands: $app"
+  exit 0
+fi
 sim="$(xcrun simctl create "Khor-P45-$$" "${KHOR_SIM_DEVICE:-iPhone 17e}")"
 trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true; xcrun simctl delete "$sim"' EXIT
 xcrun simctl bootstatus "$sim" -b
