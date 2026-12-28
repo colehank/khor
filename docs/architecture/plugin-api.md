@@ -128,7 +128,9 @@ terminated at the next monitoring tick. Installing a new helper manifest
 rotates the token, so an old helper remains revoked while the new declaration
 can run. Upgrading and uninstalling perform the same rotation or revocation
 before changing package files. A fresh install receives a new token and is not
-blocked by markers from an older installation.
+blocked by markers from an older installation. Old external markers are
+intentionally retained until a future process-registry/epoch proof can safely
+reclaim them.
 
 This is currently a subprocess/protocol boundary only. It does not load dynamic
 libraries, execute package code during discovery, provide a package market, or
