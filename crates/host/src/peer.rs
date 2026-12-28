@@ -1,6 +1,6 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{
-    Address, DeviceId, DirectEndpoint, NetworkConfig, Result, TransportInfo,
+    Address, DeviceId, DirectEndpoint, NetworkConfig, Result, RouteEvidence, TransportInfo,
 };
 pub mod catalog;
 pub mod peer_relay;
@@ -507,6 +507,9 @@ impl PeerClient {
     }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.current().diagnostics()
+    }
+    pub fn route_evidence(&self) -> khor_network::p2p::RouteEvidence {
+        self.current().route_evidence()
     }
     pub fn transport(&self) -> khor_network::p2p::TransportInfo {
         self.current().transport()

@@ -108,6 +108,9 @@ impl FallbackTerminal {
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         self.current().diagnostics()
     }
+    pub fn route_evidence(&self) -> khor_network::p2p::RouteEvidence {
+        self.current().route_evidence()
+    }
     pub fn failure_context(&self) -> Option<Value> {
         self.current().failure_context()
     }

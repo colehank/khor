@@ -170,6 +170,22 @@ impl Fixture {
     }
 }
 
+#[cfg(feature = "p2p")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn route_evidence_is_identity_free_and_reports_generation_and_egress() -> Result<()> {
+    let (fixture, connection) = Fixture::start().await?;
+    let evidence = connection.route_evidence();
+    assert!(evidence.route_generation.is_some());
+    assert_eq!(evidence.route_state, "fresh");
+    assert_eq!(evidence.selected_executor, "primary_endpoint");
+    assert_eq!(evidence.selected_egress, "direct");
+    assert_eq!(evidence.fresh_redial_ms, None);
+    let json = serde_json::to_string(&evidence)?;
+    assert!(!json.contains("127.0.0.1"));
+    assert!(!json.contains("PathId"));
+    fixture.close(&connection).await
+}
+
 async fn ready_reply_is_checked_again(inner: bool, monitor: bool) -> Result<()> {
     let (fixture, connection) = Fixture::start().await?;
     let live = AtomicBool::new(true);
@@ -325,6 +341,11 @@ async fn relay_redial_retires_the_old_route_and_uses_a_fresh_carrier() -> Result
         path.is_selected() && matches!(path.remote_addr(), iroh::TransportAddr::Relay(_))
     }));
     drop(state);
+    let evidence = replacement.route_evidence();
+    assert_eq!(evidence.route_state, "fresh");
+    assert_eq!(evidence.selected_egress, "configured_relay");
+    assert!(evidence.route_generation.unwrap_or_default() > before);
+    assert!(evidence.fresh_redial_ms.is_some());
     fixture.close(&replacement).await
 }
 

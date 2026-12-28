@@ -38,6 +38,13 @@ impl Client {
             Self::Fallback(c) => c.diagnostics(),
         }
     }
+    pub fn route_evidence(&self) -> khor_host::peer::RouteEvidence {
+        match self {
+            Self::Native(c) => c.route_evidence(),
+            #[cfg(feature = "peer-relay")]
+            Self::Fallback(c) => c.route_evidence(),
+        }
+    }
     pub fn failure_context(&self) -> Option<serde_json::Value> {
         match self {
             Self::Native(c) => c.failure_context(),

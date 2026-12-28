@@ -7,7 +7,8 @@ mod recovery;
 mod recovery_tests;
 mod reprobe;
 pub use recovery::{
-    DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot, is_transport_failure,
+    DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot, RouteEvidence,
+    is_transport_failure,
 };
 mod store;
 use iroh::{
@@ -564,6 +565,7 @@ impl DirectEndpoint {
                     stage: Arc::new(std::sync::atomic::AtomicU8::new(0)),
                     attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     recent: Arc::new(std::sync::Mutex::new(None)),
+                    recent_redial_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 }),
                 config: self.config.clone(),
             })
@@ -678,7 +680,7 @@ impl DirectEndpoint {
                     bind: self.bind,
                     isolation_slots: self.isolation_slots.clone(),
                     active_requests: Arc::new(AtomicU64::new(0)), active_started: Arc::new(AtomicU64::new(0)),
-                    stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)),
+                    stage: Arc::new(std::sync::atomic::AtomicU8::new(0)), attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)), recent: Arc::new(std::sync::Mutex::new(None)), recent_redial_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 }),
                 config: self.config.clone(),
             })
