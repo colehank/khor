@@ -154,8 +154,11 @@ an optional `helper.json`, and the one regular executable named by that helper
 manifest. Symlinks, extra files, absolute or parent paths, oversized files,
 incompatible versions, and malformed metadata are rejected before a staging
 directory is published. An upgrade validates the complete replacement first
-and retains the old package if validation or publication fails. Package and
-helper source files are bounded to 256 KiB before parsing, while a helper
+and retains the old package if validation or publication fails. Once the new
+directory is published and the parent directory is synced, the new version
+stays active even if best-effort cleanup of a hidden backup is temporarily
+unavailable. Hidden backups are ignored by discovery and can be reclaimed by a
+later maintenance pass. Package and helper source files are bounded to 256 KiB before parsing, while a helper
 executable has a separate package size budget. Commands emit deterministic JSON
 records so an audit log can capture the manifest, selected policy and lifecycle
 result.

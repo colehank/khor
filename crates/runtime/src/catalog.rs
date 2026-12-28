@@ -153,11 +153,24 @@ impl Catalog {
         let result = (|| {
             copy_package_source(&source, &temporary)?;
             fs::rename(&temporary, &target)?;
-            sync_directory(&self.root)?;
+            // A directory rename is the publication point.  If persisting the
+            // parent directory fails, remove the newly published target before
+            // returning so an error never leaves a package that the caller was
+            // told was not installed.
+            if let Err(error) = sync_directory(&self.root) {
+                let _ = fs::remove_dir_all(&target);
+                return Err(error);
+            }
             Ok(source.package.clone())
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(&temporary);
+            // `temporary` no longer exists after a successful rename.  This
+            // covers a failure from the fsync above when the best-effort
+            // rollback in the closure could not remove the target.
+            if symlink_metadata(&target).is_ok_and(|entry| entry.is_some()) {
+                let _ = fs::remove_dir_all(&target);
+            }
         }
         result
     }
@@ -296,8 +309,17 @@ impl Catalog {
                 let _ = fs::rename(&backup, &target);
                 return Err(Error::Io(error));
             }
-            fs::remove_dir_all(&backup)?;
-            sync_directory(&self.root)?;
+            if let Err(error) = sync_directory(&self.root) {
+                let _ = fs::remove_dir_all(&target);
+                let _ = fs::rename(&backup, &target);
+                return Err(error);
+            }
+            // Publication has succeeded.  Keep the new version active even if
+            // deleting the hidden backup is temporarily unavailable.  A
+            // stale hidden backup is ignored by discovery and can be removed
+            // by a later maintenance pass without exposing a half-upgraded
+            // package to callers.
+            let _ = fs::remove_dir_all(&backup);
             Ok(source.package.clone())
         })();
         if result.is_err() {

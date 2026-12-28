@@ -98,6 +98,14 @@ fn invalid_upgrade_keeps_the_previous_package_intact() {
         catalog.read("author.directory").unwrap().unwrap().version,
         "2.0.0"
     );
+    let catalog_entries = fs::read_dir(files.path().join("catalog"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        catalog_entries,
+        vec![std::ffi::OsString::from("author.directory")]
+    );
 }
 
 #[test]
