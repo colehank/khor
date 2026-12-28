@@ -229,13 +229,20 @@ impl Catalog {
     /// in-flight invocation observes the marker while its bounded process is
     /// being monitored.
     pub fn revoke_helper(&self, id: &str) -> Result<bool, Error> {
+        validate_id(id)?;
         let target = self.package_dir(id)?;
-        if self.read(id)?.is_none() {
+        let Some(metadata) = symlink_metadata(&target)? else {
             return Err(Error::NotInstalled);
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(Error::Corrupt);
         }
-        if self.read_helper_manifest(id)?.is_none() {
+        if symlink_metadata(&target.join(crate::helper::MANIFEST))?.is_none() {
             return Ok(false);
         }
+        // Revoke from filesystem state rather than parsing helper.json. A
+        // running helper must still be stoppable if its declaration is
+        // concurrently replaced or becomes corrupt.
         self.revoke_current_helper(&target, id)?;
         Ok(true)
     }
@@ -347,7 +354,9 @@ impl Catalog {
         if symlink_metadata(&target)?.is_none() {
             return Ok(false);
         }
-        if self.read_helper_manifest(id)?.is_some() {
+        if symlink_metadata(&target.join(crate::helper::MANIFEST))?.is_some() {
+            // Revoke from filesystem state before removing the package so a
+            // running helper keeps observing its external marker.
             self.revoke_current_helper(&target, id)?;
         }
         fs::remove_dir_all(target)?;

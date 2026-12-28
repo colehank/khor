@@ -267,6 +267,36 @@ fn uninstall_stops_running_helper_and_fresh_install_gets_a_new_revocation_token(
 }
 
 #[test]
+fn uninstall_revokes_even_if_helper_manifest_becomes_corrupt() {
+    let (root, catalog) = setup();
+    install_helper(&catalog, &helper("sleep"));
+    let running = Arc::clone(&catalog);
+    let join = thread::spawn(move || {
+        running.run_helper(
+            "fixture.helper",
+            json!(null),
+            HelperPolicy::default().with_limits(
+                Duration::from_secs(10),
+                128 * 1024,
+                64 * 1024 * 1024,
+            ),
+        )
+    });
+    thread::sleep(Duration::from_millis(100));
+
+    fs::write(
+        root.path()
+            .join("packages")
+            .join("fixture.helper")
+            .join("helper.json"),
+        b"{not-json",
+    )
+    .unwrap();
+    assert!(catalog.uninstall("fixture.helper").unwrap());
+    assert!(matches!(join.join().unwrap(), Err(HelperError::Revoked)));
+}
+
+#[test]
 fn rejects_absolute_and_parent_helper_program_paths() {
     let (_root, catalog) = setup();
     for program in ["/bin/sh", "../helper", "nested/../../helper"] {
