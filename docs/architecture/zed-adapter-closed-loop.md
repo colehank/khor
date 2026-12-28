@@ -1,10 +1,13 @@
 # P4.3 Zed adapter closed-loop plan
 
-The merged P4.3 slice is a headless Rust boundary. `ZedAdapter` routes open,
-refresh, save and diff through an injected `ZedRemoteWorkspace`, but no
-production transport currently implements that trait. The fake transport tests
-prove the state contract only. They do not prove that a real remote file was
-opened or changed.
+The merged P4.3 slice has a headless Rust boundary and a minimal native GPUI
+mount. `ZedAdapter` routes open, refresh, save and diff through an injected
+`ZedRemoteWorkspace`. `GitRemoteWorkspace` is the first production adapter. It
+keeps a `GitWorkspace` in the execution process and is mounted by the opt-in
+`khor-desktop --editor-workspace ... --editor-file ... --editor-node ...`
+window. The GPUI window is a deliberately small one-line editor shell that
+opens, edits, saves and displays Git diff through the real workbench adapter.
+It is not the official Zed editor surface.
 
 ## Current boundary and gaps
 
@@ -17,7 +20,7 @@ opened or changed.
 | Git diff | The trait asks the backend for a patch. | Git must run in the executor's worktree, with the target and authorization checked there. |
 | Resource lifetime | `ZedAdapter` owns the generic backend, with no lease/revoke protocol. | Open, disconnect, revoke and drop must release remote handles and credentials deterministically. |
 | Transport | The host exposes versioned `/zed/workspace/{open,save,diff,release}` RPCs over the existing authenticated routing QUIC stream. `PeerHost::register_zed_workspace` publishes a `workspace` ResourceGraph entry, and `GitWorkspace` handles are restored from that durable publication. Short-lived grants and leases are revalidated on every request, including after a host restart. | A Workbench-side async transport adapter can implement `ZedRemoteWorkspace` without changing the UI boundary. A real cross-device run remains. |
-| UI | No Zed or GPUI view is mounted. | A future view must consume `EditorBuffer` and call the adapter methods. It must never use `zed /path` or a local mirror. |
+| UI | `khor-desktop` has an opt-in GPUI editor window backed by `GitRemoteWorkspace`. It is a minimal one-line shell for the local execution-device path and intentionally does not vendor Zed or pretend to be a remote editor. | Replace the shell with the Zed text surface and mount a real authenticated transport adapter. |
 
 ## Test boundary
 
@@ -70,6 +73,7 @@ This is the only evidence that can mark P4.3 remote editing complete.
 
 ## Explicit non-goals for this slice
 
-Do not add a fake Zed window, vendor Zed editor code, invoke the Zed CLI, or
-copy a remote file to an access-side temporary path. Do not mark P4.3 complete
-from the fake transport tests or from a loopback-only test.
+Do not vendor Zed editor code, invoke the Zed CLI, or copy a remote file to an
+access-side temporary path. The GPUI shell is a real adapter mount, but it is
+not a full Zed UI and does not complete remote editing. Do not mark P4.3
+complete from the shell, fake transport tests or a loopback-only test.

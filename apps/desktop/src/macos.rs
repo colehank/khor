@@ -43,6 +43,7 @@ pub struct Options {
     pub node_root: PathBuf,
     pub open_text: Vec<PathBuf>,
     pub session: Option<(String, String)>,
+    pub editor: Option<crate::editor_window::Settings>,
     #[cfg(feature = "browser")]
     pub browser: crate::browser_window::Settings,
     #[cfg(feature = "qa")]
@@ -1439,6 +1440,7 @@ impl Render for Desktop {
 }
 pub fn run(options: Options) {
     gpui_platform::application().run(move |cx: &mut App| {
+        let editor = options.editor.clone();
         #[cfg(feature = "qa")]
         if let Some(appearance) = options.appearance {
             cx.set_window_appearance(Some(appearance));
@@ -1491,6 +1493,9 @@ pub fn run(options: Options) {
             |window, cx| cx.new(|cx| Desktop::new(options, window, cx)),
         )
         .detach_and_log_err(cx);
+        if let Some(settings) = editor {
+            crate::editor_window::open(settings, cx);
+        }
         cx.activate(true);
     });
 }

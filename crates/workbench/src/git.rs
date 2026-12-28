@@ -5,7 +5,10 @@
 //! contract. A Zed view can consume [`EditorBuffer`] without gaining a second
 //! file or authorization model.
 
-use crate::editor::{DocumentTarget, EditorBuffer, RemoteVersion, SaveError, SaveRequest};
+use crate::{
+    editor::{DocumentTarget, EditorBuffer, RemoteVersion, SaveError, SaveRequest},
+    zed::ZedRemoteWorkspace,
+};
 use std::{
     ffi::OsStr,
     fs, io,
@@ -16,6 +19,58 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitWorkspace {
     root: PathBuf,
+}
+
+/// A production adapter for an execution-device Git workspace.
+///
+/// This is deliberately separate from the UI. The adapter owns the node
+/// identity that is checked by [`crate::zed::ZedAdapter`], while all file and
+/// Git operations continue to run in this workspace's process. A future
+/// transport adapter can implement the same trait without copying files to
+/// the access device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitRemoteWorkspace {
+    workspace: GitWorkspace,
+    node: String,
+}
+
+impl GitRemoteWorkspace {
+    pub fn new(workspace: GitWorkspace, node: impl Into<String>) -> Option<Self> {
+        let node = node.into();
+        (!node.is_empty()).then_some(Self { workspace, node })
+    }
+
+    pub fn workspace(&self) -> &GitWorkspace {
+        &self.workspace
+    }
+}
+
+impl ZedRemoteWorkspace for GitRemoteWorkspace {
+    type Error = GitError;
+
+    fn execution_node(&self) -> &str {
+        &self.node
+    }
+
+    fn open_file(
+        &mut self,
+        target: &DocumentTarget,
+        writable: bool,
+    ) -> Result<RemoteVersion, Self::Error> {
+        let buffer = self.workspace.open_buffer(target.clone(), writable)?;
+        Ok(RemoteVersion {
+            revision: buffer.revision().to_owned(),
+            content: buffer.content().to_owned(),
+        })
+    }
+
+    fn save_file(&mut self, request: &SaveRequest) -> Result<RemoteVersion, Self::Error> {
+        self.workspace.save(request)
+    }
+
+    fn diff_file(&mut self, target: &DocumentTarget) -> Result<String, Self::Error> {
+        self.workspace.diff(&target.resource)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +352,22 @@ mod tests {
         assert_eq!(buffer.state(), crate::editor::BufferState::Clean);
         assert!(workspace.diff("README.md").unwrap().contains("+changed"));
         assert_eq!(workspace.status().unwrap()[0].status, GitStatus::Modified);
+    }
+
+    #[test]
+    fn git_remote_workspace_drives_the_zed_adapter_on_the_execution_device() {
+        let dir = repository();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let remote = GitRemoteWorkspace::new(workspace, "node").unwrap();
+        let mut adapter = crate::zed::ZedAdapter::open(remote, target(), true).unwrap();
+        adapter.edit("changed through adapter\n".into()).unwrap();
+        let saved = adapter.save().unwrap();
+        assert_eq!(saved.content, "changed through adapter\n");
+        assert!(adapter.diff().unwrap().contains("+changed through adapter"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("README.md")).unwrap(),
+            "changed through adapter\n"
+        );
     }
 
     #[test]
