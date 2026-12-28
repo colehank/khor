@@ -1,0 +1,284 @@
+import Foundation
+import Network
+
+enum RemoteStatus: Equatable {
+    case idle, opening, ready, verifying, unknown, unavailable, refused, inputRefused, revoked, exited
+    var canRetry: Bool { self == .unknown || self == .unavailable || self == .refused || self == .inputRefused }
+}
+
+/// One ordered pump per selected view. No byte or completion is transferred
+/// from a retired binding to a replacement, even if the opaque handle matches.
+@MainActor
+final class RemoteTransport: TerminalTransport {
+    private let client: any RemoteOperations
+    private weak var session: TerminalSession?
+    private var task: Task<Void, Never>?
+    private var pause: Task<Void, Never>?
+    private var route: UInt64 = 0
+    private var cursor: UInt64 = 0
+    private var input: [Data] = []
+    private var mustSuspend = false
+    private var readingFile = false
+    private var monitor: NWPathMonitor?
+    private var lastPath: NWPath?
+    private var retryRequested = false
+    private var unresolved = false
+    private var retryCount = 0
+    private var desiredWrite = false
+    private var opening = UUID()
+    private(set) var status = RemoteStatus.idle {
+        didSet { if status != oldValue { onStatus?(status) } }
+    }
+    var onStatus: ((RemoteStatus) -> Void)?
+
+    init(client: any RemoteOperations = RemoteClient()) { self.client = client }
+
+    func start(_ session: TerminalSession, watchPath: Bool = true) {
+        guard task == nil else { return }
+        self.session = session
+        if watchPath {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let previous = self.lastPath
+                    self.lastPath = path
+                    if let previous, previous != path { self.pathChanged() }
+                    self.pause?.cancel()
+                }
+            }
+            self.monitor = monitor
+            monitor.start(queue: DispatchQueue(label: "dev.khor.mobile.path"))
+        }
+        task = Task {
+            await drive(session)
+            monitor?.cancel()
+            await client.close()
+            monitor = nil
+            task = nil
+        }
+    }
+
+    func stop() {
+        monitor?.cancel()
+        task?.cancel()
+        pause?.cancel()
+        input.removeAll()
+        opening = UUID()
+    }
+
+    func pathChanged() {
+        guard let session, session.active else { return }
+        if session.binding != nil { session.revalidate() }
+        else if status == .unavailable { retry() }
+    }
+
+    func sceneInactive() { opening = UUID() }
+
+    func retry() {
+        guard status.canRetry else { return }
+        if status == .inputRefused { session?.revalidate() }
+        retryRequested = true
+        retryCount = 0
+        pause?.cancel()
+    }
+
+    func enqueue(_ write: TerminalWrite, for binding: TerminalBinding) throws {
+        guard session?.binding == binding, session?.state == .ready(.control),
+              !mustSuspend, route != 0 else { throw TerminalError.staleBinding }
+        switch write {
+        case .input(let data):
+            guard input.count < 32, data.count <= 1024 else { throw TerminalError.disconnected }
+            input.append(data)
+            pause?.cancel()
+        case .resize, .response:
+            // The remote protocol currently has no device-reply or resize
+            // action. Never translate those events into Shell input.
+            break
+        }
+    }
+
+    func disconnect(_ binding: TerminalBinding) {
+        input.removeAll()
+        mustSuspend = true
+        retryCount = 0
+        pause?.cancel()
+    }
+
+    func revalidate(_ binding: TerminalBinding) {
+        retryRequested = true
+        pause?.cancel()
+    }
+
+    func readFile(offset: UInt64, for binding: TerminalBinding) async throws -> RemoteFile {
+        guard !readingFile, session?.binding == binding, let session,
+              case .ready = session.state else { throw TerminalError.staleBinding }
+        readingFile = true
+        defer { readingFile = false }
+        let chunk = try await client.file(offset, on: route)
+        guard session.binding == binding, case .ready = session.state else { throw TerminalError.staleBinding }
+        return chunk
+    }
+
+    private func idle(_ ms: Int) async {
+        let sleep = Task { try? await Task.sleep(for: .milliseconds(ms)); return }
+        pause = sleep
+        await sleep.value
+        pause = nil
+    }
+
+    private func open(_ session: TerminalSession) async -> UInt64? {
+        while !Task.isCancelled {
+            if !session.active || (status.canRetry && !retryRequested) {
+                await idle(1000)
+                continue
+            }
+            retryRequested = false
+            let attempt = opening
+            status = .opening
+            do {
+                let (handle, initialRoute, write) = try await client.open()
+                guard !Task.isCancelled, opening == attempt, session.active else {
+                    await client.close()
+                    continue
+                }
+                route = initialRoute
+                desiredWrite = write
+                try session.attach(authority: handle, access: write ? .control : .observe)
+                status = .ready
+                return handle
+            } catch {
+                await client.close()
+                guard opening == attempt else { continue }
+                if case TerminalError.rejected(let code) = error, code == KHOR_TRANSPORT_REJECTED {
+                    status = .refused
+                } else { status = .unavailable }
+            }
+        }
+        return nil
+    }
+
+    private func verify(_ session: TerminalSession, _ current: TerminalBinding) async throws {
+        status = .verifying
+        retryRequested = false
+        for delay in [0, 80, 160, 320, 640] {
+            if delay != 0 { await idle(delay) }
+            guard session.binding == current, !Task.isCancelled else { return }
+            do {
+                let confirmed = try await client.checkReceipt()
+                guard session.binding == current else { return }
+                if confirmed {
+                    unresolved = false
+                    if desiredWrite, session.state != .ready(.control) {
+                        try session.setAccess(.control, for: current)
+                    }
+                    status = .ready
+                    return
+                }
+            } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_UNCONFIRMED {
+                continue
+            }
+        }
+        guard session.binding == current else { return }
+        input.removeAll()
+        if session.state == .ready(.control) { try session.setAccess(.observe, for: current) }
+        status = .unknown
+    }
+
+    private func drive(_ session: TerminalSession) async {
+        guard let handle = await open(session) else { return }
+        var delay = 40
+        while !Task.isCancelled, let current = session.binding, current.authority == handle {
+            do {
+                if mustSuspend {
+                    mustSuspend = false
+                    try await client.suspend()
+                    continue
+                }
+                switch session.state {
+                case .detached:
+                    return
+                case .suspended:
+                    await idle(1000)
+                case .reconnecting:
+                    if lastPath?.status == .unsatisfied || (retryCount >= 3 && !retryRequested) {
+                        status = .unavailable
+                        await idle(1000)
+                        continue
+                    }
+                    retryRequested = false
+                    let (newRoute, write) = try await client.reconnect()
+                    guard session.binding == current else { continue }
+                    route = newRoute
+                    desiredWrite = write
+                    // No write until both the original authority and, if
+                    // necessary, the previous operation have been confirmed.
+                    try session.finishReconnect(current, access: write && !unresolved ? .control : .observe)
+                    retryCount = 0
+                    delay = 40
+                    if unresolved { try await verify(session, current) }
+                    else { status = .ready }
+                case .ready:
+                    if unresolved && retryRequested {
+                        try await verify(session, current)
+                        continue
+                    }
+                    if !unresolved && !input.isEmpty {
+                        let bytes = input.removeFirst()
+                        unresolved = true
+                        let confirmed: Bool
+                        do {
+                            confirmed = try await client.type(bytes, on: route)
+                        } catch TerminalError.rejected(let code) where code != KHOR_TRANSPORT_REVOKED {
+                            guard session.binding == current else { continue }
+                            // A possibly dispatched write returns UNCONFIRMED
+                            // and is handled inside the client. Other rejection
+                            // here was before the executor offered a number.
+                            unresolved = false
+                            input.removeAll()
+                            try session.setAccess(.observe, for: current)
+                            status = .inputRefused
+                            continue
+                        }
+                        guard session.binding == current else { continue }
+                        unresolved = !confirmed
+                        if unresolved { try await verify(session, current) }
+                        delay = 40
+                        continue
+                    }
+                    let output = try await client.read(cursor, on: route)
+                    guard session.binding == current else { continue }
+                    guard !output.gap, output.start == cursor,
+                          output.next >= cursor, output.next - cursor == UInt64(output.bytes.count)
+                    else { throw TerminalError.invalidFrame }
+                    if !output.bytes.isEmpty {
+                        try session.receive(Data(output.bytes), for: current)
+                        cursor = output.next
+                        delay = 40
+                    } else if output.exited {
+                        try session.setAccess(.observe, for: current)
+                        status = .exited
+                        return
+                    } else if input.isEmpty {
+                        await idle(delay)
+                        delay = min(500, delay * 2)
+                    }
+                }
+            } catch {
+                guard session.binding == current else { continue }
+                if case TerminalError.rejected(let code) = error, code == KHOR_TRANSPORT_REVOKED {
+                    session.revoke(current)
+                    status = .revoked
+                    return
+                }
+                status = .unavailable
+                if case .ready = session.state {
+                    session.revalidate()
+                } else {
+                    retryCount += 1
+                    await idle(250 * min(retryCount, 3))
+                }
+            }
+        }
+    }
+}

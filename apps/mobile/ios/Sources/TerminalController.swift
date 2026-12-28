@@ -6,6 +6,9 @@ final class TerminalController: UIViewController {
     let canvas = TerminalCanvas()
     let input = TerminalInput()
     private let status = UILabel()
+    private var remoteStatus = RemoteStatus.idle
+    private let retry = UIButton(type: .system)
+    var onRetry: (() -> Void)?
     private let controls = UIStackView()
     private let stack = UIStackView()
     private var controlHeight: NSLayoutConstraint!
@@ -32,7 +35,11 @@ final class TerminalController: UIViewController {
         canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         canvas.frame = viewport.bounds
         viewport.addSubview(canvas)
-        for item in [status, viewport, controls] { stack.addArrangedSubview(item) }
+        let header = UIStackView(arrangedSubviews: [status, retry])
+        retry.isHidden = true
+        retry.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
+        retry.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for item in [header, viewport, controls] { stack.addArrangedSubview(item) }
         status.numberOfLines = 0
         status.setContentHuggingPriority(.required, for: .vertical)
         status.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -80,8 +87,30 @@ final class TerminalController: UIViewController {
         scheduleRedraw()
     }
 
+    func displayStatus(_ next: RemoteStatus) {
+        remoteStatus = next
+        retry.isHidden = !next.canRetry || session.state == .suspended
+        retry.setTitle(next == .unknown ? "核实" : "重试", for: .normal)
+        guard session.state != .suspended else { return }
+        switch next {
+        case .idle: break
+        case .opening: status.text = "正在连接终端…"
+        case .verifying: status.text = "正在核实输入结果…"
+        case .unknown: status.text = "输入结果待核实，已暂停输入"
+        case .unavailable: status.text = "连接暂不可用"
+        case .refused: status.text = "终端请求未获准"
+        case .inputRefused: status.text = "输入未获确认，重试只恢复连接"
+        case .revoked: status.text = "终端授权已失效"
+        case .exited: status.text = "终端已退出"
+        case .ready:
+            if case .ready(let access) = session.state {
+                status.text = access == .control ? "终端" : "终端 · 只读"
+            }
+        }
+    }
+
     private func reset() {
-        canvas.clear()
+        if onRetry == nil || session.state != .reconnecting { canvas.clear() }
         geometry = nil
         for button in controls.arrangedSubviews.dropFirst() { button.removeFromSuperview() }
         let writable = session.state == .ready(.control)
@@ -95,6 +124,7 @@ final class TerminalController: UIViewController {
         case .ready(.observe): status.text = "终端 · 只读"
         case .ready(.control): status.text = "终端"
         }
+        displayStatus(remoteStatus)
         if let current = session.binding, case .ready = session.state {
             if writable {
                 addKey("Esc", label: "退出键", binding: current) { Data([27]) }

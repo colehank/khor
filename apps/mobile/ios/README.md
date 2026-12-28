@@ -1,9 +1,10 @@
 # iPhone terminal host
 
 This source-only UIKit adapter mounts the shared Rust terminal engine. It
-targets arm64 iOS 18 or later. The standalone device build opens detached.
-The authenticated mobile Shell client is a separate integration and must
-supply `TerminalTransport`. No endpoint, grant or shell is built into the app.
+targets arm64 iOS 18 or later. The device build uses the [authenticated mobile client](../../mobile-transport/README.md).
+It needs a paired private identity in Application Support/device and an
+explicit selection in Application Support/mobile-selection.json. Onboarding
+is separate. No endpoint, grant or shell is built into the app.
 
 ## Build on the Mac builder
 
@@ -14,6 +15,7 @@ the workspace Rust toolchain. Install the matching targets if missing.
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 apps/mobile/ios/build.sh device
 apps/mobile/ios/build.sh test
+apps/mobile/ios/build.sh remote-test
 ```
 
 The device command compiles the Rust static library, imports the checked-in
@@ -27,7 +29,10 @@ the default iPhone 17e is unavailable. Apple builds of the pinned
 
 ## Integration contract
 
-- Keep all calls on the main actor. After authenticating a grant, attach the
+- Keep UI and terminal engine calls on the main actor. The remote client
+  serializes foreign calls off the main actor. Rust network futures are
+  polled on a dedicated Tokio worker to avoid the small Swift executor stack.
+  After authenticating a grant, attach the
   authority and its observed access to `TerminalSession`. Keep the returned
   `TerminalBinding` alongside that subscription. Deliver output or access
   changes using the **captured** binding, never the latest global binding.
@@ -57,6 +62,22 @@ sandbox carries these test bytes only. No listener is opened. The test also
 checks scrollback, read-only suppression, duplicate and stale callbacks,
 revocation, route rejection, oversized input and clearing uncommitted text.
 
-This does not cover an actual remote Khor Shell, physical typing, hardware
-keyboards, text selection, a real lock/unlock, Wi-Fi ↔ cellular, approvals,
-cross-device progress or energy use. These remain separate acceptance items.
+The separate `remote-test` target provisions two private identities, opens a
+real authenticated QUIC view into a Mac test Node, types in its PTY, reads
+a 20 KiB selected file across a simulated inactive/active callback, then
+forces a path-change callback. It checks the unchanged Shell PID, one side
+effect, rejection of stale bindings and screen removal after actual grant
+revocation. Only a synthetic command and the isolated Shell prompt appear
+in `target/khor-ios/evidence/remote.png`. The simulator sandbox contains the
+test selection, device identity and test verdict. It carries no terminal
+input, file payloads or remote output between peers.
+
+Separate deterministic controls exercise delayed and permanently unknown
+input receipts, bounded same-number verification, initial refusal, temporary
+read failure, retry with retained history and confirmed revocation. Retry
+does not resubmit a command. The UI preserves the old frame only during a
+foreground reconnect to the same authority. Backgrounding always hides it.
+
+Physical typing, hardware keyboards, text selection, a real lock/unlock,
+Wi-Fi ↔ cellular, user onboarding and selection, Task binding, remote resize,
+device replies and energy use remain separate acceptance items.

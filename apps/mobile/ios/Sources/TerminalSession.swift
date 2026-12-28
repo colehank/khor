@@ -31,7 +31,7 @@ final class TerminalSession {
     private let transport: any TerminalTransport
     private(set) var binding: TerminalBinding?
     private(set) var state = State.detached
-    private var active = true
+    private(set) var active = true
     var onReset: (() -> Void)?
     var onFrameChanged: (() -> Void)?
 
