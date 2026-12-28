@@ -109,3 +109,25 @@ python3 tests/runtime/isolation.py target/release/khor-node target/release/khor-
 ```
 
 32连接或分类等待队列确实饱和时仍会拒绝新请求；背景单会话22的位置与24全局位仅保证至少另一会话有余量，并非任意数量会话的无限接纳。排队过期后不新启动业务；已开始的阻塞I/O仍持有全部许可直到实际结束。主动Stop不无限等待阻塞系统调用。原回执发布、结果未知、真实背压、远端接管／撤权与重连验收继续执行。
+
+## QA.1 已有 Shell 的并发读取
+
+Node 访问已有会话时逐次只读校验数据根、sessions、会话目录和记录的属主、权限、文件类型以及会话标识。请求仍须通过原来的代次和作用域校验。创建路径保持独立。每次读取都先对已有目录发起 mkdir，在 NFS 上即使得到 EEXIST 也会占用执行位。单会话同时执行 3 笔读，8 笔分成 3 批，单次多等 750ms 就足以耗尽原有的 2 秒期限。
+
+Linux 可用支持 -P、-D 与 delay_enter 的 strace 复核。下面的命令创建新的独立目录，只跟踪本次启动的 Node，保留真实 SessionHost 和 PTY。先对已存在目录做注入正对照，再对该会话目录的 mkdir 和 mkdirat 注入 750ms。脚本同时提交 8 笔 Read 和 1 笔 Input，随后核对回显、单次副作用和 History 的会话身份。实验不扩大接纳上限，不延长期限。
+
+```sh
+cargo build --locked -p khor-node -p khor-session-host
+mkdir -p "$HOME/khor-netlab"
+lab="$(mktemp -d "$HOME/khor-netlab/read-pressure.XXXXXXXX")"
+python3 -BS tests/runtime/read_pressure.py target/debug/khor-node target/debug/khor-session-host "$lab/run"
+```
+
+Turing Linux x86_64、NFS 家目录、debug 构建，同一 SessionHost 二进制的实测样本如下。mkdir 次数统计至 History 验证结束，包含 Input 和回显轮询。
+
+| Node | 目标目录 mkdir | 8 笔 Read 成功 | 最慢一笔 | 输入副作用 |
+|---|---:|---:|---:|---:|
+| 02d01a7fc | 12 | 6 | 2008.0ms | 1 |
+| 只读校验 | 0 | 8 | 259.5ms | 1 |
+
+这组对照确认了冗余目录写入的影响。真实 NFS 的元数据读取、新建会话、持久化回执仍可能变慢。测试不保证任意文件系统停顿期间可用。tests/runtime/verify.py 另用已退出的 Shell 验证权限变化、符号链接替换、记录身份错误和过期代次均被拒绝。
