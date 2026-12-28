@@ -10,17 +10,29 @@ import socket
 import struct
 import subprocess
 import time
+from write_receipt import controls, submit_once
 
 
-def wire(endpoint, op, version=1, cookie=None, discard=False):
+def wire(endpoint, op, version=1, cookie=None, discard=False, deadline=None):
+    def timeout():
+        if deadline is None:
+            return 4
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("lab deadline before wire operation")
+        return min(left, 4)
     data = json.dumps(dict(version=version, cookie=endpoint['cookie'] if cookie is None else cookie, op=op)).encode()
-    with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=4) as sock:
+    with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=timeout()) as sock:
+        if deadline is not None:
+            sock.settimeout(timeout())
         sock.sendall(struct.pack('!I', len(data)) + data)
         if discard:
             return
         def exact(n):
             result = b''
             while len(result) < n:
+                if deadline is not None:
+                    sock.settimeout(timeout())
                 chunk = sock.recv(n-len(result))
                 if not chunk:
                     raise RuntimeError('unexpected EOF')
@@ -65,11 +77,13 @@ class Lab:
         assert response['ok'], response
         return response['value']
 
+    def write(self, op):
+        endpoint = self.endpoint()
+        return submit_once(lambda action, end: wire(endpoint, action, deadline=end),
+                           op, self.sessions.append)
+
     def create(self, request='create', program='/bin/sh', args=None):
-        value = self.call({'Create':dict(request=request, cwd=str(self.root), program=program, args=args or [])})
-        assert 'cookie' not in json.dumps(value), value
-        self.sessions.append(value)
-        return value
+        return self.write({'Create':dict(request=request, cwd=str(self.root), program=program, args=args or [])})
 
     @staticmethod
     def target(session, **extra):
@@ -82,10 +96,7 @@ class Lab:
         op = {'Input':self.target(session, request=str(sequence), bytes=list(text.encode()))}
         if discard:
             return wire(self.endpoint(), op, discard=True)
-        result=self.call(op)
-        if result['state']=='unknown':
-            result=wait_for(lambda: self.receipt_delivered(session,sequence))
-        return result
+        return self.write(op)
 
     def receipt_delivered(self,session,sequence):
         result=self.call({'Receipt':self.target(session,request=str(sequence))})
@@ -165,6 +176,7 @@ def check_session_lookup(lab, session):
 
 
 def verify(lab, alternate):
+    controls()
     # A truly absent directory is created safely by concurrent first clients.
     cold=lab.root/'cold'
     cold_processes=[lab.start(cold) for _ in range(4)]

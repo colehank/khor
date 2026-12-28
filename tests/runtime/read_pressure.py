@@ -39,14 +39,7 @@ def main(node, host, root):
     try:
         original = lab.start()
         lab.ready()
-        create = wire(lab.endpoint(), {"Create": dict(request="read-load", cwd=str(lab.root),
-                                                     program="/bin/sh", args=["-i"])})
-        if create["ok"]:
-            shell = create["value"]
-        else:
-            assert create["value"]["state"] == "unknown", create
-            shell = wait_for(lambda: lab.call({"CreateReceipt": {"request": "read-load"}}).get("session"))
-        lab.sessions.append(shell)
+        shell = lab.create("read-load", args=["-i"])
         original.terminate()
         original.wait(timeout=5)
         directory = lab.root / "sessions" / shell["id"]
