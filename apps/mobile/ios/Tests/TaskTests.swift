@@ -10,14 +10,69 @@ private func eventually(seconds: Int = 30, _ ready: () -> Bool) async throws {
     throw TerminalError.disconnected
 }
 
-@MainActor
-private func capture(_ controller: UIViewController?, _ name: String) throws {
-    guard let view = controller?.view else { throw TerminalError.invalidFrame }
-    view.layoutIfNeeded()
-    let image = UIGraphicsImageRenderer(bounds: view.bounds).pngData { renderer in
-        view.layer.render(in: renderer.cgContext)
+/// Inspect the composited Simulator image. CALayer.render omits presented
+/// sheets and the material, glyphs or shadows in system navigation controls.
+private func hasContrast(_ image: CGImage, in rect: CGRect, scale: CGFloat) -> Bool {
+    let region = rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+    guard let crop = image.cropping(to: region), crop.width >= 8, crop.height >= 8 else { return false }
+    // Downsample tall content, but keep enough resolution for thin glyphs.
+    let width = min(512, crop.width)
+    let height = min(256, crop.height)
+    var rgb = [UInt8](repeating: 0, count: width * height * 4)
+    let ok = rgb.withUnsafeMutableBytes { buffer in
+        guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
     }
-    try image.write(to: URL.documentsDirectory.appendingPathComponent(name + ".png"), options: .atomic)
+    guard ok else { return false }
+    var dark = 0, light = 0
+    for offset in stride(from: 0, to: rgb.count, by: 4) where rgb[offset + 3] > 224 {
+        let brightness = (Int(rgb[offset]) + 2 * Int(rgb[offset + 1]) + Int(rgb[offset + 2])) / 4
+        if brightness < 108 { dark += 1 }
+        if brightness > 168 { light += 1 }
+    }
+    return dark >= 16 && light >= 16
+}
+
+@MainActor
+private func capture(_ controller: UINavigationController?, _ name: String) async throws {
+    guard let controller else { throw TerminalError.invalidFrame }
+    try await eventually {
+        controller.viewIfLoaded?.window?.isKeyWindow == true && controller.transitionCoordinator == nil
+            && controller.topViewController?.viewIfLoaded?.window != nil
+    }
+    guard let window = controller.view.window else { throw TerminalError.invalidFrame }
+    window.layoutIfNeeded()
+    let root = URL.documentsDirectory
+    try Data().write(to: root.appendingPathComponent(name + ".ready"), options: .atomic)
+    let path = root.appendingPathComponent(name + ".png")
+    try await eventually { FileManager.default.fileExists(atPath: path.path) }
+    guard let image = UIImage(contentsOfFile: path.path)?.cgImage,
+          controller.view.window === window, window.isKeyWindow else { throw TerminalError.invalidFrame }
+    let scale = CGFloat(image.width) / window.bounds.width
+    let bar = controller.navigationBar
+    let header = bar.convert(bar.bounds, to: window)
+    let title = header.insetBy(dx: header.width / 3, dy: 0)
+    let body = CGRect(x: header.minX, y: header.maxY, width: header.width, height: header.height * 3)
+    guard hasContrast(image, in: title, scale: scale), hasContrast(image, in: body, scale: scale)
+    else { throw TerminalError.invalidFrame }
+    if name == "task-terminal" {
+        var button = header
+        button.size.width = header.width / 6
+        guard hasContrast(image, in: button, scale: scale),
+              hasContrast(image, in: button.offsetBy(dx: header.width - button.width, dy: 0), scale: scale)
+        else { throw TerminalError.invalidFrame }
+    }
+    if let preview = controller.topViewController as? FilePreview {
+        guard let start = preview.text.textRange(from: preview.text.beginningOfDocument,
+                                               to: preview.text.endOfDocument) else { throw TerminalError.invalidFrame }
+        let line = preview.text.convert(preview.text.firstRect(for: start), to: window)
+        guard hasContrast(image, in: line, scale: scale) else { throw TerminalError.invalidFrame }
+    }
 }
 
 private struct Approval: Decodable {
@@ -34,6 +89,19 @@ func runTaskTests(_ list: TaskListController) async {
     let root = URL.documentsDirectory
     let result = root.appendingPathComponent("task-result")
     var step = "profiles"
+    var attempt: FilePreview?
+    var fileResult = "not_requested"
+    func recordPhase(_ phase: String) throws {
+        // Allowlisted states only. Never log an error description, request,
+        // user data, device, authority, route, or identifier.
+        let state = [
+            "phase": phase, "outcome": attempt?.outcome.rawValue ?? "not_requested",
+            "expired_file": fileResult, "link": String(describing: list.link?.status ?? .idle),
+            "binding": list.terminal?.session.binding == nil ? "absent" : "present",
+            "preview": list.preview == nil ? "absent" : "present",
+        ]
+        try JSONEncoder().encode(state).write(to: root.appendingPathComponent("task-phase.json"), options: .atomic)
+    }
     do {
         try await eventually { list.idle && list.targets.count == 1 }
         guard let target = list.targets.first, list.current == nil, list.terminal == nil
@@ -46,6 +114,19 @@ func runTaskTests(_ list: TaskListController) async {
         else { throw TerminalError.staleBinding }
         try FileManager.default.moveItem(at: once, to: URL.applicationSupportDirectory
             .appendingPathComponent("fixture-used.json"))
+        step = "blank image rejection"
+        let area = CGRect(x: 0, y: 0, width: 24, height: 24)
+        let blank = UIGraphicsImageRenderer(bounds: area).image { _ in }
+        guard let pixels = blank.cgImage, !hasContrast(pixels, in: area, scale: blank.scale)
+        else { throw TerminalError.invalidFrame }
+        step = "transient file control"
+        let transient = FilePreview()
+        transient.complete(.failure(TerminalError.rejected(Int32(KHOR_TRANSPORT_UNAVAILABLE))))
+        guard transient.outcome == .unavailable else { throw TerminalError.invalidFrame }
+        let retired = FilePreview()
+        retired.clear()
+        retired.complete(.success(RemoteFile(offset: 0, length: 1, bytes: [65], revision: "1", eof: true)))
+        guard retired.outcome == .retired, retired.text.text.isEmpty else { throw TerminalError.staleBinding }
         list.choose(target)
         try await eventually { list.idle }
         step = "create"
@@ -64,7 +145,7 @@ func runTaskTests(_ list: TaskListController) async {
         try await eventually { list.idle }
         guard let bound = list.current, bound.binding?.session == target.session
         else { throw TerminalError.staleBinding }
-        try capture(list.navigationController, "tasks")
+        try await capture(list.navigationController, "tasks")
         step = "terminal"
         list.open()
         try await eventually { list.terminal?.session.state == .ready(.control) }
@@ -76,16 +157,22 @@ func runTaskTests(_ list: TaskListController) async {
             return first.canvas.viewport?.cells.map(\.text).joined().contains("TASK_READY") == true
         }
         try await eventually { first.transitionCoordinator == nil }
-        try capture(list.navigationController, "task-terminal")
-        step = "file"
-        list.readFile()
-        try await eventually {
-            list.preview?.text.text == "Khor mobile preview\n" && list.preview?.transitionCoordinator == nil
-        }
-        try capture(list.preview?.navigationController, "task-file")
+        try await capture(list.navigationController, "task-terminal")
+        step = "file request"
+        attempt = list.readFile()
+        guard let firstPreview = attempt else { throw TerminalError.staleBinding }
+        step = "file response"
+        try recordPhase(step)
+        try await eventually { firstPreview.outcome != .loading }
+        guard firstPreview.outcome == .content, list.preview === firstPreview,
+              firstPreview.text.text == "Khor mobile preview\n" else { throw TerminalError.invalidFrame }
+        try await eventually { firstPreview.transitionCoordinator == nil }
+        try await capture(list.preview?.navigationController, "task-file")
         step = "background"
         list.active(false)
-        guard list.preview == nil, first.canvas.viewport == nil else { throw TerminalError.invalidFrame }
+        guard list.preview == nil, first.canvas.viewport == nil,
+              firstPreview.outcome == .retired, firstPreview.text.text.isEmpty else { throw TerminalError.invalidFrame }
+        attempt = nil
         try Data().write(to: root.appendingPathComponent("restart"), options: .atomic)
         step = "gateway restart"
         try await eventually(seconds: 180) { FileManager.default.fileExists(atPath: root.appendingPathComponent("restarted").path) }
@@ -110,18 +197,38 @@ func runTaskTests(_ list: TaskListController) async {
             second.refresh()
             return second.canvas.viewport?.cells.map(\.text).joined().contains("REOPEN_OK") == true
         }
-        step = "expired file grant"
-        try await eventually { second.transitionCoordinator == nil }
-        list.readFile()
-        try await eventually { list.preview?.text.text.hasPrefix("无法读取文件") == true }
+        step = "expired file ready"
+        try recordPhase(step)
+        try await eventually {
+            second.transitionCoordinator == nil && second.presentedViewController == nil &&
+            second.session.state == .ready(.control) && list.link?.status == .ready
+        }
+        step = "expired file request"
+        attempt = list.readFile()
+        guard let expired = attempt else { throw TerminalError.staleBinding }
+        step = "expired file response"
+        try recordPhase(step)
+        // An old terminal can finish resetting after the next one is visible.
+        // Its callback must not dismiss the new binding's file sheet.
+        first.onBindingChanged?()
+        try await eventually { expired.outcome != .loading }
+        fileResult = expired.outcome.rawValue
+        guard expired.outcome == .denied, list.preview === expired else { throw TerminalError.invalidFrame }
+        try await eventually { expired.transitionCoordinator == nil }
+        guard list.preview === expired, expired.outcome == .denied else { throw TerminalError.staleBinding }
         step = "withdraw"
+        try recordPhase(step)
         try Data().write(to: root.appendingPathComponent("revoke"), options: .atomic)
         try await eventually(seconds: 180) { list.link?.status == .revoked }
         guard list.preview == nil, second.session.state == .detached, second.canvas.viewport == nil,
               (try? second.session.send(Data([65]), for: secondID)) == nil else { throw TerminalError.staleBinding }
+        guard expired.outcome == .retired, expired.text.text.isEmpty else { throw TerminalError.staleBinding }
+        try recordPhase("complete")
         try Data("PASS".utf8).write(to: result, options: .atomic)
     } catch {
-        try? Data(("FAIL " + step).utf8).write(to: result, options: .atomic)
+        try? recordPhase(step)
+        try? Data(("FAIL " + step + " " + (attempt?.outcome.rawValue ?? "not_requested")).utf8)
+            .write(to: result, options: .atomic)
     }
 }
 #endif

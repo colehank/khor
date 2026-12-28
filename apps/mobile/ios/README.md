@@ -156,12 +156,15 @@ isolated executor with this public identity and an explicit terminal grant.
 Use `khor-task init` to initialize its Task store and
 `khor-task serve "$store" "$bind" "$runtime"` for the gateway. The executor
 provides the public node ID, the session and its current generation, and
-an address reachable from the simulator. Do not transmit a private key.
+an address reachable from the simulator. Set `bind` to the simulator's
+specific unicast address with port 0. Wildcard addresses are rejected.
+A preconfigured relay-only lab can use `bind=relay` and `hint=relay`.
+Do not transmit a private key.
 
 ```sh
 python3 apps/mobile/ios/Tests/prepare.py select "$sim" \
   --node "$node" --session "$session" --generation "$generation" \
-  --bind 0.0.0.0:0 --hint "$hint" --write --file document "$file_generation"
+  --bind "$bind" --hint "$hint" --write --file document "$file_generation"
 xcrun simctl launch "$sim" dev.khor.rebuild.terminal
 ```
 
@@ -191,7 +194,13 @@ markers. Both commands execute on the granted machine.
 3. Run the `select` command above with both `--write` and `--file`. Replace
    manual launch with the command below. A matching lab marker, single
    profile, fresh journal and an exclusive approval are required. Swift
-   consumes that approval before creating a task.
+   consumes that approval before creating a task. Keep the launcher
+   running until it reports the Documents directory. Only the explicitly
+   identified disposable simulator is captured. The launcher waits for
+   each screen to become visible, obtains the composited system image and
+   writes it atomically. The fixture checks separate regions for title,
+   navigation controls and content. Transparent or uniform captures fail.
+   A bare `simctl launch` cannot drive this acceptance test.
 
    ```sh
    python3 apps/mobile/ios/Tests/prepare.py start "$sim" \
@@ -201,12 +210,15 @@ markers. Both commands execute on the granted machine.
 4. Monitor the returned Documents directory. When `restart` appears, restart
    only that Task gateway at its original address, wait for readiness and
    touch `restarted`. Keep the Node and Shell running. Do **not** regrant
-   the temporary file. The test expects a failed second preview and a
-   usable terminal. At `revoke`, withdraw the terminal grant. There are 180
+   the temporary file. The second preview must receive the executor’s
+   explicit file refusal. A timeout, skipped action or stale completion
+   cannot satisfy this assertion. Verify the terminal remains usable. At `revoke`, withdraw the terminal grant. There are 180
    seconds for each external action.
 5. Require `task-result` to contain `PASS`, a matching original Shell PID
    and `task-output` containing exactly `X`. The three screenshots are in
-   Documents. Capture only these controlled artifacts. Confirm the
+   Documents. If the run fails, inspect `task-phase.json` for the stage,
+   preview outcome and connection state. This simulator-only diagnostic
+   contains no identities, tokens or content. Capture only these controlled artifacts. Confirm the
    executor's grant removal, close the temporary PTY, stop the isolated
    processes, shut down and delete only the created simulator. No grant,
    simulator fixture or writer should remain live after the test.

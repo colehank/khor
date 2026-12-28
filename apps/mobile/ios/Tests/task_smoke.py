@@ -8,7 +8,7 @@ import time
 
 sys.dont_write_bytecode = True
 from remote_smoke import BUNDLE, devices, simulator
-from prepare import arm
+from prepare import arm, capture_screens
 
 
 def main(sim, binary, evidence):
@@ -41,6 +41,7 @@ def main(sim, binary, evidence):
             pass
         simulator("launch", sim, BUNDLE, "--task-fixture", nonce)
         try:
+            capture_screens(sim, support)
             deadline = time.monotonic() + 75
             restarted = revoked = False
             while time.monotonic() < deadline:
@@ -60,6 +61,9 @@ def main(sim, binary, evidence):
             else:
                 raise RuntimeError("missing simulator result")
             assert restarted and revoked
+            phase = json.loads((docs / "task-phase.json").read_text())
+            assert phase == dict(phase="complete", expired_file="denied", outcome="retired",
+                                 binding="absent", link="revoked", preview="absent"), phase
             assert (lab.root / "task-output").read_bytes() == b"X"
             history = lab.call({"History": {"session": session["id"]}})
             assert history["session"]["shell_pid"] == session["shell_pid"]
@@ -69,8 +73,11 @@ def main(sim, binary, evidence):
             print(json.dumps(dict(simulator=True, route="authenticated loopback QUIC",
                                   task="selected, created, bound, reopened", gateway_restart=True,
                                   same_pid=True, one_input_effect=True, file_preview=True,
-                                  revoked="cleared", file_after_restart="unavailable")))
+                                  revoked="cleared", file_after_restart=phase["expired_file"])))
         finally:
+            if (docs / "task-phase.json").exists():
+                evidence.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(docs / "task-phase.json", evidence / "task-phase.json")
             subprocess.run(["xcrun", "simctl", "terminate", sim, BUNDLE], timeout=15, check=False)
 
 

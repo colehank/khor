@@ -63,7 +63,7 @@ def verify(binary, parent):
         try:
             # Temporary catalog grants expire with the gateway. The separately
             # authorized terminal must still work, without reviving the file.
-            bridge.act(view, "file", offset=0, expected=-7)
+            bridge.act(view, "file", offset=0, expected=-9)
             bridge.act(view, "read", cursor=0)
             assert lab.call({"History": {"session": session["id"]}})["session"]["shell_pid"] == session["shell_pid"]
             action = source.parent / "revise.json"
@@ -98,7 +98,7 @@ def verify(binary, parent):
         open_view(active["binding"], expected=-1)
         assert (lab.root / "task-side-effect").read_bytes() == b"X"
         print(json.dumps(dict(task="confirmed", revisions=2, gateway_restart="manual_same_shell",
-                              side_effects=1, file_read=True, old_file_after_restart="unavailable",
+                              side_effects=1, file_read=True, old_file_after_restart="denied",
                               stale="blocked", revoked="blocked")))
 
 

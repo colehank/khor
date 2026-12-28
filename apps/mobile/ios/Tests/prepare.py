@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from uuid import UUID, uuid4
 
 BUNDLE = "dev.khor.rebuild.terminal"
@@ -107,10 +108,38 @@ def arm(directory, device, node, session):
     return nonce
 
 
+def capture_screens(device, directory):
+    # Only a newly-created Khor test simulator with a consumed one-shot
+    # approval may request an image. No "booted" or physical-device selector.
+    marker = json.loads((directory / "lab.json").read_text())
+    booted = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
+    if not (marker.get("fixture") and marker["sim"] == device and
+            support(device) == directory and any(
+                row["udid"] == device and row["name"].startswith("Khor-P45-")
+                for entries in booted.values() for row in entries)):
+        raise RuntimeError("refusing to capture an unrelated simulator")
+    docs = directory.parent.parent / "Documents"
+    for name in ("tasks", "task-terminal", "task-file"):
+        deadline = time.monotonic() + 90
+        while not (docs / (name + ".ready")).exists():
+            if (docs / "task-result").exists():
+                raise RuntimeError("fixture ended before " + name)
+            if time.monotonic() >= deadline:
+                raise RuntimeError("missing ready marker for " + name)
+            time.sleep(0.05)
+        target = docs / (name + ".png")
+        if target.exists() or not (directory / "fixture-used.json").is_file():
+            raise RuntimeError("missing exclusive screenshot approval")
+        partial = docs / (name + ".partial.png")
+        sim("io", device, "screenshot", partial)
+        partial.replace(target)
+
+
 def start(args):
     directory = support(args.sim)
     nonce = arm(directory, args.sim, args.confirm_node, args.confirm_session)
     sim("launch", args.sim, BUNDLE, "--task-fixture", nonce)
+    capture_screens(args.sim, directory)
     print(json.dumps(dict(documents=str(directory.parent.parent / "Documents"))))
 
 
