@@ -77,6 +77,10 @@ At most one idle channel occupies a slot for up to 12 seconds. A caller
 takes it exclusively and rechecks the store, network configuration,
 selection, pairing generation and live transport. Handoff to a terminal
 still requires a fresh binding check and a separate terminal attachment.
+For a Task-bound file preview, each chunk runs on a fresh stream of the
+just-checked Task channel. The file service separately checks the resource,
+generation, grant and revision. A file refusal cannot clear the terminal.
+Views without a Task still use a dedicated file connection.
 No operation is replayed on failure. A stale lifecycle reply can arrive
 after a side effect. Look up the original request in that case.
 

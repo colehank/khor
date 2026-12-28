@@ -127,7 +127,9 @@ func runTaskTests(_ list: TaskListController) async {
         retired.clear()
         retired.complete(.success(RemoteFile(offset: 0, length: 1, bytes: [65], revision: "1", eof: true)))
         guard retired.outcome == .retired, retired.text.text.isEmpty else { throw TerminalError.staleBinding }
+        let beforeSelection = khor_transport_task_epoch()
         list.choose(target)
+        guard beforeSelection != khor_transport_task_epoch() else { throw TerminalError.staleBinding }
         try await eventually { list.idle }
         step = "create"
         list.create("验证远程终端")
@@ -169,8 +171,9 @@ func runTaskTests(_ list: TaskListController) async {
         try await eventually { firstPreview.transitionCoordinator == nil }
         try await capture(list.preview?.navigationController, "task-file")
         step = "background"
+        let beforeSuspension = khor_transport_task_epoch()
         list.active(false)
-        guard list.preview == nil, first.canvas.viewport == nil,
+        guard beforeSuspension != khor_transport_task_epoch(), list.preview == nil, first.canvas.viewport == nil,
               firstPreview.outcome == .retired, firstPreview.text.text.isEmpty else { throw TerminalError.invalidFrame }
         attempt = nil
         try Data().write(to: root.appendingPathComponent("restart"), options: .atomic)

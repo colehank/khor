@@ -112,6 +112,12 @@ def verify(binary, parent, leased=False, expiry=False):
             wait_for(lambda: bridge.act(view, "receipt", request=receipt["request"])["delivered"])
             chunk = bridge.act(view, "file", offset=0)["value"]
             assert bytes(chunk["bytes"]) == source.read_bytes()[:16384]
+            end = bridge.act(view, "file", offset=16384)["value"]
+            assert bytes(chunk["bytes"] + end["bytes"]) == source.read_bytes()
+            assert end["revision"] == chunk["revision"]
+            bridge.act(view, "file", offset=end["length"] + 1, expected=-9)
+            # A refused file must not repurpose or revoke the Task authority.
+            assert bridge.act(view, "read", cursor=0)["kind"] == "output"
             bridge.act(view, "suspend")
             restart()
             # Restart destroys the old server's writer epoch. Automatic reconnect

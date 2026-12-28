@@ -358,20 +358,24 @@ impl MobilePeer {
                 if offset != 0 && self.revision.is_none() {
                     return refused();
                 }
-                let mut client = self
-                    .host
-                    .routing_connect_address(&link.endpoint, self.target, link.hint)
-                    .await?;
-                let result = client
-                    .file(FileRead {
-                        resource: file.resource.clone(),
-                        generation: file.generation.clone(),
-                        offset,
-                        revision: self.revision.clone(),
-                    })
-                    .await;
-                client.close();
-                let value = result?;
+                let request = FileRead {
+                    resource: file.resource.clone(),
+                    generation: file.generation.clone(),
+                    offset,
+                    revision: self.revision.clone(),
+                };
+                // The Task routing channel was just revalidated above. Open a
+                // fresh stream on it. RoutingClient::file still pins this
+                // selection and revision and the executor checks the grant.
+                let value = if let Some(client) = &mut link.task_guard {
+                    client.file(request).await?
+                } else {
+                    self.host
+                        .routing_connect_address(&link.endpoint, self.target, link.hint)
+                        .await?
+                        .file(request)
+                        .await?
+                };
                 self.revision = Some(value.revision.clone());
                 Ok(Response::File { value })
             }
