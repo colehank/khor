@@ -10,17 +10,29 @@ import socket
 import struct
 import subprocess
 import time
+from write_receipt import controls, submit_once
 
 
-def wire(endpoint, op, version=1, cookie=None, discard=False):
+def wire(endpoint, op, version=1, cookie=None, discard=False, deadline=None):
+    def timeout():
+        if deadline is None:
+            return 4
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("lab deadline before wire operation")
+        return min(left, 4)
     data = json.dumps(dict(version=version, cookie=endpoint['cookie'] if cookie is None else cookie, op=op)).encode()
-    with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=4) as sock:
+    with socket.create_connection(('127.0.0.1', endpoint['port']), timeout=timeout()) as sock:
+        if deadline is not None:
+            sock.settimeout(timeout())
         sock.sendall(struct.pack('!I', len(data)) + data)
         if discard:
             return
         def exact(n):
             result = b''
             while len(result) < n:
+                if deadline is not None:
+                    sock.settimeout(timeout())
                 chunk = sock.recv(n-len(result))
                 if not chunk:
                     raise RuntimeError('unexpected EOF')
@@ -65,11 +77,13 @@ class Lab:
         assert response['ok'], response
         return response['value']
 
+    def write(self, op):
+        endpoint = self.endpoint()
+        return submit_once(lambda action, end: wire(endpoint, action, deadline=end),
+                           op, self.sessions.append)
+
     def create(self, request='create', program='/bin/sh', args=None):
-        value = self.call({'Create':dict(request=request, cwd=str(self.root), program=program, args=args or [])})
-        assert 'cookie' not in json.dumps(value), value
-        self.sessions.append(value)
-        return value
+        return self.write({'Create':dict(request=request, cwd=str(self.root), program=program, args=args or [])})
 
     @staticmethod
     def target(session, **extra):
@@ -82,10 +96,16 @@ class Lab:
         op = {'Input':self.target(session, request=str(sequence), bytes=list(text.encode()))}
         if discard:
             return wire(self.endpoint(), op, discard=True)
-        result=self.call(op)
-        if result['state']=='unknown':
-            result=wait_for(lambda: self.receipt_delivered(session,sequence))
-        return result
+        return self.write(op)
+
+    def confirm_discarded_input(self, session, sequence, text):
+        endpoint = self.endpoint()
+        target = self.target(session, request=str(sequence))
+        def receipt(action, deadline):
+            assert action == {"Receipt": target}
+            return wire(endpoint, action, deadline=deadline)
+        return submit_once(receipt, {"Input": dict(target, bytes=list(text.encode()))},
+                           self.sessions.append, receipt_only=True)
 
     def receipt_delivered(self,session,sequence):
         result=self.call({'Receipt':self.target(session,request=str(sequence))})
@@ -114,7 +134,58 @@ class Lab:
                 process.wait()
 
 
+def check_session_lookup(lab, session):
+    # Warm the successful path before each rejection. Even retained output
+    # must not be served from a previous authorization or a different record.
+    endpoint = lab.endpoint()
+    sessions = lab.root / "sessions"
+    directory = sessions / session["id"]
+    record = directory / "session.json"
+    read = {"Read": lab.target(session, cursor=0)}
+
+    def denied(reason):
+        for op in (read, {"History": {"session": session["id"]}}):
+            reply = wire(endpoint, op)
+            assert not reply["ok"] and isinstance(reply["value"], str) and reason in reply["value"], (
+                "expected an explicit session lookup rejection", reason)
+
+    assert wire(endpoint, read)["ok"]
+    for path in (lab.root, sessions, directory, record):
+        mode = path.stat().st_mode & 0o777
+        reason = "unsafe or oversized record" if path == record else "data directory must be owned"
+        try:
+            path.chmod(mode | 0o040)
+            denied(reason)
+        finally:
+            path.chmod(mode)
+        assert wire(endpoint, read)["ok"]
+        if path == lab.root:
+            continue  # Never move a lab outside its caller-selected root.
+        moved = path.with_name(path.name + "-private")
+        path.rename(moved)
+        try:
+            path.symlink_to(moved.name)
+            assert path.resolve() == moved.resolve()
+            denied(reason)
+        finally:
+            if path.is_symlink():
+                path.unlink()
+            moved.rename(path)
+        assert wire(endpoint, read)["ok"]
+    saved = record.read_bytes()
+    try:
+        for change in ({"id": "other-session"}, {"generation": ""}):
+            record.write_text(json.dumps(dict(json.loads(saved), **change)))
+            denied("recorded session identity mismatch")
+    finally:
+        record.write_bytes(saved)
+    stale = wire(endpoint, {"Read": dict(lab.target(session, cursor=0), generation="stale")})
+    assert not stale["ok"] and "wrong generation" in stale["value"]
+    assert wire(endpoint, read)["ok"]
+
+
 def verify(lab, alternate):
+    controls()
     # A truly absent directory is created safely by concurrent first clients.
     cold=lab.root/'cold'
     cold_processes=[lab.start(cold) for _ in range(4)]
@@ -155,12 +226,14 @@ def verify(lab, alternate):
     lab.input(session, 1, "test -t 0 && printf 'PTY-OK\\n'\n")
     lab.until_text(session, 'PTY-OK\r\n')
     cursor = lab.read(session)['next']
-    # Drop the response after fully submitting the frame, then query and retry.
+    # The effect can be visible before the final receipt directory fsync.
+    # Losing the reply must trigger only a read of the original receipt.
     command = "printf x >> count; printf 'ONCE-DONE\\n'\n"
     lab.input(session, 2, command, discard=True)
     wait_for(lambda: (lab.root/'count').exists())
-    receipt = lab.call({'Receipt':lab.target(session, request='2')})
+    receipt = lab.confirm_discarded_input(session, 2, command)
     assert receipt['state'] == 'delivered'
+    # Separate idempotency control, only after the first write was confirmed.
     lab.input(session, 2, command)
     lab.until_text(session, 'ONCE-DONE\r\n', cursor)
     assert (lab.root/'count').read_text() == 'x'
@@ -207,6 +280,12 @@ def verify(lab, alternate):
     assert lab.read(session, final['next']-128)['exited']
     assert lab.call({'Receipt':lab.target(session, request='2')})['state']=='delivered'
     assert command not in (lab.root/'sessions'/session['id']/'receipts'/'2').read_text()
+    # Small retained session keeps repeated validation independent of the large replay window.
+    lookup = lab.create("scope-check")
+    lab.input(lookup, 1, "printf 'TAIL\\n'; exit\n")
+    wait_for(lambda: (lab.root / "sessions" / lookup["id"] / "final.json").exists())
+    wait_for(lambda: not Path("/proc", str(lookup["host_pid"])).exists())
+    check_session_lookup(lab, lookup)
     # Explicit incompatible host endpoint never kills the existing process.
     incompatible = lab.create('incompatible')
     record = lab.root/'sessions'/incompatible['id']/'session.json'

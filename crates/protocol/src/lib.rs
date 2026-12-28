@@ -555,6 +555,38 @@ pub fn check_private_dir(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Probe an existing owner lock without creating it, following a symlink, or
+/// truncating its contents. NFS exclusive flock requires a writable descriptor.
+pub fn private_lock_held(path: &Path) -> Result<bool> {
+    use rustix::fs::{Mode, OFlags, open};
+    let safe = |m: &fs::Metadata| {
+        m.is_file() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0
+    };
+    let before = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+        Ok(m) if safe(&m) => m,
+        Ok(_) => return fail("unsafe owner lock"),
+    };
+    let file = File::from(open(
+        path,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    let same = |m: &fs::Metadata| safe(m) && m.dev() == before.dev() && m.ino() == before.ino();
+    if !same(&file.metadata()?) {
+        return fail("owner lock changed on open");
+    }
+    let held = match file.try_lock() {
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(error) => return Err(error.into()),
+    };
+    if !same(&fs::symlink_metadata(path)?) {
+        return fail("owner lock changed during probe");
+    }
+    Ok(held)
+}
 pub fn lock(path: &Path) -> Result<File> {
     if path
         .symlink_metadata()

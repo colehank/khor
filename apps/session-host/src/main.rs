@@ -5,15 +5,17 @@ mod native;
 #[cfg(all(unix, feature = "native-acp"))]
 mod observation;
 #[cfg(unix)]
+mod writer;
+#[cfg(unix)]
 mod platform {
     use crate::controller::Controller;
+    use crate::writer::{WriteJob, Writer, WriterState};
     use khor_protocol::*;
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
     use std::time::Instant;
     use std::{
-        collections::{BTreeMap, VecDeque},
-        fs,
-        io::{Read, Write},
+        collections::VecDeque,
+        io::Read,
         net::TcpListener,
         path::PathBuf,
         sync::{
@@ -43,30 +45,12 @@ mod platform {
         })
     }
     fn gateway_active(dir: &std::path::Path) -> Result<bool> {
-        use std::os::unix::fs::MetadataExt;
-        let runtime = dir
-            .parent()
-            .and_then(std::path::Path::parent)
-            .ok_or("missing runtime scope")?;
-        let path = runtime.join("remote-terminal.lock");
-        match fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-            Ok(meta)
-                if !meta.is_file()
-                    || meta.uid() != dir.metadata()?.uid()
-                    || meta.mode() & 0o077 != 0 =>
-            {
-                return fail("unsafe gateway ownership record");
-            }
-            Ok(_) => {}
-        }
-        let file = fs::File::open(path)?;
-        match file.try_lock() {
-            Ok(()) => Ok(false),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
-            Err(error) => Err(error.into()),
-        }
+        let sessions = dir.parent().ok_or("missing session scope")?;
+        let runtime = sessions.parent().ok_or("missing runtime scope")?;
+        check_private_dir(runtime)?;
+        check_private_dir(sessions)?;
+        check_private_dir(dir)?;
+        private_lock_held(&runtime.join("remote-terminal.lock"))
     }
     fn control_info(
         control: &mut Controller,
@@ -91,19 +75,6 @@ mod platform {
     struct Buffer {
         bytes: VecDeque<u8>,
         end: u64,
-    }
-    #[derive(Default)]
-    struct WriterState {
-        busy: bool,
-        // Bounded by receipt_order. Only a fully successful durable save publishes delivered.
-        receipts: BTreeMap<String, InputRecord>,
-    }
-    struct WriteJob {
-        request: String,
-        bytes: Vec<u8>,
-        path: PathBuf,
-        receipt: InputRecord,
-        reply: std::sync::mpsc::Sender<Result<InputRecord>>,
     }
     pub fn main() -> Result<()> {
         let dir = PathBuf::from(
@@ -134,7 +105,7 @@ mod platform {
             pid: std::process::id(),
         };
         let mut current_offer = token()?;
-        let mut controller = Controller::default();
+        let controllers = Arc::new(Mutex::new(Controller::default()));
         let mut offer_control_epoch = 0;
         let pair = native_pty_system().openpty(PtySize {
             rows: 24,
@@ -161,29 +132,18 @@ mod platform {
             endpoint: endpoint.clone(),
         };
         let mut reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
+        let writer = pair.master.take_writer()?;
         let state = Arc::new(Mutex::new(WriterState::default()));
-        let writing = state.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let writing = Writer {
+            state: state.clone(),
+            controller: controllers.clone(),
+            session: session.clone(),
+            done: done.clone(),
+        };
+        let writer_dir = dir.clone();
         let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<WriteJob>(1);
-        std::thread::spawn(move || {
-            while let Ok(mut job) = write_rx.recv() {
-                let result = (|| -> Result<InputRecord> {
-                    writer.write_all(&job.bytes)?;
-                    writer.flush()?;
-                    job.receipt.delivered();
-                    save(&job.path, &job.receipt)?;
-                    Ok(job.receipt)
-                })();
-                {
-                    let mut state = writing.lock().expect("writer state mutex");
-                    if let Ok(receipt) = &result {
-                        state.receipts.insert(job.request, receipt.clone());
-                    }
-                    state.busy = false;
-                }
-                let _ = job.reply.send(result);
-            }
-        });
+        std::thread::spawn(move || writing.run(writer, &writer_dir, write_rx));
         let buffer = Arc::new(Mutex::new(Buffer {
             bytes: VecDeque::new(),
             end: 0,
@@ -210,7 +170,6 @@ mod platform {
         save(&dir.join("session.json"), &session)?;
         #[cfg(feature = "native-acp")]
         let observation = std::sync::OnceLock::<crate::observation::Service>::new();
-        let done = Arc::new(AtomicBool::new(false));
         let finished = done.clone();
         let port = endpoint.port;
         let waiter = std::thread::spawn(move || {
@@ -220,14 +179,20 @@ mod platform {
             result
         });
         let mut highwater: u64 = 0;
-        let mut receipt_order: VecDeque<String> = VecDeque::new();
+        let mut stopping = false;
         loop {
-            if done.load(Ordering::Acquire) {
+            // Natural exit must not tear down a pending post-write receipt. End
+            // remains an explicit escape from a writer blocked in filesystem I/O.
+            if done.load(Ordering::Acquire)
+                && (stopping || !state.lock().expect("writer state mutex").busy)
+            {
                 break;
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    if done.load(Ordering::Acquire) {
+                    if done.load(Ordering::Acquire)
+                        && (stopping || !state.lock().expect("writer state mutex").busy)
+                    {
                         break;
                     }
                     let reply = (|| -> Result<Reply> {
@@ -245,6 +210,7 @@ mod platform {
                             #[cfg(not(feature = "native-acp"))]
                             return fail("CLI read observation is not enabled in this Host");
                         }
+                        let mut controller = controllers.lock().expect("controller mutex");
                         sync_control_offer(&mut controller,&mut offer_control_epoch,&mut current_offer)?;
                         let offered_input = match &request.op {
                             Op::InputOffered { offer, intent, .. } => Some((offer.clone(), intent.clone())),
@@ -254,15 +220,15 @@ mod platform {
                         let controlled=match &request.op{Op::InputControlled{proof,..}=>Some(proof.clone()),_=>None};
                         match request.op {
                             Op::Read { cursor, .. } => {
-                                let mut output = snapshot(&buffer, cursor, false);
+                                let mut output = snapshot(&buffer, cursor, done.load(Ordering::Acquire) && capture_thread.is_finished());
                                 if cursor == u64::MAX {
                                     output.input_ready =
-                                        Some(!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now()));
+                                        Some(!done.load(Ordering::Acquire)&&!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now()));
                                 }
                                 Ok(Reply::yes(output))
                             }
                             Op::WriteOffer { .. } => {
-                                let ready = !state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now());
+                                let ready = !done.load(Ordering::Acquire)&&!state.lock().expect("writer state mutex").busy&&!controller.held(Instant::now());
                                 let offer = highwater.checked_add(1).filter(|_| ready).map(|sequence| InputOffer { sequence, nonce: current_offer.clone() });
                                 Ok(Reply::yes(WriteOffer { input_ready: ready && offer.is_some(), offer }))
                             }
@@ -314,7 +280,6 @@ mod platform {
                                 {
                                     return fail("invalid input id or size");
                                 }
-                                let path = dir.join("receipts").join(&request);
                                 let old = state
                                     .lock()
                                     .expect("writer state mutex")
@@ -336,6 +301,7 @@ mod platform {
                                         None => Ok(Reply::yes(old.legacy_receipt()?)),
                                     };
                                 }
+                                if done.load(Ordering::Acquire) { return fail("shell exited; query the original input receipt"); }
                                 let permitted=match &controlled{Some(proof)=>controller.owns(proof,Instant::now()),None=>!controller.held(Instant::now())};
                                 if !permitted {
                                     if let Some((_,intent))=&offered_input && request.parse::<u64>().is_ok_and(|sequence|sequence>highwater){return Ok(input_refused(&session.generation,&request,intent));}
@@ -361,9 +327,9 @@ mod platform {
                                     }
                                 }
                                 let next_offer = token()?;
-                                // The durable fence is written before touching the PTY. Missing receipts
-                                // below it can never cause replay, even after a partial persistence failure.
-                                save(&dir.join("input-highwater.json"), &sequence)?;
+                                // Reserve one sequence in memory. The sole writer must durably
+                                // fence it before sending any byte to the PTY.
+                                drop(controller);
                                 highwater = sequence;
                                 current_offer = next_offer;
                                 let receipt = InputRecord::new(InputReceipt {
@@ -371,30 +337,15 @@ mod platform {
                                     digest: digest(&bytes),
                                     state: "unknown".into(),
                                 }, offered_input.map(|(_, intent)| intent));
-                                while receipt_order.len() >= 1024 {
-                                    let oldest =
-                                        receipt_order.front().expect("receipt window nonempty");
-                                    fs::remove_file(dir.join("receipts").join(oldest))?;
-                                    state
-                                        .lock()
-                                        .expect("writer state mutex")
-                                        .receipts
-                                        .remove(oldest);
-                                    receipt_order.pop_front();
-                                }
-                                save(&path, &receipt)?;
-                                receipt_order.push_back(request.clone());
                                 let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-                                {
-                                    let mut state = state.lock().expect("writer state mutex");
-                                    state.receipts.insert(request.clone(), receipt.clone());
-                                    state.busy = true;
-                                }
+                                state.lock().expect("writer state mutex")
+                                    .reserve(request.clone(), receipt.clone());
                                 if write_tx
                                     .try_send(WriteJob {
                                         request: request.clone(),
                                         bytes,
-                                        path,
+                                        sequence,
+                                        proof: controlled,
                                         receipt: receipt.clone(),
                                         reply: reply_tx,
                                     })
@@ -411,7 +362,9 @@ mod platform {
                                 }
                             }
                             Op::End { .. } => {
-                                killer.kill()?;
+                                if !done.load(Ordering::Acquire) { killer.kill()?; }
+                                stopping = true;
+                                done.store(true, Ordering::Release);
                                 Ok(Reply::yes("ending"))
                             }
                             _ => fail("unsupported host operation"),
@@ -438,6 +391,7 @@ mod platform {
             output.start = b.end - b.bytes.len() as u64;
             output.bytes = b.bytes.iter().copied().collect();
             output.next = b.end;
+            output.exited = true;
         }
         save(&dir.join("final.json"), &output)?;
         Ok(())
@@ -453,12 +407,13 @@ mod platform {
             .take(CHUNK)
             .copied()
             .collect();
+        let next = start + bytes.len() as u64;
         Output {
             start,
-            next: start + bytes.len() as u64,
+            next,
             gap: cursor < oldest || cursor > b.end,
             bytes,
-            exited,
+            exited: exited && next == b.end,
             input_ready: None,
         }
     }
