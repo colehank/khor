@@ -107,6 +107,30 @@ fn explicitly_granted_permissions_are_checked_before_spawn() {
 }
 
 #[test]
+fn helper_receives_clean_environment_and_package_working_directory() {
+    let (root, catalog) = setup();
+    let mut helper = helper("context");
+    helper.args.push("fixture-argument".into());
+    install_helper(&catalog, &helper);
+
+    let output = catalog
+        .run_helper(&package().id, json!(null), HelperPolicy::default())
+        .unwrap();
+    let context = output.response.output.unwrap();
+    let expected_cwd = root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("packages")
+        .join(package().id)
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(context["cwd"], expected_cwd);
+    assert_eq!(context["environment_count"], 0);
+    assert_eq!(context["arguments"], json!(["fixture-argument"]));
+}
+
+#[test]
 fn rejects_incompatible_helper_package_version() {
     let (_root, catalog) = setup();
     let mut helper = helper("echo");

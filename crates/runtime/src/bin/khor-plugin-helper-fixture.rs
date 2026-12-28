@@ -1,6 +1,7 @@
 //! Private fixture used by the runtime helper-boundary tests.
 
 use khor_runtime::helper::{HELPER_PROTOCOL_VERSION, HelperRequest, HelperResponse};
+use serde_json::json;
 use std::{
     env,
     io::{self, Read},
@@ -17,8 +18,11 @@ fn main() {
     let request: HelperRequest = serde_json::from_str(&input).expect("valid helper request");
     assert_eq!(request.protocol_version, HELPER_PROTOCOL_VERSION);
 
-    match mode.as_str() {
-        "sleep" => thread::sleep(Duration::from_secs(5)),
+    let output = match mode.as_str() {
+        "sleep" => {
+            thread::sleep(Duration::from_secs(5));
+            request.request.clone()
+        }
         "memory" => {
             let mut memory = vec![0_u8; 128 * 1024 * 1024];
             for byte in memory.iter_mut().step_by(4096) {
@@ -26,6 +30,7 @@ fn main() {
             }
             thread::sleep(Duration::from_secs(5));
             std::hint::black_box(memory);
+            request.request.clone()
         }
         "spam" => {
             let bytes = vec![b'x'; 2 * 1024 * 1024];
@@ -45,15 +50,20 @@ fn main() {
             );
             return;
         }
-        _ => {}
-    }
+        "context" => json!({
+            "arguments": env::args().skip(2).collect::<Vec<_>>(),
+            "cwd": env::current_dir().expect("fixture working directory"),
+            "environment_count": env::vars_os().count(),
+        }),
+        _ => request.request.clone(),
+    };
 
     println!(
         "{}",
         serde_json::to_string(&HelperResponse {
             protocol_version: HELPER_PROTOCOL_VERSION,
             ok: true,
-            output: Some(request.request),
+            output: Some(output),
             error: None,
         })
         .expect("serialize response")
