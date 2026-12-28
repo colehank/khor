@@ -508,17 +508,16 @@ fn read_package_source(path: &Path) -> Result<PackageSource, Error> {
         ),
     };
     let program = helper.as_ref().map(|helper| path.join(&helper.program));
+    let program_name = helper.as_ref().map(|helper| helper.program.as_str());
     let mut total = 0_u64;
-    let mut allowed = vec![MANIFEST.to_owned(), crate::helper::MANIFEST.to_owned()];
-    if let Some(helper) = &helper {
-        allowed.push(helper.program.clone());
-    }
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_str().ok_or(Error::Corrupt)?;
         let entry_type = entry.file_type()?;
-        if entry_type.is_symlink() || !allowed.iter().any(|value| value == name) {
+        if entry_type.is_symlink()
+            || (name != MANIFEST && name != crate::helper::MANIFEST && Some(name) != program_name)
+        {
             return Err(Error::InvalidManifest);
         }
         let entry_metadata = entry.metadata()?;
