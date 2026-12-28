@@ -66,7 +66,7 @@ def slots(data):
     for i in range(8):
         path=data/f'peer-relay-slot-{i}.lock'
         if not path.exists():continue
-        with path.open('rb') as file:
+        with path.open('r+b') as file:
             try:fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:used+=1
     return used
