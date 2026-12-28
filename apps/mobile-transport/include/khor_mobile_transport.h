@@ -1,0 +1,54 @@
+#ifndef KHOR_MOBILE_TRANSPORT_H
+#define KHOR_MOBILE_TRANSPORT_H
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Serialized background calls only. The renderer itself stays on the UI thread.
+ * Header and response schema are versioned together. Every byte is copied. */
+#define KHOR_TRANSPORT_VERSION 1
+#define KHOR_TRANSPORT_REJECTED (-1)
+#define KHOR_TRANSPORT_STALE (-2)
+#define KHOR_TRANSPORT_BUSY (-3)
+#define KHOR_TRANSPORT_MALFORMED (-4)
+#define KHOR_TRANSPORT_REVOKED (-5)
+#define KHOR_TRANSPORT_UNCONFIRMED (-6)
+#define KHOR_TRANSPORT_UNAVAILABLE (-7)
+#define KHOR_TRANSPORT_STALE_TASK (-8)
+/* File operation refused by executor. Independent of terminal access. */
+#define KHOR_TRANSPORT_FILE_DENIED (-9)
+typedef struct KhorTransportRequest {
+    uint32_t length;
+    uint8_t bytes[8192];
+} KhorTransportRequest;
+
+typedef struct KhorTransportReply {
+    int32_t code;
+    uint32_t length;
+    uint64_t handle;
+    uint64_t route;
+    uint64_t sequence;
+    uint64_t pending;
+} KhorTransportReply;
+
+typedef struct KhorTransportPage {
+    int32_t code;
+    uint32_t length;
+    uint8_t bytes[4096];
+} KhorTransportPage;
+
+/* Code 0 is success. Other values indicate a failed call. A pending number
+ * means only that numbered receipt may be queried. Never resubmit input. */
+KhorTransportPage khor_transport_directory(KhorTransportRequest request);
+KhorTransportPage khor_transport_task(KhorTransportRequest request);
+KhorTransportReply khor_transport_open(KhorTransportRequest request);
+KhorTransportReply khor_transport_call(uint64_t handle, uint64_t route, KhorTransportRequest request);
+KhorTransportPage khor_transport_page(uint64_t handle, uint64_t route, uint64_t sequence, uint32_t index);
+int32_t khor_transport_close(uint64_t handle);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

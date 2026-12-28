@@ -127,6 +127,7 @@ struct TrackedConnection {
     retiring: bool,
 }
 struct WriteEpoch {
+    view: View,
     value: String,
     at: Instant,
     until: Instant,
@@ -366,6 +367,25 @@ pub struct Reply {
     pub subject: String,
     pub ok: bool,
     pub value: Value,
+}
+
+/// Positive loss of a previously established authority. A generic refusal,
+/// a timeout or an old peer's negative reply is never proof of revocation.
+#[derive(Debug)]
+pub struct AuthorityLost;
+impl std::fmt::Display for AuthorityLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("terminal authority no longer valid")
+    }
+}
+impl std::error::Error for AuthorityLost {}
+impl Reply {
+    pub fn check_authority(&self) -> Result<()> {
+        if !self.ok && self.value["terminal_status"] == "authority_lost" {
+            return Err(AuthorityLost.into());
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn session(runtime: &Path, id: &str) -> Result<local::Session> {
@@ -656,6 +676,23 @@ impl PeerHost {
                     return error("progress requires an established view");
                 }
                 let check = framed.then(|| ResponseCheck::of(&request));
+                // A guessed scope, a fresh attach or a random grant must get
+                // the same opaque failure, including for a missing session.
+                let prior = request.grant.as_ref().and_then(|grant| {
+                    let active = gateway.active.lock().ok()?;
+                    let view = View::new(&request.scope, grant, peer, false);
+                    let known = active
+                        .connections
+                        .get(&connection.stable_id())
+                        .is_some_and(|c| c.views.keys().any(|v| v.same_scope(&view)));
+                    let recovery = request.resume_epoch.as_ref().is_some_and(|epoch| {
+                        active
+                            .write_epochs
+                            .get(grant)
+                            .is_some_and(|e| &e.value == epoch && e.view.same_scope(&view))
+                    });
+                    (known || recovery).then(|| ResponseCheck::of(&request))
+                });
                 #[cfg(feature = "peer-relay")]
                 let forward_scope = self.forward_context.as_ref().map(|_| request.scope.clone());
                 let value = match tokio::time::timeout_at(
@@ -751,9 +788,13 @@ impl PeerHost {
                         node: self.id.to_string(),
                         subject: peer.to_string(),
                         ok: false,
-                        value: json!(
-                            "terminal denied, busy, or outcome unknown; do not replay input"
-                        ),
+                        value: if let Some(prior) = prior
+                            && self.confirm_lost_grant(peer, prior).await.unwrap_or(false)
+                        {
+                            json!({"terminal_status": "authority_lost"})
+                        } else {
+                            json!("terminal denied, busy, or outcome unknown; do not replay input")
+                        },
                     },
                 };
                 let bytes = serde_json::to_vec(&reply)?;
@@ -780,6 +821,22 @@ impl PeerHost {
         }
         Ok(())
     }
+    async fn confirm_lost_grant(&self, peer: DeviceId, prior: ResponseCheck) -> Result<bool> {
+        let permit = self.io.clone().acquire_owned().await?;
+        let store = self.store.clone();
+        let node = self.id;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let record: PairRecord = store.read_record()?.ok_or("pairing unavailable")?;
+            record.validate(node)?;
+            Ok(!record.peers.contains(&peer.to_string())
+                || !record.terminals.iter().any(|g| {
+                    Some(&g.id) == prior.grant.as_ref() && g.allows(peer, &prior.scope, prior.write)
+                }))
+        })
+        .await?
+    }
+
     async fn terminal_dispatch(
         &self,
         peer: DeviceId,
@@ -798,7 +855,7 @@ impl PeerHost {
                 .terminal_dispatch_once(peer, connection, request.clone(), deadline, live.clone())
                 .await?;
             if value["input_ready"] != false {
-                return Ok(json!({"writable":true}));
+                return Ok(value);
             }
             // Safe Read only. No Input is submitted or replayed here. Release
             // the per-session lock and blocking IO permit between bounded polls.
@@ -1186,7 +1243,7 @@ impl PeerHost {
                     if active.write_epochs.len() == 128 && !active.write_epochs.contains_key(&grant.id) {
                         return error("writer recovery epoch capacity reached");
                     }
-                    active.write_epochs.insert(grant.id.clone(),WriteEpoch { value: next_epoch.clone(), at: Instant::now(), until:epoch_until });
+                    active.write_epochs.insert(grant.id.clone(),WriteEpoch { view: view.clone(), value: next_epoch.clone(), at: Instant::now(), until:epoch_until });
                     write_epoch = Some(next_epoch);
                     let previous = active.writers.insert(
                         request.scope.session.clone(),
@@ -1318,6 +1375,20 @@ impl PeerHost {
             } else {
                 Some(_session)
             };
+            // The executor owns the durable input high-water mark. Return
+            // only its next sequence to the authorized writer, never the
+            // local offer nonce. Older Hosts still use sentinel Read.
+            if preflight
+                && let Ok(answer) = local::call(&endpoint, local::Op::WriteOffer {
+                    session: scope.session.clone(),
+                    generation: scope.generation.clone(),
+                })
+                && answer.ok
+            {
+                let offer: local::WriteOffer = serde_json::from_value(answer.value)?;
+                return Ok(json!({"writable": true, "input_ready": offer.input_ready,
+                    "next_request": offer.offer.map(|value| value.sequence)}));
+            }
             let reply = local::call(&endpoint, op)?;
             if !reply.ok {
                 return error("local Runtime rejected request");
@@ -1372,7 +1443,7 @@ impl std::error::Error for Unresponsive {}
 // A local, non-serializable recovery capability. Only an already attached
 // authenticated view can create it; transport selection cannot enlarge it.
 #[derive(Clone)]
-struct RecoveryBinding {
+pub(super) struct RecoveryBinding {
     subject: DeviceId,
     target: DeviceId,
     scope: Scope,
@@ -1514,6 +1585,41 @@ impl TerminalClient {
             self.write_epoch = reply.value["write_epoch"].as_str().map(str::to_owned);
         }
         Ok(reply)
+    }
+    /// Prepare once using the executor's current high-water mark. Fence
+    /// locally before the only write attempt. The closure must never send.
+    pub(super) async fn input_next(
+        &mut self,
+        bytes: Vec<u8>,
+        fence: impl FnOnce(u64, &[u8]) -> Result<()>,
+    ) -> Result<Reply> {
+        let deadline = Instant::now() + REQUEST;
+        let ready = self
+            .act_observed(
+                Action::WriteReady,
+                deadline,
+                true,
+                None,
+                ClientStep::PrepareInput,
+            )
+            .await?;
+        ready.check_authority()?;
+        let request = ready.value["next_request"]
+            .as_u64()
+            .filter(|n| ready.ok && self.writable && *n > 0)
+            .ok_or("no input offer available")?;
+        fence(request, &bytes)?;
+        self.act_observed(
+            Action::Input {
+                request: request.to_string(),
+                bytes,
+            },
+            deadline,
+            true,
+            None,
+            ClientStep::InputAfterReady,
+        )
+        .await
     }
     pub async fn act(&mut self, action: Action) -> Result<Reply> {
         self.act_mode(action, false).await
@@ -1717,7 +1823,7 @@ impl TerminalClient {
         )
         .await
     }
-    fn recovery_binding(&self) -> Result<RecoveryBinding> {
+    pub(super) fn recovery_binding(&self) -> Result<RecoveryBinding> {
         if !self.recovery_version {
             return error("terminal recovery was not negotiated");
         }
@@ -1743,7 +1849,7 @@ impl TerminalClient {
     // Uses the original writer epoch, never the manual resume entry point.
     // The candidate retains its own Host and carrier admission, so each
     // exchange still rechecks all current pairing and forwarding permissions.
-    async fn restore_bound_view(
+    pub(super) async fn restore_bound_view(
         &mut self,
         binding: &RecoveryBinding,
         deadline: Instant,
@@ -1786,7 +1892,10 @@ impl TerminalClient {
                 self.write_epoch = epoch;
                 return Ok(reply);
             }
-            if !binding.write_view || Instant::now() >= retry_until {
+            if reply.check_authority().is_err()
+                || !binding.write_view
+                || Instant::now() >= retry_until
+            {
                 return Ok(reply);
             }
             // The retired carrier may still be unregistering its writer on

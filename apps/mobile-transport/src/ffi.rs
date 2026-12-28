@@ -1,0 +1,420 @@
+//! All calls run on a serialized native background executor. No raw access to
+//! caller memory, credentials, writer epochs or terminal lease objects.
+
+use super::{Command, MobilePeer, Open};
+use khor_host::peer::NetworkConfig;
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+};
+use tokio::runtime::{Builder, Runtime};
+
+const MAX_CLIENTS: usize = 8;
+const MAX_REPLY: usize = 128 * 1024;
+const REJECTED: i32 = -1;
+const STALE: i32 = -2;
+const BUSY: i32 = -3;
+const MALFORMED: i32 = -4;
+const REVOKED: i32 = -5;
+const UNCONFIRMED: i32 = -6;
+const UNAVAILABLE: i32 = -7;
+const STALE_TASK: i32 = -8;
+const FILE_DENIED: i32 = -9;
+fn failure_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> i32 {
+    if error.is::<khor_host::peer::routing::FileReadDenied>() {
+        FILE_DENIED
+    } else if error.is::<super::tasks::StaleTask>() {
+        STALE_TASK
+    } else if error.is::<khor_host::peer::terminal::AuthorityLost>() {
+        REVOKED
+    } else if error.is::<super::session::Refused>() {
+        REJECTED
+    } else {
+        UNAVAILABLE
+    }
+}
+
+#[repr(C)]
+pub struct KhorTransportRequest {
+    length: u32,
+    bytes: [u8; 8192],
+}
+impl KhorTransportRequest {
+    fn parse<T: serde::de::DeserializeOwned>(&self) -> Result<T, i32> {
+        let body = self.bytes.get(..self.length as usize).ok_or(MALFORMED)?;
+        serde_json::from_slice(body).map_err(|_| MALFORMED)
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct KhorTransportReply {
+    code: i32,
+    length: u32,
+    handle: u64,
+    route: u64,
+    sequence: u64,
+    pending: u64,
+}
+
+#[repr(C)]
+pub struct KhorTransportPage {
+    code: i32,
+    length: u32,
+    bytes: [u8; 4096],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Launch {
+    version: u32,
+    store: PathBuf,
+    network: bool,
+    selection: Open,
+}
+
+struct Client {
+    runtime: Runtime,
+    peer: Option<MobilePeer>,
+    sequence: u64,
+    reply: Vec<u8>,
+    _slot: Slot,
+}
+
+impl Client {
+    fn metadata(&self, handle: u64, code: i32) -> Result<KhorTransportReply, i32> {
+        let peer = self.peer.as_ref().ok_or(REJECTED)?;
+        Ok(KhorTransportReply {
+            code,
+            length: self.reply.len() as u32,
+            handle,
+            route: peer.route(),
+            sequence: self.sequence,
+            pending: peer.pending().unwrap_or(0),
+        })
+    }
+}
+
+type Registry = BTreeMap<u64, Arc<Mutex<Client>>>;
+static CLIENTS: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::new()));
+static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+
+// Admission is reserved before any runtime or network is created. Opening
+// sessions concurrently cannot multiply the native worker budget.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+struct Slot;
+impl Slot {
+    fn take() -> Result<Self, i32> {
+        let mut count = LIVE.load(Ordering::Relaxed);
+        while count < MAX_CLIENTS {
+            match LIVE.compare_exchange_weak(count, count + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Ok(Self),
+                Err(actual) => count = actual,
+            }
+        }
+        Err(BUSY)
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn reserve() -> Result<u64, i32> {
+    let mut value = NEXT_HANDLE.load(Ordering::Relaxed);
+    loop {
+        let next = value.checked_add(1).ok_or(REJECTED)?;
+        match NEXT_HANDLE.compare_exchange_weak(value, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(value),
+            Err(actual) => value = actual,
+        }
+    }
+}
+
+fn prepare(
+    version: u32,
+    store: &std::path::Path,
+    use_network: bool,
+) -> Result<(Slot, Runtime, NetworkConfig), i32> {
+    if version != 1 || !store.is_absolute() || tokio::runtime::Handle::try_current().is_ok() {
+        return Err(MALFORMED);
+    }
+    let slot = Slot::take()?;
+    let network = if use_network {
+        NetworkConfig::load(&store.join("network.json")).map_err(|_| REJECTED)?
+    } else {
+        NetworkConfig::default()
+    };
+    let runtime = Builder::new_multi_thread()
+        // Swift cooperative workers have a small stack. Never poll nested
+        // transport futures there, including on the first dial after resume.
+        .worker_threads(1)
+        .thread_stack_size(4 * 1024 * 1024)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()
+        .map_err(|_| REJECTED)?;
+    Ok((slot, runtime, network))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskRequest {
+    launch: Launch,
+    action: super::tasks::Intent,
+}
+
+fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
+    let TaskRequest { launch, action } = request.parse()?;
+    let (_slot, runtime, network) = prepare(launch.version, &launch.store, launch.network)?;
+    let result = runtime
+        .block_on(runtime.spawn(async move {
+            super::tasks::run(&launch.store, network, launch.selection, action).await
+        }))
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|error| failure_code(error.as_ref()))?;
+    serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectoryRequest {
+    version: u32,
+    store: PathBuf,
+    action: super::directory::Action,
+}
+
+fn directory(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
+    let DirectoryRequest {
+        version,
+        store,
+        action,
+    } = request.parse()?;
+    let with_network = action.network()
+        && store
+            .join("network.json")
+            .try_exists()
+            .map_err(|_| REJECTED)?;
+    let (_slot, runtime, network) = prepare(version, &store, with_network)?;
+    let id = reserve()?;
+    let result = runtime
+        .block_on(
+            runtime.spawn(async move { super::directory::run(&store, network, action, id).await }),
+        )
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|error| failure_code(error.as_ref()))?;
+    serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_directory(request: KhorTransportRequest) -> KhorTransportPage {
+    page_result(directory(request))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_task(request: KhorTransportRequest) -> KhorTransportPage {
+    page_result(task(request))
+}
+
+fn page_result(response: Result<Vec<u8>, i32>) -> KhorTransportPage {
+    let mut page = KhorTransportPage {
+        code: 0,
+        length: 0,
+        bytes: [0; 4096],
+    };
+    match response {
+        Ok(bytes) if bytes.len() <= page.bytes.len() => {
+            page.bytes[..bytes.len()].copy_from_slice(&bytes);
+            page.length = bytes.len() as u32;
+        }
+        Ok(_) => page.code = UNAVAILABLE,
+        Err(code) => page.code = code,
+    }
+    page
+}
+
+fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
+    let launch: Launch = request.parse()?;
+    let (slot, runtime, network) = prepare(launch.version, &launch.store, launch.network)?;
+    let handle = reserve()?;
+    let peer =
+        runtime
+            .block_on(runtime.spawn(async move {
+                MobilePeer::open(&launch.store, network, launch.selection).await
+            }))
+            .map_err(|_| REJECTED)?
+            .map_err(|err| failure_code(err.as_ref()))?;
+    let client = Client {
+        runtime,
+        peer: Some(peer),
+        sequence: 0,
+        reply: Vec::new(),
+        _slot: slot,
+    };
+    let reply = client.metadata(handle, 0)?;
+    let mut registry = CLIENTS.lock().map_err(|_| BUSY)?;
+    registry.insert(handle, Arc::new(Mutex::new(client)));
+    Ok(reply)
+}
+
+fn with_client<T>(
+    handle: u64,
+    operation: impl FnOnce(&mut Client) -> Result<T, i32>,
+) -> Result<T, i32> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(REJECTED);
+    }
+    let registry = CLIENTS.lock().map_err(|_| BUSY)?;
+    let client = registry.get(&handle).ok_or(STALE)?.clone();
+    let mut client_guard = client.try_lock().map_err(|_| BUSY)?;
+    drop(registry);
+    operation(&mut client_guard)
+}
+
+fn failure(code: i32) -> KhorTransportReply {
+    KhorTransportReply {
+        code,
+        ..Default::default()
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_open(request: KhorTransportRequest) -> KhorTransportReply {
+    open(request).unwrap_or_else(failure)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_call(
+    handle: u64,
+    route: u64,
+    request: KhorTransportRequest,
+) -> KhorTransportReply {
+    with_client(handle, |client| {
+        if client.peer.as_ref().ok_or(REJECTED)?.route() != route {
+            return Err(STALE);
+        }
+        let command: Command = request.parse()?;
+        client.sequence = client.sequence.checked_add(1).ok_or(REJECTED)?;
+        client.reply.clear();
+        let mut peer = client.peer.take().ok_or(REJECTED)?;
+        let worker = client.runtime.spawn(async move {
+            let result = peer.act(route, command).await;
+            if result
+                .as_ref()
+                .is_err_and(|error| matches!(failure_code(error.as_ref()), REVOKED | STALE_TASK))
+            {
+                peer.close().await;
+            }
+            (peer, result)
+        });
+        let (peer, result) = client.runtime.block_on(worker).map_err(|_| REJECTED)?;
+        client.peer = Some(peer);
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                let code = failure_code(error.as_ref());
+                let mut metadata = client.metadata(handle, code)?;
+                if code == UNAVAILABLE && metadata.pending != 0 {
+                    metadata.code = UNCONFIRMED;
+                }
+                return Ok(metadata);
+            }
+        };
+        let Some(reply) = serde_json::to_vec(&response)
+            .ok()
+            .filter(|bytes| bytes.len() <= MAX_REPLY)
+        else {
+            return client.metadata(handle, REJECTED);
+        };
+        client.reply = reply;
+        client.metadata(handle, 0)
+    })
+    .unwrap_or_else(failure)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_page(
+    handle: u64,
+    route: u64,
+    sequence: u64,
+    index: u32,
+) -> KhorTransportPage {
+    let mut page = KhorTransportPage {
+        code: 0,
+        length: 0,
+        bytes: [0; 4096],
+    };
+    let result = with_client(handle, |client| {
+        if client.peer.as_ref().ok_or(REJECTED)?.route() != route || client.sequence != sequence {
+            return Err(STALE);
+        }
+        let chunk = client
+            .reply
+            .chunks(page.bytes.len())
+            .nth(index as usize)
+            .ok_or(MALFORMED)?;
+        page.bytes[..chunk.len()].copy_from_slice(chunk);
+        page.length = chunk.len() as u32;
+        Ok(())
+    });
+    if let Err(code) = result {
+        page.code = code;
+    }
+    page
+}
+
+fn close(handle: u64) -> Result<(), i32> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(REJECTED);
+    }
+    let mut registry = CLIENTS.lock().map_err(|_| BUSY)?;
+    let client = registry.get(&handle).ok_or(STALE)?.clone();
+    let mut locked = client.try_lock().map_err(|_| BUSY)?;
+    registry.remove(&handle);
+    drop(registry);
+    let Client { runtime, peer, .. } = &mut *locked;
+    if let Some(mut peer) = peer.take() {
+        let worker = runtime.spawn(async move { peer.close().await });
+        runtime.block_on(worker).map_err(|_| REJECTED)?;
+    }
+    Ok(())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_close(handle: u64) -> i32 {
+    close(handle).map_or_else(|code| code, |()| 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn admission_is_bounded_and_released_on_drop() {
+        let slots: Vec<_> = (0..MAX_CLIENTS).map(|_| Slot::take().unwrap()).collect();
+        assert!(matches!(Slot::take(), Err(BUSY)));
+        drop(slots);
+        assert!(Slot::take().is_ok());
+    }
+
+    #[test]
+    fn invalid_packets_and_retired_handles_do_not_expose_output() {
+        let packet = || KhorTransportRequest {
+            length: u32::MAX,
+            bytes: [0; 8192],
+        };
+        assert_eq!(khor_transport_open(packet()).code, MALFORMED);
+        assert_eq!(khor_transport_call(0, 1, packet()).code, STALE);
+        let page = khor_transport_page(0, 1, 1, 0);
+        assert_eq!(page.code, STALE);
+        assert_eq!(page.length, 0);
+        assert!(page.bytes.iter().all(|byte| *byte == 0));
+        assert_eq!(khor_transport_close(0), STALE);
+    }
+}

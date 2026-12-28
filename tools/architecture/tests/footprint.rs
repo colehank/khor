@@ -27,7 +27,9 @@ fn profile(package: &str) -> Option<Profile> {
         | "khor-workbench"
         | "khor-mobile"
         | "khor-mobile-ffi" => Some(Profile::Core),
-        "khor-network" | "khor-host" | "khor-node" | "khor-cli" => Some(Profile::Headless),
+        "khor-network" | "khor-host" | "khor-node" | "khor-cli" | "khor-mobile-transport" => {
+            Some(Profile::Headless)
+        }
         "khor-architecture" => None,
         _ => panic!("{package} has no dependency profile"),
     }
@@ -165,6 +167,11 @@ other = { path = "../ui", package = "gpui_platform" }
 
 #[test]
 fn each_role_keeps_its_own_boundary() {
+    let mobile = profile("khor-mobile-transport").unwrap();
+    assert!(!mobile.forbids("iroh"));
+    assert!(mobile.forbids("gpui"));
+    assert!(profile("khor-mobile").unwrap().forbids("iroh"));
+    assert!(profile("khor-mobile-ffi").unwrap().forbids("iroh"));
     let network = profile("khor-network").unwrap();
     let host = profile("khor-session-host").unwrap();
     let desktop = profile("khor-desktop").unwrap();

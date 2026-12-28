@@ -163,6 +163,62 @@ impl PeerHost {
     pub fn id(&self) -> DeviceId {
         self.id
     }
+    /// Local administration only. Never expose admission generations or grants.
+    pub fn paired_ids(&self) -> Result<Vec<String>> {
+        if self.store.identity()?.id() != self.id {
+            return error("device identity changed");
+        }
+        let Some(record) = self.store.read_record::<PairRecord>()? else {
+            return Ok(Vec::new());
+        };
+        record.validate(self.id)?;
+        Ok(record.peers.into_iter().collect())
+    }
+
+    /// An operator explicitly requests a one-shot status check before accepting
+    /// a public ID. This has no persistent effect. The target must have admitted
+    /// this identity. No client or caller-selected operation escapes this check.
+    pub async fn verify_pair_candidate(
+        &self,
+        peer: DeviceId,
+        bind: Address,
+        hint: Address,
+    ) -> Result<()> {
+        if peer == self.id {
+            return error("cannot pair this device with itself");
+        }
+        let endpoint = self.bind_address(bind).await?;
+        let deadline = tokio::time::Instant::now() + REQUEST;
+        let result = tokio::time::timeout_at(deadline, async {
+            let connection = endpoint.connect_address(peer, hint).await?;
+            if connection.remote_id() != peer {
+                return error("candidate identity mismatch");
+            }
+            let query = serde_json::to_vec(&StatusRequest {
+                version: VERSION,
+                operation: "status".into(),
+            })?;
+            let verify = || async {
+                if self.identity().await?.id() != self.id {
+                    return error("device identity changed");
+                }
+                Ok(())
+            };
+            let result = connection
+                .exchange_until(&query, MAX_FRAME, deadline, false, false, verify)
+                .await;
+            connection.close(0u32.into(), b"candidate verification complete");
+            let khor_network::p2p::Exchange::Reply(bytes) = result? else {
+                return error("candidate status unavailable");
+            };
+            verified_status(&bytes, peer, self.id)?;
+            verify().await
+        })
+        .await;
+        endpoint.close().await;
+        result?
+    }
+
     pub fn set_pair(&self, peer: DeviceId, allow: bool) -> Result<()> {
         if peer == self.id {
             return error("cannot pair this device with itself");
@@ -501,6 +557,18 @@ pub struct StatusReply {
     pub operation: String,
 }
 
+fn verified_status(bytes: &[u8], node: DeviceId, subject: DeviceId) -> Result<StatusReply> {
+    let reply: StatusReply = serde_json::from_slice(bytes)?;
+    if reply.version != VERSION
+        || reply.node != node.to_string()
+        || reply.subject != subject.to_string()
+        || reply.operation != "status"
+    {
+        return error("reply identity or version mismatch");
+    }
+    Ok(reply)
+}
+
 pub struct PeerClient {
     host: PeerHost,
     connection: std::sync::Mutex<Arc<khor_network::p2p::OpenedConnection>>,
@@ -601,15 +669,7 @@ impl PeerClient {
     pub async fn status(&self) -> Result<StatusReply> {
         let peer = self.current().remote_id();
         let bytes = self.read_operation("status", MAX_FRAME).await?;
-        let reply: StatusReply = serde_json::from_slice(&bytes)?;
-        if reply.version != VERSION
-            || reply.node != peer.to_string()
-            || reply.subject != self.host.id.to_string()
-            || reply.operation != "status"
-        {
-            return error("reply identity or version mismatch");
-        }
-        Ok(reply)
+        verified_status(&bytes, peer, self.host.id)
     }
     pub fn close(&self) {
         self.closed

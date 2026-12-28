@@ -3963,6 +3963,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "khor-mobile-transport"
+version = "0.1.0"
+dependencies = [
+ "khor-host",
+ "khor-mobile-ffi",
+ "khor-protocol",
+ "khor-workbench",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "khor-network"
 version = "0.1.0"
 dependencies = [

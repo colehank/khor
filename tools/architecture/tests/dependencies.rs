@@ -32,6 +32,15 @@ const RULES: &[(&str, &[&str])] = &[
             "khor-task-store",
         ],
     ),
+    (
+        "khor-mobile-transport",
+        &[
+            "khor-host",
+            "khor-workbench",
+            "khor-protocol",
+            "khor-mobile-ffi",
+        ],
+    ),
     ("khor-text-stats", &["khor-runtime"]),
     ("khor-markdown-export", &["khor-runtime"]),
     (

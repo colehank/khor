@@ -3,6 +3,7 @@
     "khor-cli",
     "khor-desktop",
     "khor-host",
+    "khor-mobile-transport",
     "khor-network"
   ],
   "audit_default_features": false,

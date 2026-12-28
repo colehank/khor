@@ -25,6 +25,8 @@
 | [Task Store](../../crates/task-store/src/lib.rs) | 可选单写者事务存储、原请求索引、Run与成果版本 | Workbench |
 | [Host](../../crates/host/src/lib.rs) | 将五个领域装配到一起，在执行节点检查权限 | 五个领域、可选 Protocol、Task Store |
 
+[移动传输入口](../decisions/0017-mobile-transport.md) 以 Headless 角色装配受权的远程会话与文件客户端。终端渲染层保留 Core 依赖边界。
+
 **运行时的调用顺序和源码依赖方向可以不同。** Workbench 声明 `Executor`，Host 中的 `Client` 实现该接口。网络模块无需理解任务，Workbench 无需直接依赖网络或界面。应用入口决定启用哪些插件，Host 不引用具体官方插件。
 
 架构检查同时覆盖声明的本地依赖和全特性解析图，具体边界与验证入口见[架构验收](principles.md)。
