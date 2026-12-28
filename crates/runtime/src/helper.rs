@@ -9,7 +9,11 @@
 //! process runs on platforms that expose process RSS through the standard OS
 //! interfaces.
 
-use crate::{PLUGIN_API_VERSION, catalog::PackageManifest};
+use crate::{
+    PLUGIN_API_VERSION,
+    catalog::PackageManifest,
+    sandbox::{self, SandboxAvailability, SandboxError, SandboxRequirement},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -109,6 +113,7 @@ pub struct HelperPolicy {
     pub timeout: Duration,
     pub max_output_bytes: usize,
     pub max_memory_bytes: u64,
+    pub sandbox: SandboxRequirement,
 }
 
 impl Default for HelperPolicy {
@@ -118,6 +123,7 @@ impl Default for HelperPolicy {
             timeout: Duration::from_secs(30),
             max_output_bytes: 1024 * 1024,
             max_memory_bytes: 64 * 1024 * 1024,
+            sandbox: SandboxRequirement::NotRequired,
         }
     }
 }
@@ -137,6 +143,15 @@ impl HelperPolicy {
         self.timeout = timeout;
         self.max_output_bytes = max_output_bytes;
         self.max_memory_bytes = max_memory_bytes;
+        self
+    }
+
+    /// Require an OS-enforced sandbox before spawning this helper.
+    ///
+    /// The current build has no backend, so this mode returns
+    /// [`HelperError::SandboxUnavailable`] before touching the executable.
+    pub fn with_sandbox(mut self, requirement: SandboxRequirement) -> Self {
+        self.sandbox = requirement;
         self
     }
 }
@@ -175,6 +190,7 @@ pub enum HelperError {
     IncompatibleApi,
     IncompatiblePackage,
     PermissionDenied(String),
+    SandboxUnavailable(SandboxAvailability),
     NotInstalled,
     NoHelper,
     Revoked,
@@ -218,6 +234,9 @@ impl HelperRunner {
         request: serde_json::Value,
     ) -> Result<HelperOutput, HelperError> {
         manifest.validate_for(package)?;
+        if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
+            return Err(HelperError::SandboxUnavailable(availability));
+        }
         if self.revoked_marker.exists() {
             return Err(HelperError::Revoked);
         }

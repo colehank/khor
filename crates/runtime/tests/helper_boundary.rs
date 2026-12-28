@@ -2,6 +2,7 @@ use khor_runtime::{
     PLUGIN_API_VERSION,
     catalog::{Catalog, Error as CatalogError, PackageManifest},
     helper::{HelperError, HelperManifest, HelperPolicy},
+    sandbox::SandboxRequirement,
 };
 use serde_json::json;
 use std::{collections::BTreeSet, fs, sync::Arc, thread, time::Duration};
@@ -104,6 +105,20 @@ fn explicitly_granted_permissions_are_checked_before_spawn() {
         .run_helper(&package().id, json!("allowed"), policy)
         .unwrap();
     assert_eq!(output.response.output, Some(json!("allowed")));
+}
+
+#[test]
+fn required_sandbox_fails_closed_before_spawning_a_helper() {
+    let (_root, catalog) = setup();
+    install_helper(&catalog, &helper("sleep"));
+    let started = std::time::Instant::now();
+    let result = catalog.run_helper(
+        &package().id,
+        json!(null),
+        HelperPolicy::default().with_sandbox(SandboxRequirement::Required),
+    );
+    assert!(matches!(result, Err(HelperError::SandboxUnavailable(_))));
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
 
 #[test]
