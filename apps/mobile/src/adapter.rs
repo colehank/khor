@@ -5,7 +5,9 @@
 //! engine and the authenticated authority together, so a backgrounded or
 //! detached view cannot write to the remote session accidentally.
 
-use crate::{Lifecycle, MobileAccess, MobileSnapshot, MobileTerminal, TouchAction};
+use crate::{
+    Lifecycle, MobileAccess, MobileConnectionState, MobileSnapshot, MobileTerminal, TouchAction,
+};
 use khor_terminal::TerminalEngine;
 
 /// A deliberately transport-neutral route snapshot for mobile diagnostics.
@@ -89,6 +91,7 @@ pub struct MobileAdapter<E, T> {
     terminal: MobileTerminal<E>,
     transport: T,
     access: MobileAccess,
+    connection: MobileConnectionState,
 }
 
 impl<E, T> MobileAdapter<E, T>
@@ -101,6 +104,7 @@ where
             terminal: MobileTerminal::new(engine),
             transport,
             access: MobileAccess::Control,
+            connection: MobileConnectionState::Detached,
         }
     }
 
@@ -114,6 +118,10 @@ where
 
     pub fn access(&self) -> MobileAccess {
         self.access
+    }
+
+    pub fn connection_state(&self) -> MobileConnectionState {
+        self.connection
     }
 
     /// Change the locally enforced capability after the host has authorized it.
@@ -135,21 +143,55 @@ where
             self.transport.close();
         }
         self.terminal.attach(authority);
+        self.connection = MobileConnectionState::Ready;
     }
 
     pub fn detach(&mut self) {
         self.terminal.detach();
         self.transport.close();
+        self.connection = MobileConnectionState::Detached;
     }
 
     pub fn set_lifecycle(&mut self, lifecycle: Lifecycle) {
+        let previous = self.terminal.lifecycle();
         self.terminal.set_lifecycle(lifecycle);
+        if self.terminal.authority().is_none() {
+            self.connection = MobileConnectionState::Detached;
+        } else if lifecycle == Lifecycle::Background {
+            self.connection = MobileConnectionState::Suspended;
+        } else if previous == Lifecycle::Background {
+            self.connection = MobileConnectionState::Reconnecting;
+        }
+    }
+
+    /// Mark a live view as requiring a fresh native transport and authority check.
+    /// This is used for network changes that do not change app lifecycle.
+    pub fn begin_reconnect(&mut self) {
+        if self.terminal.authority().is_some() && self.terminal.lifecycle() == Lifecycle::Foreground
+        {
+            self.connection = MobileConnectionState::Reconnecting;
+        }
+    }
+
+    /// Complete foreground revalidation for the currently attached view.
+    /// A stale or replaced authority cannot restore write access.
+    pub fn finish_reconnect(&mut self, authority: u64) -> bool {
+        if self.terminal.lifecycle() != Lifecycle::Foreground
+            || self.terminal.authority() != Some(authority)
+        {
+            return false;
+        }
+        self.connection = MobileConnectionState::Ready;
+        true
     }
 
     /// Deliver remote output and forward only engine-generated replies while
     /// the view is active.  A backgrounded view returns `Ok(false)` and does
     /// not touch the transport.
     pub fn feed_output(&mut self, bytes: &[u8]) -> Result<bool, T::Error> {
+        if self.connection != MobileConnectionState::Ready {
+            return Ok(false);
+        }
         let Some(replies) = self.terminal.feed_output(bytes) else {
             return Ok(false);
         };
@@ -173,6 +215,9 @@ where
         if self.terminal.lifecycle() != Lifecycle::Foreground {
             return Ok(false);
         }
+        if self.connection != MobileConnectionState::Ready {
+            return Ok(false);
+        }
         if self.access != MobileAccess::Control {
             return Ok(false);
         }
@@ -187,6 +232,9 @@ where
             TouchAction::Resize { columns, lines } => Some((columns, lines)),
             _ => None,
         };
+        if resize.is_some() && self.connection != MobileConnectionState::Ready {
+            return Ok(false);
+        }
         if !self.terminal.apply_touch(action) {
             return Ok(false);
         }
@@ -401,6 +449,49 @@ mod tests {
         assert_eq!(adapter.transport().responses.len(), 0);
         assert_eq!(adapter.transport().resizes.len(), 0);
         assert_eq!(adapter.transport().close_count, 256);
+    }
+
+    #[test]
+    fn foreground_resume_requires_fresh_authority_reconnect() {
+        let mut adapter = MobileAdapter::new(Engine::new(), Transport::default());
+        assert_eq!(adapter.connection_state(), MobileConnectionState::Detached);
+        adapter.attach(7);
+        assert_eq!(adapter.connection_state(), MobileConnectionState::Ready);
+        adapter.set_lifecycle(Lifecycle::Background);
+        assert_eq!(adapter.connection_state(), MobileConnectionState::Suspended);
+        adapter.set_lifecycle(Lifecycle::Foreground);
+        assert_eq!(
+            adapter.connection_state(),
+            MobileConnectionState::Reconnecting
+        );
+        assert!(!adapter.send_input(b"stale").unwrap());
+        assert!(!adapter.feed_output(b"stale").unwrap());
+        assert!(!adapter.finish_reconnect(8));
+        assert_eq!(
+            adapter.connection_state(),
+            MobileConnectionState::Reconnecting
+        );
+        assert!(adapter.finish_reconnect(7));
+        assert_eq!(adapter.connection_state(), MobileConnectionState::Ready);
+        assert!(adapter.send_input(b"fresh").unwrap());
+        assert_eq!(adapter.transport().inputs, vec![(7, b"fresh".to_vec())]);
+        assert_eq!(adapter.transport().responses.len(), 0);
+    }
+
+    #[test]
+    fn network_change_reconnect_gates_terminal_replies_until_ready() {
+        let mut adapter = MobileAdapter::new(Engine::new(), Transport::default());
+        adapter.attach(12);
+        adapter.begin_reconnect();
+        assert_eq!(
+            adapter.connection_state(),
+            MobileConnectionState::Reconnecting
+        );
+        assert!(!adapter.feed_output(b"old path").unwrap());
+        assert!(adapter.transport().responses.is_empty());
+        assert!(adapter.finish_reconnect(12));
+        assert!(adapter.feed_output(b"new path").unwrap());
+        assert_eq!(adapter.transport().responses, vec![(12, b"reply".to_vec())]);
     }
 
     #[test]

@@ -13,9 +13,13 @@ The shared core deliberately does not create a PTY, identity, network endpoint
 or authorization. Platform adapters still need to provide native text input,
 libghostty-vt integration, lifecycle callbacks, and Khor transport attachment.
 A background view stops consuming output and touch actions while retaining the
-selected authority so the adapter can reconnect explicitly on foreground. A
-detached view clears its authority and closes the transport. `MobileAccess::Control`
-is required for user input, remote resize and terminal-generated responses.
+selected authority so the adapter can reconnect explicitly on foreground. On
+resume the adapter enters `MobileConnectionState::Reconnecting`; only an
+explicit `finish_reconnect` with the still-current authority restores
+`Ready`. A network change can enter the same state through `begin_reconnect`
+without changing app lifecycle. A detached view clears its authority and
+closes the transport. `MobileAccess::Control` is required for user input,
+remote resize and terminal-generated responses.
 `MobileAccess::Observe` still renders and permits local scrolling, but emits
 no remote writes or terminal responses. The host must authorize that capability
 before setting it on the adapter. This keeps a read-only share from becoming a
@@ -23,7 +27,7 @@ second terminal responder or writing through a stale view.
 
 The package has compileable unit tests for foreground/background gating,
 authority visibility, resize, renderer snapshots, response-channel separation,
-read-only observation and the transport boundary.
+read-only observation, repeated rebind cycles and explicit reconnect gating.
 These are not iOS or Android device results. P4.5 still needs native Swift and
 Kotlin adapters, libghostty-vt/complete view integration, input method/scroll
 checks, lock-screen recovery, Wi-Fi/5G switching and real-device energy

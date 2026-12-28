@@ -21,6 +21,19 @@ pub enum Lifecycle {
     Background,
 }
 
+/// Transport readiness for a mobile view.
+///
+/// Returning from the background deliberately enters `Reconnecting`. Native
+/// bindings must revalidate the authority and call `MobileAdapter::finish_reconnect`
+/// before input, resize or terminal-generated replies can reach a remote host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileConnectionState {
+    Detached,
+    Ready,
+    Suspended,
+    Reconnecting,
+}
+
 /// The capability held by a mobile view for its attached session.
 ///
 /// `Observe` permits rendering and local navigation while blocking user input,
