@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 pub mod catalog;
 pub mod helper;
+pub mod sandbox;
 
 /// Version of the narrow trusted-plugin contract.
 pub const PLUGIN_API_VERSION: u16 = 1;

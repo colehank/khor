@@ -114,6 +114,14 @@ sampling uses `/proc` on Linux and `ps` on macOS. Other platforms still enforce
 permissions, timeout, and output limits, while the memory field remains an
 auditable declared budget until a platform-native process limit is added.
 
+`HelperPolicy::with_sandbox(SandboxRequirement::Required)` is the fail-closed
+admission contract for third-party helpers. It returns
+`HelperError::SandboxUnavailable` before touching the executable when this
+build has no OS backend. `NotRequired` keeps the existing bounded subprocess
+boundary for trusted local callers and is not an OS sandbox. Adding a backend
+must preserve the required-mode refusal whenever the host cannot enforce the
+requested scope.
+
 `Catalog::revoke_helper` writes a package-local revocation marker. New calls
 are rejected immediately and a running helper is terminated at the next
 monitoring tick. Installing a new helper manifest clears the marker. Upgrading
@@ -121,11 +129,13 @@ the package leaves an old helper declaration in place but it cannot run until
 its package version is replaced with a matching helper manifest. Uninstalling
 the package removes both metadata and helper state.
 
-This is a subprocess/protocol boundary only. It does not load dynamic
+This is currently a subprocess/protocol boundary only. It does not load dynamic
 libraries, execute package code during discovery, provide a package market, or
 pretend that permission names are an operating-system sandbox. A future Host
 authorization layer must map the declared names to real Trust grants before
-exposing a helper to a remote node.
+exposing a helper to a remote node. A future OS backend must run in a dedicated
+helper host process so an irreversible sandbox cannot restrict the Khor runtime
+itself.
 
 ## Local author CLI
 
