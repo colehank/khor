@@ -2,6 +2,61 @@
 """A real B→M UDP outage, acknowledged input, then EOF or process termination."""
 import sys
 from pathlib import Path
+import time
+
+
+def wait_original_receipt(query, effect, timeout=8, clock=time.monotonic, pause=time.sleep):
+    """Observe one original receipt and its single effect; never dispatch input."""
+    deadline = clock() + timeout
+    while True:
+        reply = query()
+        assert reply.get('ok') is True, reply
+        state = reply.get('value', {}).get('state')
+        assert state in ('unknown', 'delivered'), reply
+        data = effect()
+        assert data in (None, b'', b'X'), 'original input executed more than once'
+        if state == 'delivered' and data == b'X':
+            return
+        if clock() >= deadline:
+            raise TimeoutError('original request 21 receipt/effect did not become delivered exactly once')
+        pause(.02)
+
+
+def receipt_checks():
+    """Deterministic positive/negative controls without processes or real sleeps."""
+    def case(states, effects, expected=None):
+        now, calls = [0.0], []
+        def query():
+            calls.append({'op':'receipt', 'request':'21'})
+            state = states[min(len(calls)-1, len(states)-1)]
+            return {'ok':state != 'not-ok', 'value':{'state':state}}
+        def effect():
+            return effects[min(len(calls)-1, len(effects)-1)]
+        def pause(duration): now[0] += duration
+        try:
+            wait_original_receipt(query, effect, .1, lambda:now[0], pause)
+        except (AssertionError, TimeoutError) as error:
+            assert expected is not None and isinstance(error, expected), (states, error)
+        else:
+            assert expected is None, states
+        assert calls and all(call == {'op':'receipt', 'request':'21'} for call in calls)
+        return len(calls)
+    assert case(['unknown','unknown','delivered'], [None,b'',b'X']) == 3
+    assert case(['delivered'], [None,b'',b'X']) == 3
+    assert case(['unknown','denied'], [None], AssertionError) == 2
+    assert case(['not-ok'], [None], AssertionError) == 1
+    assert case(['failed'], [b'X'], AssertionError) == 1
+    assert case(['unknown'], [b'XX'], AssertionError) == 1
+    assert case(['unknown'], [b'X'], TimeoutError) >= 2
+    assert case(['delivered'], [None], TimeoutError) >= 2
+    print('receipt controls passed: delayed receipt/effect, denial, terminal error, duplicate effect, permanent unknown/missing effect')
+
+
+if sys.argv[1:] == ['--receipt-checks']:
+    if not __debug__: raise RuntimeError('run acceptance without -O')
+    receipt_checks()
+    raise SystemExit(0)
+
 args=sys.argv[:]
 gate=str(Path(args[5]).resolve());duration=float(args[6]);ending=args[7]
 sys.argv=args[:5]
@@ -42,14 +97,16 @@ try:
     timer=threading.Thread(target=restore);timer.start()
     reply=act(writer,{'op':'input','request':'21','bytes':list(command)});assert reply['ok']
     timer.join()
-    assert act(writer,{'op':'receipt','request':'21'})['value']['state']=='delivered'
+    wait_original_receipt(lambda:act(writer,{'op':'receipt','request':'21'}),
+                          lambda:counter.read_bytes() if counter.exists() else None)
     assert counter.read_bytes()==b'X'
     started=time.monotonic()
     if ending=='eof':writer.stdin.close();assert writer.wait(timeout=7)==0
     elif ending=='signal':
         stop(writer)
         resumed=via(session,mg,'resume');assert receive(resumed)['ok']
-        assert act(resumed,{'op':'receipt','request':'21'})['value']['state']=='delivered'
+        wait_original_receipt(lambda:act(resumed,{'op':'receipt','request':'21'}),
+                              lambda:counter.read_bytes() if counter.exists() else None)
         assert act(resumed,{'op':'input','request':'21','bytes':list(command)})['ok']
         assert counter.read_bytes()==b'X'
         resumed.stdin.close();assert resumed.wait(timeout=7)==0
