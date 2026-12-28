@@ -16,7 +16,7 @@ opened or changed.
 | Conflict | Refresh retains a dirty draft and records the remote version. | The remote service and adapter must test stale saves, refresh conflicts, explicit keep-local/accept-remote and revoked grants. |
 | Git diff | The trait asks the backend for a patch. | Git must run in the executor's worktree, with the target and authorization checked there. |
 | Resource lifetime | `ZedAdapter` owns the generic backend, with no lease/revoke protocol. | Open, disconnect, revoke and drop must release remote handles and credentials deterministically. |
-| Transport | No production `ZedRemoteWorkspace` implementation exists. | Add an authenticated Khor RPC over the existing execution transport. This is the next implementation slice. |
+| Transport | The host now exposes versioned `/zed/workspace/{open,save,diff,release}` RPCs over the existing authenticated routing QUIC stream. `PeerHost::register_zed_workspace` keeps `GitWorkspace` on the executor and short-lived grants/leases are checked on every request. | A Workbench-side async transport adapter can implement `ZedRemoteWorkspace` without changing the UI boundary. Durable ResourceGraph publication and a real cross-device run remain. |
 | UI | No Zed or GPUI view is mounted. | A future view must consume `EditorBuffer` and call the adapter methods. It must never use `zed /path` or a local mirror. |
 
 ## Test boundary
@@ -50,6 +50,13 @@ cases are:
 The integration test may use a local loopback transport for determinism. It is
 still a product-path test only when it invokes the real host handler and
 serialization, rather than a fixed response fixture.
+
+The current host integration exercises the real routing handler and QUIC
+serialization. Its resource format is `workspace-id/repository-relative/path`.
+The executor validates the node, generation, temporary grant, lease, revision,
+path traversal and symlink policy before reading or writing `GitWorkspace`.
+The test also proves that a stale save leaves the executor file untouched and
+that revocation invalidates both the lease and subsequent release.
 
 ### Cross-device acceptance
 
