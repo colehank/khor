@@ -4,7 +4,9 @@
 set -euo pipefail
 classes="$target/classes"
 mkdir -p "$classes"
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$classes" \
+# Android SDK stubs omit LambdaMetafactory. javac emits Java 8 bytecode,
+# then D8 desugars lambdas and method references for minSdk 24.
+javac -encoding UTF-8 --release 8 -classpath "$platform" -d "$classes" \
     "$android"/{src,test}/dev/khor/rebuild/terminal/*.java
 "$tools/d8" --min-api "$min_api" --lib "$platform" --output "$target/apk" \
     "$classes"/dev/khor/rebuild/terminal/*.class
