@@ -7,6 +7,15 @@ use khor_runtime::{
 use serde_json::json;
 use std::{collections::BTreeSet, fs, sync::Arc, thread, time::Duration};
 
+// Each test installs a fresh executable. Parallel cold launches on macOS can
+// exceed two seconds before the fixture runs. Keep real copies and give those
+// launches headroom; the timeout test sets its own 50 ms deadline below.
+const FIXTURE_TIMEOUT_MS: u64 = if cfg!(target_os = "macos") {
+    5_000
+} else {
+    1_000
+};
+
 fn package() -> PackageManifest {
     PackageManifest {
         id: "fixture.helper".into(),
@@ -24,7 +33,7 @@ fn helper(mode: &str) -> HelperManifest {
         program: helper_program().into(),
         args: vec![mode.into()],
         permissions: BTreeSet::new(),
-        timeout_ms: 1_000,
+        timeout_ms: FIXTURE_TIMEOUT_MS,
         max_output_bytes: 128 * 1024,
         max_memory_bytes: 64 * 1024 * 1024,
     }
@@ -167,8 +176,11 @@ fn output_limit_kills_helper_before_unbounded_capture() {
     let mut helper = helper("spam");
     helper.max_output_bytes = 4 * 1024;
     install_helper(&catalog, &helper);
-    let policy =
-        HelperPolicy::default().with_limits(Duration::from_secs(2), 4 * 1024, 64 * 1024 * 1024);
+    let policy = HelperPolicy::default().with_limits(
+        Duration::from_millis(FIXTURE_TIMEOUT_MS),
+        4 * 1024,
+        64 * 1024 * 1024,
+    );
     assert!(matches!(
         catalog.run_helper(&package().id, json!(null), policy),
         Err(HelperError::OutputLimit)
@@ -182,8 +194,11 @@ fn memory_limit_kills_helper_when_rss_exceeds_budget() {
     let mut helper = helper("memory");
     helper.max_memory_bytes = 16 * 1024 * 1024;
     install_helper(&catalog, &helper);
-    let policy =
-        HelperPolicy::default().with_limits(Duration::from_secs(2), 128 * 1024, 16 * 1024 * 1024);
+    let policy = HelperPolicy::default().with_limits(
+        Duration::from_millis(FIXTURE_TIMEOUT_MS),
+        128 * 1024,
+        16 * 1024 * 1024,
+    );
     let result = catalog.run_helper(&package().id, json!(null), policy);
     assert!(
         matches!(result, Err(HelperError::MemoryLimit)),
