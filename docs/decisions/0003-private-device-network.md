@@ -41,7 +41,7 @@ CI仍检查全feature、全目标解析图，不为了Unix首批实现而隐藏W
 
 [公告RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)说明chrono所有版本均不再维护、没有修补版。2026-12-20核对crates.io，兼容的iroh1.7.0、netwatch0.20.3和wmi0.18.4均为最新稳定版。netwatch固定源码 `900a2e64d244f21bbf0dfd610506d511fae5a45a` 的[清单](https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/netwatch/Cargo.toml)直接在Windows依赖chrono，且wmi默认启用chrono，禁用wmi的feature不能移除前一条非可选依赖。此时为移除它引入vendor或重写接口监听不符合本阶段范围。
 
-只对该一个公告设临时例外，保留其诊断为note，其余漏洞、unmaintained、来源、yanked和许可证检查继续执行。脚本在cargo-deny前验证chrono必须是crates.io的0.4.46，每条实际启用的进入边必须来自netwatch0.20.3或wmi0.18.4，并且全部为 `cfg(target_os = "windows")`；两类父包均须存在。同名其他版本、新父包、非Windows边或SPDX/归档变化均失败。脚本也检查P2.1仍是Unix产品入口，Windows产品接入前必须复核该例外。2027-01-31是复核提醒，届时输出提醒，不因日历单独阻断不相关变更。
+只对该一个公告设临时例外，保留其诊断为note，其余漏洞、unmaintained、来源、yanked和许可证检查继续执行。脚本在cargo-deny前验证chrono必须是crates.io的0.4.46，每条实际启用的进入边必须来自netwatch0.20.3或wmi0.18.4，并且全部为 `cfg(target_os = "windows")`；两类父包均须存在。同名其他版本、新父包、非Windows边或SPDX/归档变化均失败。P2.1 首批仅支持 Unix。Windows 客户端的增量复核见下文。2027-01-31是复核提醒，届时输出提醒，不因日历单独阻断不相关变更。
 
 升级上游、移除chrono、改变平台支持或依赖路径时重审并尽可能删除例外。不得全局关闭unmaintained，不能用这份维护状态例外忽略chrono未来的其他安全公告。自动检查另有四个负控制，分别验证版本、父包版本、新父包和非Windows可达变化会被拒绝。
 
@@ -60,3 +60,21 @@ Apple Silicon 均无 chrono；Windows 仍只有原 netwatch／wmi 父边。
 chrono 版本、安全公告、全局许可和 unmaintained 政策维持原值。
 
 源码复核和原始逆向树见 [ACP 增量证据](../architecture/evidence/p42/native-dependency-policy.md)。
+
+
+### 2026-12-29 Windows 客户端增量复核
+
+复核 [RustSec 原公告](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) 时，
+RUSTSEC-2026-0543 仍为停止维护的信息公告，覆盖所有 chrono 版本，无已修补版本。
+本次不改变豁免、版本、适用范围或 2027-01-31 复核提醒。
+
+[ADR 0017](0017-windows-task-client.md) 允许显式启用 Windows 终端任务客户端。
+本次实测默认 Windows CLI 正常依赖树不含 iroh、netwatch、wmi、chrono 和 khor-protocol。
+显式启用 tasks 后，chrono 0.4.46 仅经 netwatch 0.20.3 和其依赖 wmi 0.18.4 进入
+iroh 1.7.0，再由 Network、Host、CLI 引用。全特性下 Linux x86_64 和 macOS arm64
+均无 chrono 逆向路径。
+
+依赖门同时检查原三目标反向图和 Windows 默认 CLI 实际正向图。它要求 P2P 显式启用，
+Windows 只开放身份管理、限定任务调用和终端接续，Host 在接受入站请求前拒绝服务，
+路由命令仍要求 Unix。十个负例覆盖默认依赖、平台与特性、服务准入和命令白名单。
+原生 Windows 测试仍须独立验证拒绝路径。新增平台、扩展权限或分发前须重新评估。
