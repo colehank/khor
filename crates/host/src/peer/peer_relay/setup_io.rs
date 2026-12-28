@@ -245,6 +245,7 @@ where
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[cfg(unix)] // Creates a local Unix forwarding service identity.
     #[tokio::test]
     async fn cancelling_the_admission_owner_releases_its_io_permit_and_adapter_slot() {
         let directory = tempfile::tempdir().unwrap();
@@ -343,6 +344,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Creates a local Unix forwarding service identity.
     #[tokio::test]
     async fn short_ready_expiry_reclaims_all_silent_adapter_slots_despite_maximum_outer_lease() {
         let directory = tempfile::tempdir().unwrap();

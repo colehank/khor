@@ -1,19 +1,13 @@
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod terminal_input;
 // Explicit durable commands; private operation files are never echoed or retried.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> khor_host::peer::Result<()> {
-    use khor_host::peer::{
-        PeerHost,
-        routing::tasks::{TaskAction, TaskAdmin},
-    };
-    use std::{
-        io::Read,
-        os::unix::fs::{MetadataExt, OpenOptionsExt},
-        path::Path,
-        sync::Arc,
-    };
+    use khor_host::peer::{PeerHost, routing::tasks::TaskAction};
+    use std::path::Path;
+    #[cfg(unix)]
+    use std::sync::Arc;
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let network = if args.first().is_some_and(|s| s == "--network") {
         if args.len() < 4 {
@@ -25,19 +19,28 @@ async fn main() -> khor_host::peer::Result<()> {
     } else {
         Default::default()
     };
+    #[cfg(windows)]
+    if !matches!(args.first().map(String::as_str), Some("terminal") if args.len()==8)
+        && !matches!(args.first().map(String::as_str), Some("call") if args.len()==6)
+    {
+        return Err("Windows client supports call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE or terminal DATA BIND DEVICE HINT TASK_JSON ATTACHMENT read|write|resume".into());
+    }
     if args.len() < 2 {
         return Err("khor-task init DATA; serve DATA BIND [RUNTIME]; admin DATA PRIVATE_ACTION_FILE; call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE; result DATA BIND DEVICE HINT TASK_JSON RUN [ARTIFACT_INDEX]; takeover DATA BIND DEVICE HINT TASK_JSON RUN; terminal DATA BIND DEVICE HINT TASK_JSON ATTACHMENT read|write|resume".into());
     }
     let data = Path::new(&args[1]);
-    let host = PeerHost::open(data)?
-        .with_network(network)
-        .with_catalog(data)?;
+    let host = PeerHost::open(data)?.with_network(network);
+    #[cfg(unix)]
+    let host = host.with_catalog(data)?;
+    #[cfg(unix)]
     let directory = data.join("tasks");
+    #[cfg(unix)]
     if args[0] == "init" && args.len() == 2 {
         host.initialize_tasks(&directory)?;
         println!("{{\"initialized\":true}}");
         return Ok(());
     }
+    #[cfg(unix)]
     if args[0] == "serve" && (3..=4).contains(&args.len()) {
         let host = if args.len() == 4 {
             host.with_terminal(Path::new(&args[3]))?
@@ -176,6 +179,7 @@ async fn main() -> khor_host::peer::Result<()> {
     // Cross-device result viewing is intentionally read-only. The run summary is
     // fetched first and an optional artifact body is fetched by its exact returned
     // reference, so a caller cannot substitute a newer result or an arbitrary ID.
+    #[cfg(unix)]
     if args[0] == "result" && (7..=8).contains(&args.len()) {
         let task: khor_host::peer::routing::tasks::durable::TaskRef =
             serde_json::from_str(&args[5]).map_err(|_| "invalid task reference JSON")?;
@@ -215,6 +219,7 @@ async fn main() -> khor_host::peer::Result<()> {
 
     // Takeover is a named, read-only recovery operation. It reconciles the
     // original run receipt and never submits a new external operation.
+    #[cfg(unix)]
     if args[0] == "takeover" && args.len() == 7 {
         let task: khor_host::peer::routing::tasks::durable::TaskRef =
             serde_json::from_str(&args[5]).map_err(|_| "invalid task reference JSON")?;
@@ -234,10 +239,42 @@ async fn main() -> khor_host::peer::Result<()> {
         endpoint.close().await;
         return Ok(());
     }
-    let file = match args[0].as_str() {
-        "admin" if args.len() == 3 => &args[2],
-        "call" if args.len() == 6 => &args[5],
-        _ => return Err("unsupported task command or arguments".into()),
+    #[cfg(unix)]
+    if args[0] == "admin" && args.len() == 3 {
+        use khor_host::peer::routing::tasks::TaskAdmin;
+        let action = read_action(data, &args[2])?;
+        let reply = TaskAdmin::request(&directory, &action).await;
+        println!("{}", serde_json::to_value(reply)?);
+        return Ok(());
+    }
+
+    if args[0] != "call" || args.len() != 6 {
+        return Err("unsupported task command or arguments".into());
+    }
+    #[cfg(unix)]
+    let action = read_action(data, &args[5])?;
+    #[cfg(windows)]
+    let action = TaskAction::terminal_file(Path::new(&args[5]), &args[3])?;
+    let endpoint = host.bind_address(args[2].parse()?).await?;
+    let client = host
+        .routing_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
+        .await?;
+    let reply = client.task(&action).await;
+    client.close();
+    endpoint.close().await;
+    println!("{}", serde_json::to_value(reply)?);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_action(
+    data: &std::path::Path,
+    file: &str,
+) -> khor_host::peer::Result<khor_host::peer::routing::tasks::TaskAction> {
+    use khor_host::peer::routing::tasks::TaskAction;
+    use std::{
+        io::Read,
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
     };
     let metadata = std::fs::symlink_metadata(file)?;
     let owner = std::fs::symlink_metadata(data)?.uid();
@@ -264,22 +301,9 @@ async fn main() -> khor_host::peer::Result<()> {
     }
     let action: TaskAction =
         serde_json::from_slice(&bytes).map_err(|_| "invalid private task action")?;
-    let reply = if args[0] == "admin" {
-        TaskAdmin::request(&directory, &action).await
-    } else {
-        let endpoint = host.bind_address(args[2].parse()?).await?;
-        let client = host
-            .routing_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
-            .await?;
-        let reply = client.task(&action).await;
-        client.close();
-        endpoint.close().await;
-        reply
-    };
-    println!("{}", serde_json::to_value(reply)?);
-    Ok(())
+    Ok(action)
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn main() {
     eprintln!("khor-task requires a Unix peer host; the core store supports native Windows");
     std::process::exit(1);

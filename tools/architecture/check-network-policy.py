@@ -155,12 +155,71 @@ def check_configuration():
         require(any(hashlib.sha256(path.read_bytes()).hexdigest() == row["checksum"] for path in archives), "reviewed dormant parent archive missing or changed")
     if date.today() >= date.fromisoformat(DESKTOP_REVIEW["unmaintained"]["review_reminder"]):
         print("Review reminder: reassess Desktop ttf-parser unmaintained exception before distribution", file=sys.stderr)
-    # P2.1 intentionally has no Windows product entry. Removing these boundaries needs review.
-    for relative, module in [("crates/network/src/lib.rs", "p2p"), ("crates/host/src/lib.rs", "peer")]:
-        text = (ROOT / relative).read_text()
-        require(f'#[cfg(all(feature = "p2p", unix))]\npub mod {module};' in text, "Windows product boundary changed")
     if date.today() >= date.fromisoformat(REVIEW["review_reminder"]):
         print("Review reminder: revisit Windows chrono dependency; scope remains enforced", file=sys.stderr)
+
+
+def check_client_boundary(sources, default):
+    # ADR 0018 permits an explicit Windows Task client only. Runtime refusal
+    # tests complement these source guards in the native Windows job.
+    require({"khor-cli", "khor-network", "khor-host"} <= default, "missing default CLI graph")
+    require(default.isdisjoint({"iroh", "netwatch", "wmi", "chrono", "khor-protocol"}),
+            "Windows default CLI unexpectedly activates private network dependencies")
+    for role, module in [("network", "p2p"), ("host", "peer")]:
+        gate = f'#[cfg(all(feature = "p2p", any(unix, windows)))]\npub mod {module};'
+        require(gate in sources[role] and sources[role].count(f"pub mod {module};") == 1,
+                f"{role} p2p feature/platform boundary changed")
+    require(re.search(r'pub async fn serve\([^{]+\{\s*if cfg!\(windows\) \{\s*'
+                      r'return error\("Windows peer is client-only"\);\s*\}', sources["serve"]),
+            "Windows Host must refuse before accepting connections")
+    peer = re.search(r'#\[cfg\(windows\)\]\nfn main\(\) [^{]+\{(.*?)\n\}', sources["peer"], re.S)
+    require(peer and peer[1].count("=>") == 3 and ".serve(" not in peer[1]
+            and '[op, data] if matches!(op.as_str(), "init" | "id") =>' in peer[1]
+            and '[op, data, id] if matches!(op.as_str(), "pair" | "revoke") =>' in peer[1]
+            and '_ => return Err(' in peer[1], "Windows peer commands escaped identity-only scope")
+    task = sources["task"]
+    guard = """#[cfg(windows)]
+    if !matches!(args.first().map(String::as_str), Some("terminal") if args.len()==8)
+        && !matches!(args.first().map(String::as_str), Some("call") if args.len()==6)
+    {
+        return Err("""
+    require(guard in task and '#[cfg(unix)]\n    if args[0] == "serve"' in task
+            and "#[cfg(windows)]\n    let action = TaskAction::terminal_file(" in task,
+            "Windows task commands escaped terminal client scope")
+    require('#[cfg(not(unix))]\nfn main() {\n    eprintln!("khor-route requires a Unix peer store");'
+            '\n    std::process::exit(1);\n}' in sources["route"], "Windows route is not disabled")
+
+
+def check_windows_client():
+    sources = {role: (ROOT / path).read_text() for role, path in {
+        "host": "crates/host/src/lib.rs", "network": "crates/network/src/lib.rs",
+        "serve": "crates/host/src/peer.rs", "peer": "apps/cli/src/peer.rs",
+        "task": "apps/cli/src/task.rs", "route": "apps/cli/src/route.rs",
+    }.items()}
+    output = subprocess.check_output(["cargo", "tree", "--locked", "--offline", "--target",
+        "x86_64-pc-windows-msvc", "-p", "khor-cli", "--edges", "normal",
+        "--prefix", "none", "--format", "{p}"], cwd=ROOT, text=True)
+    default = {line.split()[0] for line in output.splitlines() if line.strip()}
+    check_client_boundary(sources, default)
+    for role, old, new in (
+        ("host", 'feature = "p2p"', 'feature = "tasks"'),
+        ("network", 'all(feature = "p2p", any(unix, windows))', 'any(unix, windows)'),
+        ("serve", "if cfg!(windows)", "if cfg!(unix)"),
+        ("peer", '"pair" | "revoke"', '"pair" | "revoke" | "serve"'),
+        ("task", 'Some("call")', 'Some("call" | "serve")'),
+        ("task", '#[cfg(unix)]\n    if args[0] == "serve"', 'if args[0] == "serve"'),
+        ("task", "TaskAction::terminal_file(", "TaskAction::from_file("),
+        ("route", "std::process::exit(1);", "std::process::exit(0);"),
+        ("default", "", "iroh"), ("default", "", "chrono"),
+    ):
+        bad = sources.copy()
+        if role != "default":
+            bad[role] = sources[role].replace(old, new)
+        try:
+            check_client_boundary(bad, default | {new} if role == "default" else default)
+        except ValueError:
+            continue
+        raise ValueError(f"Windows client negative control accepted: {role} {new}")
 
 
 def negative_controls(graph):
@@ -253,9 +312,10 @@ if __name__ == "__main__":
     check_graph(graph)
     negative_controls(graph)
     check_resolved_reverse()
+    check_windows_client()
     terminal_policy.check_graph(graph)
     vendor_policy.check_graph(graph)
     vendor_policy.check_configuration()
     vendor_policy.negative_controls(graph)
     terminal_policy.negative_controls(graph)
-    print("Dependency policy: exact archives, Windows-only chrono and Desktop-only font parser verified; original, terminal and upstream vendor negative controls rejected")
+    print("Dependency policy: exact archives, opt-in Windows client, Windows-only chrono and Desktop-only font parser verified; original, terminal and upstream vendor negative controls rejected")

@@ -1,8 +1,8 @@
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod admission;
 #[cfg(unix)]
 mod native_create;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod platform {
     use crate::admission::{Admission, EXECUTION};
     use khor_protocol::*;
@@ -22,6 +22,9 @@ mod platform {
             return fail("usage: khor-node serve DATA HOST_BINARY | request DATA OP_JSON");
         }
         let root = PathBuf::from(&args[2]);
+        #[cfg(windows)]
+        let _private_root = pin_runtime(&root)?;
+        #[cfg(unix)]
         private_dir(&root)?;
         match args[1].as_str() {
             "serve" => serve(&root, args.get(3).ok_or("host binary required")?),
@@ -44,8 +47,19 @@ mod platform {
         }
     }
     fn serve(root: &Path, host: &str) -> Result<()> {
+        #[cfg(windows)]
+        check_local_binary(Path::new(host))?;
         let _owner = match lock(&root.join("node.lock")) {
             Ok(f) => f,
+            #[cfg(windows)]
+            Err(error)
+                if !matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ) =>
+            {
+                return Err(error);
+            }
             Err(_) => {
                 let deadline = Instant::now() + Duration::from_secs(3);
                 loop {
@@ -263,12 +277,29 @@ mod platform {
                 serde_json::json!({"pid":std::process::id(),"version":VERSION}),
             ));
         }
+        #[cfg(windows)]
+        if op.is_cli_observation()
+            || matches!(
+                op,
+                Op::NativeCreate(_)
+                    | Op::NativeCreateReceipt { .. }
+                    | Op::NativeRead { .. }
+                    | Op::NativeWriteOffer { .. }
+                    | Op::NativePrompt { .. }
+                    | Op::NativeReceipt { .. }
+                    | Op::NativeCancel { .. }
+            )
+        {
+            return fail("native ACP and CLI observation require Unix");
+        }
         if let Op::Create(start) = &op {
             return create(root, host, start, reaper);
         }
+        #[cfg(unix)]
         if let Op::NativeCreate(start) = &op {
             return crate::native_create::create(root, host, start, reaper);
         }
+        #[cfg(unix)]
         if let Op::NativeCreateReceipt { request } = &op {
             return crate::native_create::receipt(root, request);
         }
@@ -328,7 +359,9 @@ mod platform {
         if generation != Some(session.generation.as_str()) {
             return fail("wrong generation; original process retained");
         }
+        #[cfg(unix)]
         crate::native_create::validate_scope(&dir, &session, &op)?;
+        #[cfg(unix)]
         if let Some(reply) = crate::native_create::retained(&dir, &session, &op)? {
             return Ok(reply);
         }
@@ -368,8 +401,7 @@ mod platform {
             if owner.is_some() {
                 // The Host may have crashed between rename and fsync. Explicitly reconcile
                 // the surviving record before reporting a durable outcome.
-                std::fs::File::open(&path)?.sync_all()?;
-                std::fs::File::open(dir.join("receipts"))?.sync_all()?;
+                sync_record(&path)?;
             } else {
                 // During shutdown the listener can close before the owner lock is released.
                 // Preserve queryability without treating an unpublished record as committed.
@@ -457,6 +489,10 @@ mod platform {
         if existing.as_ref().is_some_and(|(saved, _)| saved != start) {
             return fail("create request conflict");
         }
+        #[cfg(windows)]
+        if existing.is_none() {
+            check_shell_start(start)?;
+        }
         let accepted = (|| -> Result<Reply> {
             let id = if let Some((_, id)) = existing {
                 id
@@ -489,14 +525,22 @@ mod platform {
         native: bool,
         reaper: &std::sync::mpsc::Sender<std::process::Child>,
     ) -> Result<()> {
+        #[cfg(unix)]
         use std::os::unix::process::CommandExt;
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
         let mut command = Command::new(host);
         command.arg(dir);
         if native {
             command.arg("--native-acp");
         }
+        #[cfg(unix)]
+        command.process_group(0);
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. No inherited console
+        // or client stdio, and no attempt to break out of a parent job.
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0200);
         let child = command
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -507,12 +551,12 @@ mod platform {
         Ok(())
     }
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn main() -> khor_protocol::Result<()> {
     platform::main()
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn main() {
-    eprintln!("local runtime currently requires Unix");
+    eprintln!("unsupported local runtime platform");
     std::process::exit(1);
 }

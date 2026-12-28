@@ -485,7 +485,8 @@ impl PeerHost {
 mod wire;
 pub use wire::RelayedTerminal;
 
-#[cfg(test)]
+// Unix gateway fixtures initialize their private directories from mode bits.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]

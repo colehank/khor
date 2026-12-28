@@ -491,7 +491,7 @@ impl PeerHost {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod durable_tests {
     use super::*;
     use std::process::Command;

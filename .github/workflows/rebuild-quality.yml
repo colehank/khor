@@ -274,6 +274,22 @@ jobs:
           cargo +1.95.0 build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$env:RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
           $env:KHOR_OLD_COORDINATION_DRIVER = "$env:RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination.exe"
           cargo +1.95.0 test --locked -p khor-task-store --test target_compatibility -- --ignored
+      - name: Verify Windows ConPTY session continuity and ACL refusal
+        shell: powershell
+        run: |
+          cargo +1.95.0 build --locked -p khor-node -p khor-session-host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 test --locked -p khor-node -p khor-session-host -p khor-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The fixture creates a unique, SID-only subdirectory before it writes any records.
+          .\tests\runtime\windows.ps1 -Node .\target\debug\khor-node.exe -HostBinary .\target\debug\khor-session-host.exe -Lab $env:RUNNER_TEMP
+
+      - name: Build the Windows Task client and check private records offline
+        shell: powershell
+        run: |
+          cargo +1.95.0 build --locked -p khor-cli --features tasks --bin khor-peer --bin khor-task
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tests\tasks\windows-client.ps1 -LocalOnly -Bin .\target\debug -Parent $env:RUNNER_TEMP
 
   core-msrv:
     name: Core Rust 1.95 minimum

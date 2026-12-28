@@ -3,7 +3,7 @@
 pub mod carrier;
 mod policy;
 mod recovery;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod recovery_tests;
 mod reprobe;
 pub use recovery::{
@@ -11,6 +11,8 @@ pub use recovery::{
     is_transport_failure,
 };
 mod store;
+#[cfg(windows)]
+mod windows_io;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
     address_lookup::memory::MemoryLookup,
@@ -713,7 +715,7 @@ impl DirectEndpoint {
         })
         .await?
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn isolate(&self, hint: EndpointAddr) -> Result<(Connection, Arc<Outbound>)> {
         self.isolate_for(hint, ALPN).await
     }
@@ -1006,7 +1008,7 @@ fn unicast(address: SocketAddr) -> bool {
         && !matches!(address.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
