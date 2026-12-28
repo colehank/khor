@@ -153,6 +153,7 @@ jobs:
         run: |
           cargo build --locked --features tasks -p khor-cli --bin khor-task
           mkdir -m 700 "$RUNNER_TEMP/task-lab"
+          python3 tests/tasks/vertical.py --task target/debug/khor-task --peer target/debug/khor-peer --route target/debug/khor-route --node target/debug/khor-node --host target/debug/khor-session-host --parent "$RUNNER_TEMP/task-lab"
           python3 tests/tasks/verify.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/routing-lab/release-gate.so" --root "$RUNNER_TEMP/task-lab"
           cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/tasks/commit_gate.c -ldl -o "$RUNNER_TEMP/task-lab/commit-gate.so"
           python3 tests/tasks/cancellation.py --route target/debug/khor-route --task target/debug/khor-task --interposer "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
