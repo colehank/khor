@@ -403,6 +403,48 @@ pub(super) fn session(runtime: &Path, id: &str) -> Result<local::Session> {
 }
 impl PeerHost {
     /// Explicit local administration. This does not grant arbitrary Runtime access.
+    /// A task reference is only a locator; current terminal authority remains mandatory.
+    #[cfg(feature = "tasks")]
+    pub(in crate::peer) fn check_task_terminal(
+        &self,
+        peer: Option<DeviceId>,
+        node: &str,
+        id: &str,
+        generation: &str,
+        write: bool,
+    ) -> Result<()> {
+        if node != self.id.to_string() {
+            return Err(super::routing::tasks::durable::Error::NotVisible.into());
+        }
+        if let Some(peer) = peer {
+            let record: PairRecord = self.store.read_record()?.ok_or("not paired")?;
+            record.validate(self.id)?;
+            if !record.peers.contains(&peer.to_string()) {
+                return Err(super::routing::tasks::durable::Error::NotVisible.into());
+            }
+            let scope = Scope {
+                session: id.into(),
+                generation: generation.into(),
+                attachment: String::new(),
+            };
+            if !record
+                .terminals
+                .iter()
+                .any(|g| g.allows(peer, &scope, write))
+            {
+                return Err(super::routing::tasks::durable::Error::NotVisible.into());
+            }
+        }
+        let gateway = self
+            .terminal
+            .as_ref()
+            .ok_or("terminal runtime unavailable")?;
+        let current = session(&gateway.runtime, id)?;
+        if current.generation != generation {
+            return Err(super::routing::tasks::durable::Error::NotVisible.into());
+        }
+        Ok(())
+    }
     pub fn with_terminal(mut self, runtime: &Path) -> Result<Self> {
         PrivateStore::open(runtime)?;
         let owner = local::lock(&runtime.join("remote-terminal.lock"))?;
