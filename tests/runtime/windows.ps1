@@ -236,6 +236,41 @@ try {
                 $a.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -eq $Sid) "non-private artifact"
     }
     Write-Output "PASS end, retained output and receipt, current-user-only artifacts"
+
+    # A natural exit must retain the final input receipt as well as every
+    # output block, independent of any explicit End or running Host.
+    $natural = Request @{Create=@{request='case-natural';cwd=$Case;program=$env:ComSpec;args=@('/d','/q')}}
+    $Target = @{session=$natural.id; generation=$natural.generation}
+    $HostProc = Inspect-Owned $natural.host_pid $HostBinary
+    $ShellProc = Inspect-Owned $natural.shell_pid $env:ComSpec
+    # Put the marker only in file content so ConPTY's echo and terminal
+    # title escape sequences cannot masquerade as the actual command output.
+    [IO.File]::WriteAllText("$Case\tail.txt", "FINAL-natural`r`n", [Text.Encoding]::ASCII)
+    $cmd = 'for /L %i in (1,1,650) do @echo %i-abcdefghijklmnopqrstuvwxyz0123456789' + [char]13 +
+           'type tail.txt&exit' + [char]13
+    $bytes = [Text.Encoding]::ASCII.GetBytes($cmd)
+    $initial = Request @{Input=($Target + @{request='1';bytes=[int[]]$bytes})}
+    Assert ($initial.state -in @('unknown','delivered')) "input was not accepted"
+    Assert ($HostProc.WaitForExit(8000) -and $ShellProc.HasExited) "natural exit did not reap shell and Host"
+    $receipt = Request @{Receipt=($Target + @{request='1'})}
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    Assert ($receipt.state -eq 'delivered' -and $receipt.generation -eq $natural.generation -and
+            $receipt.digest -eq $digest) "final input receipt not retained"
+    $cursor = 0
+    $chunks = 0
+    $text = ''
+    do {
+        $part = Request @{Read=($Target + @{cursor=$cursor})}
+        Assert (!$part.gap -and $part.start -eq $cursor -and $part.next -gt $cursor) "final read stalled"
+        $text += [Text.Encoding]::UTF8.GetString([byte[]]$part.bytes)
+        $cursor = $part.next
+        $chunks++
+    } until ($part.exited -or $chunks -ge 10)
+    Assert ($part.exited -and $chunks -ge 2 -and
+            ([regex]::Matches($text,'FINAL-natural')).Count -eq 1) "premature final EOF or missing unique tail"
+    Write-Output "PASS natural exit, original input receipt, $chunks persisted output blocks"
 } finally {
     Stop-Owned $Server
     Stop-Owned $ShellProc
