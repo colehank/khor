@@ -18,6 +18,7 @@ const RULES: &[(&str, &[&str])] = &[
     ("khor-resource-graph", &["khor-trust"]),
     ("khor-workbench", &["khor-resource-graph"]),
     ("khor-mobile", &["khor-theme", "khor-terminal"]),
+    ("khor-mobile-ffi", &["khor-mobile"]),
     ("khor-task-store", &["khor-workbench"]),
     (
         "khor-host",

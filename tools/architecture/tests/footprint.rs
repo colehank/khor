@@ -25,7 +25,8 @@ fn profile(package: &str) -> Option<Profile> {
         | "khor-markdown-export"
         | "khor-task-store"
         | "khor-workbench"
-        | "khor-mobile" => Some(Profile::Core),
+        | "khor-mobile"
+        | "khor-mobile-ffi" => Some(Profile::Core),
         "khor-network" | "khor-host" | "khor-node" | "khor-cli" => Some(Profile::Headless),
         "khor-architecture" => None,
         _ => panic!("{package} has no dependency profile"),
