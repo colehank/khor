@@ -1,5 +1,6 @@
 //! Approval and observation are separate privileges. Every decision pins one manifest.
 use super::*;
+mod inbox;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10,6 +11,8 @@ struct ApproverGrant {
     epoch: u64,
     until: u64,
     active: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review: Option<inbox::Review>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,10 +134,12 @@ impl Store {
                     epoch: self.epoch,
                     until,
                     active: 1,
+                    review: None,
                 },
             )?;
         } else if let Some(mut grant) = read_grant(&coord, id, principal)? {
             grant.active = 0;
+            grant.review = None;
             // The fixed nonce prevents revoke/regrant from reviving old decisions.
             grant.id = new_id()?;
             cput(&mut coord, &mut header, &mut budget, &key, &grant)?;
@@ -151,6 +156,21 @@ impl Store {
         context: &ApprovalContext<'_>,
         request: &ApproveManifest,
     ) -> Result<ApprovalSubmission, Error> {
+        let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
+        let result = self.approve_locked(&tx, principal, context, request, None)?;
+        if result.applied {
+            tx.commit().map_err(|_| Error::Storage)?;
+        }
+        Ok(result)
+    }
+    fn approve_locked(
+        &self,
+        tx: &redb::WriteTransaction,
+        principal: &Principal,
+        context: &ApprovalContext<'_>,
+        request: &ApproveManifest,
+        review: Option<&str>,
+    ) -> Result<ApprovalSubmission, Error> {
         principal.validate()?;
         context.actor.validate()?;
         if !valid_id(&request.request)
@@ -160,11 +180,10 @@ impl Store {
         {
             return Err(Error::Invalid);
         }
-        let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let mut header = self.coordination_header(&meta)?;
-        let mut coord = open_coord(&tx)?;
+        let mut coord = open_coord(tx)?;
         let row = manifest_row(&coord, &request.manifest)?;
         self.current_manifest(&records, &meta, &coord, &row, context)?;
         let grant = if self.is_owner(principal) {
@@ -174,6 +193,11 @@ impl Store {
                 read_grant(&coord, &request.manifest, principal)?.ok_or(Error::NotVisible)?;
             if !self.grant_current(&grant, context.now) || request.until > grant.until {
                 return Err(Error::NotVisible);
+            }
+            // An explicit review is a one-shot contract. A legacy approval
+            // must not bypass it, including after a decline.
+            if grant.review.as_ref().map(|r| r.request.as_str()) != review {
+                return Err(Error::Conflict);
             }
             Some(grant.id)
         };
@@ -237,7 +261,6 @@ impl Store {
         drop(coord);
         drop(meta);
         drop(records);
-        tx.commit().map_err(|_| Error::Storage)?;
         Ok(ApprovalSubmission {
             applied: true,
             decision: summary(decision, true),
@@ -347,9 +370,26 @@ impl Store {
         let Some(grant) = read_grant(coord, &decision.manifest, &decision.approver)? else {
             return Ok(false);
         };
-        Ok(self.grant_current(&grant, context.now)
-            && decision.grant.as_ref() == Some(&grant.id)
-            && decision.until <= grant.until)
+        if !self.grant_current(&grant, context.now)
+            || decision.grant.as_ref() != Some(&grant.id)
+            || decision.until > grant.until
+        {
+            return Ok(false);
+        }
+        if grant.review.is_some() {
+            let review = inbox::checked(coord, &grant)?;
+            let expected = format!(
+                "decision-request:{}",
+                fingerprint(&(&decision.approver, &review.request))?
+            );
+            if !matches!(&review.outcome,ReviewOutcome::Approved{decision:id} if id==&decision.id)
+                || decision.creation != expected
+                || decision.until != grant.until
+            {
+                return Err(Error::Corrupt);
+            }
+        }
+        Ok(true)
     }
 }
 fn summary(decision: Decision, applicable: bool) -> ApprovalDecision {

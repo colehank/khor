@@ -98,6 +98,17 @@ pub enum TaskAction {
     },
 }
 impl TaskAction {
+    fn requires_review(&self) -> bool {
+        matches!(
+            self,
+            Self::Coordination {
+                action: CoordinationAction::RequestApproval { .. }
+                    | CoordinationAction::ApprovalInbox { .. }
+                    | CoordinationAction::ReviewStatus { .. }
+                    | CoordinationAction::ResolveReview { .. }
+            }
+        )
+    }
     fn request(&self) -> Option<String> {
         let request = match self {
             Self::Delegation { action } => return action.request(),
@@ -121,6 +132,27 @@ pub struct TaskReply {
     pub error: Option<durable::Error>,
 }
 impl TaskReply {
+    /// Reject older authorities before sending any new operation.
+    fn review_preflight(self, action: &TaskAction) -> Option<Self> {
+        if self.state != "confirmed" {
+            return Some(Self {
+                request: action.request(),
+                ..self
+            });
+        }
+        match self
+            .value
+            .as_ref()
+            .and_then(|v| v.get("approval_inbox"))
+            .and_then(Value::as_u64)
+        {
+            Some(1) => None,
+            _ => Some(Self::from_result(
+                action.request(),
+                Err(durable::Error::Unsupported.into()),
+            )),
+        }
+    }
     fn unknown(request: Option<String>) -> Self {
         Self {
             state: "unknown".into(),
@@ -352,7 +384,7 @@ impl PeerHost {
                     if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
                     serde_json::to_value(value)?
                 },
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }
@@ -443,6 +475,17 @@ impl RoutingClient {
     }
     /// One send; uncertainty preserves the original caller request number. No business retry.
     pub async fn task(&self, action: &TaskAction) -> TaskReply {
+        if action.requires_review()
+            && let Some(reply) = self
+                .task_once(&TaskAction::Info)
+                .await
+                .review_preflight(action)
+        {
+            return reply;
+        }
+        self.task_once(action).await
+    }
+    async fn task_once(&self, action: &TaskAction) -> TaskReply {
         let tag = action.request();
         let result = self.task_reply(action).await;
         match result {

@@ -988,3 +988,6 @@ fn full_shared_budget_still_revokes_approvals_and_source_permissions() {
             .applicable
     );
 }
+
+#[path = "coordination/inbox.rs"]
+mod inbox;
