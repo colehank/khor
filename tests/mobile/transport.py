@@ -21,7 +21,7 @@ BIND = "127.0.0.1:0"
 
 
 @contextmanager
-def devices(binary, parent, app_store=None):
+def devices(binary, parent, app_store=None, tasks=False):
     """Provision only disposable test identities. Refuse to reuse an existing store."""
     with tempfile.TemporaryDirectory(prefix="m-", dir=parent) as name:
         root = Path(name)
@@ -50,7 +50,10 @@ def devices(binary, parent, app_store=None):
             source = root / "file"
             source.write_bytes(bytes(range(256)) * 80)
             run(peer, "publish-resource", b, "file", "document", source)
-            service, hint = serve(route, b, root, runtime=lab.root)
+            gateway = binary / "khor-task" if tasks else route
+            if tasks:
+                run(gateway, "init", b)
+            service, hint = serve(gateway, b, root, runtime=lab.root)
             run(peer, "grant-resource", b, "file", "document", aid, 60000)
             entries = run(route, "catalog", a, BIND, bid, hint)["entries"]
             generation = next(e["generation"] for e in entries if e["resource"] == "document")
@@ -65,8 +68,16 @@ def devices(binary, parent, app_store=None):
                 else:
                     run(peer, "revoke-terminal", b, aid, session["id"])
 
-            yield (dict(version=1, store=str(a), network=False, selection=selection),
-                   lab, session, permit, source)
+            def restart():
+                nonlocal service
+                service.terminate()
+                service.wait(timeout=10)
+                service, address = serve(gateway, b, root, bind=hint, runtime=lab.root)
+                assert address == hint
+
+            parts = (dict(version=1, store=str(a), network=False, selection=selection),
+                     lab, session, permit, source)
+            yield parts + (restart,) if tasks else parts
         finally:
             if service is not None:
                 if service.poll() is None:
@@ -101,6 +112,7 @@ class Bridge:
         extension = ".dylib" if sys.platform == "darwin" else ".so"
         library = c.CDLL(str(binary / ("libkhor_mobile_transport" + extension)))
         for method, args, result in (
+            ("task", [Request], Page),
             ("open", [Request], Reply),
             ("call", [c.c_uint64, c.c_uint64, Request], Reply),
             ("page", [c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint32], Page),

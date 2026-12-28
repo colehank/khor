@@ -16,6 +16,7 @@ extern "C" {
 #define KHOR_TRANSPORT_REVOKED (-5)
 #define KHOR_TRANSPORT_UNCONFIRMED (-6)
 #define KHOR_TRANSPORT_UNAVAILABLE (-7)
+#define KHOR_TRANSPORT_STALE_TASK (-8)
 typedef struct KhorTransportRequest {
     uint32_t length;
     uint8_t bytes[8192];
@@ -38,6 +39,7 @@ typedef struct KhorTransportPage {
 
 /* Code 0 is success. Other values indicate a failed call. A pending number
  * means only that numbered receipt may be queried. Never resubmit input. */
+KhorTransportPage khor_transport_task(KhorTransportRequest request);
 KhorTransportReply khor_transport_open(KhorTransportRequest request);
 KhorTransportReply khor_transport_call(uint64_t handle, uint64_t route, KhorTransportRequest request);
 KhorTransportPage khor_transport_page(uint64_t handle, uint64_t route, uint64_t sequence, uint32_t index);

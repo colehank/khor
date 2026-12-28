@@ -23,8 +23,11 @@ const MALFORMED: i32 = -4;
 const REVOKED: i32 = -5;
 const UNCONFIRMED: i32 = -6;
 const UNAVAILABLE: i32 = -7;
+const STALE_TASK: i32 = -8;
 fn failure_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> i32 {
-    if error.is::<khor_host::peer::terminal::AuthorityLost>() {
+    if error.is::<super::tasks::StaleTask>() {
+        STALE_TASK
+    } else if error.is::<khor_host::peer::terminal::AuthorityLost>() {
         REVOKED
     } else if error.is::<super::session::Refused>() {
         REJECTED
@@ -132,8 +135,7 @@ fn reserve() -> Result<u64, i32> {
     }
 }
 
-fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
-    let launch: Launch = request.parse()?;
+fn prepare(launch: &Launch) -> Result<(Slot, Runtime, NetworkConfig), i32> {
     if launch.version != 1
         || !launch.store.is_absolute()
         || tokio::runtime::Handle::try_current().is_ok()
@@ -146,7 +148,6 @@ fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
     } else {
         NetworkConfig::default()
     };
-    let handle = reserve()?;
     let runtime = Builder::new_multi_thread()
         // Swift cooperative workers have a small stack. Never poll nested
         // transport futures there, including on the first dial after resume.
@@ -156,6 +157,50 @@ fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
         .enable_all()
         .build()
         .map_err(|_| REJECTED)?;
+    Ok((slot, runtime, network))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskRequest {
+    launch: Launch,
+    action: super::tasks::Intent,
+}
+
+fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
+    let TaskRequest { launch, action } = request.parse()?;
+    let (_slot, runtime, network) = prepare(&launch)?;
+    let result = runtime
+        .block_on(runtime.spawn(async move {
+            super::tasks::run(&launch.store, network, launch.selection, action).await
+        }))
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|error| failure_code(error.as_ref()))?;
+    serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_task(request: KhorTransportRequest) -> KhorTransportPage {
+    let mut page = KhorTransportPage {
+        code: 0,
+        length: 0,
+        bytes: [0; 4096],
+    };
+    match task(request) {
+        Ok(bytes) if bytes.len() <= page.bytes.len() => {
+            page.bytes[..bytes.len()].copy_from_slice(&bytes);
+            page.length = bytes.len() as u32;
+        }
+        Ok(_) => page.code = UNAVAILABLE,
+        Err(code) => page.code = code,
+    }
+    page
+}
+
+fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
+    let launch: Launch = request.parse()?;
+    let (slot, runtime, network) = prepare(&launch)?;
+    let handle = reserve()?;
     let peer =
         runtime
             .block_on(runtime.spawn(async move {
@@ -220,7 +265,7 @@ pub extern "C" fn khor_transport_call(
             let result = peer.act(route, command).await;
             if result
                 .as_ref()
-                .is_err_and(|error| failure_code(error.as_ref()) == REVOKED)
+                .is_err_and(|error| matches!(failure_code(error.as_ref()), REVOKED | STALE_TASK))
             {
                 peer.close().await;
             }

@@ -4,6 +4,8 @@
 #[cfg(all(unix, feature = "p2p"))]
 mod session;
 #[cfg(all(unix, feature = "p2p"))]
+mod tasks;
+#[cfg(all(unix, feature = "p2p"))]
 pub use session::*;
 
 #[cfg(all(unix, feature = "p2p"))]

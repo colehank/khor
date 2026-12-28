@@ -18,7 +18,7 @@ todo = "deny"
 [features]
 default = []
 native = ["p2p", "dep:khor-mobile-ffi", "khor-mobile-ffi/libghostty-vt"]
-p2p = ["khor-host/p2p", "dep:khor-protocol", "dep:khor-workbench", "dep:serde", "dep:serde_json", "dep:tokio"]
+p2p = ["khor-host/tasks", "dep:khor-protocol", "dep:khor-workbench", "dep:serde", "dep:serde_json", "dep:tokio"]
 
 [target.'cfg(unix)'.dependencies]
 khor-mobile-ffi = { path = "../mobile-ffi", default-features = false, optional = true }

@@ -1,10 +1,12 @@
+use super::tasks;
 use khor_host::peer::{
     Address, DeviceId, DirectEndpoint, NetworkConfig, PeerHost, Result,
     catalog::sources::FileChunk,
-    routing::{FileRead, SelectedTerminal, SuspendedTerminal},
+    routing::{FileRead, RoutingClient, SelectedTerminal, SuspendedTerminal},
     terminal::Action,
 };
 use khor_protocol::{InputReceipt, Output, digest};
+use khor_workbench::durable::SessionBinding;
 use khor_workbench::routing::{Selection, Target};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -23,6 +25,7 @@ pub struct Open {
     pub bind: String,
     pub hint: String,
     pub file: Option<FileSelection>,
+    pub task: Option<SessionBinding>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +117,7 @@ impl InputFence {
 struct Live {
     endpoint: DirectEndpoint,
     terminal: SelectedTerminal,
+    task_guard: Option<RoutingClient>,
     hint: Address,
 }
 
@@ -129,6 +133,7 @@ pub struct MobilePeer {
     generation: String,
     write: bool,
     file: Option<FileSelection>,
+    task: Option<SessionBinding>,
     revision: Option<String>,
     fence: InputFence,
     route: u64,
@@ -143,6 +148,7 @@ impl MobilePeer {
         if open.actor != host.id().to_string() {
             return refused();
         }
+        tasks::validate_selection(&open)?;
         let target = open.node.parse::<DeviceId>()?;
         let selection = Selection::new(
             open.actor,
@@ -157,6 +163,23 @@ impl MobilePeer {
         .ok_or("invalid terminal selection")?;
         let hint = open.hint.parse()?;
         let endpoint = host.bind_address(open.bind.parse()?).await?;
+        let task_guard = match tasks::guard(
+            &host,
+            &endpoint,
+            target,
+            hint,
+            open.task.as_ref(),
+            open.write,
+            false,
+        )
+        .await
+        {
+            Ok(guard) => guard,
+            Err(error) => {
+                endpoint.close().await;
+                return Err(error);
+            }
+        };
         let attached = host
             .connect_selected_terminal(&endpoint, selection, hint, open.attachment, false)
             .await;
@@ -182,12 +205,14 @@ impl MobilePeer {
             generation: open.generation,
             write: open.write,
             file: open.file,
+            task: open.task,
             revision: None,
             fence: InputFence::default(),
             route: 1,
             link: Link::Ready(Box::new(Live {
                 endpoint,
                 terminal,
+                task_guard,
                 hint,
             })),
         })
@@ -236,6 +261,10 @@ impl MobilePeer {
         let Link::Ready(link) = &mut self.link else {
             return refused();
         };
+        if let Some(binding) = &self.task {
+            let client = link.task_guard.as_ref().ok_or("inactive task guard")?;
+            tasks::verify(client, binding, self.write, true).await?;
+        }
         if link
             .terminal
             .keep_alive_at()
@@ -347,11 +376,29 @@ impl MobilePeer {
             .checked_add(1)
             .ok_or("route generation exhausted")?;
         let endpoint = self.host.bind_address(bind).await?;
+        let task_guard = match tasks::guard(
+            &self.host,
+            &endpoint,
+            self.target,
+            hint,
+            self.task.as_ref(),
+            self.write,
+            true,
+        )
+        .await
+        {
+            Ok(guard) => guard,
+            Err(error) => {
+                endpoint.close().await;
+                return Err(error);
+            }
+        };
         match proof.reconnect(&self.host, &endpoint, hint).await {
             Ok(terminal) => {
                 self.link = Link::Ready(Box::new(Live {
                     endpoint,
                     terminal,
+                    task_guard,
                     hint,
                 }));
                 self.route = next;
