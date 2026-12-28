@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 enum RemoteStatus: Equatable {
-    case idle, opening, ready, verifying, unknown, unavailable, refused, inputRefused, revoked, exited
+    case idle, opening, ready, verifying, unknown, unavailable, refused, inputRefused, revoked, outdated, exited
     var canRetry: Bool { self == .unknown || self == .unavailable || self == .refused || self == .inputRefused }
 }
 
@@ -115,9 +115,22 @@ final class RemoteTransport: TerminalTransport {
               case .ready = session.state else { throw TerminalError.staleBinding }
         readingFile = true
         defer { readingFile = false }
-        let chunk = try await client.file(offset, on: route)
+        let chunk: RemoteFile
+        do { chunk = try await client.file(offset, on: route) }
+        catch {
+            if session.binding == binding { _ = retire(error, session, binding) }
+            throw error
+        }
         guard session.binding == binding, case .ready = session.state else { throw TerminalError.staleBinding }
         return chunk
+    }
+
+    private func retire(_ error: Error, _ session: TerminalSession, _ current: TerminalBinding) -> Bool {
+        guard case TerminalError.rejected(let code) = error,
+              code == KHOR_TRANSPORT_REVOKED || code == KHOR_TRANSPORT_STALE_TASK else { return false }
+        session.revoke(current)
+        status = code == KHOR_TRANSPORT_REVOKED ? .revoked : .outdated
+        return true
     }
 
     private func idle(_ ms: Int) async {
@@ -150,6 +163,10 @@ final class RemoteTransport: TerminalTransport {
             } catch {
                 await client.close()
                 guard opening == attempt else { continue }
+                if case TerminalError.rejected(let code) = error, code == KHOR_TRANSPORT_STALE_TASK {
+                    status = .outdated
+                    return nil
+                }
                 if case TerminalError.rejected(let code) = error, code == KHOR_TRANSPORT_REJECTED {
                     status = .refused
                 } else { status = .unavailable }
@@ -229,7 +246,8 @@ final class RemoteTransport: TerminalTransport {
                         let confirmed: Bool
                         do {
                             confirmed = try await client.type(bytes, on: route)
-                        } catch TerminalError.rejected(let code) where code != KHOR_TRANSPORT_REVOKED {
+                        } catch TerminalError.rejected(let code) where code != KHOR_TRANSPORT_REVOKED
+                            && code != KHOR_TRANSPORT_STALE_TASK {
                             guard session.binding == current else { continue }
                             // A possibly dispatched write returns UNCONFIRMED
                             // and is handled inside the client. Other rejection
@@ -266,11 +284,7 @@ final class RemoteTransport: TerminalTransport {
                 }
             } catch {
                 guard session.binding == current else { continue }
-                if case TerminalError.rejected(let code) = error, code == KHOR_TRANSPORT_REVOKED {
-                    session.revoke(current)
-                    status = .revoked
-                    return
-                }
+                if retire(error, session, current) { return }
                 status = .unavailable
                 if case .ready = session.state {
                     session.revalidate()

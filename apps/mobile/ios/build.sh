@@ -10,12 +10,16 @@ case "${1:-test}" in
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift) ;;
-  *) echo "Usage: $0 [test|remote-test|simulator|device]" >&2; exit 2 ;;
+  task-test|task-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
+        extra=(-D KHOR_TASK_TEST apps/mobile/ios/Tests/TaskTests.swift) ;;
+  *) echo "Usage: $0 [test|remote-test|task-test|task-fixture|simulator|device]" >&2; exit 2 ;;
 esac
 root="${CARGO_TARGET_DIR:-$PWD/target}"
 app="$root/khor-ios/$sdk/KhorTerminal.app"
 if [[ "${1:-test}" == simulator ]]; then
   app="$root/khor-ios/manual-simulator/KhorTerminal.app"
+elif [[ "${1:-test}" == task-fixture ]]; then
+  app="$root/khor-ios/task-fixture/KhorTerminal.app"
 fi
 mkdir -p "$app"
 export IPHONEOS_DEPLOYMENT_TARGET=18.0
@@ -50,12 +54,19 @@ if [[ "${1:-test}" == simulator ]]; then
   cargo build --locked -p khor-cli --features khor-cli/tasks --bin khor-peer --bin khor-route
   echo "Simulator application without test commands: $app"
   exit 0
+elif [[ "${1:-test}" == task-fixture ]]; then
+  cargo build --locked -p khor-cli --features khor-cli/tasks --bin khor-peer --bin khor-route
+  echo "Disposable simulator Task fixture (test commands included): $app"
+  exit 0
 fi
 sim="$(xcrun simctl create "Khor-P45-$$" "${KHOR_SIM_DEVICE:-iPhone 17e}")"
 trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true; xcrun simctl delete "$sim"' EXIT
 xcrun simctl bootstatus "$sim" -b
 xcrun simctl install "$sim" "$app"
-if [[ "${1:-test}" == remote-test ]]; then
+if [[ "${1:-test}" == task-test ]]; then
+  cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
+  python3 apps/mobile/ios/Tests/task_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+elif [[ "${1:-test}" == remote-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/p2p
   python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
 else

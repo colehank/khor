@@ -9,6 +9,7 @@ final class TerminalController: UIViewController {
     private var remoteStatus = RemoteStatus.idle
     private let retry = UIButton(type: .system)
     var onRetry: (() -> Void)?
+    var onBindingChanged: (() -> Void)?
     private let controls = UIStackView()
     private let stack = UIStackView()
     private var controlHeight: NSLayoutConstraint!
@@ -100,6 +101,7 @@ final class TerminalController: UIViewController {
         case .unavailable: status.text = "连接暂不可用"
         case .refused: status.text = "终端请求未获准"
         case .inputRefused: status.text = "输入未获确认，重试只恢复连接"
+        case .outdated: status.text = "任务版本或终端已变化，请返回任务重新确认"
         case .revoked: status.text = "终端授权已失效"
         case .exited: status.text = "终端已退出"
         case .ready:
@@ -110,6 +112,7 @@ final class TerminalController: UIViewController {
     }
 
     private func reset() {
+        onBindingChanged?()
         if onRetry == nil || session.state != .reconnecting { canvas.clear() }
         geometry = nil
         for button in controls.arrangedSubviews.dropFirst() { button.removeFromSuperview() }

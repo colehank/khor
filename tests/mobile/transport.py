@@ -21,7 +21,7 @@ BIND = "127.0.0.1:0"
 
 
 @contextmanager
-def devices(binary, parent, app_store=None, tasks=False):
+def devices(binary, parent, app_store=None, tasks=False, payload=None):
     """Provision only disposable test identities. Refuse to reuse an existing store."""
     with tempfile.TemporaryDirectory(prefix="m-", dir=parent) as name:
         root = Path(name)
@@ -48,7 +48,7 @@ def devices(binary, parent, app_store=None, tasks=False):
             run(route, "pair", a, bid)
             run(route, "pair", b, aid)
             source = root / "file"
-            source.write_bytes(bytes(range(256)) * 80)
+            source.write_bytes(payload if payload is not None else bytes(range(256)) * 80)
             run(peer, "publish-resource", b, "file", "document", source)
             gateway = binary / "khor-task" if tasks else route
             if tasks:

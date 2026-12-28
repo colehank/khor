@@ -2,19 +2,27 @@ import Foundation
 
 /// Written only by an onboarding/selection surface. A selection conveys no
 /// authority and never controls the private identity path.
-private struct Selection: Codable {
+struct Selection: Codable, Equatable {
     let actor, node, session, generation, attachment: String
     let write: Bool
     let bind, hint: String
     let file: FileTarget?
-    struct FileTarget: Codable { let resource, generation: String }
+    var task: TaskBinding?
+    struct FileTarget: Codable, Equatable { let resource, generation: String }
 }
 
-private struct Launch: Encodable {
+struct Launch: Encodable {
     let version = Int(KHOR_TRANSPORT_VERSION)
     let store: String
     let network: Bool
     let selection: Selection
+
+    init(_ selection: Selection) {
+        let device = URL.applicationSupportDirectory.appendingPathComponent("device", isDirectory: true)
+        store = device.path
+        network = FileManager.default.fileExists(atPath: device.appendingPathComponent("network.json").path)
+        self.selection = selection
+    }
 }
 
 private struct Command: Encodable {
@@ -51,6 +59,18 @@ private struct Receipt: Decodable {
     let delivered: Bool
 }
 
+func packet<T: Encodable>(_ value: T) throws -> KhorTransportRequest {
+    let body = try JSONEncoder().encode(value)
+    var result = KhorTransportRequest()
+    let prefix = MemoryLayout<UInt32>.size
+    guard body.count <= MemoryLayout<KhorTransportRequest>.size - prefix else { throw TerminalError.invalidFrame }
+    result.length = UInt32(body.count)
+    // Swift cannot import an 8192-byte C array. Bridge.h layout is checked at build time.
+    withUnsafeMutableBytes(of: &result) { $0.dropFirst(prefix).copyBytes(from: body) }
+    return result
+}
+
+
 /// All blocking foreign calls run off the main actor. This lane alone owns
 /// the handle, the current route and the pending input receipt.
 protocol RemoteOperations: Actor {
@@ -72,37 +92,30 @@ actor RemoteClient: RemoteOperations {
     private var suspended = false
     private var revoked = false
 
-    private func packet<T: Encodable>(_ value: T) throws -> KhorTransportRequest {
-        let body = try JSONEncoder().encode(value)
-        var result = KhorTransportRequest()
-        let prefix = MemoryLayout<UInt32>.size
-        guard body.count <= MemoryLayout<KhorTransportRequest>.size - prefix else { throw TerminalError.invalidFrame }
-        result.length = UInt32(body.count)
-        // Swift cannot import an 8192-byte C array. Bridge.h layout is checked at build time.
-        withUnsafeMutableBytes(of: &result) { $0.dropFirst(prefix).copyBytes(from: body) }
-        return result
-    }
+    private let selected: Selection?
+    init(selected: Selection? = nil) { self.selected = selected }
 
     func open() throws -> (UInt64, UInt64, Bool) {
         guard handle == 0 else { throw TerminalError.staleBinding }
-        let support = URL.applicationSupportDirectory
-        let profile = support.appendingPathComponent("mobile-selection.json")
-        let store = support.appendingPathComponent("device", isDirectory: true)
-        let config = store.appendingPathComponent("network.json")
-        guard let size = try profile.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size <= 8192 else { throw TerminalError.invalidFrame }
-        let selected = try JSONDecoder().decode(Selection.self, from: Data(contentsOf: profile))
-        let launch = Launch(store: store.path, network: FileManager.default.fileExists(atPath: config.path),
-                            selection: selected)
-        let reply = khor_transport_open(try packet(launch))
+        let choice: Selection
+        if let selected { choice = selected }
+        else {
+            #if KHOR_REMOTE_TEST && targetEnvironment(simulator)
+            guard let profile = try TaskDirectory.readProfiles().first else { throw TerminalError.invalidFrame }
+            choice = profile
+            #else
+            throw TerminalError.staleBinding
+            #endif
+        }
+        let reply = khor_transport_open(try packet(Launch(choice)))
         guard reply.code == 0, reply.handle != 0 else { throw TerminalError.rejected(reply.code) }
         handle = reply.handle
         pending = 0
         suspended = false
         revoked = false
         route = reply.route
-        selection = selected
-        return (handle, route, selected.write)
+        selection = choice
+        return (handle, route, choice.write)
     }
 
     private func call(_ command: Command) throws -> Data {
@@ -111,7 +124,7 @@ actor RemoteClient: RemoteOperations {
         let reply = khor_transport_call(handle, route, try packet(command))
         if reply.handle == handle {
             pending = reply.pending
-            if reply.code == KHOR_TRANSPORT_REVOKED { revoked = true }
+            if reply.code == KHOR_TRANSPORT_REVOKED || reply.code == KHOR_TRANSPORT_STALE_TASK { revoked = true }
         }
         guard reply.code == 0, reply.handle == handle, reply.route != 0 else {
             throw TerminalError.rejected(reply.code)

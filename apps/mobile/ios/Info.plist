@@ -10,6 +10,7 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>MinimumOSVersion</key><string>18.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
+    <key>NSLocalNetworkUsageDescription</key><string>连接你选择的局域网执行设备，接续任务并读取已授权的文件。</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIApplicationSceneManifest</key>
     <dict>

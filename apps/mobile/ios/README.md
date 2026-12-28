@@ -3,7 +3,8 @@
 This source-only UIKit adapter mounts the shared Rust terminal engine. It
 targets arm64 iOS 18 or later. The device build uses the [authenticated mobile client](../../mobile-transport/README.md).
 It needs a paired private identity in Application Support/device and an
-explicit selection in Application Support/mobile-selection.json. Onboarding
+explicit selection in Application Support/mobile-selection.json or a list of
+choices in Application Support/mobile-targets.json. Onboarding
 is separate. No endpoint, grant or shell is built into the app.
 
 ## Build on the Mac builder
@@ -16,6 +17,8 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 apps/mobile/ios/build.sh device
 apps/mobile/ios/build.sh test
 apps/mobile/ios/build.sh remote-test
+apps/mobile/ios/build.sh task-test
+apps/mobile/ios/build.sh simulator
 ```
 
 The device command compiles the Rust static library, imports the checked-in
@@ -79,5 +82,100 @@ does not resubmit a command. The UI preserves the old frame only during a
 foreground reconnect to the same authority. Backgrounding always hides it.
 
 Physical typing, hardware keyboards, text selection, a real lock/unlock,
-Wi-Fi ↔ cellular, user onboarding and selection, Task binding, remote resize,
+Wi-Fi ↔ cellular, in-app pairing, cross-host acceptance, remote resize,
 device replies and energy use remain separate acceptance items.
+
+## Task workbench
+
+The device and normal simulator builds start in the same UIKit task list.
+The user selects a paired executor and a terminal. Creating a task records
+its request ID on the phone before Submit. The list can look up a pending
+request, inspect a saved task, or open a known Task by store generation and
+ID. It never retries a submission or changes devices on its own. A local
+journal stores the user-entered label and identifiers using iOS complete
+file protection, without terminal output, grants or file contents.
+
+Binding requires a separate tap and a currently granted terminal. The user
+then opens that exact Task revision. After a gateway restart, a previous
+writer cannot automatically reclaim control. Return to the list, select
+the saved task, verify the current revision and tap Open. The gateway can
+grant a fresh view of the original running PTY. A new revision needs a new
+explicit binding. The file button previews up to 16 KiB from a separately
+authorized file on the same executor. It is not a Task artifact. A retired
+terminal binding clears the preview. The app does not continuously renew a
+file preview after its initial read.
+
+`task-test` uses disposable identities and a real gateway, Task store and PTY
+on one Mac. It drives the production controller methods. It requests a gateway
+restart and grant withdrawal through test-only flags inside the simulator.
+It records `tasks.png`, `task-terminal.png` and `task-file.png` in
+`target/khor-ios/evidence`. All contents come from the isolated lab. The
+test invokes lifecycle callbacks programmatically and does not validate
+physical interaction, a real device lock or switching cellular networks.
+
+### Manual simulator provisioning
+
+From the repository root, build `apps/mobile/ios/build.sh simulator`, then
+run `python3 apps/mobile/ios/Tests/prepare.py create`. It returns the new
+simulator ID and the public identity of the lab device. Configure a separate
+isolated executor with this public identity and an explicit terminal grant.
+Use `khor-task init` to initialize its Task store and
+`khor-task serve "$store" "$bind" "$runtime"` for the gateway. The executor
+provides the public node ID, the session and its current generation, and
+an address reachable from the simulator. Do not transmit a private key.
+
+```sh
+python3 apps/mobile/ios/Tests/prepare.py select "$sim" \
+  --node "$node" --session "$session" --generation "$generation" \
+  --bind 0.0.0.0:0 --hint "$hint" --write --file document "$file_generation"
+xcrun simctl launch "$sim" dev.khor.rebuild.terminal
+```
+
+Omit `--file` if no file was shared. Omit `--write` for read-only selection.
+Use `--append` to add another explicit target before launch. The provisioner
+accepts only its own fresh simulator and does not issue any remote grant.
+The normal app does not run a test command. Shut down and delete that
+disposable simulator after acceptance. Revoke the lab grants and remove
+the executor fixture independently.
+
+### Driven cross-host acceptance
+
+`task-fixture` is a separate simulator-only binary. Its only supported
+target is a new, disposable PTY in an empty private lab directory with a
+new identity on each side. Use neither a personal Shell nor a persistent
+grant. The fixed commands append one byte to `task-output` and print two
+markers. Both commands execute on the granted machine.
+
+1. Run `apps/mobile/ios/build.sh task-fixture` and then
+   `python3 apps/mobile/ios/Tests/prepare.py create --task-fixture`.
+   Record the simulator ID and public actor. Configure the isolated
+   executor and network policy separately, as for manual provisioning.
+2. Publish a file named `document` containing exactly the output of
+   `printf 'Khor mobile preview\n'`. Grant its read and the isolated
+   terminal's write access to that actor. Keep the file TTL long enough
+   for the first preview. The same-host test uses 60 seconds.
+3. Run the `select` command above with both `--write` and `--file`. Replace
+   manual launch with the command below. A matching lab marker, single
+   profile, fresh journal and an exclusive approval are required. Swift
+   consumes that approval before creating a task.
+
+   ```sh
+   python3 apps/mobile/ios/Tests/prepare.py start "$sim" \
+     --confirm-node "$node" --confirm-session "$session"
+   ```
+
+4. Monitor the returned Documents directory. When `restart` appears, restart
+   only that Task gateway at its original address, wait for readiness and
+   touch `restarted`. Keep the Node and Shell running. Do **not** regrant
+   the temporary file. The test expects a failed second preview and a
+   usable terminal. At `revoke`, withdraw the terminal grant. There are 180
+   seconds for each external action.
+5. Require `task-result` to contain `PASS`, a matching original Shell PID
+   and `task-output` containing exactly `X`. The three screenshots are in
+   Documents. Capture only these controlled artifacts. Confirm the
+   executor's grant removal, close the temporary PTY, stop the isolated
+   processes, shut down and delete only the created simulator. No grant,
+   simulator fixture or writer should remain live after the test.
+
+`task-test` enforces the same one-shot approval and checks both wrong-target
+and duplicate-start rejection before driving the loopback test.

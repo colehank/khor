@@ -1,0 +1,345 @@
+import UIKit
+
+/// Every mutating operation comes from a tap on the selected target.
+/// A foreground refresh can recover the local index, never submit or bind.
+final class TaskListController: UITableViewController, UINavigationControllerDelegate {
+    private let directory = TaskDirectory()
+    private var epoch = UUID()
+    private var job: Task<Void, Never>?
+    private var foreground = false
+    private var message = ""
+    private var selected: Selection?
+    private(set) var targets: [Selection] = []
+    private(set) var entries: [TaskEntry] = []
+    private(set) var current: TaskView?
+    private(set) var terminal: TerminalController?
+    private(set) var link: RemoteTransport?
+    private(set) var preview: FilePreview?
+    private var ready: Bool { foreground && job == nil && terminal == nil }
+    var idle: Bool { job == nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "任务"
+        navigationItem.backButtonTitle = "任务"
+        applyTheme()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self]) {
+            (controller: TaskListController, _) in controller.applyTheme()
+        }
+    }
+
+    private func applyTheme() {
+        let theme = khor_mobile_theme(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
+                                      traitCollection.verticalSizeClass == .compact ? 1 : 0)
+        navigationController?.view.tintColor = UIColor(token: theme.accent)
+        let bar = UINavigationBarAppearance()
+        bar.configureWithDefaultBackground()
+        bar.titleTextAttributes = [.foregroundColor: UIColor(token: theme.ink)]
+        navigationController?.navigationBar.standardAppearance = bar
+        navigationController?.navigationBar.scrollEdgeAppearance = bar
+        tableView.backgroundColor = UIColor(token: theme.canvas)
+    }
+
+    func active(_ value: Bool) {
+        foreground = value
+        if !value {
+            epoch = UUID()
+            job?.cancel()
+            job = nil
+            link?.sceneInactive()
+            terminal?.session.setActive(false)
+            clearPreview()
+            navigationController?.view.isHidden = true
+        } else {
+            navigationController?.view.isHidden = false
+            if let terminal {
+                terminal.session.setActive(true)
+                if link?.status == .unavailable { link?.retry() }
+            } else { loadLocalProfiles() }
+        }
+    }
+
+    private func loadLocalProfiles() {
+        perform("正在读取设备…") { list in
+            let options = try await list.directory.profiles()
+            guard !Task.isCancelled else { return }
+            list.targets = options
+            if let selected = list.selected, options.contains(selected) {
+                return
+            }
+            list.selected = nil
+            list.current = nil
+            list.entries = []
+        }
+    }
+
+    private func perform(_ label: String, _ action: @escaping @MainActor (TaskListController) async throws -> Void) {
+        guard ready else { return }
+        let id = UUID()
+        epoch = id
+        message = label
+        job = Task { [weak self] in
+            guard let self, self.epoch == id else { return }
+            var outcome: String
+            do {
+                try await action(self)
+                outcome = ""
+            } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_REJECTED {
+                outcome = "未获授权，请在执行设备上确认权限"
+            } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_STALE_TASK {
+                outcome = "任务或终端已变化，请重新选择"
+            } catch TerminalError.invalidFrame {
+                outcome = "无法读取任务信息，请检查设备配置或输入"
+            } catch {
+                outcome = "暂时无法确认结果，点任务可重新查询"
+            }
+            guard self.epoch == id else { return }
+            if let selected = self.selected {
+                do {
+                    let entries = try await self.directory.entries(for: selected)
+                    if self.epoch == id { self.entries = entries }
+                } catch {
+                    if outcome.isEmpty { outcome = "暂时无法读取本机的任务记录" }
+                }
+            }
+            guard self.epoch == id else { return }
+            self.message = outcome
+            self.job = nil
+            self.tableView.reloadData()
+        }
+        tableView.reloadData()
+    }
+
+    func choose(_ target: Selection) {
+        guard ready, targets.contains(target) else { return }
+        selected = target
+        current = nil
+        entries = []
+        perform("正在读取任务…") { _ in }
+    }
+
+    func create(_ goal: String) {
+        guard ready, let selected else { return }
+        current = nil
+        perform("正在创建任务…") { list in
+            let result = try await list.directory.create(selected, goal: goal)
+            if !Task.isCancelled { list.current = result }
+        }
+    }
+
+    func inspect(_ entry: TaskEntry) {
+        guard ready, let selected else { return }
+        current = nil
+        perform("正在核实任务…") { list in
+            let result = try await list.directory.inspect(selected, entry: entry)
+            if !Task.isCancelled { list.current = result }
+        }
+    }
+
+    private func find(store: String, id: String) {
+        guard ready, let selected else { return }
+        current = nil
+        perform("正在查询任务…") { list in
+            let result = try await list.directory.find(selected, store: store, id: id)
+            if !Task.isCancelled { list.current = result }
+        }
+    }
+
+    func bind() {
+        guard ready, let selected, let view = current, view.binding == nil, selected.write else { return }
+        current = nil
+        perform("正在绑定终端…") { list in
+            let result = try await list.directory.bind(selected, view: view)
+            if !Task.isCancelled { list.current = result }
+        }
+    }
+
+    func open() {
+        guard ready, var choice = selected, let current, let binding = current.binding,
+              current.entry.matches(choice), binding.revision == current.revision else { return }
+        choice.task = binding
+        let transport = RemoteTransport(client: RemoteClient(selected: choice))
+        guard let session = try? TerminalSession(transport: transport) else {
+            message = "暂时无法打开终端"
+            tableView.reloadData()
+            return
+        }
+        let screen = TerminalController(session: session)
+        screen.title = current.entry.label
+        screen.onRetry = { [weak transport] in transport?.retry() }
+        if choice.file != nil {
+            screen.navigationItem.rightBarButtonItem = UIBarButtonItem(primaryAction:
+                UIAction(title: "文件", image: UIImage(systemName: "doc.text")) { [weak self] _ in
+                    self?.readFile()
+                })
+            screen.navigationItem.rightBarButtonItem?.isEnabled = false
+        }
+        screen.onBindingChanged = { [weak self, weak screen] in
+            self?.clearPreview()
+            guard let screen else { return }
+            if case .ready = screen.session.state { screen.navigationItem.rightBarButtonItem?.isEnabled = true }
+            else { screen.navigationItem.rightBarButtonItem?.isEnabled = false }
+        }
+        transport.onStatus = { [weak screen] status in screen?.displayStatus(status) }
+        link = transport
+        terminal = screen
+        navigationController?.pushViewController(screen, animated: true)
+        transport.start(session)
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              didShow viewController: UIViewController, animated: Bool) {
+        if viewController === self && terminal != nil { releaseTerminal() }
+    }
+
+    func releaseTerminal() {
+        clearPreview()
+        link?.stop()
+        terminal?.session.detach()
+        terminal = nil
+        link = nil
+        current = nil
+        tableView.reloadData()
+    }
+
+    func readFile() {
+        guard let terminal, let link, let target = selected?.file, let binding = terminal.session.binding,
+              case .ready = terminal.session.state, preview == nil else { return }
+        terminal.view.endEditing(true)
+        let sheet = FilePreview()
+        preview = sheet
+        sheet.title = target.resource
+        sheet.onDismiss = { [weak self, weak sheet] in
+            if self?.preview === sheet { self?.preview = nil }
+        }
+        terminal.present(UINavigationController(rootViewController: sheet), animated: true)
+        Task { [weak self, weak sheet] in
+            do {
+                let chunk = try await link.readFile(offset: 0, for: binding)
+                guard let sheet, self?.preview === sheet, terminal.session.binding == binding else { return }
+                sheet.display(chunk)
+            } catch {
+                if self?.preview === sheet { sheet?.unavailable() }
+            }
+        }
+    }
+
+    private func clearPreview() {
+        preview?.clear()
+        preview?.navigationController?.dismiss(animated: false)
+        preview = nil
+    }
+
+    private func ask(new: Bool) {
+        guard ready, let selected else { return }
+        let dialog = UIAlertController(title: new ? "新建任务" : "打开任务",
+            message: "执行设备 " + selected.node, preferredStyle: .alert)
+        dialog.addTextField { $0.placeholder = new ? "要完成什么？" : "任务存储代号" }
+        if !new { dialog.addTextField { $0.placeholder = "任务 ID" } }
+        dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
+        dialog.addAction(UIAlertAction(title: new ? "创建" : "查询", style: .default) { [weak self, weak dialog] _ in
+            guard let self, self.selected == selected, let fields = dialog?.textFields,
+                  let text = fields.first?.text else { return }
+            if new { self.create(text) }
+            else if let id = fields.last?.text { self.find(store: text, id: id) }
+        })
+        present(dialog, animated: true)
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { selected == nil ? 1 : 3 }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        switch section {
+        case 0: return "执行设备与终端"
+        case 1: return current == nil ? nil : "选中的任务"
+        default: return "此设备上的任务"
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard section == 0 else { return nil }
+        if !message.isEmpty { return message }
+        if targets.isEmpty { return "请先配对执行设备，并选择获准的终端" }
+        return nil
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if section == 0 { return targets.count }
+        if section == 1 { return current == nil ? 0 : 1 }
+        return 2 + entries.count
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        var content = cell.defaultContentConfiguration()
+        if path.section == 0 {
+            let target = targets[path.row]
+            content.text = target.node
+            content.textProperties.lineBreakMode = .byTruncatingMiddle
+            content.textProperties.numberOfLines = 1
+            content.secondaryText = (target.write ? "请求控制 · " : "只读 · ") + target.session
+            content.secondaryTextProperties.numberOfLines = 1
+            content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
+            if selected == target { cell.accessoryType = .checkmark }
+        } else if path.section == 1, let current {
+            content.text = current.entry.label
+            let action = current.binding != nil ? "打开终端" : (selected?.write == true ? "绑定所选终端" : "尚未绑定")
+            content.secondaryText = "版本 " + String(current.revision) + " · " + action
+            if current.binding != nil || selected?.write == true { cell.accessoryType = .disclosureIndicator }
+        } else if path.row < 2 {
+            content.text = path.row == 0 ? "新建任务" : "按 ID 打开"
+            content.image = UIImage(systemName: path.row == 0 ? "plus" : "magnifyingglass")
+        } else {
+            let entry = entries[path.row - 2]
+            content.text = entry.label
+            content.secondaryText = entry.reference?.task ?? "待核实，点此查询原请求"
+            content.secondaryTextProperties.numberOfLines = 1
+            content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
+        }
+        cell.contentConfiguration = content
+        cell.isUserInteractionEnabled = ready
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        tableView.deselectRow(at: path, animated: false)
+        if path.section == 0 { choose(targets[path.row]) }
+        else if path.section == 1 {
+            if current?.binding != nil { open() } else { bind() }
+        } else if path.row < 2 { ask(new: path.row == 0) }
+        else { inspect(entries[path.row - 2]) }
+    }
+}
+
+/// A bounded, in-memory text preview of the separately selected file grant.
+final class FilePreview: UIViewController {
+    let text = UITextView()
+    var onDismiss: (() -> Void)?
+
+    override func loadView() {
+        text.isEditable = false
+        text.font = .preferredFont(forTextStyle: .body)
+        text.text = "正在读取文件…"
+        view = text
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
+            primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+    }
+
+    func display(_ chunk: RemoteFile) {
+        loadViewIfNeeded()
+        let body = String(decoding: chunk.bytes, as: UTF8.self)
+        text.text = chunk.eof ? body : body + "\n\n仅显示文件开头"
+    }
+
+    func unavailable() {
+        loadViewIfNeeded()
+        text.text = "无法读取文件，请检查连接和文件授权"
+    }
+    func clear() { text.text = nil }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        clear()
+        onDismiss?()
+    }
+}

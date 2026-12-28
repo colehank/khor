@@ -11,6 +11,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
+#if KHOR_SIM_TEST || KHOR_REMOTE_TEST
 final class TerminalScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var controller: TerminalController?
@@ -70,3 +71,42 @@ final class TerminalScene: UIResponder, UIWindowSceneDelegate {
         window = nil
     }
 }
+
+#else
+final class TerminalScene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var tasks: TaskListController?
+    #if KHOR_TASK_TEST && targetEnvironment(simulator)
+    private var started = false
+    #endif
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let list = TaskListController(style: .insetGrouped)
+        tasks = list
+        let navigation = UINavigationController(rootViewController: list)
+        navigation.delegate = list
+        window = UIWindow(windowScene: scene)
+        window?.rootViewController = navigation
+        window?.makeKeyAndVisible()
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) { tasks?.active(false) }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        tasks?.active(true)
+        #if KHOR_TASK_TEST && targetEnvironment(simulator)
+        guard !started, let tasks else { return }
+        started = true
+        Task { await runTaskTests(tasks) }
+        #endif
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        tasks?.active(false)
+        tasks?.releaseTerminal()
+        tasks = nil
+        window = nil
+    }
+}
+#endif

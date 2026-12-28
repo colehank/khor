@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Provision a fresh simulator only. No external login, remote shell or grant creation."""
+"""Provision a disposable simulator. Only an explicit start arms the Task test commands."""
 import argparse
 import json
 import os
@@ -25,10 +25,11 @@ def support(device):
     return data / "Library/Application Support"
 
 
-def create(model):
-    app = ROOT / "khor-ios/manual-simulator/KhorTerminal.app"
+def create(model, fixture):
+    mode = "task-fixture" if fixture else "manual-simulator"
+    app = ROOT / "khor-ios" / mode / "KhorTerminal.app"
     if not (app / "KhorTerminal").is_file():
-        raise RuntimeError("run apps/mobile/ios/build.sh simulator at workspace root")
+        raise RuntimeError("build the requested simulator application first")
     device = sim("create", "Khor-P45-" + uuid4().hex[:12], model)
     try:
         sim("bootstatus", device, "-b")
@@ -37,7 +38,7 @@ def create(model):
         directory.mkdir(parents=True, exist_ok=True)
         actor = peer("init", directory / "device")["id"]
         with (directory / "lab.json").open("x") as marker:
-            json.dump(dict(sim=device, actor=actor), marker)
+            json.dump(dict(sim=device, actor=actor, fixture=fixture), marker)
         print(json.dumps(dict(sim=device, actor=actor)))
     except BaseException:
         subprocess.run(["xcrun", "simctl", "shutdown", device], check=False)
@@ -56,13 +57,61 @@ def select(args):
                      bind=args.bind, hint=args.hint)
     if args.file:
         selection["file"] = dict(resource=args.file[0], generation=args.file[1])
-    if (directory / "mobile-selection.json").exists():
-        raise RuntimeError("simulator already has a selection")
-    peer("pair", store, args.node)
-    # The provisioner never selects a replacement session on its own.
-    with (directory / "mobile-selection.json").open("x") as target:
-        json.dump(selection, target)
-    print("Selection installed. Start with xcrun simctl launch", args.sim, BUNDLE)
+    single = directory / "mobile-selection.json"
+    multiple = directory / "mobile-targets.json"
+    existing = (json.loads(multiple.read_text()) if multiple.exists() else
+                [json.loads(single.read_text())] if single.exists() else [])
+    if marker.get("fixture") and (existing or not args.write or not args.file or args.file[0] != "document"):
+        raise RuntimeError("fixture needs one fresh disposable writable terminal and document")
+    if existing and not args.append:
+        raise RuntimeError("simulator already has a selection, use --append for a different target")
+    if len(existing) >= 64 or any(
+        profile["actor"] != marker["actor"] or
+        (profile["node"], profile["session"], profile["generation"]) ==
+        (args.node, args.session, args.generation) for profile in existing
+    ):
+        raise RuntimeError("target must be distinct and belong to the same simulator")
+    if not any(profile["node"] == args.node for profile in existing):
+        peer("pair", store, args.node)
+    if existing:
+        temporary = directory / ("mobile-targets-" + uuid4().hex)
+        with temporary.open("x") as target:
+            json.dump(existing + [selection], target)
+        temporary.replace(multiple)
+    else:
+        with single.open("x") as target:
+            json.dump(selection, target)
+    if marker.get("fixture"):
+        print("Fixture target installed. Start with prepare.py start and explicit target confirmation.")
+    else:
+        print("Selection installed. Start with xcrun simctl launch", args.sim, BUNDLE)
+
+
+def arm(directory, device, node, session):
+    marker = json.loads((directory / "lab.json").read_text())
+    profile = json.loads((directory / "mobile-selection.json").read_text())
+    docs = directory.parent.parent / "Documents"
+    if (not marker.get("fixture") or marker["sim"] != device or
+            marker["actor"] != profile["actor"] or profile["node"] != node or
+            profile["session"] != session or profile["actor"] == node or not profile["write"] or
+            profile["file"]["resource"] != "document" or
+            (directory / "fixture-used.json").exists() or
+            (directory / "mobile-targets.json").exists() or
+            (directory / "task-history-v1.json").exists() or
+            any((docs / name).exists() for name in ("restart", "restarted", "revoke", "task-result"))):
+        raise RuntimeError("requires a fresh simulator with the exact isolated lab target")
+    nonce = uuid4().hex
+    # Exclusive. Swift renames it to fixture-used before touching the remote Task.
+    with (directory / "fixture-once.json").open("x") as approval:
+        json.dump(dict(nonce=nonce, target=profile), approval)
+    return nonce
+
+
+def start(args):
+    directory = support(args.sim)
+    nonce = arm(directory, args.sim, args.confirm_node, args.confirm_session)
+    sim("launch", args.sim, BUNDLE, "--task-fixture", nonce)
+    print(json.dumps(dict(documents=str(directory.parent.parent / "Documents"))))
 
 
 if __name__ == "__main__":
@@ -71,14 +120,22 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="command", required=True)
     new = sub.add_parser("create")
     new.add_argument("--model", default="iPhone 17e")
+    new.add_argument("--task-fixture", action="store_true")
     pair = sub.add_parser("select")
     pair.add_argument("sim", type=lambda value: str(UUID(value)).upper())
     for name in ("node", "session", "generation", "bind", "hint"):
         pair.add_argument("--" + name, required=True)
+    pair.add_argument("--append", action="store_true")
     pair.add_argument("--write", action="store_true")
     pair.add_argument("--file", nargs=2, metavar=("RESOURCE", "GENERATION"))
+    launch = sub.add_parser("start", help="Send fixed test commands to one disposable fixture PTY")
+    launch.add_argument("sim", type=lambda value: str(UUID(value)).upper())
+    launch.add_argument("--confirm-node", required=True)
+    launch.add_argument("--confirm-session", required=True)
     args = parser.parse_args()
     if args.command == "create":
-        create(args.model)
+        create(args.model, args.task_fixture)
+    elif args.command == "start":
+        start(args)
     else:
         select(args)
