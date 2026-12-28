@@ -2,6 +2,8 @@
 //! This host owns the authenticated view, cursor, request fencing and optional file selection.
 
 #[cfg(all(unix, feature = "p2p"))]
+mod directory;
+#[cfg(all(unix, feature = "p2p"))]
 mod session;
 #[cfg(all(unix, feature = "p2p"))]
 mod tasks;

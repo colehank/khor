@@ -139,6 +139,7 @@ class Bridge:
         extension = ".dylib" if sys.platform == "darwin" else ".so"
         library = c.CDLL(str(binary / ("libkhor_mobile_transport" + extension)))
         for method, args, result in (
+            ("directory", [Request], Page),
             ("task", [Request], Page),
             ("open", [Request], Reply),
             ("call", [c.c_uint64, c.c_uint64, Request], Reply),

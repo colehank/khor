@@ -135,16 +135,17 @@ fn reserve() -> Result<u64, i32> {
     }
 }
 
-fn prepare(launch: &Launch) -> Result<(Slot, Runtime, NetworkConfig), i32> {
-    if launch.version != 1
-        || !launch.store.is_absolute()
-        || tokio::runtime::Handle::try_current().is_ok()
-    {
+fn prepare(
+    version: u32,
+    store: &std::path::Path,
+    use_network: bool,
+) -> Result<(Slot, Runtime, NetworkConfig), i32> {
+    if version != 1 || !store.is_absolute() || tokio::runtime::Handle::try_current().is_ok() {
         return Err(MALFORMED);
     }
     let slot = Slot::take()?;
-    let network = if launch.network {
-        NetworkConfig::load(&launch.store.join("network.json")).map_err(|_| REJECTED)?
+    let network = if use_network {
+        NetworkConfig::load(&store.join("network.json")).map_err(|_| REJECTED)?
     } else {
         NetworkConfig::default()
     };
@@ -169,7 +170,7 @@ struct TaskRequest {
 
 fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
     let TaskRequest { launch, action } = request.parse()?;
-    let (_slot, runtime, network) = prepare(&launch)?;
+    let (_slot, runtime, network) = prepare(launch.version, &launch.store, launch.network)?;
     let result = runtime
         .block_on(runtime.spawn(async move {
             super::tasks::run(&launch.store, network, launch.selection, action).await
@@ -179,14 +180,53 @@ fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
     serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectoryRequest {
+    version: u32,
+    store: PathBuf,
+    action: super::directory::Action,
+}
+
+fn directory(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
+    let DirectoryRequest {
+        version,
+        store,
+        action,
+    } = request.parse()?;
+    let with_network = action.network()
+        && store
+            .join("network.json")
+            .try_exists()
+            .map_err(|_| REJECTED)?;
+    let (_slot, runtime, network) = prepare(version, &store, with_network)?;
+    let id = reserve()?;
+    let result = runtime
+        .block_on(
+            runtime.spawn(async move { super::directory::run(&store, network, action, id).await }),
+        )
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|error| failure_code(error.as_ref()))?;
+    serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_directory(request: KhorTransportRequest) -> KhorTransportPage {
+    page_result(directory(request))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn khor_transport_task(request: KhorTransportRequest) -> KhorTransportPage {
+    page_result(task(request))
+}
+
+fn page_result(response: Result<Vec<u8>, i32>) -> KhorTransportPage {
     let mut page = KhorTransportPage {
         code: 0,
         length: 0,
         bytes: [0; 4096],
     };
-    match task(request) {
+    match response {
         Ok(bytes) if bytes.len() <= page.bytes.len() => {
             page.bytes[..bytes.len()].copy_from_slice(&bytes);
             page.length = bytes.len() as u32;
@@ -199,7 +239,7 @@ pub extern "C" fn khor_transport_task(request: KhorTransportRequest) -> KhorTran
 
 fn open(request: KhorTransportRequest) -> Result<KhorTransportReply, i32> {
     let launch: Launch = request.parse()?;
-    let (slot, runtime, network) = prepare(&launch)?;
+    let (slot, runtime, network) = prepare(launch.version, &launch.store, launch.network)?;
     let handle = reserve()?;
     let peer =
         runtime

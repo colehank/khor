@@ -64,3 +64,31 @@ Choose an existing private, short fixture parent for the Unix sockets.
 This test uses separate local identities, a QUIC gateway and an actual Shell.
 It verifies gateway restart, explicit reopen of the same Shell PID, exactly
 one write effect, file access, a revision update and loss of authority.
+
+## Local device enrollment and resources
+
+`khor_transport_directory` accepts a version 1 request with the host's
+absolute private store path and an `action`. It returns one JSON page.
+Only the native administrator UI should call it. The path and the network
+policy never come from a pairing message.
+
+1. Read `identity`. A fresh store returns a null actor until the user
+   explicitly chooses `initialize`. Both operations expose the public ID
+   only. The operator of the execution device must independently pair it.
+2. Use `preview` with actor, node, bind and hint. This authenticates a
+   single status request to the selected public ID. It cannot persist a
+   pair, issue resource grants, or return resource data. After checking
+   the displayed device, the user can `confirm` the in-memory proposal
+   with the same actor and node within 60 seconds. The proposal is
+   consumed once. Use `cancel` to discard it. A newer preview supersedes
+   the previous proposal.
+3. List public `peers` with the actor and an offset, or `remove` one node
+   locally. Removing it does not change the other device's records.
+4. Request `catalog` only for an admitted node. Follow its cursor while
+   the selected grants are unchanged. File rows require confirmed
+   sources. Treat each row as a selection hint, never a grant. The
+   execution host checks authorization again on access.
+
+Run `python3 tests/mobile/directory.py` with the same `--bin` and `--root`
+options as the Task test. It uses an additional fresh device, not the
+pre-paired test identity. No personal device or account is used.

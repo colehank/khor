@@ -39,6 +39,7 @@ typedef struct KhorTransportPage {
 
 /* Code 0 is success. Other values indicate a failed call. A pending number
  * means only that numbered receipt may be queried. Never resubmit input. */
+KhorTransportPage khor_transport_directory(KhorTransportRequest request);
 KhorTransportPage khor_transport_task(KhorTransportRequest request);
 KhorTransportReply khor_transport_open(KhorTransportRequest request);
 KhorTransportReply khor_transport_call(uint64_t handle, uint64_t route, KhorTransportRequest request);
