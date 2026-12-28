@@ -19,7 +19,7 @@
 | [Theme](../../crates/theme/src/lib.rs) | 跨平台语义主题、材质和密度令牌，不依赖渲染器 | 无 |
 | [Runtime](../../crates/runtime/src/lib.rs) | 注册、首次调用时初始化、复用和释放插件实例 | 无 |
 | [Trust](../../crates/trust/src/lib.rs) | 操作范围、授权有效期、撤销 | 无 |
-| [Network](../../crates/network/src/lib.rs) | 进程内端点，以及可选的 iroh 身份、私有直连与内存地址提示 | 无 |
+| [Network](../../crates/network/src/lib.rs) | 进程内端点，以及可选的 iroh 身份、私有直连与内存地址提示 | 默认无。Windows 的 `p2p` 仅复用 Protocol 的[私有文件接口](../decisions/0017-windows-task-client.md) |
 | [Resource Graph](../../crates/resource-graph/src/lib.rs) | 调用方可见的资源与能力快照 | Trust |
 | [Workbench](../../crates/workbench/src/lib.rs) | Task、候选选择、执行接口、Artifact | Resource Graph |
 | [Task Store](../../crates/task-store/src/lib.rs) | 可选单写者事务存储、原请求索引、Run与成果版本 | Workbench |

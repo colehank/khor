@@ -6,7 +6,7 @@ P5.2 的事务、认证执行与测试发布使用原 Task HTTP/QUIC 入口。�
 
 ## Linux 自动实测
 
-在独占的私有工作目录设置 `TMPDIR` 与 `CARGO_TARGET_DIR`，使用固定工具链。不要使用系统 `/tmp`、真实身份或现有服务目录。以下步骤加入 required Linux quality job；Windows required job 继续检验同一可移植存储层和真实旧库兼容，尚不声明原生 Windows Host。
+在独占的私有工作目录设置 `TMPDIR` 与 `CARGO_TARGET_DIR`，使用固定工具链。不要使用系统 `/tmp`、真实身份或现有服务目录。以下步骤加入 required Linux quality job；Windows required job 同时检查可移植存储、真实旧库兼容、本机 ConPTY 和[终端任务客户端](../decisions/0017-windows-task-client.md)。委派执行端尚未在 Windows 上验收。
 
 ```sh
 cargo test --locked --features tasks -p khor-host fixture_configuration_requires_a_native_owner_and_an_explicit_build_feature
