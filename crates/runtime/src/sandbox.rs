@@ -1,9 +1,12 @@
 //! OS sandbox admission contract for external helpers.
-//!
-//! This module deliberately contains no backend yet. Callers can require an
-//! OS-enforced sandbox and receive a deterministic error before a helper is
-//! spawned. A future Landlock/Seatbelt/AppContainer backend must replace the
-//! `availability` result and keep required-mode fail-closed behavior.
+
+#[cfg(all(
+    feature = "linux-sandbox",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+pub(crate) mod linux;
 
 /// Whether an external helper may run without an OS-enforced sandbox.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,6 +21,7 @@ pub enum SandboxRequirement {
 /// The backend that would enforce a sandbox on the current platform.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SandboxBackend {
+    LinuxBubblewrap,
     LinuxLandlock,
     MacSeatbelt,
     WindowsAppContainer,
@@ -32,14 +36,27 @@ pub struct SandboxAvailability {
     pub reason: &'static str,
 }
 
-/// Describe the sandbox support compiled into this build.
-///
-/// The first contract slice intentionally reports no backend. Required mode
-/// therefore fails closed instead of silently running a helper unsandboxed.
-pub const fn availability() -> SandboxAvailability {
+/// Probe the actual host policy, including namespace creation, without
+/// executing any package. A successful probe never replaces launch enforcement.
+pub fn availability() -> SandboxAvailability {
+    #[cfg(all(
+        feature = "linux-sandbox",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    {
+        linux::availability()
+    }
+    #[cfg(not(all(
+        feature = "linux-sandbox",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )))]
     SandboxAvailability {
         backend: None,
-        reason: "no OS sandbox backend is integrated",
+        reason: "no OS sandbox backend is integrated for this build",
     }
 }
 
@@ -52,5 +69,10 @@ pub(crate) fn ensure(requirement: SandboxRequirement) -> Result<(), SandboxError
     if matches!(requirement, SandboxRequirement::NotRequired) {
         return Ok(());
     }
-    Err(SandboxError::Unavailable(availability()))
+    let status = availability();
+    if status.backend.is_some() {
+        Ok(())
+    } else {
+        Err(SandboxError::Unavailable(status))
+    }
 }

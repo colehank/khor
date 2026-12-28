@@ -154,8 +154,8 @@ impl HelperPolicy {
 
     /// Require an OS-enforced sandbox before spawning this helper.
     ///
-    /// The current build has no backend, so this mode returns
-    /// [`HelperError::SandboxUnavailable`] before touching the executable.
+    /// Without a usable backend, [`HelperError::SandboxUnavailable`] is
+    /// returned before touching the executable.
     pub fn with_sandbox(mut self, requirement: SandboxRequirement) -> Self {
         self.sandbox = requirement;
         self
@@ -260,14 +260,17 @@ impl HelperRunner {
         admission: fs::File,
     ) -> Result<HelperOutput, HelperError> {
         manifest.validate_for(package)?;
-        if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
-            return Err(HelperError::SandboxUnavailable(availability));
-        }
         self.check_generation()?;
         for permission in &manifest.permissions {
-            if !self.policy.allowed_permissions.contains(permission) {
+            // The current sandbox profile has no optional host grants.
+            if self.policy.sandbox == SandboxRequirement::Required
+                || !self.policy.allowed_permissions.contains(permission)
+            {
                 return Err(HelperError::PermissionDenied(permission.clone()));
             }
+        }
+        if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
+            return Err(HelperError::SandboxUnavailable(availability));
         }
         let request = HelperRequest {
             protocol_version: HELPER_PROTOCOL_VERSION,
@@ -299,6 +302,24 @@ impl HelperRunner {
             return Err(HelperError::InvalidManifest);
         }
 
+        #[cfg(all(
+            feature = "linux-sandbox",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        let (mut command, _pin) = if self.policy.sandbox == SandboxRequirement::Required {
+            let pin = sandbox::linux::ProgramPin::new(&program)?;
+            (pin.command(memory_limit), Some(pin))
+        } else {
+            (Command::new(&program), None)
+        };
+        #[cfg(not(all(
+            feature = "linux-sandbox",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
         let mut command = Command::new(&program);
         command
             .args(&manifest.args)

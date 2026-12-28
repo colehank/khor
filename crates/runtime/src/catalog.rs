@@ -684,7 +684,7 @@ fn copy_package_file(source: &Path, destination: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn unique_suffix() -> u128 {
+pub(crate) fn unique_suffix() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())

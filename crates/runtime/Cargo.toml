@@ -8,6 +8,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+linux-sandbox = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

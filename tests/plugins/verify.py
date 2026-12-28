@@ -64,6 +64,11 @@ def main() -> int:
         ["cargo", "test", "--locked", "-p", "khor-runtime", "--test", "package_directory"],
         ["cargo", "test", "--locked", "-p", "khor-cli", "--test", "package"],
     ]
+    if sys.platform == "linux":
+        # Host-independent refusal and executable pin checks only. The live
+        # profile requires a provisioned builder and explicit process tests.
+        commands.append(["cargo", "test", "--locked", "-p", "khor-runtime",
+                         "--features", "linux-sandbox", "--lib", "sandbox"])
     checks = [run(command) for command in commands]
     failed = [check for check in checks if not check["passed"]]
     summary = {
