@@ -25,7 +25,13 @@ done
 for tool in sdkmanager avdmanager adb java javac; do
     command -v "$tool" >/dev/null || die "Missing $tool"
 done
-[[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android36-clang" ]] || die "Missing API 36 clang"
+# The Android Java API level and device are 36. The native minSdk follows
+# docs/research/mobile-terminal.md and must not be raised to the build SDK.
+min_api=24
+wrappers="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+printf 'Installed NDK wrappers: '
+printf '%s\n' "$wrappers"/x86_64-linux-android*-clang | sed 's|.*/||' | paste -sd ' ' -
+[[ -x "$wrappers/x86_64-linux-android${min_api}-clang" ]] || die "Missing API $min_api NDK wrapper"
 echo "SDK 36, NDK $revision, image $image"
 java -version
 

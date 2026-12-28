@@ -11,7 +11,7 @@ target="$work/native"
 mkdir -p "$target/src" "$target/deps"
 export CARGO_TARGET_DIR="$target/cargo"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$llvm/${triple}36-clang"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$llvm/${triple}${min_api}-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
 export AR_x86_64_linux_android="$llvm/llvm-ar"
@@ -39,7 +39,7 @@ fetch_archive libghostty-vt-1.0.1-deps.tar.gz "$(read_pin deps_sha256)" "$target
     # Upstream's Android NDK target config supplies Bionic, PIC and page alignment.
     # The scalar build avoids bundling an extra C++ runtime in the first adapter.
     ZIG_GLOBAL_CACHE_DIR="$target/zig-global" zig build --system "$target/deps" \
-        -Demit-lib-vt -Doptimize=ReleaseFast -Dsimd=false -Dtarget=x86_64-linux-android.36 \
+        -Demit-lib-vt -Doptimize=ReleaseFast -Dsimd=false "-Dtarget=x86_64-linux-android.$min_api" \
         -Dcpu=baseline -Dversion-string=1.0.1 -Dlib-version-string="$(cat LIB_VERSION)" \
         -Demit-themes=false -Demit-xcframework=false --prefix "$target/vt"
 )
