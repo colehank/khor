@@ -438,7 +438,13 @@ impl RoutingClient {
             .request("/zed/workspace/open", serde_json::to_vec(&request)?)
             .await?;
         let reply: ZedWorkspaceDocument = serde_json::from_slice(&bytes)?;
-        validate_zed_document(&reply, &request.resource, &request.generation, None)?;
+        validate_zed_document(
+            &reply,
+            &request.node,
+            &request.resource,
+            &request.generation,
+            None,
+        )?;
         Ok(reply)
     }
     /// Save through the execution-device workspace. The server performs the
@@ -457,6 +463,7 @@ impl RoutingClient {
         let reply: ZedWorkspaceDocument = serde_json::from_slice(&bytes)?;
         validate_zed_document(
             &reply,
+            &request.node,
             &request.resource,
             &request.generation,
             Some(&request.lease),
@@ -692,12 +699,13 @@ impl RoutingClient {
 
 fn validate_zed_document(
     reply: &ZedWorkspaceDocument,
+    node: &str,
     resource: &str,
     generation: &str,
     lease: Option<&str>,
 ) -> Result<()> {
     if reply.version != ZED_WORKSPACE_VERSION
-        || reply.node.is_empty()
+        || reply.node != node
         || reply.resource != resource
         || reply.generation != generation
         || !khor_protocol::valid_id(&reply.lease)
