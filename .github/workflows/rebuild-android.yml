@@ -1,0 +1,29 @@
+name: Rebuild Android emulator
+
+on:
+  push:
+    branches: [feat/rebuild-p45-android]
+    paths:
+      - 'apps/mobile/android/**'
+      - '.github/workflows/rebuild-android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: khor-p45-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    if: github.repository == 'colehank/khor' && github.ref == 'refs/heads/feat/rebuild-p45-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify API 36 and boot an isolated 16 KiB emulator
+        env:
+          KHOR_HOSTED_ENV: ${{ runner.environment }}
+        run: bash apps/mobile/android/ci/emulator.sh
