@@ -7,7 +7,52 @@ pub struct SelectedTerminal {
     scope: terminal::Scope,
     client: terminal::TerminalClient,
 }
+/// Local proof for automatic recovery. No serializable grant or writer epoch
+/// is exposed to the application. Dropping it cannot end the remote Shell.
+pub struct SuspendedTerminal {
+    selection: Selection,
+    scope: terminal::Scope,
+    binding: terminal::RecoveryBinding,
+}
+
+impl SuspendedTerminal {
+    /// A new transport may change the address, never the subject, grant,
+    /// writer epoch, attachment, capability, session or execution device.
+    pub async fn reconnect(
+        &self,
+        host: &PeerHost,
+        endpoint: &DirectEndpoint,
+        hint: Address,
+    ) -> Result<SelectedTerminal> {
+        let deadline = std::time::Instant::now() + REQUEST;
+        let peer = self.selection.execution.scope.node.parse()?;
+        let mut client = host.terminal_connect_address(endpoint, peer, hint).await?;
+        match client.restore_bound_view(&self.binding, deadline).await {
+            Ok(reply) if reply.ok => Ok(SelectedTerminal {
+                selection: self.selection.clone(),
+                scope: self.scope.clone(),
+                client,
+            }),
+            _ => {
+                client.close();
+                error("original terminal authority no longer recoverable")
+            }
+        }
+    }
+}
+
 impl SelectedTerminal {
+    /// Release this carrier and keep only the original authenticated proof.
+    pub fn suspend(self) -> Result<SuspendedTerminal> {
+        let binding = self.client.recovery_binding();
+        self.client.close();
+        Ok(SuspendedTerminal {
+            selection: self.selection,
+            scope: self.scope,
+            binding: binding?,
+        })
+    }
+
     pub fn supports_renewal(&self) -> bool {
         self.client.supports_renewal()
     }

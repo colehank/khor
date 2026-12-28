@@ -1330,7 +1330,7 @@ impl std::error::Error for Unresponsive {}
 // A local, non-serializable recovery capability. Only an already attached
 // authenticated view can create it; transport selection cannot enlarge it.
 #[derive(Clone)]
-struct RecoveryBinding {
+pub(super) struct RecoveryBinding {
     subject: DeviceId,
     target: DeviceId,
     scope: Scope,
@@ -1675,7 +1675,7 @@ impl TerminalClient {
         )
         .await
     }
-    fn recovery_binding(&self) -> Result<RecoveryBinding> {
+    pub(super) fn recovery_binding(&self) -> Result<RecoveryBinding> {
         if !self.recovery_version {
             return error("terminal recovery was not negotiated");
         }
@@ -1701,7 +1701,7 @@ impl TerminalClient {
     // Uses the original writer epoch, never the manual resume entry point.
     // The candidate retains its own Host and carrier admission, so each
     // exchange still rechecks all current pairing and forwarding permissions.
-    async fn restore_bound_view(
+    pub(super) async fn restore_bound_view(
         &mut self,
         binding: &RecoveryBinding,
         deadline: Instant,

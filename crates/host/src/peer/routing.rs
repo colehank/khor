@@ -26,7 +26,7 @@ mod tunnel;
 mod zed;
 mod zed_client;
 pub use journal::{Fetch, HttpResult, Outcome};
-pub use selected_terminal::SelectedTerminal;
+pub use selected_terminal::{SelectedTerminal, SuspendedTerminal};
 pub(crate) use zed::ZedRegistry;
 pub use zed::{
     ZED_WORKSPACE_VERSION, ZedWorkspaceDiff, ZedWorkspaceDiffReply, ZedWorkspaceDocument,

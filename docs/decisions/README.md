@@ -46,3 +46,4 @@
 
 - [0015 · 按需浏览器与受权出口](0015-browser-egress.md)（P4.4实现中）
 - [0016 · libghostty-vt 作为终端状态机](0016-terminal-engine.md)（P4.5选型）
+- [0017 · 移动端的受权远程视图](0017-mobile-transport.md)（P4.5）
