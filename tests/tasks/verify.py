@@ -124,7 +124,7 @@ def verify(route_bin, task_bin, interposer, parent):
         grants()
         run(route_bin, 'grant-route', b, 'route', did, 60000)
         info = confirmed({'op':'info'})
-        assert info['body_check'] == 1
+        assert info['body_check'] == 1 and info['task_activity'] == 1
         generation = info['identity']['generation']
         task = submit('original-task','/maximum')
         Path(str(gate)+'.armed').touch(mode=0o600)
@@ -154,9 +154,15 @@ def verify(route_bin, task_bin, interposer, parent):
         confirmed({'op':'progress_access','task':task,'allowed':False}, True)
         blocked = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
         assert blocked['run']['state'] == 'denied', blocked
+        activity = {'op':'activity','task':task,'run':original['id']}
+        assert rpc(activity,caller=d)['state'] == 'denied'
         confirmed({'op':'progress_access','task':task,'allowed':True}, True)
         def check_read_only(request):
             assert rpc({'op':'inspect','task':task}, caller=d)['value']['revision'] == 1
+            visible = rpc(activity,caller=d)['value']
+            assert visible['run'] == restored and visible['phase']=='results_available'
+            assert visible['plan'] is None and not visible['sessions'] and not visible['handoffs']
+            assert all(k not in json.dumps(visible) for k in ('private goal','bytes_base64','/maximum','admission'))
             change = definition('/viewer-edit')
             change['input']['source']['device'] = did
             assert rpc({'op':'revise','task':task,'revision':1,'request':request,
@@ -210,6 +216,10 @@ def verify(route_bin, task_bin, interposer, parent):
         assert changed['revision'] == 2 and changed['phase'] == 'ready'
         assert changed['input_version'] != restored['input_version']
         assert changed['latest_run']['artifacts'] == restored['artifacts']
+        context = confirmed(activity)
+        assert context['revision'] == 2 and context['run'] == restored and context['phase']=='ready'
+        assert context['plan']['criteria'] == ['retain actual response']
+        assert '/maximum' not in json.dumps(context) and 'caller-declared-source' not in json.dumps(context)
         task2 = submit('detached-task','/detached')
         accepted2 = start(task2,'detached-run',2)
         assert entered.wait(6), 'target not reached after acknowledgement and client exit'
@@ -227,6 +237,8 @@ def verify(route_bin, task_bin, interposer, parent):
         confirmed({'op':'progress_access','task':task3,'allowed':True}, True)
         viewed = rpc({'op':'run','task':task3,'run':uncertain['id']}, caller=d)
         assert viewed['value']['phase'] == 'needs_reconciliation'
+        observer = rpc({'op':'activity','task':task3,'run':uncertain['id']}, caller=d)['value']
+        assert observer['phase'] == 'needs_reconciliation' and not observer['run']['artifacts']
         assert rpc({'op':'reconcile','task':task3,'run':uncertain['id']}, caller=d)['state'] == 'denied'
         assert confirmed({'op':'reconcile','task':task3,'run':uncertain['id']})['phase'] == 'needs_reconciliation'
         assert not start(task3,'uncertain-run',3)['applied']
@@ -263,6 +275,7 @@ def verify(route_bin, task_bin, interposer, parent):
         assert rpc({'op':'inspect','task':task})['state']=='denied'
         assert rpc({'op':'body','reference':reference})['state']=='denied'
         assert confirmed({'op':'lookup','request':'original-task'}) is None
+        assert rpc(activity)['state']=='denied'
         print(json.dumps({'device_processes':3,'business_gets':len(counts),'max_body':32768,
                           'crash_reconciled_original_id':True,'detached_client_completed':True,'native_first_reply_discarded':True,
                           'unknown_not_replayed':True,'concurrent_submissions':8,

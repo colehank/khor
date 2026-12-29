@@ -153,6 +153,14 @@ def verify(route,task,parent,gate=None,network=None):
         assert lab.dispatch(manifest,decision)['applied']
         result=lab.finish(manifest);operation=manifest['binding']['operation']
         assert result['receipt']['content_digest']==hashlib.sha256(BODY).hexdigest()
+        task_ref = manifest['binding']['task']
+        row = lab.ok({'op':'inspect','task':task_ref})
+        ctx = lab.ok({'op':'activity','task':task_ref,'run':row['latest_run']['id']})
+        assert len(ctx['handoffs'])==1
+        handoff = ctx['handoffs'][0]
+        assert handoff['operation']==operation and handoff['target']==manifest['binding']['target']
+        assert handoff['phase']=='complete' and handoff['publication']==result['receipt']['publication']
+        assert 'admission' not in json.dumps(ctx) and 'bytes_base64' not in json.dumps(ctx)
         assert lab.publisher.posts(operation)==1 and lab.publisher.body(operation)==BODY
         assert not lab.dispatch(manifest,decision)['applied']
         assert lab.publisher.posts(operation)==1

@@ -1,6 +1,6 @@
 use super::*;
 
-fn fetch(definition: &Definition, operation: u64, home: DeviceId) -> Result<Fetch> {
+pub(super) fn fetch(definition: &Definition, operation: u64, home: DeviceId) -> Result<Fetch> {
     if operation == 0
         || definition
             .execution

@@ -1,6 +1,7 @@
 //! Optional, versioned extension tables preserve the original v2 Task rows and budget.
 use super::*;
 use redb::TableHandle;
+mod activity;
 mod approvals;
 pub(super) mod delegation;
 #[cfg(test)]

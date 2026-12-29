@@ -64,6 +64,23 @@ fn binding_is_durable_immutable_creator_scoped_and_revision_fenced() {
         store.task_session(&actor, &task).unwrap(),
         Some(next.clone())
     );
+    assert_eq!(
+        store.task_sessions(&actor, &task).unwrap(),
+        vec![next.clone(), binding.clone()]
+    );
+    assert_eq!(
+        store.task_sessions(&repaired, &task),
+        Err(Error::NotVisible)
+    );
+    let observer = Principal {
+        device: "observer".into(),
+        admission: "reader".into(),
+    };
+    assert!(store.inspect(&observer, &task).is_ok());
+    assert_eq!(
+        store.task_sessions(&observer, &task),
+        Err(Error::NotVisible)
+    );
     next.session = "another-session".into();
     assert_eq!(store.bind_session(&actor, &next), Err(Error::Conflict));
 }

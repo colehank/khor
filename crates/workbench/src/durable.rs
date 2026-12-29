@@ -1,6 +1,8 @@
 //! Persistent domain identities. Neither a Task ID nor a source declaration grants access.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+mod activity;
+pub use activity::*;
 mod coordination;
 pub use coordination::*;
 mod delegation;
