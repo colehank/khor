@@ -88,7 +88,7 @@ class CleanupTests(unittest.TestCase):
             fixture._invoke=crash_invoke
         process=Mock()
         with patch('fixture_cleanup.subprocess.Popen',return_value=process) as launch, patch('fixture_cleanup.sys.platform','linux'):
-            report=fixture.cleanup(timeout=.05 if residual else 12)
+            report=fixture.cleanup(timeout=.05 if residual or (crashed and not allow_crash) else 12)
         return report,calls,launch
 
     def test_unacknowledged_create_uses_original_receipt_then_end(self):
@@ -120,7 +120,7 @@ class CleanupTests(unittest.TestCase):
     def test_unapproved_crash_still_requires_final_read(self):
         with tempfile.TemporaryDirectory() as parent:
             fixture,_=self.fixture(parent)
-            report,_,_=self.run_case(fixture,crashed=True,residual=True,allow_crash=False)
+            report,_,_=self.run_case(fixture,crashed=True,allow_crash=False)
             self.assertEqual(report['ended'],0)
             with self.assertRaises(RuntimeError):require_cleanup(report)
 
