@@ -16,7 +16,7 @@ committed content before a draft becomes clean. A stale confirmation, a
 changed generation, a revoked buffer or a closed buffer is rejected. This is
 the contract a Zed adapter or a mobile editor adapter must use.
 
-This is a headless contract with unit tests. It does not claim that Zed is
-already embedded, that remote file transport is complete, or that mobile
-native input has passed. Those remain P4.3/P4.5 integration and real-device
-acceptance work.
+The [desktop integration](zed-adapter-closed-loop.md) uses this state
+through the [Zed adapter](zed-adapter.md). The model tests exercise the
+state transitions independently of native input. Mobile input still needs
+separate device acceptance.

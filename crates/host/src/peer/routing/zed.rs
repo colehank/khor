@@ -12,13 +12,13 @@ use khor_workbench::{
 };
 use std::{
     collections::BTreeMap,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
 pub const ZED_WORKSPACE_VERSION: u32 = 1;
 const MAX_RESOURCE: usize = 512;
-pub(super) const MAX_CONTENT: usize = 128 * 1024;
+pub(super) const MAX_CONTENT: usize = khor_workbench::git::DOCUMENT_LIMIT;
 const MAX_LEASES: usize = 64;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,28 +88,32 @@ pub struct ZedWorkspaceRelease {
 
 #[derive(Clone)]
 struct Grant {
-    peer: String,
+    id: String,
+    gateway: String,
     until: SystemTime,
 }
 
 #[derive(Clone)]
 struct Workspace {
     generation: String,
-    git: GitWorkspace,
+    source: PathBuf,
     grants: BTreeMap<String, Grant>,
 }
 
-#[derive(Clone)]
 struct Lease {
+    _slot: tokio::sync::OwnedSemaphorePermit,
     peer: String,
     workspace: String,
+    resource: String,
+    grant_id: String,
+    gateway: String,
     generation: String,
     writable: bool,
 }
 
 /// In-memory execution handles restored from the durable ResourceGraph
 /// publication. The catalog remains the authority. This registry only keeps
-/// open GitWorkspace handles and short-lived leases out of the wire format.
+/// private owner paths and short-lived leases out of the wire format.
 #[derive(Default)]
 pub(crate) struct ZedRegistry {
     workspaces: BTreeMap<String, Workspace>,
@@ -155,6 +159,10 @@ fn document_target(node: &str, resource: &str, generation: &str) -> Result<Docum
 }
 
 impl ZedRegistry {
+    pub(in crate::peer) fn lease_capacity() -> Arc<Semaphore> {
+        Arc::new(Semaphore::new(MAX_LEASES))
+    }
+
     fn restore(
         &mut self,
         publication: crate::peer::catalog::sources::WorkspacePublication,
@@ -164,45 +172,29 @@ impl ZedRegistry {
         {
             return invalid("invalid Zed workspace publication");
         }
-        let Ok(git) = GitWorkspace::open(&publication.source) else {
-            self.workspaces.remove(&publication.id);
-            self.leases
-                .retain(|_, lease| lease.workspace != publication.id);
-            return Ok(());
-        };
+        // Never invoke Git in unrelated (or unauthorized) publications.
         let grants = publication
             .grants
             .into_iter()
-            .map(|(peer, until_ms)| {
-                let peer = peer.to_string();
+            .map(|access| {
                 (
-                    peer.clone(),
+                    access.subject,
                     Grant {
-                        peer,
-                        until: SystemTime::UNIX_EPOCH + Duration::from_millis(until_ms),
+                        id: access.id,
+                        gateway: access.gateway,
+                        until: SystemTime::UNIX_EPOCH + Duration::from_millis(access.until_ms),
                     },
                 )
             })
             .collect();
-        let id = publication.id;
-        let generation = publication.generation;
-        if let Some(workspace) = self.workspaces.get_mut(&id) {
-            if workspace.generation != generation {
-                self.leases.retain(|_, lease| lease.workspace != id);
-            }
-            workspace.generation = generation;
-            workspace.git = git;
-            workspace.grants = grants;
-        } else {
-            self.workspaces.insert(
-                id,
-                Workspace {
-                    generation,
-                    git,
-                    grants,
-                },
-            );
-        }
+        self.workspaces.insert(
+            publication.id,
+            Workspace {
+                generation: publication.generation,
+                source: publication.source,
+                grants,
+            },
+        );
         Ok(())
     }
 
@@ -223,10 +215,11 @@ impl ZedRegistry {
                 .get(&lease.workspace)
                 .is_some_and(|workspace| {
                     workspace.generation == lease.generation
-                        && workspace
-                            .grants
-                            .get(&lease.peer)
-                            .is_some_and(|grant| grant.until > now)
+                        && workspace.grants.get(&lease.peer).is_some_and(|grant| {
+                            grant.until > now
+                                && grant.id == lease.grant_id
+                                && grant.gateway == lease.gateway
+                        })
                 })
         });
         Ok(())
@@ -244,7 +237,7 @@ impl ZedRegistry {
         peer: DeviceId,
         workspace: &str,
         generation: &str,
-    ) -> Result<GitWorkspace> {
+    ) -> Result<(&Path, &Grant)> {
         let workspace = self
             .workspaces
             .get(workspace)
@@ -256,16 +249,27 @@ impl ZedRegistry {
             .grants
             .get(&peer.to_string())
             .ok_or("Zed workspace grant denied")?;
-        if grant.peer != peer.to_string() || grant.until <= SystemTime::now() {
+        if grant.until <= SystemTime::now() {
             return invalid("Zed workspace grant expired");
         }
-        Ok(workspace.git.clone())
+        Ok((&workspace.source, grant))
     }
 
-    fn open(&mut self, peer: DeviceId, request: &ZedWorkspaceOpen) -> Result<ZedWorkspaceDocument> {
+    fn open(
+        &mut self,
+        slots: &Arc<Semaphore>,
+        peer: DeviceId,
+        request: &ZedWorkspaceOpen,
+    ) -> Result<ZedWorkspaceDocument> {
         check_version(request.version)?;
         let (workspace_id, path) = parse_resource(&request.resource)?;
-        let git = self.authorization(peer, workspace_id, &request.generation)?;
+        let (source, grant) = self.authorization(peer, workspace_id, &request.generation)?;
+        let slot = slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "Zed workspace lease capacity")?;
+        let git =
+            GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}"))?;
         let target = document_target(&request.node, path, &request.generation)?;
         let buffer = git
             .open_buffer(target, request.writable)
@@ -273,15 +277,19 @@ impl ZedRegistry {
         if buffer.content().len() > MAX_CONTENT {
             return invalid("Zed document exceeds size limit");
         }
-        if self.leases.len() >= MAX_LEASES {
-            return invalid("Zed workspace lease capacity");
+        if grant.until <= SystemTime::now() {
+            return invalid("Zed workspace grant expired");
         }
         let lease = khor_protocol::token()?;
         self.leases.insert(
             lease.clone(),
             Lease {
+                _slot: slot,
                 peer: peer.to_string(),
                 workspace: workspace_id.to_owned(),
+                resource: request.resource.clone(),
+                grant_id: grant.id.clone(),
+                gateway: grant.gateway.clone(),
                 generation: request.generation.clone(),
                 writable: request.writable,
             },
@@ -297,14 +305,14 @@ impl ZedRegistry {
         })
     }
 
-    fn lease_git(
+    fn lease_source(
         &self,
         peer: DeviceId,
         resource: &str,
         generation: &str,
         lease: &str,
         write: bool,
-    ) -> Result<GitWorkspace> {
+    ) -> Result<&Path> {
         let (workspace_id, _) = parse_resource(resource)?;
         let current = self
             .leases
@@ -312,6 +320,7 @@ impl ZedRegistry {
             .ok_or("Zed workspace lease missing")?;
         if current.peer != peer.to_string()
             || current.workspace != workspace_id
+            || current.resource != resource
             || current.generation != generation
         {
             return invalid("Zed workspace lease mismatch");
@@ -319,50 +328,24 @@ impl ZedRegistry {
         if write && !current.writable {
             return invalid("Zed workspace lease is read-only");
         }
-        self.authorization(peer, workspace_id, generation)
-    }
-
-    fn save(&self, peer: DeviceId, request: &ZedWorkspaceSave) -> Result<ZedWorkspaceDocument> {
-        check_version(request.version)?;
-        if request.content.len() > MAX_CONTENT {
-            return invalid("Zed document exceeds size limit");
+        let (source, grant) = self.authorization(peer, workspace_id, generation)?;
+        if current.grant_id != grant.id || current.gateway != grant.gateway {
+            return invalid("Zed workspace authority changed");
         }
-        let git = self.lease_git(
-            peer,
-            &request.resource,
-            &request.generation,
-            &request.lease,
-            true,
-        )?;
-        let (_, path) = parse_resource(&request.resource)?;
-        let target = document_target(&request.node, path, &request.generation)?;
-        let remote = git
-            .save(&SaveRequest {
-                target,
-                expected_revision: request.expected_revision.clone(),
-                content: request.content.clone(),
-            })
-            .map_err(|e| format!("Zed save failed: {e:?}"))?;
-        Ok(ZedWorkspaceDocument {
-            version: ZED_WORKSPACE_VERSION,
-            node: request.node.clone(),
-            resource: request.resource.clone(),
-            generation: request.generation.clone(),
-            lease: request.lease.clone(),
-            revision: remote.revision,
-            content: remote.content,
-        })
+        Ok(source)
     }
 
     fn diff(&self, peer: DeviceId, request: &ZedWorkspaceDiff) -> Result<ZedWorkspaceDiffReply> {
         check_version(request.version)?;
-        let git = self.lease_git(
+        let source = self.lease_source(
             peer,
             &request.resource,
             &request.generation,
             &request.lease,
             false,
         )?;
+        let git =
+            GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}"))?;
         let (_, path) = parse_resource(&request.resource)?;
         let patch = git
             .diff(Path::new(path))
@@ -388,6 +371,7 @@ impl ZedRegistry {
             .ok_or("Zed workspace lease missing")?;
         if lease.peer != peer.to_string()
             || lease.workspace != workspace_id
+            || lease.resource != request.resource
             || lease.generation != request.generation
         {
             return invalid("Zed workspace lease mismatch");
@@ -398,21 +382,21 @@ impl ZedRegistry {
 }
 
 impl PeerHost {
-    pub(crate) fn sync_zed_workspaces(&self) -> Result<()> {
-        let Some(root) = self.catalog_root.as_ref() else {
-            return error("catalog disabled");
-        };
-        let publications = crate::peer::catalog::sources::workspace_publications(root, self.id)?;
-        self.zed_workspaces
+    // Reload inside the registry lock so a delayed snapshot from a concurrent
+    // request cannot restore an already invalidated workspace or lease.
+    fn zed_registry(&self, live: bool) -> Result<std::sync::MutexGuard<'_, ZedRegistry>> {
+        let mut registry = self
+            .zed_workspaces
             .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?
-            .sync(publications)
+            .map_err(|_| "Zed workspace registry poisoned")?;
+        registry.sync(crate::peer::catalog::sources::workspace_publications(
+            self, live,
+        )?)?;
+        Ok(registry)
     }
 
-    fn sync_live_zed_workspaces(&self) -> Result<()> {
-        let root = self.catalog_root.as_ref().ok_or("catalog disabled")?;
-        crate::peer::catalog::sources::require_live_gateway(root)?;
-        self.sync_zed_workspaces()
+    pub(crate) fn sync_zed_workspaces(&self) -> Result<()> {
+        self.zed_registry(false).map(drop)
     }
 
     /// Register a repository on this execution device and return its generation.
@@ -448,11 +432,8 @@ impl PeerHost {
         request: ZedWorkspaceOpen,
     ) -> Result<ZedWorkspaceDocument> {
         check_node(&request.node, self.id)?;
-        self.sync_live_zed_workspaces()?;
-        self.zed_workspaces
-            .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?
-            .open(peer, &request)
+        self.zed_registry(true)?
+            .open(&self.zed_slots, peer, &request)
     }
 
     pub(super) fn zed_save(
@@ -461,11 +442,49 @@ impl PeerHost {
         request: ZedWorkspaceSave,
     ) -> Result<ZedWorkspaceDocument> {
         check_node(&request.node, self.id)?;
-        self.sync_live_zed_workspaces()?;
-        self.zed_workspaces
-            .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?
-            .save(peer, &request)
+        check_version(request.version)?;
+        if request.content.len() > MAX_CONTENT {
+            return invalid("Zed document exceeds size limit");
+        }
+        // Drop the registry lock during Git and filesystem work. An expired
+        // or replaced grant must not survive a slow staging write.
+        let admitted_source = || -> Result<PathBuf> {
+            Ok(self
+                .zed_registry(true)?
+                .lease_source(
+                    peer,
+                    &request.resource,
+                    &request.generation,
+                    &request.lease,
+                    true,
+                )?
+                .to_owned())
+        };
+        let source = admitted_source()?;
+        let git =
+            GitWorkspace::open_published(&source).map_err(|e| format!("Zed workspace: {e:?}"))?;
+        let (_, path) = parse_resource(&request.resource)?;
+        let target = document_target(&request.node, path, &request.generation)?;
+        let save = SaveRequest {
+            target,
+            expected_revision: request.expected_revision,
+            content: request.content,
+        };
+        let remote = git
+            .save_if(&save, || admitted_source().is_ok_and(|live| live == source))
+            .map_err(|e| format!("Zed save failed: {e:?}"))?;
+        if admitted_source()? != source {
+            return invalid("Zed workspace changed before confirmation");
+        }
+        Ok(ZedWorkspaceDocument {
+            version: ZED_WORKSPACE_VERSION,
+            node: request.node,
+            resource: request.resource,
+            generation: request.generation,
+            lease: request.lease,
+            revision: remote.revision,
+            content: remote.content,
+        })
     }
 
     pub(super) fn zed_diff(
@@ -474,20 +493,26 @@ impl PeerHost {
         request: ZedWorkspaceDiff,
     ) -> Result<ZedWorkspaceDiffReply> {
         check_node(&request.node, self.id)?;
-        self.sync_live_zed_workspaces()?;
-        self.zed_workspaces
-            .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?
-            .diff(peer, &request)
+        self.zed_registry(true)?.diff(peer, &request)
+    }
+
+    /// A lease check neither renews the grant nor opens a file or runs Git.
+    pub(super) fn zed_check(&self, peer: DeviceId, request: ZedWorkspaceDiff) -> Result<()> {
+        check_version(request.version)?;
+        check_node(&request.node, self.id)?;
+        self.zed_registry(true)?.lease_source(
+            peer,
+            &request.resource,
+            &request.generation,
+            &request.lease,
+            false,
+        )?;
+        Ok(())
     }
 
     pub(super) fn zed_release(&self, peer: DeviceId, request: ZedWorkspaceRelease) -> Result<()> {
         check_node(&request.node, self.id)?;
-        self.sync_live_zed_workspaces()?;
-        self.zed_workspaces
-            .lock()
-            .map_err(|_| "Zed workspace registry poisoned")?
-            .release(peer, &request)
+        self.zed_registry(true)?.release(peer, &request)
     }
 }
 
@@ -563,6 +588,7 @@ mod durable_tests {
             .lock()
             .unwrap()
             .open(
+                &restarted.zed_slots,
                 visitor.id(),
                 &ZedWorkspaceOpen {
                     version: ZED_WORKSPACE_VERSION,
@@ -574,17 +600,20 @@ mod durable_tests {
             )
             .unwrap();
         assert_eq!(opened.content, "persisted\n");
+        assert_eq!(restarted.zed_slots.available_permits(), MAX_LEASES - 1);
         drop(service);
 
         restarted
             .revoke_zed_workspace("persisted", Some(visitor.id()))
             .unwrap();
+        assert_eq!(restarted.zed_slots.available_permits(), MAX_LEASES);
         assert!(
             restarted
                 .zed_workspaces
                 .lock()
                 .unwrap()
                 .open(
+                    &restarted.zed_slots,
                     visitor.id(),
                     &ZedWorkspaceOpen {
                         version: ZED_WORKSPACE_VERSION,

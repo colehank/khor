@@ -1,29 +1,27 @@
-# Git workspace slice
+# Git workspace on the execution device
 
-`khor-workbench::git::GitWorkspace` is the first executable P4.3 boundary. It
-keeps repository access outside the editor widget and delegates Git's object
-and status semantics to the installed `git` binary.
+`khor-workbench::git::GitWorkspace` owns repository access for the editor.
+It delegates object hashing, status and diff to the execution device's Git.
+The remote editor never checks out files on the viewing device.
 
-The slice provides four operations.
-
+- `open` resolves a local Git worktree. `open_published` retains the exact
+  published directory as the file boundary, even for a workspace nested
+  inside a larger repository.
 - `status` returns machine-readable changed paths and their status.
-- `diff` returns a colourless patch for one repository-relative file.
-- `open_buffer` reads one file and creates the backend-neutral `EditorBuffer`
-  with a Git content hash as its confirmed revision.
-- `save` compares that revision before writing and returns the new revision.
+- `diff` returns a colourless patch for one validated literal file path.
+- `open_buffer` creates an `EditorBuffer` with the Git hash of the exact
+  bytes read as its confirmed revision.
+- `save` handles an authorized local request. The Unix workspace service
+  uses `save_if` with a live authorization check before publication.
 
-The path is validated before any process or filesystem operation. Absolute paths,
-parent traversal, directories and missing files are rejected. A stale hash is
-reported as `StaleRevision` and cannot overwrite an external edit. The editor
-still decides whether the request is writable, dirty, conflicted, revoked or
-closed. Git does not grant authority.
+The execution device rejects traversal, absolute paths, links, Git metadata,
+directories and missing files. A changed revision detected during validation
+produces a conflict. Unix saves coordinate cooperating writers and publish a
+complete replacement through a private staging directory. An external writer
+that ignores the lock can still race the last check and rename. An ambiguous
+result requires the user to reconcile before any further save.
 
-This is a real local worktree bridge, not the final Zed integration. A Zed view
-can consume `EditorBuffer` and forward its save request through this boundary.
-The repository still does not vendor Zed's GPL editor or construct a GPUI
-`Editor::for_buffer`. That work requires the separate dependency/licence and
-native-window decision recorded in `docs/research/zed-editor.md`. Therefore this
-slice must not be marked as full P4.3 completion or as mobile support.
-
-The unit tests create an actual temporary Git repository and exercise status,
-diff, open, save, stale-write rejection and path traversal.
+See the [desktop editing workflow](zed-adapter-closed-loop.md) for the
+publication boundary, permission checks and renderer. The
+[replay procedure](../../tests/editor/README.md) separates temporary
+repository tests from authenticated transport and native device tests.

@@ -5,16 +5,22 @@
 //! contract. A Zed view can consume [`EditorBuffer`] without gaining a second
 //! file or authorization model.
 
+#[cfg(unix)]
+mod publication;
+
 use crate::{
     editor::{DocumentTarget, EditorBuffer, RemoteVersion, SaveError, SaveRequest},
     zed::ZedRemoteWorkspace,
 };
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
+
+pub const DOCUMENT_LIMIT: usize = 128 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitWorkspace {
@@ -116,13 +122,33 @@ impl GitWorkspace {
         Ok(Self { root })
     }
 
+    /// Keep the exact, canonical directory that was published, including
+    /// when it is a subdirectory of a larger repository.
+    pub fn open_published(path: &Path) -> Result<Self, GitError> {
+        if fs::canonicalize(path).map_err(GitError::Io)? != path {
+            return Err(GitError::InvalidPath);
+        }
+        let repository = Self::open(path)?;
+        if path
+            .strip_prefix(repository.root())
+            .map_err(|_| GitError::InvalidPath)?
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+        {
+            return Err(GitError::InvalidPath);
+        }
+        Ok(Self {
+            root: path.to_owned(),
+        })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
 
     /// Return the repository state using porcelain v1's machine-readable form.
     pub fn status(&self) -> Result<Vec<GitFile>, GitError> {
-        let output = Self::git_at(&self.root, ["status", "--porcelain=v1", "-z"])?;
+        let output = Self::git_at(&self.root, ["status", "--porcelain=v1", "-z", "--", "."])?;
         let bytes = output.into_bytes();
         let mut fields = bytes.split(|byte| *byte == 0).peekable();
         let mut files = Vec::new();
@@ -165,22 +191,44 @@ impl GitWorkspace {
         writable: bool,
     ) -> Result<EditorBuffer, GitError> {
         let relative = self.relative_file(Path::new(&target.resource))?;
-        let path = self.root.join(&relative);
-        let content = fs::read_to_string(&path).map_err(GitError::Io)?;
-        let revision = self.revision(&relative)?;
+        #[cfg(unix)]
+        let file = publication::open(&self.root, &relative)?;
+        #[cfg(not(unix))]
+        let file = fs::File::open(self.root.join(&relative)).map_err(GitError::Io)?;
+        let content = read_document(&file)?;
+        let revision = self.hash(&content)?;
         EditorBuffer::open(target, revision, content, writable).ok_or(GitError::InvalidOutput)
     }
 
-    /// Save an editor request only when the file still has the requested base revision.
+    /// A verified save is never replayed, including after a lost confirmation.
     pub fn save(&self, request: &SaveRequest) -> Result<RemoteVersion, GitError> {
-        let relative = self.relative_file(Path::new(&request.target.resource))?;
-        let current = self.revision(&relative)?;
-        if current != request.expected_revision {
-            return Err(GitError::StaleRevision);
+        self.save_if(request, || true)
+    }
+
+    /// Re-check the backing lease after slow staging I/O and before publication.
+    pub fn save_if(
+        &self,
+        request: &SaveRequest,
+        admitted: impl FnMut() -> bool,
+    ) -> Result<RemoteVersion, GitError> {
+        if request.content.len() > DOCUMENT_LIMIT {
+            return Err(GitError::InvalidOutput);
         }
-        let path = self.root.join(&relative);
-        fs::write(&path, request.content.as_bytes()).map_err(GitError::Io)?;
-        let revision = self.revision(&relative)?;
+        let relative = self.relative_file(Path::new(&request.target.resource))?;
+        let revision = self.hash(&request.content)?;
+        #[cfg(unix)]
+        publication::save(self, &relative, request, admitted)?;
+        #[cfg(not(unix))]
+        {
+            let mut admitted = admitted;
+            // The authenticated workspace service is currently Unix-only.
+            let path = self.root.join(&relative);
+            let current = read_document(&fs::File::open(&path).map_err(GitError::Io)?)?;
+            if !admitted() || self.hash(&current)? != request.expected_revision {
+                return Err(GitError::StaleRevision);
+            }
+            fs::write(&path, &request.content).map_err(GitError::Io)?;
+        }
         Ok(RemoteVersion {
             revision,
             content: request.content.clone(),
@@ -195,6 +243,7 @@ impl GitWorkspace {
             vec![
                 "diff".into(),
                 "--no-ext-diff".into(),
+                "--no-textconv".into(),
                 "--no-color".into(),
                 "--".into(),
                 relative.as_os_str().to_owned(),
@@ -202,27 +251,54 @@ impl GitWorkspace {
         )
     }
 
-    fn revision(&self, relative: &Path) -> Result<String, GitError> {
-        Ok(Self::git_at(
-            &self.root,
-            vec![
-                "hash-object".into(),
-                "--no-filters".into(),
-                "--".into(),
-                relative.as_os_str().to_owned(),
-            ],
-        )?
-        .trim()
-        .to_owned())
+    // Derive the version from the exact checked bytes. Reopening a path
+    // after the read can attach another writer's revision to our snapshot.
+    fn hash(&self, content: &str) -> Result<String, GitError> {
+        let mut child = Command::new("git")
+            .args(["hash-object", "--no-filters", "--stdin"])
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(GitError::Io)?;
+        let sent = child
+            .stdin
+            .take()
+            .expect("piped stdin")
+            .write_all(content.as_bytes());
+        let output = child.wait_with_output().map_err(GitError::Io)?;
+        sent.map_err(GitError::Io)?;
+        let digest = String::from_utf8(output.stdout).map_err(|_| GitError::InvalidOutput)?;
+        let digest = digest.trim();
+        if !output.status.success()
+            || !matches!(digest.len(), 40 | 64)
+            || !digest.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(GitError::InvalidOutput);
+        }
+        Ok(digest.to_owned())
     }
 
     fn relative_file(&self, path: &Path) -> Result<PathBuf, GitError> {
-        if path.as_os_str().is_empty() || path.is_absolute() {
+        if path.as_os_str().is_empty()
+            || path.is_absolute()
+            || fs::canonicalize(&self.root).map_err(GitError::Io)? != self.root
+        {
             return Err(GitError::InvalidPath);
         }
         let mut relative = PathBuf::new();
         for component in path.components() {
             match component {
+                Component::Normal(value)
+                    if value.eq_ignore_ascii_case(".git")
+                        || value
+                            .as_encoded_bytes()
+                            .get(..11)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b".khor-edit-")) =>
+                {
+                    return Err(GitError::InvalidPath);
+                }
                 Component::Normal(value) => relative.push(value),
                 Component::CurDir => {}
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
@@ -246,7 +322,12 @@ impl GitWorkspace {
                 return Err(GitError::NotFile);
             }
         }
-        if fs::symlink_metadata(&full).map_err(GitError::Io)?.is_file() {
+        let metadata = fs::symlink_metadata(&full).map_err(GitError::Io)?;
+        #[cfg(unix)]
+        if metadata.is_file() && std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+            return Err(GitError::InvalidPath);
+        }
+        if metadata.is_file() {
             Ok(relative)
         } else {
             Err(GitError::NotFile)
@@ -265,6 +346,7 @@ impl GitWorkspace {
             .collect::<Vec<_>>()
             .join(" ");
         let output = Command::new("git")
+            .arg("--literal-pathspecs")
             .args(&args)
             .current_dir(directory)
             .output()
@@ -279,6 +361,17 @@ impl GitWorkspace {
         }
         String::from_utf8(output.stdout).map_err(|_| GitError::InvalidOutput)
     }
+}
+
+fn read_document(file: &fs::File) -> Result<String, GitError> {
+    let mut content = String::new();
+    file.take(DOCUMENT_LIMIT as u64 + 1)
+        .read_to_string(&mut content)
+        .map_err(GitError::Io)?;
+    if content.len() > DOCUMENT_LIMIT {
+        return Err(GitError::InvalidOutput);
+    }
+    Ok(content)
 }
 
 fn status_from_codes(index: u8, worktree: u8) -> GitStatus {
@@ -418,6 +511,287 @@ mod tests {
             ),
             Err(GitError::InvalidPath)
         ));
+    }
+
+    #[test]
+    fn published_subdirectory_never_expands_to_the_repository() {
+        let dir = repository();
+        let child = dir.path().canonicalize().unwrap().join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("README.md"), "selected").unwrap();
+        fs::write(dir.path().join("README.md"), "outside").unwrap();
+        let workspace = GitWorkspace::open_published(&child).unwrap();
+        assert_eq!(workspace.root(), child);
+        assert_eq!(
+            workspace.open_buffer(target(), false).unwrap().content(),
+            "selected"
+        );
+        assert_eq!(workspace.status().unwrap().len(), 1);
+        assert_eq!(workspace.diff("README.md").unwrap(), "");
+    }
+
+    #[test]
+    fn git_metadata_cannot_be_a_document() {
+        let dir = repository();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut chosen = target();
+        chosen.resource = ".git/config".into();
+        assert!(matches!(
+            workspace.open_buffer(chosen, false),
+            Err(GitError::InvalidPath)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn published_file_names_are_literal_pathspecs_and_never_hard_links() {
+        let dir = repository();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        fs::write(dir.path().join("*"), "literal").unwrap();
+        fs::write(dir.path().join("README.md"), "unrelated change").unwrap();
+        assert_eq!(workspace.diff("*").unwrap(), "");
+        fs::hard_link(dir.path().join("README.md"), dir.path().join("link")).unwrap();
+        assert!(matches!(
+            workspace.open_buffer(target(), false),
+            Err(GitError::InvalidPath)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_rechecks_authority_and_external_updates_after_staging() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("replacement".into()).unwrap();
+        let request = doc.save_request().unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        assert!(matches!(
+            workspace.save_if(&request, || {
+                let stage = fs::read_dir(dir.path())
+                    .unwrap()
+                    .flatten()
+                    .find(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".khor-edit-")
+                    })
+                    .unwrap();
+                let metadata = stage.metadata().unwrap();
+                assert_eq!(
+                    metadata.mode() & 0o077,
+                    0,
+                    "staged drafts are private until authorization"
+                );
+                assert!(workspace.diff(stage.file_name()).is_err());
+                false
+            }),
+            Err(GitError::Save(SaveError::Revoked))
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "base\n");
+        assert!(workspace.status().unwrap().is_empty());
+        assert!(matches!(
+            workspace.save_if(&request, || {
+                fs::write(&path, "race\n").unwrap();
+                true
+            }),
+            Err(GitError::StaleRevision)
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "race\n");
+        assert_eq!(doc.content(), "replacement");
+        assert!(doc.is_dirty());
+        fs::write(&path, "base\n").unwrap();
+        assert!(matches!(
+            workspace.save_if(&request, || {
+                let next = dir.path().join("alternate");
+                fs::write(&next, "base\n").unwrap();
+                fs::rename(next, &path).unwrap();
+                true
+            }),
+            Err(GitError::StaleRevision)
+        ));
+        assert!(workspace.status().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_expiry_at_publication_and_cleans_its_unpublished_draft() {
+        use std::{cell::Cell, os::unix::fs::MetadataExt};
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("must stay private".to_owned()).unwrap();
+        let checks = Cell::new(0usize);
+        let result = workspace.save_if(&doc.save_request().unwrap(), || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 1 {
+                return true;
+            }
+            let private = fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".khor-edit-")
+                })
+                .unwrap();
+            assert!(private.file_type().unwrap().is_dir());
+            assert_eq!(private.metadata().unwrap().mode() & 0o077, 0);
+            false
+        });
+        assert_eq!(checks.get(), 2);
+        assert!(matches!(result, Err(GitError::Save(SaveError::Revoked))));
+        assert_eq!(fs::read_to_string(path).unwrap(), "base\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_failed_rename_never_retries_or_leaves_an_exposed_draft() {
+        use std::cell::Cell;
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("must stay private".to_owned()).unwrap();
+        let checks = Cell::new(0usize);
+        let displaced = dir.path().join("external");
+        let result = workspace.save_if(&doc.save_request().unwrap(), || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                fs::rename(&path, &displaced).unwrap();
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("other"), "someone else").unwrap();
+            }
+            true
+        });
+        assert!(matches!(result, Err(GitError::Io(_))));
+        assert_eq!(checks.get(), 2);
+        assert_eq!(fs::read_to_string(displaced).unwrap(), "base\n");
+        assert_eq!(
+            fs::read_to_string(path.join("other")).unwrap(),
+            "someone else"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn save_never_drops_an_extended_acl_on_mac() {
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("replacement".into()).unwrap();
+        let request = doc.save_request().unwrap();
+        assert!(
+            Command::new("/bin/chmod")
+                .args(["+a", "everyone allow read"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let outcome = workspace.save(&request);
+        assert!(
+            Command::new("/bin/chmod")
+                .arg("-N")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(outcome.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "base\n");
+    }
+
+    #[test]
+    fn refuses_oversized_document_before_hashing_or_writing() {
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let doc = workspace.open_buffer(target(), true).unwrap();
+        let request = SaveRequest {
+            target: target(),
+            expected_revision: doc.revision().into(),
+            content: "x".repeat(DOCUMENT_LIMIT + 1),
+        };
+        assert!(workspace.save(&request).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "base\n");
+        fs::write(path, &request.content).unwrap();
+        assert!(workspace.open_buffer(target(), true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_publishes_a_complete_inode_without_exposing_truncation() {
+        use std::{io::Read, os::unix::fs::PermissionsExt};
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        let mut reader = fs::File::open(&path).unwrap();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("replacement".into()).unwrap();
+        let confirmed = workspace.save(&doc.save_request().unwrap()).unwrap();
+        let mut old = String::new();
+        reader.read_to_string(&mut old).unwrap();
+        // NFS can keep a .nfs* name until every reader of the replaced
+        // inode has closed it. Inspect the worktree after releasing ours.
+        drop(reader);
+        assert_eq!(old, "base\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "replacement");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(
+            workspace.open_buffer(target(), true).unwrap().revision(),
+            confirmed.revision
+        );
+        assert_eq!(workspace.status().unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_respects_conflicting_writer_and_refuses_replaced_targets() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("replacement".into()).unwrap();
+        let request = doc.save_request().unwrap();
+        let writer = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        writer.try_lock().unwrap();
+        assert!(workspace.save(&request).is_err());
+        drop(writer);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(workspace.save(&request).is_err());
+        let original = dir.path().join("original");
+        fs::rename(&path, &original).unwrap();
+        symlink(&original, &path).unwrap();
+        assert!(workspace.save(&request).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&original, &path).unwrap();
+        assert!(workspace.save(&request).is_err());
+        fs::remove_file(&path).unwrap();
+        let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        assert!(workspace.save(&request).is_err());
+        drop(socket);
+        assert_eq!(fs::read_to_string(&original).unwrap(), "base\n");
     }
 
     #[test]
