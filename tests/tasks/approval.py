@@ -17,8 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'routing'))
 from egress import run
 
 
-def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
+def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None, alternate_task=None, rollback_phase=None):
     client_bin = client_bin or task_bin
+    ttl = 600 if alternate_task else 30
     root = Path(tempfile.mkdtemp(prefix='approvals-', dir=parent))
     os.chmod(root, 0o700)
     counts = []
@@ -55,6 +56,55 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         ready.close()
         assert line, 'Host exited before ready'
         return process,json.loads(line)['addresses'][0]
+    def cross_version(phase, check):
+        nonlocal bp, baddr
+        if alternate_task is None or rollback_phase not in (None, phase):
+            return
+        failures, observations = [], []
+        for binary in (alternate_task, task_bin):
+            bp.terminate(); bp.wait(timeout=8)
+            bp, rebound = serve(binary, b, baddr)
+            assert rebound == baddr
+            try:
+                check()
+                observations.append({'binary':str(binary),'passed':True})
+            except Exception as error:
+                failures.append(error)
+                observations.append({'binary':str(binary),'passed':False,'error':type(error).__name__})
+            (root / ('rollback-' + phase + '.json')).write_text(json.dumps(observations)+'\n')
+        if failures:
+            raise failures[0]
+    def pending_check(manifest, original):
+        assert ok({'op':'manifest_lookup','request':'original-manifest'})['manifest']==manifest
+        assert not ok({'op':'manifest_lookup','request':'original-manifest'})['applicable']
+        assert coord(original)['state']=='denied'
+        assert coord({'op':'approve','request':{'manifest':manifest['id'],
+            'request':'rollback-ungranted','until':int(time.time())+ttl-10}})['state']=='denied'
+    def rollback_recovery(phase, old_manifest, old_decision=None):
+        # Service startup removes non-workspace publication grants. Reauthorization
+        # is explicit and changes the body-authority fingerprint; old intent stays stale.
+        if phase == 'revoked':
+            run(route_bin,'pair',b,cid)
+        run(route_bin,'grant-route',b,'route',aid,ttl*1000)
+        assert not ok({'op':'manifest','manifest':old_manifest['id']},True)['applicable']
+        if old_decision:
+            old = ok({'op':'approval_lookup','request':'original-decision'})
+            assert old['id']==old_decision and not old['applicable']
+        assert coord(prepare(task1,artifact,'rollback-stale-artifact-'+phase))['state']=='denied'
+        assert counts==['/artifact'], 'old task must not be automatically replayed'
+        recovery_task,recovery_artifact=task('rollback-new-task-'+phase)
+        assert recovery_task!=task1 and recovery_artifact!=artifact
+        fresh=ok(prepare(recovery_task,recovery_artifact,'rollback-fresh-'+phase))['manifest']
+        assert fresh['id'] != old_manifest['id']
+        ok({'op':'grant_approver','manifest':fresh['id'],'device':aid,'ttl_seconds':ttl},True)
+        accepted=ok({'op':'approve','request':{'manifest':fresh['id'],
+            'request':'rollback-fresh-decision-'+phase,'until':int(time.time())+ttl-5}})
+        assert accepted['applied'] and accepted['decision']['applicable']
+        assert counts==['/artifact','/artifact'], 'only one explicit new synthetic GET is allowed'
+        report={'passed':True,'phase':phase,'original_records_readable':True,
+            'old_authority_stale':True,'fresh_artifact_intent_and_explicit_approval':True,'original_task_replayed':False,'http_gets':2}
+        (root/'result.json').write_text(json.dumps(report)+'\n')
+        print(json.dumps(report))
     def rpc(action,admin=False):
         nonlocal serial
         serial += 1
@@ -93,8 +143,8 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         _,caddr = serve(route_bin,c)
         choice = run(route_bin,'publish-route',b,'route',cid,caddr,'exit',exit_info['generation'],destination)
         bp,baddr = serve(task_bin,b)
-        run(route_bin,'grant-route',b,'route',aid,60000)
-        run(route_bin,'grant-exit',c,'exit',bid,aid,60000)
+        run(route_bin,'grant-route',b,'route',aid,max(60,ttl)*1000)
+        run(route_bin,'grant-exit',c,'exit',bid,aid,max(60,ttl)*1000)
         generation = confirmed({'op':'info'})['identity']['generation']
         assert coord({'op':'initialize'})['state']=='denied'
         assert ok({'op':'initialize'},True)['initialized']
@@ -103,19 +153,22 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         submitted = ok(original)
         manifest = submitted['manifest']
         assert submitted['applied']
+        cross_version('pending', lambda: pending_check(manifest, original))
+        if alternate_task and rollback_phase=='pending':
+            rollback_recovery('pending',manifest);return
         assert not ok(original)['applied']
         assert ok({'op':'manifest_lookup','request':'original-manifest'})['manifest']==manifest
         if client_bin == task_bin:
             assert confirmed({'op':'info'})['approval_inbox']==1
             inbox = {'op':'approval_inbox'}
             assert ok(inbox)=={'entry':None}
-            for choice in (False, True):
-                review = ok(prepare(task1, artifact, 'review-' + str(choice)))['manifest']
+            for review_choice in (False, True):
+                review = ok(prepare(task1, artifact, 'review-' + str(review_choice)))['manifest']
                 mid = review['id']
                 issue = {'op':'request_approval','device':aid,'manifest':mid}
                 assert coord(issue)['state']=='denied'
                 assert coord(issue,True)['state']=='denied'
-                grant = {'op':'grant_approver','manifest':mid,'device':aid,'ttl_seconds':30}
+                grant = {'op':'grant_approver','manifest':mid,'device':aid,'ttl_seconds':ttl}
                 ok(grant,True)
                 assert ok(inbox)=={'entry':None}
                 rid = ok(issue,True)['request']
@@ -125,20 +178,20 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
                 assert 'admission' not in json.dumps(entry) and entry['applicable']
                 assert entry['outcome']=={'state':'pending'}
                 assert ok({'op':'approval_inbox','after':mid})=={'entry':None}
-                answer = {'op':'resolve_review','manifest':mid,'request':rid,'approve':choice}
+                answer = {'op':'resolve_review','manifest':mid,'request':rid,'approve':review_choice}
                 assert coord(answer,True)['state']=='denied'
                 # Deliberately discard the first application reply. Only query its original request.
                 coord(answer)
                 status = {'op':'review_status','manifest':mid,'request':rid}
                 saved = ok(status)
-                assert saved['outcome']['state']==('approved' if choice else 'declined')
-                assert saved['applicable']==choice
+                assert saved['outcome']['state']==('approved' if review_choice else 'declined')
+                assert saved['applicable']==review_choice
                 assert ok(dict(status, device=aid),True)['outcome']==saved['outcome']
                 assert coord(dict(status, device=aid))['state']=='denied'
                 assert coord(answer)['state']=='rejected'
-                assert coord(dict(answer, approve=not choice))['state']=='rejected'
+                assert coord(dict(answer, approve=not review_choice))['state']=='rejected'
                 assert coord({'op':'approve','request':{'request':'bypass','manifest':mid,'until':entry['until']}})['state']=='rejected'
-                if choice:
+                if review_choice:
                     assert ok({'op':'approval','decision':saved['outcome']['decision']})['applicable']
                 ok(dict(grant,ttl_seconds=0),True)
                 assert ok(inbox)=={'entry':None} and coord(status)['state']=='denied'
@@ -150,9 +203,9 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
                 inspect_inbox(b, bid, baddr, ok, lambda name: ok(prepare(task1, artifact, name))['manifest'])
                 assert counts==['/artifact']
                 return
-        approve = {'op':'approve','request':{'manifest':manifest['id'],'request':'original-decision','until':int(time.time())+25}}
+        approve = {'op':'approve','request':{'manifest':manifest['id'],'request':'original-decision','until':int(time.time())+ttl-5}}
         assert coord(approve)['state']=='denied'
-        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':ttl},True)
         accepted = ok(approve)
         assert accepted['applied'] and accepted['decision']['applicable']
         assert not ok(approve)['applied']
@@ -160,6 +213,15 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         assert ok({'op':'approval_lookup','request':'original-decision'})['id']==decision
         changed = json.loads(json.dumps(approve)); changed['request']['until']-=1
         assert coord(changed)['state']=='rejected'
+        def approved_check():
+            assert ok({'op':'approval_lookup','request':'original-decision'})['id']==decision
+            assert not ok({'op':'approval_lookup','request':'original-decision'})['applicable']
+            assert not ok({'op':'approval','decision':decision})['applicable']
+            assert coord(approve)['state']=='denied'
+            assert coord(changed)['state']=='denied'
+        cross_version('approved', approved_check)
+        if alternate_task and rollback_phase=='approved':
+            rollback_recovery('approved',manifest,decision);return
         # Target C's authenticated pairing lifetime is independent from A/approver.
         # Prove the old approval was applicable immediately before withdrawing C.
         assert ok({'op':'approval','decision':decision},True)['applicable']
@@ -168,6 +230,12 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         assert not ok({'op':'approval','decision':decision},True)['applicable']
         assert not ok({'op':'manifest_lookup','request':'original-manifest'})['applicable']
         assert coord(approve)['state']=='denied'
+        def revoked_check():
+            assert not ok({'op':'approval','decision':decision},True)['applicable']
+            assert coord(approve)['state']=='denied'
+        cross_version('revoked', revoked_check)
+        if alternate_task and rollback_phase=='revoked':
+            rollback_recovery('revoked',manifest,decision);return
         run(route_bin,'pair',b,cid)
         assert not ok({'op':'manifest','manifest':manifest['id']},True)['applicable']
         assert not ok({'op':'approval','decision':decision},True)['applicable']
@@ -179,14 +247,14 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         original=prepare(task1,artifact,'after-target-repair')
         manifest=ok(original)['manifest']
         assert manifest['id']!=previous['id']
-        approve={'op':'approve','request':{'manifest':manifest['id'],'request':'after-target-decision','until':int(time.time())+25}}
+        approve={'op':'approve','request':{'manifest':manifest['id'],'request':'after-target-decision','until':int(time.time())+ttl-5}}
         assert coord(approve)['state']=='denied'
-        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':ttl},True)
         accepted=ok(approve);decision=accepted['decision']['id']
         assert accepted['decision']['applicable']
         # Native management discards the first response; only the original index is queried.
         lost = {'op':'coordination','action':{'op':'approve','request':{'manifest':manifest['id'],
-                'request':'lost-decision','until':int(time.time())+20}}}
+                'request':'lost-decision','until':int(time.time())+ttl-10}}}
         payload = json.dumps(lost).encode()
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
             connection.settimeout(5); connection.connect(str(b/'tasks'/'admin.sock'))
@@ -197,7 +265,7 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':0},True)
         assert not ok({'op':'approval','decision':decision})['applicable']
         assert coord(approve)['state']=='denied'
-        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)
+        ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':ttl},True)
         assert not ok({'op':'approval','decision':decision})['applicable']
         assert not ok(approve)['decision']['applicable']
         confirmed({'op':'progress_access','task':task1,'allowed':False},True)
@@ -216,7 +284,7 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
         assert not ok({'op':'approval','decision':short['id']},True)['applicable']
         assert not ok({'op':'approval_lookup','request':'expires'})['applicable']
         run(route_bin,'revoke',b,aid); run(route_bin,'pair',b,aid)
-        run(route_bin,'grant-route',b,'route',aid,60000)
+        run(route_bin,'grant-route',b,'route',aid,max(60,ttl)*1000)
         assert coord({'op':'manifest','manifest':fresh['id']})['state']=='denied'
         assert ok({'op':'manifest_lookup','request':'fresh-manifest'}) is None
         assert not ok({'op':'approval','decision':short['id']},True)['applicable']
