@@ -13,7 +13,19 @@ channel, so neither is forwarded as input.
 
 ## Isolated test
 
-The branch-only workflow runs on an ephemeral Ubuntu 24.04 GitHub runner.
+The Android workflow runs on an ephemeral Ubuntu 24.04 GitHub runner
+for Android and shared mobile changes pushed to `rebuild` or proposed in a
+same-repository PR targeting `rebuild`. Fork PRs are excluded. The workflow
+has read-only access to contents and no self-hosted job. Run its guard tests
+locally with `python3 -I tests/ci/rebuild_android.py`. This checks event
+routing only, without touching an SDK, emulator or attached device.
+
+To repeat a run on the same commit use
+`gh run rerun RUN_ID --repo colehank/khor`. If the workflow is also present
+on GitHub's default branch, a fresh run can be requested with
+`gh workflow run rebuild-android.yml --ref rebuild --repo colehank/khor`.
+A dispatch on any other ref fails the guard.
+
 It uses the installed API 36 SDK and NDK r29. The native minimum API remains
 24. The runner must already hold the SDK licenses required by the emulator
 and its x86_64 API 36 image. Missing packages may be installed with stdin
@@ -48,7 +60,7 @@ bounds and keeps pointers on the native side. Calls from Java and Kotlin
 run on one worker thread. A pending input permits checking only its
 original receipt. A refused file read does not cancel terminal authority.
 
-Only this second APK requests network access. The disposable runner creates
+This second APK requests network access. The disposable runner creates
 two independent fresh installations, one for a Task user and another for
 a reviewer. Each installation creates its own private device store. Only
 the public device ID, test steps and a public peer ID with a loopback port
@@ -69,10 +81,11 @@ The reviewer test runs the existing approval harness with an Android
 reviewer. The owner checks decline, reissue, approval and withdrawal
 against the actual request, without publishing anything.
 
-The isolated workflow is the execution entry point. It checks both packages
-and their ABI alignment, boots one fresh API 36 AVD and runs the probes.
-A passing emulator test does not provide evidence for WAN routing, a
-production device picker or approval UI, installed keyboards or hardware.
+The isolated workflow checks ABI alignment and boots a fresh API 36 AVD.
+It runs the two probes and exercises the regular workbench entry point in
+a separate test package. The remote probe drives approval over the ABI.
+The regular workbench test covers pairing, Task creation, terminal input,
+preview, Home, resume and revocation. It does not exercise the review UI.
 
 ## Everyday Android entry point
 

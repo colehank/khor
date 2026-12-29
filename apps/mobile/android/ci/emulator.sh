@@ -4,10 +4,8 @@
 set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
-[[ ${KHOR_HOSTED_ENV:-} == github-hosted && ${RUNNER_OS:-} == Linux &&
-   ${GITHUB_REPOSITORY:-} == colehank/khor &&
-   ${GITHUB_REF:-} == refs/heads/feat/rebuild-p45-android &&
-   ${GITHUB_EVENT_NAME:-} == push && $(uname -m) == x86_64 ]] || die "Not the isolated hosted Android job"
+[[ $(uname -m) == x86_64 ]] || die "Expected x86_64"
+python3 -I apps/mobile/android/ci/hosted.py
 
 sdk="${ANDROID_HOME:?No preinstalled SDK}"
 image='system-images;android-36;google_apis_ps16k;x86_64'

@@ -8,6 +8,7 @@ import time
 import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
+from hosted import require_hosted
 from remote import adb, devices, run
 
 PACKAGE = "dev.khor.rebuild.mobile.smoke"
@@ -205,12 +206,9 @@ def exercise(binary, root):
 
 
 def main(binary, apk):
-    if not __debug__ or any(os.environ.get(key) != value for key, value in {
-        "KHOR_HOSTED_ENV": "github-hosted", "RUNNER_OS": "Linux",
-        "GITHUB_REPOSITORY": "colehank/khor", "GITHUB_REF": "refs/heads/feat/rebuild-p45-android",
-        "GITHUB_EVENT_NAME": "push", "ANDROID_SERIAL": "emulator-5554",
-    }.items()):
-        raise RuntimeError("hosted isolated job required")
+    require_hosted()
+    if os.environ.get("ANDROID_SERIAL") != "emulator-5554":
+        raise RuntimeError("isolated emulator required")
     assert adb("emu", "avd", "name").splitlines()[0] == "KhorIsolated"
     assert adb("shell", "getconf", "PAGE_SIZE") == "16384"
     assert PACKAGE not in adb("shell", "pm", "list", "packages", PACKAGE)

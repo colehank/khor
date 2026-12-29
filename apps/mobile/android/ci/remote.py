@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 
 sys.dont_write_bytecode = True
+from hosted import require_hosted
 for suite in ("mobile", "tasks"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / suite))
 from transport import devices, run
@@ -144,12 +145,9 @@ def approval(binary, apk, parent):
 
 
 def main(binary, apk):
-    if not __debug__ or any(os.environ.get(key) != value for key, value in {
-        "KHOR_HOSTED_ENV": "github-hosted", "RUNNER_OS": "Linux",
-        "GITHUB_REPOSITORY": "colehank/khor", "GITHUB_REF": "refs/heads/feat/rebuild-p45-android",
-        "GITHUB_EVENT_NAME": "push", "ANDROID_SERIAL": "emulator-5554",
-    }.items()):
-        raise RuntimeError("hosted isolated job required")
+    require_hosted()
+    if os.environ.get("ANDROID_SERIAL") != "emulator-5554":
+        raise RuntimeError("isolated emulator required")
     assert adb("emu", "avd", "name").splitlines()[0] == "KhorIsolated"
     assert adb("shell", "getconf", "PAGE_SIZE") == "16384"
     with tempfile.TemporaryDirectory(prefix="p45-") as name:
