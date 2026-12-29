@@ -962,10 +962,27 @@ impl SessionView {
                     break;
                 }
             }
-            outcome
+            // Only a validated Waiting receipt proves the Host accepted this
+            // original request. Unknown transport/authority gets no extra work.
+            let baseline_end = Instant::now();
+            if initial {
+                for _ in 0..2 {
+                    if outcome != InputOutcome::Waiting {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(100)).await;
+                    // Do not start an added query once the original backoff
+                    // boundary has passed (e.g. after executor starvation).
+                    if baseline_end.elapsed() >= Duration::from_millis(500) {
+                        break;
+                    }
+                    outcome = handle.receipt(&reference);
+                }
+            }
+            (outcome, baseline_end.elapsed())
         });
         cx.spawn_in(window, async move |weak, cx| {
-            let outcome = work.await;
+            let (outcome, extra_elapsed) = work.await;
             let _ = cx.update(|window, app| {
                 weak.update(app, |this, cx| {
                     this.checking = false;
@@ -988,7 +1005,8 @@ impl SessionView {
                                 Instant::now()
                                     + Duration::from_millis(
                                         250u64.saturating_mul(1u64 << this.query_round.min(5)),
-                                    ),
+                                    )
+                                    .saturating_sub(extra_elapsed),
                             );
                             let notice = "尚未确认，输入保留；将继续查询原请求";
                             if this.notice != notice {
