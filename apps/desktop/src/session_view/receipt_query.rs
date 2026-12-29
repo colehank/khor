@@ -1,5 +1,5 @@
 //! Shared ordinary-view scheduling, with injectable clock and read-only query.
-use crate::local_sessions::InputOutcome;
+use super::InputOutcome;
 use std::{future::Future, time::Duration};
 
 pub(super) async fn run<F: Future<Output = ()>>(
