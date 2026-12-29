@@ -78,6 +78,50 @@ await_launcher
 # Launch like the launcher for both cold and warm entry. Never clear the task.
 start="am start -W -f 0x10200000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $package/.ProbeActivity"
 adb shell "$start" >/dev/null
+# am get-config only contains resource qualifiers. It does not report
+# CONFIG_ASSETS_PATHS. Wait for the API 36 SystemUI palette transaction
+# against android, then drain its notifications to apps before binding.
+await_assets() {
+    local generation phase enabled palette samples=0 prior="" current assets
+    for _ in $(seq 1 60); do
+        phase=$(adb shell run-as "$package" cat files/phase 2>/dev/null | tr -d '\r' || true)
+        if [[ "$phase" == FAIL-* ]]; then
+            probe_summary
+            die "Probe failed before terminal binding"
+        fi
+        generation=$(adb shell run-as "$package" cat files/ready 2>/dev/null | tr -d '\r' || true)
+        enabled=$(adb shell cmd overlay list --user 0 android | tr -d '\r' |
+            awk '$1 == "[x]" {print $2}' | sort)
+        palette=$(awk '/^com.android.systemui:(accent|neutral|dynamic)$/ {n++} END { print n+0 }' <<<"$enabled")
+        assets=$(adb shell run-as "$package" cat files/assets 2>/dev/null | tr -d '\r' || true)
+        current="$generation|$assets|$enabled"
+        if [[ "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && "$palette" == 3 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+            if [[ "$current" == "$prior" ]]; then
+                (( samples += 1 ))
+            else
+                samples=0
+                timeout 60 adb shell am wait-for-broadcast-barrier --flush-broadcast-loopers \
+                    --flush-application-threads >/dev/null || die "AVD broadcast barrier failed"
+            fi
+            if (( samples >= 2 )); then
+                echo "Terminal ready: stable palette=$palette activity_generation=$generation assets_sequence=$assets"
+                # run-as is only used with the network-free test APK. The
+                # generation is a counter, never an activity or process ID.
+                adb shell "run-as $package sh -c 'printf %s $generation > files/arm.tmp && mv files/arm.tmp files/arm'"
+                return 0
+            fi
+            prior="$current"
+        else
+            prior=""
+            samples=0
+        fi
+        sleep 1
+    done
+    echo "AVD startup palette count=$palette"
+    probe_summary
+    die "First-boot assets or probe window did not stabilize"
+}
+await_assets
 await_phase swipe
 geometry=$(adb shell run-as "$package" cat files/gesture | tr -d '\r')
 [[ "$geometry" =~ ^[0-9]{1,5}[[:space:]][0-9]{1,5}[[:space:]][0-9]{1,5}$ ]] || die "Missing terminal viewport"

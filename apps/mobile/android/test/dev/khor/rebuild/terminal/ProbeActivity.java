@@ -25,7 +25,7 @@ public final class ProbeActivity extends Activity {
     private static boolean created;
     private static final Object PRE_BIND_CONFIG_CHANGE = new Object();
     private static int preBindRestarts;
-    private boolean started;
+    private boolean started, waiting;
     private boolean scrolled, pauseVerified, stopped, complete;
 
     private int resumes, pauses, stops, frames, down, move, up, cancel;
@@ -123,7 +123,13 @@ public final class ProbeActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         stableSince = 0;
-        if (terminal != null) summary();
+        if (terminal != null) {
+            if (!focused && !started) {
+                waiting = false;
+                write("ready", "-");
+            }
+            summary();
+        }
     }
 
     // onLayout alone runs before the launch surface has given us input focus.
@@ -145,6 +151,26 @@ public final class ProbeActivity extends Activity {
                 summary();
             } else if (now - stableSince >= 500) {
                 if (owner == null) {
+                    // A first-boot overlay change can recreate the Activity
+                    // without changing any screen coordinates or qualifiers.
+                    // Bind only the exact instance that completed the AVD barrier.
+                    String generation = Integer.toString(preBindRestarts + 1);
+                    if (!waiting) {
+                        waiting = true;
+                        // Android 16 exposes the asset sequence only in
+                        // Configuration's diagnostic string. Never persist
+                        // that string, and use 0 when its optional tag is absent.
+                        java.util.regex.Matcher assets = java.util.regex.Pattern
+                                .compile(" as[.]([0-9]+)").matcher(getResources().getConfiguration().toString());
+                        write("assets", assets.find() ? assets.group(1) : "0");
+                        write("ready", generation);
+                        phase("waiting");
+                    }
+                    if (!getFileStreamPath("arm").exists()) {
+                        terminal.postDelayed(this::awaitFrame, 120);
+                        return;
+                    }
+                    check(generation.equals(ProbeLaunch.read(this, "arm")), "late-configuration");
                     begin();
                     stableSince = now;
                     contentFrame = frames;

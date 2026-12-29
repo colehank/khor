@@ -202,6 +202,22 @@ def exercise(binary, root):
         assert any(n["text"] == "android-ui-test" for n in snapshot())
         history = lab.call({"History": {"session": session["id"]}})["session"]
         assert history["shell_pid"] == session["shell_pid"]
+        mark("recreate-workbench")
+        pid = adb("shell", "pidof", PACKAGE).strip()
+        assert pid.isdecimal()
+        try:
+            # Real configuration recreation on the isolated Pixel. The
+            # selected task must not be restored as terminal authority.
+            adb("shell", "wm", "user-rotation", "lock", "1")
+            visible(lambda n: n["text"] == actor)
+            rows = snapshot()
+            w, h = (int(x) for x in re.findall("[0-9]+", rows[0]["bounds"])[2:])
+            assert w > h and adb("shell", "pidof", PACKAGE).strip() == pid
+            assert not any(r["text"] in ("Android UI preview", "android-ui-test")
+                           or r["content-desc"] == "终端" for r in rows)
+        finally:
+            adb("shell", "wm", "user-rotation", "free")
+        visible(lambda n: n["text"] == "添加执行设备")
     mark("passed")
 
 

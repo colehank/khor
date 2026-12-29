@@ -45,6 +45,19 @@ synthetic input to Android's InputConnection, checks that a composing edit
 commits exactly once, draws a frame, and checks that an ADB swipe changes
 the rendered viewport. The harness sends Home, returns to the same activity,
 rejects stale callbacks, explicitly restores read-only access and revokes it.
+On a fresh system the launcher can be focused before overlay resources
+finish changing. Android 16 marks this as
+[CONFIG_ASSETS_PATHS](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/content/pm/ActivityInfo.java#1083)
+even if dimensions and orientation are unchanged. This image uses the
+[SystemUI palettes](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java#658).
+The probe waits for the three enabled palettes, flushes pending broadcasts
+to applications and requires the same ready Activity generation, overlay set
+and resource sequence in two more samples before authorizing a single bind.
+The sequence tag is optional in Android diagnostics. The probe never
+resumes after an unexpected recreation once bound. The regular workbench
+also undergoes a real rotation after terminal revocation. It must return
+to the device list with no terminal authority or stale preview.
+
 The API 36 Pixel 6 AVD requests 3072 MiB RAM to keep guest memory
 reproducible during first boot, launcher startup and native frame capture.
 The runner prints the actual guest total. This does not reserve the app

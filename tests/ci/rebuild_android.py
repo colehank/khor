@@ -40,6 +40,41 @@ class AndroidPolicy(unittest.TestCase):
                 with self.subTest(name=name, ref=ref):
                     self.check(ref == "refs/heads/rebuild", GITHUB_EVENT_NAME=name, GITHUB_REF=ref)
 
+    def test_first_boot_must_stabilize_before_one_bind(self):
+        # Exercise the real gate with synthetic SDK replies only. The first
+        # activity is replaced and the asset sequence advances once more.
+        source = (ROOT / "apps/mobile/android/ci/probe.sh").read_text()
+        gate = source[source.index("await_assets() {"):source.index("await_phase swipe")]
+        shell = r"""
+set -euo pipefail
+package=synthetic
+tick=0
+sleep() { tick=$((tick+1)); }
+die() { exit 4; }
+probe_summary() { :; }
+timeout() { [[ "$*" == *wait-for-broadcast-barrier* ]]; }
+adb() {
+    case "$*" in
+        *files/phase) echo waiting ;;
+        *files/ready) if (( tick < 3 )); then echo 1;else echo 2;fi ;;
+        *files/assets) if (( tick < 4 ));then echo 4;else echo 5;fi ;;
+        *"cmd overlay list"*)
+            echo "[x] com.android.systemui:neutral"
+            echo "[x] com.android.systemui:accent"
+            if (( tick >= 2 && !missing ));then echo "[x] com.android.systemui:dynamic";fi ;;
+        *"mv files/arm.tmp files/arm"*)
+            [[ "$*" == *"printf %s 2 >"* ]] && echo "bind $tick" ;;
+        *) exit 3 ;;
+    esac
+}
+"""
+        for missing in (0, 1):
+            result = subprocess.run(["bash", "-c", shell + f"missing={missing}\n" + gate],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 4 if missing else 0, result.stderr)
+            self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("bind")],
+                             [] if missing else ["bind 6"])
+
     def test_workflow_is_hosted_only(self):
         self.assertEqual(re.findall(r"^ +runs-on: (.*)$", WORKFLOW, re.M), ["ubuntu-24.04"])
         self.assertIn("permissions:\n  contents: read\n\n", WORKFLOW)
