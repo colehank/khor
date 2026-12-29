@@ -105,7 +105,7 @@ await_assets() {
             fi
         fi
         current="$generation|$assets|$enabled"
-        if [[ "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && "$palette" == 3 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+        if [[ "$overlay_status" == 0 && "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && "$palette" == 3 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
             if [[ "$current" == "$prior" ]]; then
                 (( samples += 1 ))
             else
@@ -142,9 +142,9 @@ await_assets() {
             echo "AVD startup systemui_$overlay=not-enabled"
         fi
     done
-    system_boot=$(adb shell getprop sys.boot_completed | tr -d '\r')
-    system_setup=$(adb shell settings --user 0 get secure user_setup_complete | tr -d '\r')
-    system_provisioned=$(adb shell settings get global device_provisioned | tr -d '\r')
+    system_boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+    system_setup=$(adb shell settings --user 0 get secure user_setup_complete 2>/dev/null | tr -d '\r' || true)
+    system_provisioned=$(adb shell settings get global device_provisioned 2>/dev/null | tr -d '\r' || true)
     [[ "$system_boot" =~ ^[01]$ ]] || system_boot=unknown
     [[ "$system_setup" =~ ^[01]$ ]] || system_setup=unknown
     [[ "$system_provisioned" =~ ^[01]$ ]] || system_provisioned=unknown
