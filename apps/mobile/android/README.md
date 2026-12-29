@@ -429,6 +429,20 @@ checked again before touching it. A change prevents the touch. Fourteen syntheti
 controls pass without ADB; actual image layout and keyboard accessibility still
 require the hosted run. The existing two-minute IME budget is unchanged.
 
+The next #167 run passed ownership and issued all three system-key taps, then
+timed out awaiting exact submission. A completed tap command is not proof that
+the IME committed its character. The gate now emits one bounded snapshot after
+each tap and on exact timeout: fixed Activity stage, byte/event counts, focus,
+IME live flags, lifecycle counters and read-only state only. No editor text,
+component, key description, XML or arbitrary report fields are exported.
+Fixed failure labels distinguish no sink submission, partial expected prefix,
+connection change, inconsistent evidence, wrong stage and late exact submission.
+These labels do not infer whether an IME held composition; candidate/Pinyin
+verification remains manual. Exact bytes/events/stage, actual stop and the same
+host's read-only return remain mandatory. A blocking snapshot returning after
+the original 15s observation deadline cannot pass; the two-minute outer budget
+and number of real taps are unchanged. No tap or Input is retried or injected.
+
 
 ### Native system-network hints
 

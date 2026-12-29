@@ -193,7 +193,12 @@ def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout'
         if stage.startswith('FAIL-'):
             report_evidence('activity-failed', row)
             fail('activity-' + stage[5:] if stage[5:] in ACTIVITY_FAILURES else 'activity-rejected')
-        if predicate(row): return row
+        # Blocking run-as/ADB and predicate work share the original deadline.
+        # Even exact bytes observed after it cannot make the gate green.
+        if clock() >= end: break
+        if predicate(row):
+            if clock() >= end: break
+            return row
         pause(.1)
     if failure == 'exact-commit-timeout':
         report_evidence('exact-timeout', row)

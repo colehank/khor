@@ -52,6 +52,22 @@ class SystemImeControls(unittest.TestCase):
                        seconds=.1, failure='exact-commit-timeout', clock=lambda: now[0], pause=lambda _: None)
         self.assertEqual(caught.exception.label, 'exact-late-submission')
 
+    def test_timely_exact_commit_passes_but_partial_or_deadline_tick_never_does(self):
+        committed = self.activity_state(stage='committed', bytes=3, events=1)
+        predicate = lambda row: row['stage'] == 'committed' and row['bytes'] == 3 and row['events'] > 0
+        self.assertIs(wait_state(lambda: committed, predicate, clock=lambda: 0), committed)
+        for elapsed, row, expected in ((.1, committed, 'exact-late-submission'),
+                                        (.2, self.activity_state(bytes=2, events=2), 'exact-partial-submission')):
+            now = [0.0]
+            def snapshot():
+                now[0] = elapsed
+                return row
+            with contextlib.redirect_stdout(io.StringIO()), self.subTest(expected=expected), \
+                    self.assertRaises(EvidenceFailure) as caught:
+                wait_state(snapshot, predicate, seconds=.1, failure='exact-commit-timeout',
+                           clock=lambda: now[0], pause=lambda _: None)
+            self.assertEqual(caught.exception.label, expected)
+
     @staticmethod
     def ime_state(current='system.keyboard/.LatinIME', selected='system.keyboard/.LatinIME', user='0'):
         # Synthetic structure follows Android 16 IMMS and its binding controller,
