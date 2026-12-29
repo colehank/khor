@@ -514,7 +514,10 @@ def evidence_summary(row):
     result = {'stage': stage if isinstance(stage, str) and stage in known else 'unknown'}
     for key in ('focused', 'ime_active', 'accepting', 'ime_visible', 'readonly'):
         result[key] = row[key] if type(row.get(key)) is bool else 'unknown'
-    for key, maximum in (('bytes', 3), ('events', 16), ('resume', 4), ('pause', 4), ('stop', 4)):
+    for key, maximum in (('bytes', 3), ('events', 16), ('resume', 4), ('pause', 4), ('stop', 4),
+                         ('composing_calls', 10000), ('commit_calls', 10000),
+                         ('finish_calls', 10000), ('key_calls', 10000)):
+        if key.endswith('_calls') and key not in row: continue
         value = row.get(key)
         result[key] = value if type(value) is int and 0 <= value <= maximum else 'out-of-range'
     return result

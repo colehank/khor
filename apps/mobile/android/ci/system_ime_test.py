@@ -12,6 +12,13 @@ from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, ow
 
 
 class SystemImeControls(unittest.TestCase):
+    def test_input_entry_diagnostics_are_bounded_counts_only(self):
+        row = self.activity_state(composing_calls=2, commit_calls=0, finish_calls=1, key_calls=0)
+        summary = evidence_summary(row)
+        self.assertEqual(summary['composing_calls'], 2)
+        for value in (-1, 10001, True, 'private'):
+            self.assertEqual(evidence_summary(dict(row, commit_calls=value))['commit_calls'], 'out-of-range')
+
     @staticmethod
     def activity_state(**fields):
         row = dict(stage='tap-editor', focused=True, ime_active=True, accepting=True, ime_visible=True,
