@@ -3,11 +3,55 @@ import sys
 sys.dont_write_bytecode = True
 import unittest
 import subprocess
+import contextlib
+import io
+import json
 from pathlib import Path
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe, require_ime_owner, tap_ime_key
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state
 
 
 class SystemImeControls(unittest.TestCase):
+    @staticmethod
+    def activity_state(**fields):
+        row = dict(stage='tap-editor', focused=True, ime_active=True, accepting=True, ime_visible=True,
+                   readonly=False, bytes=0, events=0, resume=1, pause=0, stop=0)
+        row.update(fields)
+        return row
+
+    def test_commit_diagnostics_distinguish_counts_connection_and_stage_without_passing(self):
+        for changes, expected in (({}, 'exact-no-submission'),
+                                  (dict(bytes=1, events=1), 'exact-partial-submission'),
+                                  (dict(bytes=2, events=2), 'exact-partial-submission'),
+                                  (dict(bytes=3, events=1), 'exact-stage-not-committed'),
+                                  (dict(bytes=3, events=1, stage='committed'), 'exact-late-submission'),
+                                  (dict(accepting=False), 'exact-connection-changed'),
+                                  (dict(bytes=3, events=0), 'exact-evidence-inconsistent')):
+            with self.subTest(expected=expected):
+                self.assertEqual(exact_failure(self.activity_state(**changes)), expected)
+
+    def test_evidence_report_excludes_text_components_unknown_stages_and_unbounded_values(self):
+        secret = 'private-negative-control'
+        row = self.activity_state(stage=secret, text=secret, keyboard=secret, bytes=1000000, events=-1,
+                                  focused=secret, resume=True)
+        safe = evidence_summary(row)
+        self.assertEqual(safe['stage'], 'unknown')
+        self.assertEqual(safe['bytes'], 'out-of-range')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output): report_evidence(secret, row)
+        self.assertNotIn(secret, output.getvalue())
+        self.assertEqual(json.loads(output.getvalue())['evidence'], 'unknown')
+
+    def test_snapshot_returning_exact_commit_after_original_deadline_is_not_accepted(self):
+        now = [0.0]
+        row = self.activity_state(stage='committed', bytes=3, events=1)
+        def snapshot():
+            now[0] = .2  # One blocking snapshot crosses the .1s original bound.
+            return row
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+            wait_state(snapshot, lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0,
+                       seconds=.1, failure='exact-commit-timeout', clock=lambda: now[0], pause=lambda _: None)
+        self.assertEqual(caught.exception.label, 'exact-late-submission')
+
     @staticmethod
     def ime_state(current='system.keyboard/.LatinIME', selected='system.keyboard/.LatinIME', user='0'):
         # Synthetic structure follows Android 16 IMMS and its binding controller,

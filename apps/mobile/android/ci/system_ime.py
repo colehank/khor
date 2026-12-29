@@ -138,6 +138,72 @@ def tap_ime_key(adb, focused, live, snapshot, xml, keyboard, label):
     adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
 
 
+ACTIVITY_FAILURES = {'authority', 'extra-input', 'wrong-input', 'attach', 'recreated', 'missing-stop', 'readonly'}
+ACTIVITY_STAGES = {'starting', 'tap-editor', 'committed', 'paused', 'stopped', 'returned-readonly'}
+
+
+def evidence_summary(row):
+    """Only the owned Activity's fixed phases, bounded counters and booleans."""
+    row = row if isinstance(row, dict) else {}
+    stage = row.get('stage')
+    known = ACTIVITY_STAGES | {'FAIL-' + label for label in ACTIVITY_FAILURES}
+    result = {'stage': stage if isinstance(stage, str) and stage in known else 'unknown'}
+    for key in ('focused', 'ime_active', 'accepting', 'ime_visible', 'readonly'):
+        result[key] = row[key] if type(row.get(key)) is bool else 'unknown'
+    for key, maximum in (('bytes', 3), ('events', 16), ('resume', 4), ('pause', 4), ('stop', 4)):
+        value = row.get(key)
+        result[key] = value if type(value) is int and 0 <= value <= maximum else 'out-of-range'
+    return result
+
+
+def report_evidence(point, row):
+    allowed = {'after-a', 'after-b', 'after-space', 'exact-timeout', 'activity-failed'}
+    print(json.dumps(dict(scope='system-latin-input-only', evidence=point if point in allowed else 'unknown',
+                          state=evidence_summary(row))), flush=True)
+
+
+def exact_failure(row):
+    safe = evidence_summary(row)
+    if safe['stage'] == 'unknown' or any(value in ('unknown', 'out-of-range') for key, value in safe.items() if key != 'stage'):
+        return 'exact-evidence-inconsistent'
+    if not all(safe[key] for key in ('focused', 'ime_active', 'accepting', 'ime_visible')):
+        return 'exact-connection-changed'
+    if safe['bytes'] == 0 and safe['events'] == 0:
+        return 'exact-no-submission'
+    if safe['bytes'] in (1, 2) and safe['events'] > 0:
+        return 'exact-partial-submission'
+    if safe['bytes'] == 3 and safe['events'] > 0:
+        return 'exact-late-submission' if safe['stage'] == 'committed' else 'exact-stage-not-committed'
+    return 'exact-evidence-inconsistent'
+
+
+def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout', *, clock=time.monotonic, pause=time.sleep):
+    end = clock() + seconds
+    row = None
+    while clock() < end:
+        try:
+            row = snapshot()
+        except EvidenceFailure as error:
+            if error.label != 'adb-command': raise
+            pause(.1); continue
+        except ValueError:
+            fail('activity-report-malformed')
+        stage = row.get('stage', '') if isinstance(row, dict) else ''
+        if not isinstance(stage, str): fail('activity-report-malformed')
+        if stage.startswith('FAIL-'):
+            report_evidence('activity-failed', row)
+            fail('activity-' + stage[5:] if stage[5:] in ACTIVITY_FAILURES else 'activity-rejected')
+        if predicate(row): return row
+        pause(.1)
+    if failure == 'exact-commit-timeout':
+        report_evidence('exact-timeout', row)
+        fail(exact_failure(row))
+    if failure == 'focus-ime-connection-timeout' and isinstance(row, dict):
+        fail('activity-focus-timeout' if not row['focused'] else 'ime-not-active' if not row['ime_active']
+             else 'connection-not-accepting' if not row['accepting'] else 'ime-not-visible')
+    fail(failure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
@@ -168,22 +234,7 @@ def main():
         fail('system-ime-not-preinstalled')
     def snapshot(): return json.loads(adb('shell', 'run-as', PACKAGE, 'cat', 'files/system-ime.json'))
     def wait(predicate, seconds=15, failure='stage-evidence-timeout'):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            try:
-                row = snapshot()
-            except EvidenceFailure as error:
-                if error.label != 'adb-command': raise
-                time.sleep(.1); continue
-            except ValueError:
-                fail('activity-report-malformed')
-            if row['stage'].startswith('FAIL-'): fail('activity-' + row['stage'][5:] if row['stage'][5:] in ('authority', 'extra-input', 'wrong-input', 'attach', 'recreated', 'missing-stop', 'readonly') else 'activity-rejected')
-            if predicate(row): return row
-            time.sleep(.1)
-        if failure == 'focus-ime-connection-timeout' and 'row' in locals():
-            fail('activity-focus-timeout' if not row['focused'] else 'ime-not-active' if not row['ime_active']
-                 else 'connection-not-accepting' if not row['accepting'] else 'ime-not-visible')
-        fail(failure)
+        return wait_state(snapshot, predicate, seconds, failure)
     def hierarchy():
         try:
             # API 36 supports --windows. Remove stale results before querying.
@@ -241,6 +292,7 @@ def main():
             require_ime_owner(method, keyboard)
             if key == 'space': before_separator = snapshot()['bytes']
             tap_ime_key(adb, focused, live, snapshot, hierarchy(), keyboard, key)
+            report_evidence('after-' + key, snapshot())
         mark('exact-submission')
         committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
         mark('home-stop')
