@@ -73,7 +73,7 @@ async fn write_header<T: Serialize>(send: &mut SendStream, value: &T) -> Result<
 struct OwnedCarrier {
     endpoint: Arc<CarrierEndpoint>,
     attachment: Option<Attachment>,
-    slot: Option<File>,
+    slot: Option<khor_network::p2p::RecordLock>,
 }
 impl OwnedCarrier {
     fn retire(&mut self) -> tokio::sync::oneshot::Receiver<()> {
@@ -228,7 +228,7 @@ impl PeerHost {
             }
         }
     }
-    async fn forwarding_slot(&self) -> Result<File> {
+    async fn forwarding_slot(&self) -> Result<khor_network::p2p::RecordLock> {
         let store = self.store.clone();
         self.record_io(move || store.peer_relay_slot()).await
     }

@@ -1,6 +1,5 @@
 use super::*;
 use std::{
-    fs::File,
     sync::atomic::{AtomicBool, Ordering},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -11,8 +10,8 @@ mod clock;
 // A draining admission worker must retain both locks. Otherwise the admin
 // process could mistake orderly shutdown for a legacy gateway.
 struct GatewayOwner {
-    _instance: File,
-    _clock: File,
+    _instance: khor_network::p2p::RecordLock,
+    _clock: khor_network::p2p::RecordLock,
 }
 
 impl GatewayOwner {
