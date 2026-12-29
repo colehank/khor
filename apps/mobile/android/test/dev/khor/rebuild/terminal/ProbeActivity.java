@@ -21,7 +21,8 @@ public final class ProbeActivity extends Activity {
     private final ArrayList<byte[]> input = new ArrayList<>();
     private InputConnection stale;
     private Bitmap blank, visible;
-    private boolean started, scrolled, complete;
+    private static boolean created;
+    private boolean started, scrolled, pauseVerified, stopped, complete;
 
     private void phase(String name) {
         try (FileOutputStream stream = openFileOutput("phase", MODE_PRIVATE)) {
@@ -47,6 +48,14 @@ public final class ProbeActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // A new Activity or process must never reset the run to "swipe"
+        // or satisfy the stale-callback assertions with a fresh terminal.
+        if (getFileStreamPath("phase").exists()) {
+            phase(created ? "FAIL-recreated" : "FAIL-restarted");
+            finish();
+            return;
+        }
+        created = true;
         phase("create");
         terminal = new TerminalView(this);
         setContentView(terminal);
@@ -54,6 +63,7 @@ public final class ProbeActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
+        if (terminal == null) return;
         terminal.lifecycle(true);
         if (complete) return;
         if (!started) {
@@ -108,16 +118,26 @@ public final class ProbeActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (terminal == null) { super.onPause(); return; }
         paused = terminal.lifecycle(false);
         if (scrolled && !complete) {
             check(paused != null && !stale.commitText("x", 1) && input.size() == 1, "stale-ime");
             check(!terminal.receive(owner, new byte[]{65}) && blank.sameAs(draw()), "hidden");
-            phase("paused");
+            pauseVerified = true;
         }
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        super.onStop();
+        if (pauseVerified && !complete) {
+            stopped = true;
+            phase("stopped");
+        }
+    }
+
     private void verifyResumption() {
+        check(pauseVerified && stopped, "incomplete-pause");
         phase("verify");
         check(terminal.onCreateInputConnection(new EditorInfo()) == null, "no-autowrite");
         check(terminal.resume(owner, true) == null, "stale-grant");
@@ -134,7 +154,7 @@ public final class ProbeActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        terminal.close();
+        if (terminal != null) terminal.close();
         super.onDestroy();
     }
 }

@@ -19,8 +19,12 @@ await_phase() {
     die "Expected $expected, last stage $phase"
 }
 adb shell wm dismiss-keyguard
-adb install -t "$apk"
-adb shell am start -W -n "$package/.ProbeActivity" >/dev/null
+adb install --no-incremental -t "$apk"
+launch_probe() {
+    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+        -n "$package/.ProbeActivity" >/dev/null
+}
+launch_probe
 await_phase swipe
 size=$(adb shell wm size | tr -d '\r' | awk '/Physical size:/ {print $3}')
 [[ "$size" =~ ^[0-9]+x[0-9]+$ ]] || die "Unexpected display geometry"
@@ -29,8 +33,10 @@ y=$(( ${size#*x} / 4 ))
 adb shell input swipe "$x" "$y" "$x" "$((3 * y))" 400
 await_phase scrolled
 adb shell input keyevent KEYCODE_HOME
-await_phase paused
-adb shell am start -W -n "$package/.ProbeActivity" >/dev/null
+# onPause runs before HOME finishes bringing the launcher forward. Resume
+# only after the original Activity has verified suspension and reached onStop.
+await_phase stopped
+launch_probe
 await_phase passed
 adb uninstall "$package"
 echo "Verified native frame, composed input, scrollback, pause, revalidation and revocation."

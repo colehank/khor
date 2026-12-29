@@ -5,6 +5,11 @@
         android:label="Khor Terminal Test"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".ProbeActivity" android:exported="true"
-            android:launchMode="singleTask" android:windowSoftInputMode="stateAlwaysHidden"/>
+            android:launchMode="singleTask" android:windowSoftInputMode="stateAlwaysHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
     </application>
 </manifest>
