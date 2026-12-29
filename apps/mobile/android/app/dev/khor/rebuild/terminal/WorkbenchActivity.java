@@ -192,22 +192,54 @@ public final class WorkbenchActivity extends MobileScreen {
     }
 
     private void connect(String known) {
-        String[] labels = known == null ? new String[]{"执行设备 ID", "本机地址", "对端地址"}
+        if (new java.io.File(getFilesDir(), "device/network.json").exists()) {
+            routeFields(known, false, true);
+            return;
+        }
+        page("选择连接方式", () -> {
+            if (known == null) devices();
+            else connection(known);
+        });
+        action("直连", () -> routeFields(known, false, false));
+        action("公共中继", () -> routeFields(known, true, false));
+    }
+
+    private void routeFields(String known, boolean relay, boolean provisioned) {
+        String[] labels;
+        if (relay) labels = known == null ? new String[]{"执行设备 ID", "HTTPS 中继地址"}
+                : new String[]{"HTTPS 中继地址"};
+        else labels = known == null ? new String[]{"执行设备 ID", "本机地址", "对端地址"}
                 : new String[]{"本机地址", "对端地址"};
         String[] initial = new String[labels.length];
         if (known != null && endpoint != null && known.equals(endpoint.node)) {
-            initial[0] = endpoint.bind;
-            initial[1] = endpoint.hint;
+            if (relay) initial[0] = endpoint.publicRelay;
+            else if (endpoint.publicRelay == null) {
+                initial[0] = endpoint.bind;
+                initial[1] = endpoint.hint;
+            }
         }
-        prompt(known == null ? "配对执行设备" : "访问执行设备",
-                "直连请填写本机 IP:0 和对端 IP:端口。已配置仅中继模式时，两项都填 relay。", labels, initial, values -> {
+        String detail = relay
+                ? "仅使用指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
+                : provisioned ? "沿用已配置的网络策略。仅中继时两个地址均填 relay，直连时填写本机 IP:0 和对端 IP:端口。"
+                : "填写本机 IP:0 和对端 IP:端口。";
+        prompt(known == null ? "配对执行设备" : "访问执行设备", detail, labels, initial, values -> {
             String id = known == null ? values[0] : known;
-            String local = values[values.length - 2], hint = values[values.length - 1];
-            if (!id.matches("[0-9a-f]{64}") || actor.equals(id) || local.isEmpty() || hint.isEmpty()) {
-                status("请核对执行设备 ID 和地址");
+            if (!id.matches("[0-9a-f]{64}") || actor.equals(id)) {
+                status("请核对执行设备 ID");
                 return;
             }
-            Endpoint target = new Endpoint(actor, id, local, hint);
+            Endpoint target;
+            if (relay) {
+                target = Endpoint.publicRoute(actor, id, values[values.length - 1]);
+                if (target == null) { status("请核对 HTTPS 中继地址"); return; }
+            } else {
+                String local = values[values.length - 2], hint = values[values.length - 1];
+                if (local.isEmpty() || hint.isEmpty() || !provisioned && ("relay".equals(local) || "relay".equals(hint))) {
+                    status("请核对连接地址");
+                    return;
+                }
+                target = new Endpoint(actor, id, local, hint);
+            }
             retirePage();
             if (known == null) preview(target);
             else { endpoint = target; connection(known); }
@@ -215,7 +247,7 @@ public final class WorkbenchActivity extends MobileScreen {
     }
 
     private void preview(Endpoint target) {
-        perform("正在核对设备身份", (client, epoch) -> client.directory(target.query("preview")), reply -> {
+        perform("正在核对设备身份", (client, epoch) -> client.directory(target.query("preview"), target.publicRelay), reply -> {
             long token = reply.optLong("proposal");
             long remaining = Math.min(60, reply.optLong("seconds"));
             if (token <= 0 || remaining <= 0) { status("本次验证已失效"); return; }
@@ -223,7 +255,7 @@ public final class WorkbenchActivity extends MobileScreen {
                     client.directory(target.pair("cancel", token)), result -> devices(), code -> devices());
             page("核对执行设备", cancel);
             note("执行设备 ID", target.node);
-            note("对端地址", target.hint);
+            target.showAddress(this);
             note("请在 " + remaining + " 秒内确认", "配对后仍需对端单独授予资源权限。");
             action("确认配对", () -> perform("正在配对", (client, epoch) ->
                     client.directory(target.pair("confirm", token)), result -> {
@@ -247,7 +279,7 @@ public final class WorkbenchActivity extends MobileScreen {
             action("填写连接地址", () -> connect(node));
         } else {
             Endpoint target = endpoint;
-            note("对端地址", target.hint);
+            target.showAddress(this);
             action("终端和文件", () -> catalog(target));
             action("查看审批", () -> {
                 inbox = new ReviewScreen(this, target, () -> connection(node));
@@ -267,7 +299,7 @@ public final class WorkbenchActivity extends MobileScreen {
         perform("正在读取授权", (client, epoch) -> target.catalog(client), list ->
                 list.show(this, () -> connection(target.node), selection -> {
                     MobileClient.invalidate();
-                    tasks = new MobileTask(journal, selection);
+                    tasks = new MobileTask(journal, selection, target.publicRelay);
                     taskList();
                 }));
     }

@@ -1,5 +1,7 @@
 package dev.khor.rebuild.terminal;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -11,13 +13,39 @@ import static dev.khor.rebuild.terminal.MobileTask.require;
 
 /** The address is a dial hint. Only the authenticated peer ID can authorize resources. */
 final class Endpoint {
-    final String actor, node, bind, hint;
+    final String actor, node, bind, hint, publicRelay;
 
     Endpoint(String actor, String node, String bind, String hint) {
+        this(actor, node, bind, hint, null);
+    }
+
+    private Endpoint(String actor, String node, String bind, String hint, String publicRelay) {
+        this.publicRelay = publicRelay;
         this.actor = actor;
         this.node = node;
         this.bind = bind;
         this.hint = hint;
+    }
+
+    // The Rust host separately validates the origin and the installed policy
+    // for every directory request, Task checkout and terminal open.
+    static Endpoint publicRoute(String actor, String node, String origin) {
+        try {
+            URI uri = new URI(origin);
+            String path = uri.getRawPath();
+            if (!"https".equals(uri.getScheme()) || uri.getHost() == null
+                    || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                    || !"".equals(path) && !"/".equals(path) || uri.getRawAuthority().endsWith(":")
+                    || uri.getPort() == 0 || uri.getPort() > 65535) return null;
+            return new Endpoint(actor, node, "relay", "relay", origin);
+        } catch (URISyntaxException invalid) {
+            return null;
+        }
+    }
+
+    void showAddress(WorkbenchActivity screen) {
+        if (publicRelay == null) screen.note("对端地址", hint);
+        else screen.note("公共中继", publicRelay);
     }
 
     JSONObject query(String op) {
@@ -34,7 +62,7 @@ final class Endpoint {
         do {
             JSONObject packet = query("catalog");
             if (cursor != null) packet.put("cursor", cursor);
-            JSONObject page = client.directory(packet);
+            JSONObject page = client.directory(packet, publicRelay);
             result.confirmed &= page.getBoolean("sourcesConfirmed");
             JSONArray entries = page.getJSONArray("entries");
             for (int i = 0; i < entries.length(); i++) result.rows.add(entries.getJSONObject(i));

@@ -86,20 +86,35 @@ final class MobileClient implements AutoCloseable {
     }
 
     JSONObject directory(JSONObject action) throws IOException, JSONException {
-        return request(0, base().put("action", action));
+        return directory(action, null);
     }
 
-    private JSONObject launch(JSONObject selection, long lifecycle) throws JSONException {
+    JSONObject directory(JSONObject action, String publicRelay) throws IOException, JSONException {
+        return request(0, base().put("action", action).putOpt("public_relay", publicRelay));
+    }
+
+    private JSONObject launch(JSONObject selection, long lifecycle, String publicRelay) throws JSONException {
         return base().put("selection", selection).put("epoch", lifecycle)
-                .put("network", new File(store, "network.json").isFile());
+                .put("network", new File(store, "network.json").isFile())
+                .putOpt("public_relay", publicRelay);
     }
 
     JSONObject task(JSONObject selection, long lifecycle, JSONObject action) throws IOException, JSONException {
-        return request(1, new JSONObject().put("launch", launch(selection, lifecycle)).put("action", action));
+        return task(selection, lifecycle, action, null);
+    }
+
+    JSONObject task(JSONObject selection, long lifecycle, JSONObject action, String publicRelay)
+            throws IOException, JSONException {
+        return request(1, new JSONObject().put("launch", launch(selection, lifecycle, publicRelay))
+                .put("action", action));
     }
 
     long open(JSONObject selection, long lifecycle) throws IOException, JSONException {
-        request(2, launch(selection, lifecycle));
+        return open(selection, lifecycle, null);
+    }
+
+    long open(JSONObject selection, long lifecycle, String publicRelay) throws IOException, JSONException {
+        request(2, launch(selection, lifecycle, publicRelay));
         return handle;
     }
 
