@@ -1,56 +1,13 @@
 #!/usr/bin/env python3
 """Owned native windows + real Shell. Input stays inside GPUI's native input handler."""
-import json,os,plistlib,signal,socket,struct,subprocess,sys,time,threading,concurrent.futures
+import json,os,plistlib,signal,subprocess,sys,time
 from pathlib import Path
 if not __debug__:raise RuntimeError('run without Python -O')
+sys.dont_write_bytecode=True
+from session_fixture import ControlledProxy, call, mirror_session, verify_proxy_scope
 bins,root=map(lambda value:Path(value).resolve(),sys.argv[1:3])
-root.mkdir(mode=0o700);os.umask(0o077);(root/'home').mkdir();runtime=root/'runtime'
+root.mkdir(mode=0o700);os.umask(0o077);(root/'home').mkdir();runtime=root/'runtime';discovery=root/'discovery'
 node=None;session=None;created_sessions=[];windows=[];serial=0;restores={};proxy=None;original_record=None
-def exact(stream,count):
-    data=b''
-    while len(data)<count:
-        piece=stream.recv(count-len(data))
-        if not piece:raise EOFError('incomplete reply')
-        data+=piece
-    return data
-def call(endpoint,op):
-    payload=json.dumps({'version':1,'cookie':endpoint['cookie'],'op':op}).encode()
-    with socket.create_connection(('127.0.0.1',endpoint['port']),timeout=3) as stream:
-        stream.settimeout(5);stream.sendall(struct.pack('>I',len(payload))+payload)
-        count=struct.unpack('>I',exact(stream,4))[0]
-        if count>8*1024*1024:raise RuntimeError('oversized reply')
-        return json.loads(exact(stream,count))
-class ControlledProxy:
-    # Owned test-only transport; every admitted business request goes to the real Host.
-    def __init__(self,endpoint):
-        self.endpoint=dict(endpoint);self.mode='on';self.stopped=False;self.counts={};self.counts_lock=threading.Lock()
-        self.listener=socket.socket();self.listener.bind(('127.0.0.1',0));self.listener.listen(16);self.listener.settimeout(.1)
-        self.port=self.listener.getsockname()[1];self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=8);self.capacity=threading.BoundedSemaphore(8)
-        self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
-    def run(self):
-        while not self.stopped:
-            try:stream,_=self.listener.accept()
-            except socket.timeout:continue
-            except OSError:break
-            if not self.capacity.acquire(False):stream.close();continue
-            self.pool.submit(self.forward,stream)
-    def forward(self,stream):
-        try:
-            with stream:
-                stream.settimeout(3)
-                if self.mode=='off':return
-                count=struct.unpack('>I',exact(stream,4))[0]
-                if count>256*1024:raise RuntimeError('oversized test request')
-                request=json.loads(exact(stream,count));op=request['op']
-                name=next(iter(op)) if isinstance(op,dict) else op
-                with self.counts_lock:self.counts[name]=self.counts.get(name,0)+1
-                busy=(self.mode=='read_busy' and name=='Read') or (self.mode=='offer_busy' and name in ('WriteOffer','TerminalInfo'))
-                reply={'ok':False,'value':'temporary lane overload; request not accepted'} if busy else call(self.endpoint,op)
-                data=json.dumps(reply).encode();stream.sendall(struct.pack('>I',len(data))+data)
-        except (OSError,EOFError,ValueError):pass
-        finally:self.capacity.release()
-    def close(self):
-        self.stopped=True;self.listener.close();self.thread.join(timeout=5);self.pool.shutdown(wait=True)
 def wait(predicate,within=20):
     deadline=time.monotonic()+within
     while time.monotonic()<deadline:
@@ -70,10 +27,10 @@ def completed(window,number):return wait(lambda:read(window)['command_serial']>=
 def effects(count):return (root/'effects.txt').read_bytes()==b'x'*count
 bundle=root/'KhorP42Lab.app';executable=bundle/'Contents/MacOS/khor-desktop';executable.parent.mkdir(parents=True);executable.symlink_to(bins/'khor-desktop')
 (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'khor-desktop','CFBundleIdentifier':'org.khor.rebuild.p42.lab','CFBundleName':'Khor Shell Lab','CFBundlePackageType':'APPL','NSHighResolutionCapable':True,'NSPrincipalClass':'NSApplication'}))
-def launch(name,size,*,target=None,restore=None,extra=(),expect_session=True,ready=True,explicit=True):
+def launch(name,size,*,target=None,restore=None,extra=(),expect_session=True,ready=True,explicit=True,source=discovery):
     target=target or session
     window={'report':root/f'{name}.json','commands':root/f'{name}-commands.json','image':root/f'{name}.png'};windows.append(window)
-    subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(runtime),*(['--session',target['id'],'--session-generation',target['generation']] if explicit else []),*extra,'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--acceptance-image',str(window['image']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
+    subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(source),*(['--session',target['id'],'--session-generation',target['generation']] if explicit else []),*extra,'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--acceptance-image',str(window['image']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
     if restore:
         wait(lambda:read(window).get('width',0)>0);assert read(window)['active_session'] is None and read(window)['session_status'] in ({'待载'} if explicit else {'待载','重试'})
         time.sleep(1);restore[0].write_bytes(restore[1]);restores.pop(restore[0],None)
@@ -102,9 +59,18 @@ try:
     created_sessions.append(session)
     other=call(endpoint,{'Create':{'request':'native-second-shell','cwd':str(root),'program':'/bin/sh','args':['-i']}})['value'];created_sessions.append(other)
     scope={'session':session['id'],'generation':session['generation']}
-    record_path=runtime/'sessions'/session['id']/'session.json';original_record=record_path.read_bytes();record_value=json.loads(original_record)
-    proxy=ControlledProxy(record_value['endpoint']);record_value['endpoint']['port']=proxy.port
-    record_path.write_text(json.dumps(record_value));record_path.chmod(0o600)
+    # Only the QA discovery copy points at the fault proxy. The writer revalidates its
+    # original on-disk endpoint during admission, including the bound port.
+    discovery.mkdir(mode=0o700)
+    (discovery/'node.json').write_bytes((runtime/'node.json').read_bytes())
+    real_record=runtime/'sessions'/session['id']/'session.json'
+    original_record=real_record.read_bytes()
+    proxy=ControlledProxy(json.loads(original_record)['endpoint'],scope)
+    record_path=mirror_session(runtime,discovery,session,proxy)
+    other_record=mirror_session(runtime,discovery,other)
+    assert real_record.read_bytes()==original_record
+    assert not real_record.samefile(record_path)
+    verify_proxy_scope(proxy)
     # A requested exact generation recovers after an initial partial record, without a full rescan loop.
     restores[record_path]=record_path.read_bytes();record_path.write_text('{')
     wide=launch('wide','820x600',restore=(record_path,restores[record_path]));narrow=launch('narrow','400x500')
@@ -117,7 +83,8 @@ try:
     wait(lambda:state(loser)['ready_sequence']);command(loser,send=True)
     wait(lambda:effects(2));wait(lambda:not state(loser)['input_bytes'])
     # A busy or partial Node record cannot disable independently verified Host input.
-    node_record=runtime/'node.json';restores[node_record]=node_record.read_bytes();node_record.write_text('{')
+    assert real_record.read_bytes()==original_record
+    node_record=discovery/'node.json';restores[node_record]=node_record.read_bytes();node_record.write_text('{')
     wait(lambda:(state(wide)['ready_sequence'] or 0)>=3);command(wide,text='printf x >> effects.txt',send=True)
     wait(lambda:effects(3));wait(lambda:not state(wide)['input_bytes'])
     node_record.write_bytes(restores.pop(node_record))
@@ -159,7 +126,7 @@ try:
     proxy.mode='on';wait(lambda:state(wide)['ready_sequence'])
     # Partial scoped metadata preserves output, draft and focus; it is not revocation.
     command(wide,text='草稿保留',focus=True);wait(lambda:state(wide)['input_bytes']==len('草稿保留'.encode()))
-    before=state(wide);record=runtime/'sessions'/session['id']/'session.json';restores[record]=record.read_bytes();record.write_text('{')
+    before=state(wide);record=record_path;restores[record]=record.read_bytes();record.write_text('{')
     time.sleep(1.1);after=state(wide)
     assert not after['retired'] and after['input_focused'] and after['input_bytes']==before['input_bytes'] and after['output_bytes']>=before['output_bytes']
     record.write_bytes(restores.pop(record))
@@ -170,7 +137,10 @@ try:
     command(wide,text='');wait(lambda:state(wide)['input_bytes']==0)
     wait(lambda:state(wide)['ready_sequence']);command(wide,text="printf HEAD; dd if=/dev/zero bs=1024 count=90 2>/dev/null | tr '\\000' X; printf TAIL; exit",send=True)
     final_path=runtime/'sessions'/session['id']/'final.json'
-    final=wait(lambda:json.loads(final_path.read_text()))
+    final_bytes=wait(lambda:final_path.read_bytes())
+    final=json.loads(final_bytes)
+    assert real_record.read_bytes()==original_record
+    (record_path.parent/'final.json').write_bytes(final_bytes)
     assert final['exited'] and b'TAIL' in bytes(final['bytes'])[-64:]
     for window in windows:
         wait(lambda:state(window)['cursor']==final['next'] and state(window)['output_bytes']>=90*1024)
@@ -179,15 +149,15 @@ try:
     wait(lambda:abs(state(wide)['scroll_y']+256)<1);time.sleep(.8)
     assert abs(state(wide)['scroll_y']+256)<1 and state(wide)['input_focused']
     # Ended cached views still observe real authority withdrawal and never revive.
-    runtime.chmod(0o755)
+    discovery.chmod(0o755)
     for window in windows:wait(lambda:state(window)['retired'] and state(window)['input_bytes']==0 and state(window)['output_bytes']==0)
-    runtime.chmod(0o700);time.sleep(.4)
+    discovery.chmod(0o700);time.sleep(.4)
     assert all(state(window)['retired'] for window in windows)
     # A bounded inactive cache audit catches real replacement even if the old record returns later.
     cached=launch('cached','400x500',ready=False)
     number=command(cached,text='旧草稿不可复活',focus=True);completed(cached,number)
     number=command(cached,select_session=other['id']);completed(cached,number);wait(lambda:state(cached)['session']==other['id'])
-    record=runtime/'sessions'/session['id']/'session.json';restores[record]=record.read_bytes()
+    record=record_path;restores[record]=record.read_bytes()
     # Mere partial metadata remains uncertainty while this view is inactive.
     record.write_text('{');time.sleep(3.4)
     cached_a=lambda:next(item for item in read(cached)['cached_sessions'] if item['session']==session['id'])
@@ -214,7 +184,6 @@ try:
     wait(lambda:read(ordinary)['session_count']==2)
     assert read(ordinary)['active_session'] is None and read(ordinary)['active_task']==1
     # Persistent bad rows stop after that one recheck, keep visible retry, and recover on explicit refresh.
-    other_record=runtime/'sessions'/other['id']/'session.json'
     for path in (record,other_record):restores[path]=path.read_bytes();path.write_text('{')
     persistent=launch('persistent','400x500',explicit=False,extra=('--open-text',str(fixture)),expect_session=False)
     wait(lambda:read(persistent)['discovery_passes']==2 and not read(persistent)['discovering'])
@@ -246,10 +215,10 @@ try:
             completed(window, command(window, markdown=action))
             wait(lambda:state(window)['markdown']==expected)
 
-        disabled = launch('markdown-disabled','400x500',target=target)
+        disabled = launch('markdown-disabled','400x500',target=target,source=runtime)
         check(disabled, 'open', 'hidden')
         def with_hash(name, approved):
-            return launch(name,'820x600',target=target,extra=('--markdown-catalog',str(catalog),'--trust-markdown-sha256',approved))
+            return launch(name,'820x600',target=target,source=runtime,extra=('--markdown-catalog',str(catalog),'--trust-markdown-sha256',approved))
         untrusted = with_hash('markdown-untrusted','0'*64)
         check(untrusted,'open','notice')
         check(untrusted,'preview','notice')
@@ -280,7 +249,7 @@ finally:
             try:path.write_bytes(data)
             except Exception as error:errors.append(error)
         try:
-            if runtime.exists():runtime.chmod(0o700)
+            if discovery.exists():discovery.chmod(0o700)
         except Exception as error:errors.append(error)
         for window in windows:
             try:stop_window(window)
@@ -289,7 +258,7 @@ finally:
             if proxy:proxy.close()
         except Exception as error:errors.append(error)
         try:
-            if original_record is not None:(runtime/'sessions'/session['id']/'session.json').write_bytes(original_record)
+            if original_record is not None:assert real_record.read_bytes()==original_record
         except Exception as error:errors.append(error)
         for owned_session in created_sessions:
             record=runtime/'sessions'/owned_session['id']/'session.json'
