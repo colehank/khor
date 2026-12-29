@@ -4,10 +4,32 @@ sys.dont_write_bytecode = True
 import unittest
 import subprocess
 from pathlib import Path
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe, require_ime_owner
 
 
 class SystemImeControls(unittest.TestCase):
+    @staticmethod
+    def ime_state(current='system.keyboard/.LatinIME', selected='system.keyboard/.LatinIME', user='0'):
+        # Synthetic structure follows Android 16 IMMS and its binding controller,
+        # not a dump from any device. No real component, client or window data.
+        return ('Input Method Manager Service state:\n'
+                '  mCurrentImeUserId=0\n'
+                '  UserId=' + user + '\n'
+                '    mBindingController:\n'
+                '      mSelectedMethodId=' + selected + '\n'
+                '      mCurId=' + current + '\n'
+                '      mHasMainConnection=true\n'
+                '      mCurMethod=synthetic-bound-invoker\n'
+                '    mCurClient=synthetic-host\n')
+
+    def test_api36_current_connected_ime_is_recognized(self):
+        require_ime_owner(self.ime_state(), 'system.keyboard/.LatinIME')
+
+    def test_stale_legacy_field_cannot_hide_another_current_keyboard(self):
+        state = self.ime_state(current='other.keyboard/.IME') + '  mCurMethodId=system.keyboard/.LatinIME\n'
+        with self.assertRaises(EvidenceFailure):
+            require_ime_owner(state, 'system.keyboard/.LatinIME')
+
     def test_physical_and_implicit_targets_are_rejected(self):
         emulator_only('emulator-5554')
         for value in ('', 'physical123', '127.0.0.1:5555', 'emulator-5554;input', 'emulator-5554-extra'):

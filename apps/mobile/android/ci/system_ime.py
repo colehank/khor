@@ -95,6 +95,11 @@ def key_node(xml, keyboard, label):
     return ((l + r) // 2, (t + b) // 2)
 
 
+def require_ime_owner(method, keyboard):
+    if not re.search(r'\bmCurMethodId=' + re.escape(keyboard) + r'(?:\s|$)', method):
+        fail('ime-ownership')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
@@ -195,7 +200,7 @@ def main():
             focused()
             wait(live, failure='focus-ime-connection-timeout')
             method = adb('shell', 'dumpsys', 'input_method')
-            if not re.search(r'\bmCurMethodId=' + re.escape(keyboard) + r'(?:\s|$)', method): fail('ime-ownership')
+            require_ime_owner(method, keyboard)
             if key == 'space': before_separator = snapshot()['bytes']
             x, y = key_node(hierarchy(), keyboard_package, key)
             adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
