@@ -65,11 +65,18 @@ public final class SystemImeAutomation extends Instrumentation {
             throw new IllegalStateException("report-replace");
     }
 
+    private boolean clickAction(AccessibilityNodeInfo node) {
+        for (AccessibilityNodeInfo.AccessibilityAction action : node.getActionList())
+            if (action.getId() == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.getId()) return true;
+        return false;
+    }
+
     private boolean label(AccessibilityNodeInfo node, String request) {
         // Filter the provider before reading a label; do not inspect unrelated
         // system buttons, candidate/onboarding text or other controls.
-        if (!SystemImeLabels.provider(node.getClassName(), request)) return false;
-        return SystemImeLabels.matches(node.getClassName(), node.getContentDescription(), request);
+        boolean entry = node.isTextEntryKey(), click = clickAction(node);
+        if (!SystemImeLabels.provider(node.getClassName(), request, entry, click)) return false;
+        return SystemImeLabels.matches(node.getClassName(), node.getContentDescription(), request, entry, click);
     }
 
     private void collect(AccessibilityNodeInfo node, String owner, String request,
@@ -91,7 +98,7 @@ public final class SystemImeAutomation extends Instrumentation {
                     CharSequence description = node.getContentDescription();
                     String[] names = {"a", "b", "space"};
                     for (int i = 0; i < names.length; i++) {
-                        if (SystemImeLabels.matches(node.getClassName(), description, names[i]) &&
+                        if (SystemImeLabels.matches(node.getClassName(), description, names[i], node.isTextEntryKey(), clickAction(node)) &&
                                 node.isEnabled() && node.isVisibleToUser()) {
                             Rect bounds = new Rect();
                             node.getBoundsInScreen(bounds);
