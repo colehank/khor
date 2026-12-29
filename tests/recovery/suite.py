@@ -28,8 +28,8 @@ def failure_context(directory):
         if type(value.get(key)) is bool:
             result[key] = value[key]
     allowed = {
-        'error': {'AssertionError', 'TimeoutError', 'RuntimeError', 'BrokenPipeError', 'OSError', 'ValueError', 'KeyError', 'IndexError'},
-        'phase': {'setup', 'session_created', 'paired', 'status', 'attach_reply', 'attached', 'input_reply', 'input_confirmation', 'effect_wait', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
+        'error': {'AssertionError', 'TimeoutError', 'RuntimeError', 'BrokenPipeError', 'OSError', 'ValueError', 'KeyError', 'IndexError', 'FileNotFoundError', 'PermissionError', 'SystemExit', 'OtherError'},
+        'phase': {'verify_bootstrap', 'setup', 'session_created', 'paired', 'status', 'attach_reply', 'attached', 'input_reply', 'input_confirmation', 'effect_wait', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
         'initial_input_state': {'unknown', 'delivered', 'expired', 'not_accepted', 'intent_bound'},
     }
     for key, choices in allowed.items():
@@ -72,15 +72,21 @@ def main():
     def run(case):
         direction, family, early = case
         name = direction + '-' + family + ('-early' if early else '')
-        command = [sys.executable, '-S', str(Path(__file__).with_name('verify.py'))]
+        command = [sys.executable, '-B', '-S', str(Path(__file__).with_name('case_runner.py')), str(args.logs / (name + '.bootstrap.json')), str(Path(__file__).with_name('verify.py'))]
         command += [str(getattr(args, key).resolve()) for key in ['peer', 'node', 'host', 'relay', 'gate']]
         command += [str((args.logs / name).resolve()), str((args.runtimes / name).resolve()), direction, 'wan']
         command += ['ipv6'] if family == 'ipv6' else []
         command += ['early'] if early else []
         started = time.monotonic()
         with (args.logs / (name + '.log')).open('wb') as output:
-            process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+            try:
+                process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
+                                           start_new_session=True)
+            except OSError:
+                record={'case':name,'exit':-1,'seconds':round(time.monotonic()-started,3),
+                        'failure':{'record_available':False,'phase':'child_launch','error':'OSError'}}
+                print(json.dumps(record),flush=True)
+                return record
             try:
                 result = process.wait(timeout=160)
             except subprocess.TimeoutExpired:
@@ -95,6 +101,15 @@ def main():
         record = {'case': name, 'exit': result, 'seconds': round(time.monotonic() - started, 3)}
         if result:
             record['failure'] = failure_context(args.logs / name)
+            if not record['failure']['record_available']:
+                bootstrap=args.logs / (name + '.bootstrap.json')
+                try:
+                    evidence=json.loads(bootstrap.read_text())
+                except (OSError,ValueError):evidence={}
+                record['failure']['phase']='child_exit_without_record'
+                if evidence.get('phase') in {'verify_bootstrap','setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:record['failure']['phase']=evidence['phase']
+                if evidence.get('error') in {'AssertionError','TimeoutError','RuntimeError','BrokenPipeError','OSError','ValueError','KeyError','IndexError','FileNotFoundError','PermissionError','SystemExit','OtherError'}:
+                    record['failure']['error']=evidence['error']
         print(json.dumps(record), flush=True)
         return record
 
