@@ -656,7 +656,58 @@ class SystemImeControls(unittest.TestCase):
         self.assertIn('10000', command)  # one original deadline, not per-key timers
         self.assertNotIn('uiautomator', command)
         self.assertIn(('shell', 'run-as', PACKAGE, 'touch', 'files/ime-request-stop'), calls)
+        # Startup proves the atomic report exists. Subsequent polls must read
+        # it freshly without another ADB process solely to list that same file.
+        self.assertEqual(sum(call[-2:] == ('ls', 'files') for call in calls), 1)
+        self.assertEqual(sum(call[-2:] == ('cat', 'files/ime-automation.json') for call in calls), 4)
         self.assertFalse(any('touchscreen' in call for call in calls))
+        process.wait.assert_called_once_with(timeout=2)
+
+    def test_fresh_steady_report_still_obeys_original_deadline(self):
+        process, clock, calls = Mock(), [0], []
+        process.poll.return_value = None
+        reads = 0
+        def adb(*args):
+            nonlocal reads
+            calls.append(args)
+            if args[-2:] == ('ls', 'files'): return 'ime-automation.json'
+            if args[-2:] == ('cat', 'files/ime-automation.json'):
+                reads += 1
+                if reads == 1: return json.dumps(dict(request='startup', status='ready', sequence=0))
+                clock[0] = 11
+                return json.dumps(dict(self.target(), sequence=1))
+            return ''
+        with patch('system_ime.subprocess.Popen', return_value=process), \
+                patch('system_ime.time.monotonic', side_effect=lambda: clock[0]):
+            with self.assertRaises(EvidenceFailure) as caught:
+                with continuous_automation(adb, 'emulator-5554', 'system.keyboard/.LatinIME', 10) as query:
+                    query('a')
+        self.assertEqual(caught.exception.label, 'observer-deadline')
+        self.assertEqual(sum(call[-2:] == ('ls', 'files') for call in calls), 1)
+        process.wait.assert_called_once_with(timeout=2)
+
+    def test_missing_established_report_fails_without_restarting_or_extra_poll(self):
+        process, calls = Mock(), []
+        process.poll.return_value = None
+        reads = 0
+        def adb(*args):
+            nonlocal reads
+            calls.append(args)
+            if args[-2:] == ('ls', 'files'): return 'ime-automation.json'
+            if args[-2:] == ('cat', 'files/ime-automation.json'):
+                reads += 1
+                if reads == 1: return json.dumps(dict(request='startup', status='ready', sequence=0))
+                raise EvidenceFailure('adb-command')
+            return ''
+        with patch('system_ime.subprocess.Popen', return_value=process) as launch, \
+                patch('system_ime.time.monotonic', return_value=0):
+            with self.assertRaises(EvidenceFailure) as caught:
+                with continuous_automation(adb, 'emulator-5554', 'system.keyboard/.LatinIME', 10) as query:
+                    query('a')
+        self.assertEqual(caught.exception.label, 'adb-command')
+        self.assertEqual(reads, 2)
+        self.assertEqual(sum(call[-2:] == ('ls', 'files') for call in calls), 1)
+        launch.assert_called_once()
         process.wait.assert_called_once_with(timeout=2)
 
     def test_late_observer_startup_reply_never_extends_original_deadline(self):

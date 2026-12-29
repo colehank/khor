@@ -327,6 +327,16 @@ checks remain unchanged. This gate never substitutes for those checks. Some syst
 key nodes to UIAutomator, or remain hidden with a hardware keyboard; those cases
 remain failed/manual-required rather than being silently skipped or reconfigured.
 
+The persistent observer checks report existence only during startup. Once that
+same observer has returned a validated startup sequence, each poll reads its
+atomically replaced report directly instead of launching another ADB process
+just to list the same filename. Each observation still triggers a fresh dynamic
+whole-tree query with cache clearing, occlusion/state checks and increasing
+sequence; two fresh consistent observations remain required. Missing or unreadable
+reports fail, and all original deadlines and real InputConnection callback checks
+remain unchanged. Mock-only controls verify stale/late reports and cleanup; only
+the original hosted API 36 gate can establish real timing and input acceptance.
+
 The report's scope is **system-latin-input-only**. `candidate_selection` and
 `pinyin` remain `manual_required`, even when the Latin gate passes. The terminal's
 normal NO_SUGGESTIONS flag stays intact. Before-separator byte counts do not prove

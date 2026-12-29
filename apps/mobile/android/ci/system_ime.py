@@ -408,8 +408,11 @@ def continuous_automation(adb, serial, keyboard, deadline):
     def read(request):
         nonlocal last_sequence
         while time.monotonic() < deadline:
-            files = adb('shell', 'run-as', PACKAGE, 'ls', 'files').splitlines()
-            if 'ime-automation.json' in files:
+            # A validated startup sequence proves this observer's report exists.
+            # Java replaces it atomically, so read a fresh report on every poll
+            # without an extra ADB process just to recheck the same filename.
+            # A missing/unreadable established report remains an ADB failure.
+            if last_sequence >= 0 or 'ime-automation.json' in adb('shell', 'run-as', PACKAGE, 'ls', 'files').splitlines():
                 row = json.loads(adb('shell', 'run-as', PACKAGE, 'cat', AUTOMATION_REPORT))
                 status = row.get('status')
                 if status in ('observer-connect-failed', 'observer-configure-failed', 'observer-query-failed'): fail(status)
