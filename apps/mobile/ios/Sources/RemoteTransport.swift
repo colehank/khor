@@ -436,10 +436,10 @@ final class RemoteTransport: TerminalTransport {
         retryRequested = false
         for delay in [0, 80, 160, 320, 640] {
             if delay != 0 { await idle(delay) }
-            guard session.binding == current, !Task.isCancelled else { return }
+            guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
             do {
                 let confirmed = try await client.checkReceipt()
-                guard session.binding == current else { return }
+                guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
                 if confirmed {
 #if KHOR_DEVICE_QA
         DeviceQA.record(.receiptConfirmed)
@@ -506,11 +506,12 @@ final class RemoteTransport: TerminalTransport {
                     if unresolved { try await verify(session, current) }
                     else { status = .ready }
                 case .ready:
+                    guard session.active else { continue }
                     if unresolved && retryRequested {
                         try await verify(session, current)
                         continue
                     }
-                    if !unresolved && !input.isEmpty {
+                    if !unresolved && !input.isEmpty && writesSinceRead < 8 {
                         var bytes = input.removeFirst().bytes
                         // Preserve the original 32-event capacity. Coalesce only
                         // after dequeue, never mutate in-flight or unknown bytes.
@@ -545,13 +546,15 @@ final class RemoteTransport: TerminalTransport {
                         unresolved = !confirmed
                         if unresolved { try await verify(session, current) }
                         delay = 40
-                        // Drain a bounded burst, not the entire queue. Reading
-                        // after each key would add one slow RPC to every key.
-                        if writesSinceRead < 8 && !input.isEmpty { continue }
+                        // Always return through cancellation, suspend, binding
+                        // and retry checks. The next turn reads after eight RPCs.
+                        continue
                     }
                     let output = try await client.read(cursor, on: route)
+                    guard !Task.isCancelled, session.active, !mustSuspend,
+                          session.binding == current else { continue }
+                    guard case .ready = session.state else { continue }
                     writesSinceRead = 0
-                    guard session.binding == current else { continue }
                     guard !output.gap, output.start == cursor,
                           output.next >= cursor, output.next - cursor == UInt64(output.bytes.count)
                     else { throw TerminalError.invalidFrame }

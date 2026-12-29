@@ -261,6 +261,7 @@ private actor LifecycleFlowProbe: RemoteOperations {
     private var receiptGate: (@MainActor @Sendable () -> Void)?
     private var readGate: (@MainActor @Sendable () -> Void)?
     private(set) var reads = 0
+    private(set) var readsAtReceipt = 0
     func gateReceipt(_ action: @escaping @MainActor @Sendable () -> Void) { receiptGate = action }
     func gateRead(_ action: @escaping @MainActor @Sendable () -> Void) { readGate = action }
     func open() -> (UInt64, UInt64, Bool) { (1, 1, true) }
@@ -269,6 +270,7 @@ private actor LifecycleFlowProbe: RemoteOperations {
     func type(_ bytes: Data, on expected: UInt64) -> Bool { false }
     func checkReceipt() -> Bool {
         if let action = receiptGate {
+            readsAtReceipt = reads
             receiptGate = nil
             DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
         }
@@ -296,7 +298,6 @@ private func runLifecycleFlowControls() async throws {
         link.start(session, watchPath: false)
         try await eventually { session.state == .ready(.control) }
         guard let current = session.binding else { throw TerminalError.disconnected }
-        let before = await backend.reads
         await backend.gateReceipt {
             if revoke { session.revoke(current) } else { session.setActive(false) }
         }
@@ -304,7 +305,9 @@ private func runLifecycleFlowControls() async throws {
         try await eventually { revoke ? session.binding == nil : session.state == .suspended }
         // Wait for the gated completion and possible erroneous follow-on Read.
         try await Task.sleep(for: .milliseconds(100))
-        guard await backend.reads == before else { link.stop(); throw TerminalError.invalidFrame }
+        let finalReads = await backend.reads
+        let gatedReads = await backend.readsAtReceipt
+        guard finalReads == gatedReads else { link.stop(); throw TerminalError.invalidFrame }
         link.stop()
     }
     let backend = LifecycleFlowProbe()

@@ -457,3 +457,19 @@ new binding/disconnect clears queued events. Eight RPCs is the maximum write
 burst, not a requirement to wait for eight keys; an empty queue reads immediately.
 A read can still take its original protocol timeout. Slow-read results must pass
 the existing post-await binding and authority checks before display.
+
+Lifecycle completion regression: test-only `5394ab92a` on `814ecbf21` gates a
+Receipt completion while MainActor backgrounds or revokes the binding. No Read
+may be issued after that completion. A separate Read gate returns `STALE` after
+background changed the binding; the hidden viewport must remain empty. These
+run in the same `remote-test` command. The follow-up fix schedules fairness only
+at the lifecycle-checked loop head, retains explicit retry priority, and checks
+post-read lifecycle before updating burst counters or rendering. Gate callbacks
+execute before returning the actor operation; sleeps only allow observing the
+completion, not select the fault timing. Source-only review did not execute them.
+
+For a strict independent lifecycle red run, use a clean `814ecbf21` checkout and
+copy only the latest `Tests/RemoteTests.swift` from this branch into it before
+running `remote-test`. The latest test freezes its read counter inside the
+Receipt gate, avoiding an unrelated idle-read race while installing the gate.
+Keep product RemoteTransport.swift at the old revision for that negative control.
