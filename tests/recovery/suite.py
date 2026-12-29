@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 from phases import classification, launch_failure, PHASES, ERRORS
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
+from cleanup_diagnostics import cleanup_context
 
 
 def failure_context(directory):
@@ -102,6 +104,7 @@ def main():
         record = {'case': name, 'exit': result, 'seconds': round(time.monotonic() - started, 3)}
         if result:
             record['failure'] = failure_context(args.logs / name)
+            record['cleanup'] = cleanup_context(args.runtimes / name / 'runtime')
             if not record['failure']['record_available']:
                 bootstrap=args.logs / (name + '.bootstrap.json')
                 try:
