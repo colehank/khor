@@ -39,6 +39,18 @@ public final class GboardLayoutTest {
         require(GboardLayout.fitsWindow(full, 0, 0, 1080, 600), "observed full-width window rejected");
         require(!GboardLayout.fitsWindow(full, 0, 0, 2160, 1200), "miniature toolbar accepted as full keyboard");
         require(!GboardLayout.fitsWindow(full, 20, 0, 1080, 600), "out-of-window key accepted");
+        List<GboardLayout.Key> expanded = layout(0, 0, 1);
+        for (int index : new int[]{0, 10, 19}) {
+            GboardLayout.Key key = expanded.get(index);
+            expanded.set(index, new GboardLayout.Key(key.token, false, Math.max(0, key.left - 60), key.top, key.right, key.bottom));
+        }
+        for (int index : new int[]{9, 18, 25}) {
+            GboardLayout.Key key = expanded.get(index);
+            expanded.set(index, new GboardLayout.Key(key.token, false, key.left, key.top, key.right + 60, key.bottom));
+        }
+        GboardLayout.Result edgeResult = GboardLayout.find(expanded);
+        require(edgeResult.status.equals("qwerty-ready"), "real expanded edge hit regions rejected");
+        require(edgeResult.keys[0] == expanded.get(10), "edge hit region was replaced by an inferred rectangle");
         require(GboardLayout.token("a") == 0 && GboardLayout.token("A") == 0 && GboardLayout.upper("A"), "fixed alphabet tokens");
         require(GboardLayout.token("Space") == 26 && GboardLayout.token(" ") == 26 &&
                 GboardLayout.token("English (US)") == 27, "supported space tokens");
