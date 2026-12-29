@@ -41,3 +41,53 @@ Zed editor 的固定版本 Cargo.toml 明确声明 `GPL-3.0-or-later`，不能�
 当前结论：来源锁定入口可追溯；最终组件许可证/资源汇编、平台原生依赖来源与最终
 发行包核对尚未完成。该清单不能将 QA.3 或 P4.3 自动标为完成。现有 p42 政策报告
 也明确不构成分发合规确认。正式发布仍待单独决定。
+
+## 离线包材料拒绝门
+
+`python3 tools/release/check_package.py EXTRACTED_PACKAGE MANIFEST.json --source-root SOURCE`
+只读检查已解包目录；不运行安装器或包内程序，不下载依赖。manifest 放包外。
+`python3 -m unittest discover -s tools/release -p 'test_*.py'` 运行纯文件夹具。
+
+manifest schema 1 的字段：
+
+| 字段 | 内容 |
+| --- | --- |
+| stage | candidate 或 distribution；前者只核对候选材料且保留 unresolved |
+| source_commit / platform / features | 实际源码身份、目标及启用特性，均必填 |
+| locks | materials.py 输出的 locks 数组，必须与源码三个锁完全相符 |
+| files | 包中**每个常规文件**的相对路径 → SHA-256；禁止软链接、缺项及额外文件 |
+| components | 每项含 kind（cargo/native/system/resource）、source、status、files、license_files；每个文件须恰归属一个组件，许可须实际在包中 |
+| unresolved | 明确未决数组；distribution 必须为空 |
+| evidence | distribution 必须有 resolved_graph/native_links/resource_scan/build/tests/approval/rollback，每项为源码目录内的 path、sha256 |
+
+系统动态依赖可用空 files 单列，仍需 source 及其适用材料，不能因无 Cargo 包而略过。
+非 Cargo 的原生库、字体、图标等使用同一文件与材料规则。发行模式拒绝未 reviewed
+组件或缺少许可文件的组件；这是一道保守的材料门，适用文件由负责人审查填写。
+工具验证声明及证据文件的完整性，不能理解任意日志是否证明通过，也不能自动证明
+组件枚举、GPL 材料或批准内容充分。不得用构造的 fixture manifest 替代真实验收。
+最终包外部签名/公证/商店回执另存证据；本工具不伪造这些内容。
+
+## 最终组合版回滚与审批缺口（源码核对）
+
+[Runtime 夹具](../../tests/runtime/verify.py) 的 `--alternate-node` 已真正重启另一
+Node，再回退原 Node，保留原 Host/Shell、代次、输入回执及拒绝错误凭据。
+[Task 纵向夹具](../../tests/tasks/vertical.py) 核对同版 Node/网关重启、同一 Task
+绑定和撤权；它不等同于跨版降级。[审批夹具](../../tests/tasks/approval.py) 验真实
+认证 RPC，明确没有启用发布副作用。[委派兼容夹具](../../tests/tasks/delegation_compat.py)
+检查新旧进程双方向和一次写入，但不是持久审批库降级演练。
+
+下一轮独立 Linux 验收应保存旧版/最终组合版各二进制哈希、源码身份与工具链，先运行
+`tests/runtime/verify.py NODE HOST NEW_PRIVATE_DIR --alternate-node OLD_NODE`；再按
+相反顺序独立运行。该命令仅是已有回滚门，不能抵消以下未决项：
+
+- 在同一隔离 Task/授权存储中做旧→新→旧→新，核对原 Task/revision/session
+  绑定、原 Shell PID/代次、原号回执查询和同号不同载荷拒绝，不产生重复输入。
+- 在切换前后分别撤权/只读重授，旧版本不得重新获得写权；旧版本不支持的新动作
+  必须明确拒绝，不能降级成更宽授权。
+- 保存待审批、已批准、已消费、过期和撤销记录后降级，核对原制品摘要、授权目标、
+  原审批请求号及执行回执；换制品不得沿用批准，未知结果不得自动重做副作用。
+- 最终组合版、双向切换及真实平台结果与原始日志须匹配；历史 dual01 只计 Runtime，
+  不计 Task/审批或完整发行回滚。失败和未运行仍为未通过。
+
+这些缺口尚未执行，不填虚假绿测或签名。预算文档要求升级保留宿主与回执、无重复
+输入，不能用纯 JSON 文件测试取代真实进程。MacLab 本轮仅执行文件材料单测。
