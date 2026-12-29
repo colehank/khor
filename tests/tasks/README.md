@@ -37,3 +37,72 @@ and its existing capacity accounting. Existing task rows and their version remai
 unchanged; old tasks have no binding. Older binaries reject the new actions, and
 do not interpret these references as authorization. Binding does not claim a Task
 is complete or turn a mutable file into a durable Task artifact.
+
+## QA.3 actual-build rollback
+
+`rollback.py` requires two directories containing `khor-task`, `khor-peer`,
+`khor-route`, `khor-node`, and `khor-session-host`. It hashes supplied binaries,
+refuses identical Task builds, and refuses an existing evidence root **before
+starting processes**. It never upgrades an existing user store. Use an isolated
+Linux host and a new directory below its dedicated test root:
+
+```sh
+python3 -S tests/tasks/rollback.py --first OLD_BIN --second NEW_BIN --root NEW_PRIVATE_ROOT
+```
+
+Both directions use independently created synthetic identities/stores. Each Task
+case cycles the actual Node and Task gateway through alternate/original builds
+under write, revoked and read-only grants. It preserves the original Host/Shell,
+Task binding and request receipt, rejects altered request bytes and stale binding,
+and verifies the Shell side effect remains exactly one byte. The original Host
+binary stays alive intentionally, as in an upgrade of a live session.
+
+Approval cases reuse the actual authenticated HTTP artifact fixture and persistent
+coordination store. Separate pending, approved and revoked scenarios switch Task
+service binaries back and forth with the same bind address and data. They require
+original record/request identity, idempotence, exact-binding rejection and revoked
+approval rejection. Each failure remains a failed scenario; the driver proceeds to
+the next independent scenario and exits nonzero if any fail. Ten-minute fixture
+grants avoid conflating slow network filesystem startup with intentional expiry;
+the existing six-second expiry test remains unchanged. There is no real publisher,
+installer, signing, deployment or system networking change.
+
+`results.json` records each direction/scenario; `passed.json` exists only after all
+pass. Keep stderr, individual private directories and binary hashes together.
+Do not interpret a missing passed.json, syntax check or preflight unit test as
+cross-version compatibility. The JSON report omits full exception payloads;
+private raw stderr may contain synthetic identifiers and stays in the evidence
+root. Existing fixture logs and state are retained, never migrated back manually.
+Recovery after a refusal is to stop that test service and restart the originally
+recorded binary on its **own test store**, preserve evidence, and investigate;
+never delete production records or broaden a grant to make the fixture pass.
+
+`python3 -m unittest discover -s tests/tasks -p rollback_test.py` checks identical
+build/existing-state refusal without executing a candidate binary. For the final
+combined tree, rerun using its independently identified binaries: successful older
+candidate pairs are not evidence for the final combination.
+
+Approval restart expectations are deliberately fail closed. In
+`crates/host/src/peer/routing/policy.rs::start_routing_service`, every service
+startup creates a new routing epoch and clears route/exit grants.
+`execution.rs::task_body_authority` obtains the current route-ticket fingerprint;
+`coordination.rs::approval_binding` and Task Store's `current_manifest` require
+that exact source authority. Thus the immutable manifest/decision can still be
+observed, while `applicable` must become false and replay must be denied. The
+fixture checks both properties; it does **not** require a stale approval to remain
+usable after restart. Original request number, initiator, binding, artifact and
+original approval identity remain pinned by equality checks and original lookup.
+
+After explicit route regrant the original artifact is still stale. Recovery in
+this fixture requires an explicitly named **new synthetic HTTP-GET Task**, a new
+artifact, new manifest and new approver grant/decision. It first asserts that the
+original GET has not rerun, then permits exactly one new GET; it never invokes a
+publisher or repeats the original request. Revoked target pairing is explicitly
+re-established only in that recovery case, and old approvals never revive.
+
+For a same-build restart control use identical directories with
+`--scenario approval --control-same-build`. The normal path still rejects
+identical builds. `--scenario task` and `--scenario approval` allow focused reruns;
+passed.json explicitly names the scenario, so a focused run is not full-suite
+acceptance. Per-phase `rollback-*.json` records the alternate and restored-original
+checks even if either fails. No failure is silently converted into approval.
