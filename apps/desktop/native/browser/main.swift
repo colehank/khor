@@ -12,6 +12,11 @@ struct BrowserCommand: Decodable {
     let scope: String?
     let rulesDirectory: String?
     let exitLabel: String?
+#if KHOR_NATIVE_PROOF
+    let proofSlot: String?
+    let proofPort: Int?
+    let proofToken: String?
+#endif
 }
 
 // All pipe I/O is nonblocking on one serial queue. At most one input command is
@@ -108,6 +113,13 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
     private var active = false
     private var source = ""
     private var exitLabel = ""
+#if KHOR_NATIVE_PROOF
+    private let proof = BrowserQAProof()
+    private var proofRoot: URL?
+    private var proofReady = false
+    private var proofResponse = false
+    private var proofRevoked = false
+#endif
     private func title(_ status: String? = nil) {
         window?.title = ([status, source, exitLabel, "Khor"].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
     }
@@ -135,6 +147,9 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
                 binding = key; controller?.close(); ticket = next
                 controller = try BrowserViewController(selection: selected, ticket: next, rulesDirectory: directory) { [weak self] in self?.event($0) }
                 active = true
+#if KHOR_NATIVE_PROOF
+                proofRoot = directory; proofReady = false; proofResponse = false; proofRevoked = false
+#endif
                 if window == nil {
                     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
                     window?.isReleasedWhenClosed = false; window?.delegate = self
@@ -151,13 +166,37 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
                 let key = "borrowed:\(scope):\(origin.scheme):\(origin.host):\(origin.port)"
                 guard binding == key else { exit(2) }
                 ticket = next; active = true
+#if KHOR_NATIVE_PROOF
+                proofReady = false; proofResponse = false; proofRevoked = false
+#endif
                 try controller.reconnect(to: url, ticket: next, proxy: proxy)
             case "navigate":
                 guard active else { return }
                 guard let controller = controller, let url = command.url, let next = command.ticket else { exit(2) }
                 try controller.navigate(to: url, ticket: next); ticket = next
+#if KHOR_NATIVE_PROOF
+                proofReady = false; proofResponse = false; proofRevoked = false
+#endif
+#if KHOR_NATIVE_PROOF
+            case "qa_native_proof":
+                guard let controller = controller, let window = window, let root = proofRoot,
+                      let slot = command.proofSlot, let port = command.proofPort, let token = command.proofToken,
+                      command.ticket == ticket else { return }
+                let captured = ticket
+                proof.request(slot: slot, ticket: captured, port: port, token: token, root: root,
+                              controller: controller, window: window,
+                              identity: { [weak self, weak controller, weak window] in
+                                  guard let self = self, let controller = controller, let window = window else { return false }
+                                  return self.controller === controller && self.window === window && self.ticket == captured
+                              }, available: { [weak self] in self?.active == true && self?.proofReady == true && self?.proofResponse == true },
+                              revoked: { [weak self] in self?.proofRevoked == true }, send: { [weak self] in self?.pipe.send($0) })
+#endif
             case "transport_lost":
-                guard command.ticket == ticket else { return }; active = false; controller?.transportLost()
+                guard command.ticket == ticket else { return }; active = false
+#if KHOR_NATIVE_PROOF
+                proofRevoked = true; proofReady = false
+#endif
+                controller?.transportLost()
             case "focus":
                 guard command.ticket == ticket else { return }
                 window?.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
@@ -179,6 +218,16 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
         case .exitUnconfirmed: active = false
         default: guard active else { return }
         }
+#if KHOR_NATIVE_PROOF
+        switch event {
+        case .loading: proofReady = false; proofResponse = false
+        case .responseStarted: proofResponse = true
+        case .loaded: proofReady = true
+        case .exitUnconfirmed, .closed: proofRevoked = true; proofReady = false
+        case .siteError, .navigationError: proofReady = false
+        default: break
+        }
+#endif
         let value: [String: Any]
         switch event {
         case .location(let ticket, let url): source = url.host ?? "网页"; title(); value = ["event": "location", "ticket": ticket, "url": url.absoluteString]

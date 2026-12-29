@@ -42,3 +42,75 @@ python3 tests/recovery/receipt_startup.py --peer PEER --node NODE --host HOST --
 修复前可将 `git show d9f8f76bac0d539a5e46223c195cc56a94714bd4:tests/recovery/verify.py` 保存为独占文件，再传 `--verify FILE --expect initial-unknown`。驱动只插入固定状态观察，原断言保留。实际 120ms 发布暂停已复现首回复 `ok=true / unknown` 时的 `input_reply` 误拒，修复后通过原号查询确认并完成原冷备用回归。原 CI 没有保存具体首回执状态，不能据此断言它只有这一个原因。失败摘要现保留允许枚举的首状态、查询数、确认耗时和一次 Input 提交数，仍不输出回执摘要、代次、命令、地址或不可信错误文本。
 
 运行 `python3 tests/recovery/runtime_gate_test.py` 可检查同一会话与代次的 `WriteOffer` 只读预检、旧版 `Read(u64::MAX)` 屏障，以及错代次、越权操作和额外参数拒绝。Peer Relay 的 `native-return` 在新旧宿主上都等待候选通道 Ready 的 `Read(u64::MAX)`，它检查宿主存活。`preflight-then-input` 等待终端 WriteReady 的 `WriteOffer`，它检查写入能力。只有单独用旧宿主跑后者时才在该场景名后加 `--legacy-read-preflight`，改为等待旧版哨兵读取。回环测试按两种顺序检查屏障互不冒充。
+
+### Failure cleanup of isolated PTY fixtures
+
+`receipt_startup.py`, this directory's `verify.py`, and `tests/runtime/verify.py`
+now register the exact original synthetic Create specification before sending it.
+A failed/missing/late Create reply no longer makes an accepted PTY invisible to
+cleanup. The previous recovery cleanup only knew confirmed replies, suppressed
+End errors, and its outer timeout only stopped the driver; independent Host/Shell
+processes could survive. This is a fixture lifecycle defect, not evidence of an
+Input retry or a product authorization defect.
+
+`tests/runtime/fixture_cleanup.py` pins the inode of the newly created private
+root, rejects replaced roots, symlinks, nonprivate/foreign-owned directories and
+records, and binds only registered `creates/request` records to the exact original
+`start.json`. It never enumerates system processes, searches other runtimes,
+reads endpoint/cookie records, changes grants, or sends a signal to a recorded
+PID. No Create or Input is issued during cleanup.
+
+Cleanup uses only ordinary `khor-node request` authentication and public
+Stop/Ping/CreateReceipt/End/Read APIs. It stops the same temporary Node and proves
+its private ownership lock was released, then starts a bounded temporary Node on
+that same Runtime to reconcile the original request and End its original
+generation. An already ended session is confirmed from the cursor-advancing final
+Read. Linux checks only the returned original Host/Shell PIDs' `/proc/PID/stat`
+start ticks, waiting for exit/zombie/replacement without signaling them. Host
+exit observation is explicitly unknown on other platforms. Unknown ownership,
+publication, refusal or exit is a cleanup failure, not permission to kill.
+The temporary Node is stopped via its public API; signal fallback applies only
+to the helper's own `Popen` handle. Operations share a 12-second cleanup budget;
+owned helper-handle reaping has a separate bounded 4+2+2 seconds. Business/test
+request deadlines and existing acceptance assertions are unchanged.
+
+The inner recovery driver writes only to its owned Runtime root:
+`OUTER/runtime/runtime/fixture-cleanup.json`. The outer startup driver writes
+`OUTER/fixture-cleanup.json`; its independent success never erases or substitutes
+for an inner cleanup failure. Before publishing a successful current-driver result,
+the outer driver requires both reports; a missing/failed inner report remains a
+failure even when the business case intentionally expects its child to fail.
+The fixed historical baseline driver remains explicitly separate. The ordinary Lab writes `LAB/fixture-cleanup.json`.
+The sibling log directory remains outside the inner report's write scope.
+Each layer keeps scalar `fixture-cleanup.json` evidence (registered, confirmed,
+ended, not accepted, observation support and error classes); publication failures
+produce a scalar stderr notice. No body, identity, endpoint or cookie is emitted.
+An original test exception remains the original exception; cleanup failure also
+fails an otherwise successful run, including a successful `SystemExit(0)` path.
+The outer startup driver releases its publication gate before its independent
+cleanup, even if its child was stopped before producing a Create reply.
+
+Local source-only controls:
+
+```sh
+python3 -B tests/runtime/fixture_cleanup_test.py
+python3 -B tests/runtime/write_receipt.py
+python3 -B tests/peer-relay/create_receipt.py
+```
+
+The new controls reproduce an unacknowledged Create followed by original-receipt
+reconciliation, reject End refusal, cross-run/replaced/symlinked bindings, and
+preserve an earlier exception when report publication also fails. They launch no
+product binaries. Independent real acceptance should rerun the existing startup
+pause/error/timeout/revoke cases with new private roots and the same binaries and
+thresholds. Retain both the original failure and every layer's cleanup report;
+for the interrupted-driver case also confirm both original recorded PIDs have
+exited. No remote or product-binary run was performed on the source-only Mac.
+
+
+The report-path regression control executes both actual call sites against real
+nested private directories, verifies that both files coexist with independent
+failure states, and rejects sibling-log publication. No report write scope was
+expanded. A tracked-source audit found no selective fixture packaging that copies
+only `verify.py`/`write_receipt.py` in this baseline; any external selective bundle
+must include the new sibling `fixture_cleanup.py` alongside those two modules.

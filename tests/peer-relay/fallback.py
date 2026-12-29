@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recovery'))
 from relay_gate import RelayGate
 from effect import wait_for_effect
 from runtime_gate import RuntimeGate
+from gate_timeline import Timeline, category, reply_category
 from native_return_proof import check_sibling, confirm as confirm_native_return
+from ready_timing import confirm_original_deadline, segments as ready_segments
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
@@ -36,7 +38,7 @@ if case=='ready-race' and not matrix_child:
     from ready_matrix import run
     sys.exit(run(Path(__file__),[peer,node,host,relay_binary,interposer],root))
 created_sessions=[]
-race_started=time.monotonic();race_times={};preparation_reads=0;preparation_observations=[]
+race_started=time.monotonic();timeline=Timeline(race_started);race_times={};preparation_reads=0;preparation_observations=[]
 input_observations=[];input_confirmed=False;input_started=None
 admin_refusals=[];diagnostic_roles={}
 native_proof=dict(passed=False,kind='primary_business_not_confirmed',stage='setup') if case=='native-return' else None
@@ -47,11 +49,12 @@ children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;s
 def launch(argv,env=None,capture=False):
     if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and str(argv[0])==peer:
         env=dict(os.environ if env is None else env,KHOR_DIAG_TRACE='1')
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and ('serve-peer-relay' in argv or 'serve-terminal-relay' in argv):capture=True
     path=root/f'process-{len(children)}.stderr'
     diagnostic_roles[path]='middle' if 'serve-peer-relay' in argv else 'target' if 'serve-terminal-relay' in argv else 'client_or_admin'
     if capture:
         p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
-        traces[path]=LocalTrace(p.stderr)
+        traces[path]=LocalTrace(p.stderr,timeline=timeline,origin=diagnostic_roles[path])
     else:
         with path.open('wb') as log:
             p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,env=env)
@@ -115,7 +118,7 @@ try:
     for data,identities in [(a,[mid,bid]),(m,[aid,bid]),(b,[aid,mid])]:
         for identity in identities:call(peer,'pair',data,identity)
     sibling=create_session(node, runtime, {'request':'fallback-sibling','cwd':str(root),'program':'/bin/sh','args':['-i']}, created_sessions.append)
-    runtime_gate=RuntimeGate(root/'gateway-runtime',runtime,session)
+    runtime_gate=RuntimeGate(root/'gateway-runtime',runtime,session,timeline=timeline)
     runtime_gate.add_session(sibling)
     gateway_runtime=runtime_gate.root
     call(peer,'grant-terminal',b,gateway_runtime,aid,session['id'],'write')
@@ -358,7 +361,14 @@ try:
             wait(original_entered.is_set)
             race_times['node_read_buffered']=time.monotonic()
             assert original_entered.reply['ok'] and original_entered.reply['value']['bytes']
+            # These are fixture mmap writes backed by the run directory (NFS
+            # on the current lab). Measure them; do not reset the business clock
+            # or prewarm a real candidate to hide cold authorization/transport.
+            race_times['fault_write_started']=time.monotonic()
+            timeline.emit('fault_install_begin')
             fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
+            race_times['fault_write_finished']=time.monotonic()
+            timeline.emit('fault_install_end')
             at=time.monotonic();race_times['fault_installed']=at
             trace.wait(b'candidate_ready',within=4,after=offset,prerequisite=lambda:not runtime_gate.errors)
             if case in ['retired-ip-dual-udp','retired-ip-blocked-control']:
@@ -376,6 +386,8 @@ try:
             original_release.set();race_times['node_read_released']=time.monotonic()
             reply=receive(client);race_times['business_received']=time.monotonic();business_reply=reply;elapsed=(time.monotonic()-at)*1000
             assert reply['ok'] and elapsed<5000
+            business_observation['original_read_ms']=confirm_original_deadline(
+                race_times['original_read_sent'],race_times['business_received'])
             business_observation['original_snapshot_matches']=reply['value']==original_entered.reply['value']
             if case in ['ready-one-way-loss','retired-ip-dual-udp','retired-ip-blocked-control']:
                 events=[json.loads(line)['business_handoff'] for line in trace.snapshot()[offset:].splitlines() if b'"business_handoff"' in line]
@@ -548,67 +560,89 @@ try:
         native_proof_verified=True
     if business_observation is not None:business_observation['passed']=True
     print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'native_recovery':actual_mode=='auto_direct_relay'}))
+except BaseException as error:
+    if not isinstance(error,SystemExit) or error.code not in (None,0):timeline.fail(category(error))
+    raise
 finally:
-    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
-        # No bytes, digests, session IDs, cookies or endpoint addresses.
-        events=[] if runtime_gate is None else [dict(event=e['event'],kind=e['kind'],original_request=e.get('request')=='1',elapsed_ms=round((e['at']-race_started)*1000,3),**{k:e[k] for k in ('ok','state') if k in e}) for e in list(runtime_gate.events)]
-        (root/'input-preparation.json').write_text(json.dumps(dict(confirmed=input_confirmed,fault_installed='fault_installed' in race_times,observations=input_observations,runtime_events=events,runtime_gate_errors=[] if runtime_gate is None else list(runtime_gate.errors)),indent=2)+'\n')
-    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
-        (root/'preparation-observations.json').write_text(json.dumps(dict(reads=preparation_reads,ip_business_ready='ip_business_ready' in race_times,observations=preparation_observations),indent=2)+'\n')
-    if business_observation is not None:
-        actual=business_reply.get('_network',{}).get('after',{}).get('mode') if business_reply is not None else None
-        business_observation.update(actual_mode=actual if actual in ('auto_direct_relay','peer_relay') else None,
-            original_read_dispatches=original_entered.hits,runtime_gate_errors=list(runtime_gate.errors),
-            input_dispatches=sum(kind=='Input' for kind,_ in runtime_gate.calls))
-        business_observation['fixture_prerequisites']=dict(input_confirmed=input_confirmed,original_read_buffered='node_read_buffered' in race_times,barrier_valid=not runtime_gate.errors,candidate_ready=business_observation['candidate_ready_before_release'])
-        business_observation['preparation_reads']=preparation_reads
-        business_observation['timing_ms']={name:round((at-race_started)*1000,3) for name,at in race_times.items()}
-        business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {}),**({'failure':e['failure']} if 'failure' in e else {})) for e in trace.events if e['offset']>=offset]
-        business_observation['handoff_observed_before_business']=any(e['stage']=='handoff_decided' and e['at']<race_times.get('business_received',0) for e in trace.events if e['offset']>=offset)
-        (root/'business-observation.json').write_text(json.dumps(business_observation,indent=2)+'\n')
-    if case in ['native-return','native-unblock-observe']:
-        observed_mode=reply.get('_network',{}).get('after',{}).get('mode') if 'reply' in globals() else None
-        if observed_mode not in ['auto_direct_relay','peer_relay']:observed_mode=None
-        (root/'return-observations.json').write_text(json.dumps({'case':case,'actual_mode':observed_mode,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'input_dispatches':sum(kind=='Input' for kind,_ in runtime_gate.calls) if runtime_gate is not None else None},indent=2)+'\n')
-    for current in created_sessions:
-        if current is not None:
-            try:call(node,'request',runtime,json.dumps({'End':{'session':current['id'],'generation':current['generation']}}))
-            except Exception:pass
-    if mapping is not None:mapping[:8]=struct.pack('Q',0);mapping.close()
-    if server_mapping is not None:server_mapping[:8]=struct.pack('Q',0);server_mapping.close()
-    gate.close()
-    if runtime_gate is not None:runtime_gate.close()
-    for p in reversed(children):
-        if p.poll() is None:
-            p.send_signal(signal.SIGINT)
-            try:p.wait(timeout=8)
-            except subprocess.TimeoutExpired:p.kill();p.wait(timeout=3)
-
-    for path,trace in traces.items():
-        path.write_bytes(trace.finish())
+    timeline.begin_cleanup()
+    cleanup_completed=False
+    try:
         if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
-            (root/'candidate-trace.json').write_text(json.dumps([dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {}),**({'failure':e['failure']} if 'failure' in e else {})) for e in trace.events],indent=2)+'\n')
+            # No bytes, digests, session IDs, cookies or endpoint addresses.
+            events=[] if runtime_gate is None else [dict(event=e['event'],kind=e['kind'],original_request=e.get('request')=='1',elapsed_ms=round((e['at']-race_started)*1000,3),**{k:e[k] for k in ('ok','state') if k in e}) for e in list(runtime_gate.events)]
+            (root/'input-preparation.json').write_text(json.dumps(dict(confirmed=input_confirmed,fault_installed='fault_installed' in race_times,observations=input_observations,runtime_events=events,runtime_gate_errors=[] if runtime_gate is None else list(runtime_gate.errors)),indent=2)+'\n')
+        if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
+            (root/'preparation-observations.json').write_text(json.dumps(dict(reads=preparation_reads,ip_business_ready='ip_business_ready' in race_times,observations=preparation_observations),indent=2)+'\n')
+        if business_observation is not None:
+            actual=business_reply.get('_network',{}).get('after',{}).get('mode') if business_reply is not None else None
+            business_observation.update(actual_mode=actual if actual in ('auto_direct_relay','peer_relay') else None,
+                original_read_dispatches=original_entered.hits,runtime_gate_errors=list(runtime_gate.errors),
+                input_dispatches=sum(kind=='Input' for kind,_ in runtime_gate.calls))
+            business_observation['fixture_prerequisites']=dict(input_confirmed=input_confirmed,original_read_buffered='node_read_buffered' in race_times,barrier_valid=not runtime_gate.errors,candidate_ready=business_observation['candidate_ready_before_release'])
+            business_observation['preparation_reads']=preparation_reads
+            business_observation['segments_ms']=ready_segments(race_times)
+            business_observation['timing_ms']={name:round((at-race_started)*1000,3) for name,at in race_times.items()}
+            business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {}),**({'failure':e['failure']} if 'failure' in e else {})) for e in trace.events if e['offset']>=offset]
+            business_observation['handoff_observed_before_business']=any(e['stage']=='handoff_decided' and e['at']<race_times.get('business_received',0) for e in trace.events if e['offset']>=offset)
+            (root/'business-observation.json').write_text(json.dumps(business_observation,indent=2)+'\n')
+        if case in ['native-return','native-unblock-observe']:
+            observed_mode=reply.get('_network',{}).get('after',{}).get('mode') if 'reply' in globals() else None
+            if observed_mode not in ['auto_direct_relay','peer_relay']:observed_mode=None
+            (root/'return-observations.json').write_text(json.dumps({'case':case,'actual_mode':observed_mode,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'input_dispatches':sum(kind=='Input' for kind,_ in runtime_gate.calls) if runtime_gate is not None else None},indent=2)+'\n')
+        for current in created_sessions:
+            if current is not None:
+                role='original_session' if session is not None and current['id']==session['id'] else 'sibling_session'
+                timeline.emit('end_started',role)
+                try:
+                    ended=call(node,'request',runtime,json.dumps({'End':{'session':current['id'],'generation':current['generation']}}))
+                    timeline.emit('end_finished',role,reply_category(ended[0]) if ended else 'invalid_reply')
+                except Exception as error:timeline.emit('end_finished',role,category(error))
+        if mapping is not None:mapping[:8]=struct.pack('Q',0);mapping.close()
+        if server_mapping is not None:server_mapping[:8]=struct.pack('Q',0);server_mapping.close()
+        timeline.emit('faults_reset')
+        timeline.emit('relay_close')
+        gate.close()
+        if runtime_gate is not None:runtime_gate.close()
+        for p in reversed(children):
+            if p.poll() is None:
+                timeline.emit('cancel_requested')
+                p.send_signal(signal.SIGINT)
+                try:p.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    timeline.emit('kill_requested')
+                    p.kill();p.wait(timeout=3)
+                timeline.emit('child_stopped')
 
-    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
-        server=[]
-        refusals=list(admin_refusals)
-        for path in root.glob('process-*.stderr'):
-            data=path.read_bytes()
-            refusals.extend(refusal_rows(data,diagnostic_roles.get(path,'client_or_admin')))
-            for line in data.splitlines():
-                if b'peer_candidate_server' not in line:continue
-                event=json.loads(line)['peer_candidate_server']
-                assert event.get('stage') in ('accept_stream','hello_header','grant_check','slot_admission','middle_connect','target_ready','middle_grant_recheck','serving','target_terminal_check','target_inner_handshake')
-                assert event.get('outcome') in (None,'preparation_failed','serving_error','serving_completed')
-                assert event.get('failure') in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy')
-                assert event.get('outer_closed') in (None,True,False)
-                server.append(dict(origin=diagnostic_roles.get(path,'client_or_admin'),stage=event['stage'],outcome=event.get('outcome'),failure=event.get('failure'),outer_closed=event.get('outer_closed')))
-        (root/'candidate-refusals.json').write_text(json.dumps(refusals,indent=2)+'\n')
-        (root/'candidate-server-trace.json').write_text(json.dumps(server,indent=2)+'\n')
+        for path,trace in traces.items():
+            path.write_bytes(trace.finish())
+            if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and path==root/f'process-{children.index(client)}.stderr':
+                (root/'candidate-trace.json').write_text(json.dumps([dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {}),**({'failure':e['failure']} if 'failure' in e else {})) for e in trace.events],indent=2)+'\n')
 
-    if native_proof is not None:
-        # Reached only after owned cleanup and bounded stderr collection succeed.
-        # A pre-existing business exception keeps the evidence explicitly red.
-        native_proof['passed']=native_proof_verified and sys.exc_info()[0] is None
-        native_proof['cleanup_completed']=True
-        (root/'business-proof.json').write_text(json.dumps(native_proof,indent=2)+'\n')
+        if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
+            server=[]
+            refusals=list(admin_refusals)
+            for path in root.glob('process-*.stderr'):
+                data=path.read_bytes()
+                refusals.extend(refusal_rows(data,diagnostic_roles.get(path,'client_or_admin')))
+                for line in data.splitlines():
+                    if b'peer_candidate_server' not in line:continue
+                    event=json.loads(line)['peer_candidate_server']
+                    assert event.get('stage') in ('accept_stream','hello_header','grant_check','slot_admission','middle_connect','target_ready','middle_grant_recheck','serving','target_terminal_check','target_inner_handshake')
+                    assert event.get('outcome') in (None,'preparation_failed','serving_error','serving_completed')
+                    assert event.get('failure') in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy')
+                    assert event.get('outer_closed') in (None,True,False)
+                    server.append(dict(origin=diagnostic_roles.get(path,'client_or_admin'),stage=event['stage'],outcome=event.get('outcome'),failure=event.get('failure'),outer_closed=event.get('outer_closed')))
+            (root/'candidate-refusals.json').write_text(json.dumps(refusals,indent=2)+'\n')
+            (root/'candidate-server-trace.json').write_text(json.dumps(server,indent=2)+'\n')
+
+        if native_proof is not None:
+            # Reached only after owned cleanup and bounded stderr collection succeed.
+            # A pre-existing business exception keeps the evidence explicitly red.
+            native_proof['passed']=native_proof_verified and sys.exc_info()[0] is None
+            native_proof['cleanup_completed']=True
+            (root/'business-proof.json').write_text(json.dumps(native_proof,indent=2)+'\n')
+        cleanup_completed=True
+    finally:
+        if not cleanup_completed and sys.exc_info()[1] is not None:timeline.fail(category(sys.exc_info()[1]))
+        timeline.emit('cleanup_finished',result='completed' if cleanup_completed else 'interrupted')
+        (root/'gate-timeline.json').write_text(json.dumps(timeline.snapshot(),indent=2)+'\n')

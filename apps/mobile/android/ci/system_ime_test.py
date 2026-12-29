@@ -8,10 +8,17 @@ import io
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_keyboard, tree_signature, gboard_diagnostics
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_editor, prepare_keyboard, tree_signature, gboard_diagnostics
 
 
 class SystemImeControls(unittest.TestCase):
+    def test_input_entry_diagnostics_are_bounded_counts_only(self):
+        row = self.activity_state(composing_calls=2, commit_calls=0, finish_calls=1, key_calls=0)
+        summary = evidence_summary(row)
+        self.assertEqual(summary['composing_calls'], 2)
+        for value in (-1, 10001, True, 'private'):
+            self.assertEqual(evidence_summary(dict(row, commit_calls=value))['commit_calls'], 'out-of-range')
+
     @staticmethod
     def activity_state(**fields):
         row = dict(stage='tap-editor', focused=True, ime_active=True, accepting=True, ime_visible=True,
@@ -276,6 +283,25 @@ class SystemImeControls(unittest.TestCase):
             with self.subTest(status=status), self.assertRaises(EvidenceFailure) as caught:
                 automation_target(self.target(status=status), 'a')
             self.assertEqual(caught.exception.label, status)
+
+    def test_editor_readiness_observes_without_repeating_actions(self):
+        now = [0.0]
+        rows = iter([self.target(request='editor', status='editor-window-missing'),
+                     self.target(request='editor', provider='terminal-view')])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(prepare_editor(lambda: next(rows), 'editor', 1,
+                clock=lambda: now[0], pause=lambda n: now.__setitem__(0, now[0] + n)), (20, 30))
+        for status in ('editor-window-ambiguous', 'editor-node-disabled-or-invisible', 'observer-query-failed'):
+            with self.assertRaises(EvidenceFailure) as caught:
+                prepare_editor(lambda: self.target(request='editor', status=status), 'editor', 1,
+                               clock=lambda: 0)
+            self.assertEqual(caught.exception.label, status)
+        now[0] = 0
+        with self.assertRaises(EvidenceFailure) as caught:
+            prepare_editor(lambda: self.target(request='editor', status='editor-window-missing'),
+                           'editor', .2, clock=lambda: now[0],
+                           pause=lambda n: now.__setitem__(0, now[0] + n))
+        self.assertEqual(caught.exception.label, 'editor-readiness-timeout')
 
     def test_editor_target_provider_is_separate_from_real_ime_keys_and_has_fixed_failures(self):
         for request in ('editor', 'editor-readonly'):

@@ -112,3 +112,186 @@ fn inspect_only_legacy_peers_and_strict_context_are_never_interchangeable() {
     advertisement["identity"]["generation"] = json!("changed");
     assert!(supports(confirmed(advertisement), task, "task_context").is_err());
 }
+
+fn answer_context(request: Request, value: TaskContext, until: Instant) {
+    assert!(
+        request
+            .response
+            .send(Ok(Readout {
+                status: Status::Task(Box::new(OpenTask {
+                    context: value,
+                    supported: true
+                })),
+                activity: None,
+                display: None,
+                progress_until: until,
+            }))
+            .is_ok()
+    );
+}
+
+fn empty_frame() -> khor_protocol::Output {
+    khor_protocol::Output {
+        start: 0,
+        next: 0,
+        gap: false,
+        bytes: vec![],
+        exited: false,
+        input_ready: None,
+    }
+}
+
+#[test]
+fn context_refresh_cannot_extend_a_frame_or_revive_an_expired_controller() {
+    for timely in [true, false] {
+        let mut lab = Lab::new();
+        let task = lab.run.artifacts[0].reference.task.clone();
+        let info = context(&task);
+        let binding = info.current().unwrap().binding.clone();
+        let start = lab.now;
+        lab.ui
+            .lookup(&serde_json::to_string(&task).unwrap(), 1, start);
+        answer_context(lab.rx.try_recv().unwrap(), info.clone(), start + BUDGET);
+        lab.ui.tick(1, start);
+        let (port, mut sessions) = mpsc::channel(1);
+        lab.ui.terminal.queue = Some(port);
+        assert!(lab.ui.open_terminal(&binding, false, start));
+        let mut connection = sessions.try_recv().unwrap();
+        lab.ui.tick(1, start);
+        assert!(connection.test_output(empty_frame()));
+        lab.ui.tick(1, start);
+        let second = start + Duration::from_millis(600);
+        lab.ui.tick(1, second);
+        assert!(connection.test_output(empty_frame()));
+        lab.ui.tick(1, second);
+        // Last frame's original deadline is 5.6s, Context's is still 5.0s.
+        lab.ui.tick(1, start + Duration::from_millis(1200));
+        let issued = start + REFRESH;
+        lab.ui.tick(1, issued);
+        let fresh = lab.rx.try_recv().unwrap();
+        if !timely {
+            lab.ui.tick(1, start + BUDGET);
+            assert!(lab.ui.task_view(start + BUDGET).is_none());
+        }
+        let arrived = start + Duration::from_millis(if timely { 4900 } else { 5100 });
+        answer_context(fresh, info, issued + BUDGET); // Never start lifetime at reply arrival.
+        lab.ui.tick(1, arrived);
+        assert!(lab.ui.task_view(arrived).is_some());
+        assert_eq!(
+            lab.ui
+                .terminal(arrived)
+                .is_some_and(|screen| screen.ready(arrived)),
+            timely
+        );
+        assert!(!lab.ui.send_line(&binding, "exit", arrived));
+        if timely {
+            let original_frame_until = second + BUDGET;
+            lab.ui.tick(1, original_frame_until);
+            assert!(lab.ui.task_view(original_frame_until).is_some());
+            assert!(
+                lab.ui.terminal(original_frame_until).is_none(),
+                "fresh Context extended the old frame"
+            );
+        }
+        assert!(
+            !connection.test_output(empty_frame()),
+            "late frame restored a retired controller"
+        );
+    }
+}
+
+#[test]
+fn explicit_identity_or_grant_loss_clears_even_unexpired_context_and_frame() {
+    for error in [Failure::Changed, Failure::Denied] {
+        let mut lab = Lab::new();
+        let task = lab.run.artifacts[0].reference.task.clone();
+        let info = context(&task);
+        let binding = info.current().unwrap().binding.clone();
+        let start = lab.now;
+        lab.ui
+            .lookup(&serde_json::to_string(&task).unwrap(), 1, start);
+        answer_context(lab.rx.try_recv().unwrap(), info, start + BUDGET);
+        lab.ui.tick(1, start);
+        let (port, mut sessions) = mpsc::channel(1);
+        lab.ui.terminal.queue = Some(port);
+        assert!(lab.ui.open_terminal(&binding, false, start));
+        let mut connection = sessions.try_recv().unwrap();
+        lab.ui.tick(1, start);
+        assert!(connection.test_output(empty_frame()));
+        lab.ui.tick(1, start);
+        let issued = start + REFRESH;
+        lab.ui.tick(1, issued);
+        let fresh = lab.rx.try_recv().unwrap();
+        assert!(fresh.response.send(Err(error)).is_ok());
+        let arrived = start + Duration::from_millis(2600);
+        lab.ui.tick(1, arrived);
+        assert!(lab.ui.task_view(arrived).is_none());
+        assert!(lab.ui.terminal(arrived).is_none());
+        assert!(!lab.ui.send_line(&binding, "exit", arrived));
+    }
+}
+
+#[test]
+fn terminal_fixture_setup_does_not_dispatch_follow_or_extend_any_proof() {
+    for manual_setup in [true, false] {
+        let mut lab = Lab::new();
+        let task = lab.run.artifacts[0].reference.task.clone();
+        let info = context(&task);
+        let binding = info.current().unwrap().binding.clone();
+        let start = lab.now;
+        lab.ui
+            .lookup(&serde_json::to_string(&task).unwrap(), 1, start);
+        answer_context(lab.rx.try_recv().unwrap(), info, start + BUDGET);
+        lab.ui.tick(1, start);
+        let (port, mut sessions) = mpsc::channel(1);
+        lab.ui.terminal.queue = Some(port);
+        assert!(lab.ui.open_terminal(&binding, false, start));
+        let mut connection = sessions.try_recv().unwrap();
+        lab.ui.test_terminal_setup_tick(start);
+        assert!(connection.test_output(empty_frame()));
+        lab.ui.test_terminal_setup_tick(start);
+        let visible_until = lab.ui.terminal(start).unwrap().test_visible_until();
+        let progress_until = lab.ui.test_progress_until();
+        let follow_next = lab.ui.follow.as_ref().unwrap().next;
+        if manual_setup {
+            lab.ui.test_terminal_setup_tick(start + REFRESH);
+            assert!(
+                lab.rx.try_recv().is_err(),
+                "setup dispatched an unrelated automatic Context"
+            );
+            assert_eq!(lab.ui.follow.as_ref().unwrap().next, follow_next);
+        } else {
+            // Ordinary production tick must retain the independent automatic
+            // follow path. This is not a globally disabled refresh timer.
+            lab.ui.tick(1, start + REFRESH);
+            let refresh = lab
+                .rx
+                .try_recv()
+                .expect("normal tick did not dispatch automatic follow");
+            assert!(
+                refresh.query.locator.task == task
+                    && refresh.query.locator.run.is_none()
+                    && refresh.query.body.is_none()
+                    && !refresh.query.activity
+            );
+            assert_eq!(refresh.deadline, start + REFRESH + BUDGET);
+        }
+        assert_eq!(lab.ui.test_progress_until(), progress_until);
+        assert_eq!(
+            lab.ui
+                .terminal(start + REFRESH)
+                .unwrap()
+                .test_visible_until(),
+            visible_until
+        );
+        assert_eq!(progress_until, Some(start + BUDGET));
+        assert_eq!(visible_until, Some(start + BUDGET));
+        lab.ui.test_terminal_setup_tick(start + BUDGET);
+        assert!(lab.ui.task_view(start + BUDGET).is_none());
+        assert!(lab.ui.terminal(start + BUDGET).is_none());
+        assert!(
+            !connection.test_output(empty_frame()),
+            "setup revived a frame after the original proof expired"
+        );
+    }
+}

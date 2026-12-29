@@ -51,6 +51,8 @@ fn main() {
     let (mut browser_manager, mut browser_cache) = (None, None);
     #[cfg(feature = "qa")]
     let mut commands = None;
+    #[cfg(all(feature = "qa", feature = "browser"))]
+    let mut native_proof_root = None;
     #[cfg(feature = "qa")]
     let (mut report_path, mut image_path, mut appearance, mut window_size) =
         (None, None, None, None);
@@ -90,6 +92,10 @@ fn main() {
             Some("--browser-manager") => browser_manager = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "browser")]
             Some("--browser-cache") => browser_cache = Some(std::path::PathBuf::from(value)),
+            #[cfg(all(feature = "qa", feature = "browser"))]
+            Some("--acceptance-browser-native-proof") => {
+                native_proof_root = Some(std::path::PathBuf::from(value))
+            }
             #[cfg(feature = "qa")]
             Some("--acceptance-commands") => commands = Some(std::path::PathBuf::from(value)),
             #[cfg(feature = "qa")]
@@ -160,6 +166,23 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     });
+    #[cfg(all(feature = "qa", feature = "browser"))]
+    let native_proof = native_proof_root
+        .map(|root| {
+            khor_desktop::browser_client::native_proof::Capability::authorize(
+                root,
+                report_path.as_deref(),
+                commands.as_deref(),
+                browser_manager.as_deref(),
+                browser_cache.as_deref(),
+                &open_text,
+            )
+        })
+        .transpose()
+        .unwrap_or_else(|_| {
+            eprintln!("native proof requires the dedicated private synthetic acceptance run");
+            std::process::exit(2);
+        });
     #[cfg(feature = "qa")]
     let report = report_path
         .map(|path| {
@@ -182,6 +205,8 @@ fn main() {
         });
     #[cfg(feature = "browser")]
     let browser = browser_window::Settings {
+        #[cfg(feature = "qa")]
+        native_proof,
         manager: browser_manager,
         cache: browser_cache.unwrap_or_else(|| {
             node_root

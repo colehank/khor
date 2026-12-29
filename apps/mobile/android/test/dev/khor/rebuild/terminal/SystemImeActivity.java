@@ -15,6 +15,7 @@ public final class SystemImeActivity extends Activity {
     private TerminalView.Binding owner, paused;
     private boolean foreground, readonly;
     private int bytes, events, resumes, pauses, stops;
+    private final int[] inputCalls = new int[4];
     private String stage = "starting", lastReport = "";
     private static final byte[] EXPECTED = "ab ".getBytes(StandardCharsets.UTF_8);
 
@@ -33,7 +34,9 @@ public final class SystemImeActivity extends Activity {
                     .put("ime_active", ime.isActive(terminal)).put("accepting", ime.isAcceptingText())
                     .put("ime_visible", visible).put("events", events).put("bytes", bytes)
                     .put("resume", resumes).put("pause", pauses).put("stop", stops)
-                    .put("readonly", readonly).toString();
+                    .put("readonly", readonly)
+                    .put("composing_calls", inputCalls[0]).put("commit_calls", inputCalls[1])
+                    .put("finish_calls", inputCalls[2]).put("key_calls", inputCalls[3]).toString();
             if (!value.equals(lastReport)) {
                 ProbeLaunch.write(this, "system-ime.tmp", value);
                 if (!getFileStreamPath("system-ime.tmp").renameTo(getFileStreamPath("system-ime.json")))
@@ -67,6 +70,9 @@ public final class SystemImeActivity extends Activity {
         created = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         terminal = new TerminalView(this);
+        terminal.inputObserver = kind -> {
+            if (inputCalls[kind] < 10000) inputCalls[kind]++;
+        };
         setContentView(terminal);
     }
     @Override public void onResume() {

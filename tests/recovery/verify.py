@@ -21,6 +21,8 @@ from receipt import confirm_delivery
 from startup_barrier import receipt_captured
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'peer-relay'))
 from create_receipt import create_session
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
+from fixture_cleanup import FixtureCleanup, require_cleanup
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]
@@ -103,9 +105,12 @@ try:
     cfg=config/'auto.json';cfg.write_text(json.dumps({'mode':'auto_direct_relay','relay_url':gate.url,'token_file':'relay.token'}))
     runtime=runtime_root/'runtime';runtime.mkdir(mode=0o700)
     node_process=launch([node,'serve',runtime,host]);wait(lambda:(runtime/'node.json').exists())
+    fixture_cleanup=FixtureCleanup(runtime,node,host)
+    create_spec=dict(request='recovery-session',cwd=str(runtime_root),program='/bin/sh',args=['-i'])
+    fixture_cleanup.register(create_spec)
     # Creation has one durable request identity too. A nonzero CLI exit may
     # carry the exact pending outcome; reconcile it only by CreateReceipt.
-    session=create_session(node,runtime,dict(request='recovery-session',cwd=str(runtime_root),program='/bin/sh',args=['-i']),sessions.append)
+    session=create_session(node,runtime,create_spec,sessions.append)
     phase='session_created'
     a,b=[runtime_root/x for x in ['caller','server']]
     aid,bid=[call(cli('init',data))[0]['id'] for data in [a,b]]
@@ -415,17 +420,32 @@ except Exception as error:
     (root/'failure.json').write_text(json.dumps(failure,indent=2)+'\n')
     raise
 finally:
-    block_udp(False);gate.wedged=False
-    for session in sessions:
-        try:call([node,'request',runtime_root/'runtime',json.dumps({'End':{'session':session['id'],'generation':session['generation']}})])
-        except Exception:pass
+    active_error=sys.exc_info()[1]
+    if active_error is None or isinstance(active_error,SystemExit) and active_error.code in (None,0):
+        phase='fixture_cleanup'
+    primary=active_error is not None and not (isinstance(active_error,SystemExit) and active_error.code in (None,0))
+    cleanup_errors=[]
+    def cleanup_attempt(action):
+        try:action()
+        except Exception as error:cleanup_errors.append(type(error).__name__)
+    cleanup_attempt(lambda:block_udp(False));gate.wedged=False
     for child in reversed(children):
-        if child.poll() is None:
-            child.send_signal(signal.SIGINT)
-            try:child.wait(timeout=8)
-            except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
-    if runtime_gate:runtime_gate.close()
+        def stop(child=child):
+            if child.poll() is None:
+                child.send_signal(signal.SIGINT)
+                try:child.wait(timeout=8)
+                except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
+        cleanup_attempt(stop)
+    if runtime_gate:cleanup_attempt(runtime_gate.close)
     if startup_receipt and runtime_gate:
-        (root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1')),'events':runtime_gate.events,'gate_errors':runtime_gate.errors})+'\n')
-    gate.close()
-    for file,mapping in gates:mapping.close();file.close()
+        cleanup_attempt(lambda:(root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1')),'events':runtime_gate.events,'gate_errors':runtime_gate.errors})+'\n'))
+    cleanup_attempt(gate.close)
+    for file,mapping in gates:
+        cleanup_attempt(mapping.close);cleanup_attempt(file.close)
+    if 'fixture_cleanup' in locals():
+        cleanup_report=fixture_cleanup.cleanup()
+        cleanup_report['failures'].extend(cleanup_errors)
+        fixture_cleanup.publish(cleanup_report,fixture_cleanup.root/'fixture-cleanup.json')
+        if not primary:require_cleanup(cleanup_report)
+    elif cleanup_errors and not primary:
+        raise RuntimeError('isolated fixture cleanup not confirmed')

@@ -25,6 +25,103 @@ const FRAME: usize = 8192;
 const REPLY: usize = 128 * 1024;
 const INPUT: usize = 1024;
 
+async fn input_deadline(deadline: Instant) -> Result<()> {
+    if tokio::time::Instant::now() >= deadline.into() {
+        // Construct the same typed timeout as the existing request budget,
+        // without polling an expired observer or allocating a new deadline.
+        tokio::time::timeout_at(deadline.into(), std::future::pending::<()>()).await?;
+    }
+    Ok(())
+}
+
+async fn input_observer_within(
+    deadline: Instant,
+    request: u64,
+    bytes: &[u8],
+    fence: impl std::ops::AsyncFnOnce(u64, &[u8]) -> Result<()>,
+) -> Result<()> {
+    input_deadline(deadline).await?;
+    tokio::time::timeout_at(deadline.into(), fence(request, bytes)).await??;
+    input_deadline(deadline).await
+}
+
+#[cfg(test)]
+mod input_observer_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[tokio::test(start_paused = true)]
+    async fn original_deadline_covers_observer_completion_and_cancellation() {
+        let calls = Cell::new(0);
+        let deadline = (tokio::time::Instant::now() + REQUEST).into_std();
+        let result = input_observer_within(deadline, 17, b"one\r", async |id, data| {
+            assert_eq!(id, 17);
+            assert_eq!(data, b"one\r");
+            calls.set(calls.get() + 1);
+            tokio::time::advance(REQUEST).await;
+            Ok(())
+        })
+        .await;
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(calls.get(), 1);
+        let expired = input_observer_within(deadline, 17, b"one\r", async |_, _| {
+            calls.set(calls.get() + 1);
+            Ok(())
+        })
+        .await;
+        assert!(expired.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(calls.get(), 1, "an expired observer was polled again");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn observer_is_awaited_once_and_its_original_refusal_is_not_dispatched() {
+        let calls = Cell::new(0);
+        let deadline = (tokio::time::Instant::now() + REQUEST).into_std();
+        assert!(
+            input_observer_within(deadline, 17, b"one\r", async |id, data| {
+                assert_eq!((id, data), (17, b"one\r".as_slice()));
+                calls.set(calls.get() + 1);
+                tokio::task::yield_now().await;
+                Ok(())
+            })
+            .await
+            .is_ok()
+        );
+        assert_eq!(calls.get(), 1);
+        let denied = input_observer_within(deadline, 18, b"two\r", async |_, _| {
+            calls.set(calls.get() + 1);
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into())
+        })
+        .await;
+        assert!(denied.is_err_and(|error| {
+            error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+        }));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_observer_is_dropped_at_the_original_deadline() {
+        struct Observer<'a>(&'a Cell<bool>);
+        impl Drop for Observer<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        let dropped = Cell::new(false);
+        let deadline = (tokio::time::Instant::now() + REQUEST).into_std();
+        let result = input_observer_within(deadline, 17, b"one\r", async |_, _| {
+            let _observer = Observer(&dropped);
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+        .await;
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert!(dropped.get());
+    }
+}
+
 pub(super) fn contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
     matches!(
         error.downcast_ref::<std::fs::TryLockError>(),
@@ -1672,7 +1769,21 @@ impl TerminalClient {
         bytes: Vec<u8>,
         fence: impl FnOnce(u64, &[u8]) -> Result<()>,
     ) -> Result<Reply> {
-        let deadline = Instant::now() + REQUEST;
+        self.input_next_within(bytes, Instant::now() + REQUEST, async move |id, data| {
+            fence(id, data)
+        })
+        .await
+    }
+    /// One original deadline covers readiness, the asynchronous local observer
+    /// and the only Input. The observer must never send or replay bytes.
+    pub(super) async fn input_next_within(
+        &mut self,
+        bytes: Vec<u8>,
+        deadline: Instant,
+        fence: impl std::ops::AsyncFnOnce(u64, &[u8]) -> Result<()>,
+    ) -> Result<Reply> {
+        let deadline = deadline.min(Instant::now() + REQUEST);
+        input_deadline(deadline).await?;
         let ready = self
             .act_observed(
                 Action::WriteReady,
@@ -1687,7 +1798,7 @@ impl TerminalClient {
             .as_u64()
             .filter(|n| ready.ok && self.writable && *n > 0)
             .ok_or("no input offer available")?;
-        fence(request, &bytes)?;
+        input_observer_within(deadline, request, &bytes, fence).await?;
         self.act_observed(
             Action::Input {
                 request: request.to_string(),

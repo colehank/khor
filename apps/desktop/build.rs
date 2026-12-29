@@ -1,6 +1,11 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
-    for file in ["OriginPolicy.swift", "BrowserView.swift", "main.swift"] {
+    for file in [
+        "OriginPolicy.swift",
+        "BrowserView.swift",
+        "main.swift",
+        "QAProof.swift",
+    ] {
         println!("cargo:rerun-if-changed=native/browser/{file}");
     }
     if env::var_os("CARGO_FEATURE_BROWSER").is_none()
@@ -16,8 +21,15 @@ fn main() {
         _ => panic!("unsupported native browser architecture"),
     };
     let binary = out.join("khor-browser");
-    let status = Command::new("xcrun")
-        .arg("swiftc")
+    let mut compiler = Command::new("xcrun");
+    if env::var_os("CARGO_FEATURE_QA").is_some() {
+        compiler
+            .args(["swiftc", "-D", "KHOR_NATIVE_PROOF"])
+            .arg(source.join("QAProof.swift"));
+    } else {
+        compiler.arg("swiftc");
+    }
+    let status = compiler
         .args(["-swift-version", "5", "-target"])
         .arg(format!("{architecture}-apple-macos14.0"))
         .arg("-module-cache-path")

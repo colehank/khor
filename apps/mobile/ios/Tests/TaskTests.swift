@@ -84,6 +84,9 @@ private struct Approval: Decodable {
 /// restart and grant withdrawal, both through its own simulator sandbox.
 @MainActor
 func runTaskTests(_ list: TaskListController) async {
+    #if KHOR_TASK_HANDOFF_TEST
+    await runTaskRefHandoff(list)
+    #else
     let arguments = CommandLine.arguments
     guard arguments.count >= 3, arguments[arguments.count - 2] == "--task-fixture" else { return }
     let root = URL.documentsDirectory
@@ -261,5 +264,6 @@ func runTaskTests(_ list: TaskListController) async {
         try? Data(("FAIL " + step + " " + (attempt?.outcome.rawValue ?? "not_requested")).utf8)
             .write(to: result, options: .atomic)
     }
+    #endif
 }
 #endif

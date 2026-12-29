@@ -28,6 +28,7 @@ def check(root, node, host, interposer, mode):
         'exec ' + shlex.quote(str(host)) + ' "$@"\n')
     wrapper.chmod(0o700)
     lab = Lab(root/'data', node, wrapper)
+    lab.fixture_cleanup.allow_crash_exit = mode == 'reserve-crash'
     entered, release = Path(str(gate)+'.entered'), Path(str(gate)+'.release')
     try:
         lab.start()

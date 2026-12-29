@@ -176,6 +176,19 @@ def automation_target(row, request, *, emit=True):
     return ((key[0] + key[2]) // 2, (key[1] + key[3]) // 2)
 
 
+def prepare_editor(query, request, deadline, *, clock=time.monotonic, pause=time.sleep):
+    """Wait for the observer's editor tree using the existing absolute budget."""
+    while clock() < deadline:
+        row = query()
+        if clock() >= deadline: break
+        if (isinstance(row, dict) and row.get('request') == request and
+                row.get('status') in ('editor-window-missing', 'editor-node-missing', 'observer-tree-busy')):
+            pause(min(.15, max(0, deadline - clock())))
+            continue
+        return automation_target(row, request)
+    fail('editor-readiness-timeout')
+
+
 def geometry_proof(row):
     mode = row.get('geometry_mode', 'public-text-entry')
     if mode == 'public-text-entry':
@@ -501,7 +514,10 @@ def evidence_summary(row):
     result = {'stage': stage if isinstance(stage, str) and stage in known else 'unknown'}
     for key in ('focused', 'ime_active', 'accepting', 'ime_visible', 'readonly'):
         result[key] = row[key] if type(row.get(key)) is bool else 'unknown'
-    for key, maximum in (('bytes', 3), ('events', 16), ('resume', 4), ('pause', 4), ('stop', 4)):
+    for key, maximum in (('bytes', 3), ('events', 16), ('resume', 4), ('pause', 4), ('stop', 4),
+                         ('composing_calls', 10000), ('commit_calls', 10000),
+                         ('finish_calls', 10000), ('key_calls', 10000)):
+        if key.endswith('_calls') and key not in row: continue
         value = row.get(key)
         result[key] = value if type(value) is int and 0 <= value <= maximum else 'out-of-range'
     return result
@@ -612,7 +628,7 @@ def main():
             fail('activity-focus')
     def tap_editor(request='editor'):
         focused()
-        x, y = automation_target(observer(request), request)
+        x, y = prepare_editor(lambda: (focused(), observer(request))[1], request, deadline)
         focused()
         adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
     mark('install-owned-probe')

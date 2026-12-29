@@ -1,6 +1,12 @@
 //! Receipt viewer and explicit control of existing authorized terminals. No task creation, reconciliation, execution or grants.
 mod channel;
+mod local_state;
 mod shell;
+#[cfg(test)]
+mod test_gate;
+#[cfg(test)]
+mod test_local_state;
+mod trace;
 pub use shell::Screen;
 mod viewer;
 use durable::{Artifact, Run, TaskActivity, TaskContext, TaskRef};
@@ -30,6 +36,12 @@ pub struct Arguments(BTreeMap<String, String>);
 
 #[derive(Clone)]
 pub struct Settings {
+    #[cfg(test)]
+    test_read_gate: Option<Arc<test_gate::ReadGate>>,
+    #[cfg(test)]
+    test_local_gate: Option<Arc<test_local_state::SyncGate>>,
+    #[cfg(test)]
+    test_local_slots: Option<Arc<tokio::sync::Semaphore>>,
     identity: PathBuf,
     policy: Option<PathBuf>,
     network: NetworkConfig,
@@ -103,6 +115,12 @@ impl Arguments {
                 .map_err(|_| "请先配对执行设备")?,
         );
         Ok(Some(Settings {
+            #[cfg(test)]
+            test_read_gate: None,
+            #[cfg(test)]
+            test_local_gate: None,
+            #[cfg(test)]
+            test_local_slots: None,
             identity,
             policy,
             network,
@@ -195,6 +213,7 @@ struct Readout {
 type Response = Result<Readout, Failure>;
 struct Request {
     query: Query,
+    deadline: Instant,
     response: oneshot::Sender<Response>,
 }
 
@@ -263,16 +282,44 @@ impl Settings {
         self.target.to_string()
     }
 
+    #[cfg(test)]
     fn check(&self) -> Result<PeerHost, Failure> {
+        let mut evidence = trace::Span::start("local-state");
+        let result = self.check_current();
+        evidence.finish(&result);
+        result
+    }
+
+    #[cfg(test)]
+    fn check_current(&self) -> Result<PeerHost, Failure> {
+        self.check_current_control(|| Ok(()))
+    }
+
+    fn check_current_control(
+        &self,
+        current: impl Fn() -> Result<(), Failure>,
+    ) -> Result<PeerHost, Failure> {
+        current()?;
+        #[cfg(test)]
+        if let Some(gate) = &self.test_local_gate {
+            gate.block();
+        }
+        current()?;
         let host = PeerHost::open(&self.identity).map_err(|_| Failure::Changed)?;
-        if host.id() != self.actor
-            || host
-                .task_admission(self.target)
-                .map_err(|_| Failure::Changed)?
-                != *self.admission
-            || !network(&self.identity, self.policy.as_deref())
-                .is_some_and(|n| self.network.same_configuration(&n))
-        {
+        current()?;
+        if host.id() != self.actor {
+            return Err(Failure::Changed);
+        }
+        let admission = host
+            .task_admission(self.target)
+            .map_err(|_| Failure::Changed)?;
+        current()?;
+        if admission != *self.admission {
+            return Err(Failure::Changed);
+        }
+        let configured = network(&self.identity, self.policy.as_deref());
+        current()?;
+        if !configured.is_some_and(|network| self.network.same_configuration(&network)) {
             return Err(Failure::Changed);
         }
         Ok(host.with_network(self.network.clone()))

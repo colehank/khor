@@ -68,7 +68,16 @@ def resources(binary, source, selection, *, interrupted=False):
             exit_host.wait(timeout=10)
 
 
-def check_reader(binary, source, selection, accepted, reader, viewer, release, *, interrupted=False):
+def withdraw_source(action, reference, probe=None):
+    """One irreversible source-policy withdrawal, bracketed by inert checks."""
+    if probe is not None:
+        probe(True)
+    action("body_access", admin=True, reference=reference, allowed=False)
+    if probe is not None:
+        probe(False)
+
+
+def check_reader(binary, source, selection, accepted, reader, viewer, release, *, interrupted=False, completed_probe=None, source_probe=None):
     task, run_id = accepted["task"], accepted["run"]
     assert task["node"] == selection["node"]
     assert accepted["binding"] == dict(task=task, node=selection["node"], revision=1,
@@ -77,15 +86,15 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release, *
     details = (reader, BIND, selection["node"], selection["hint"])
     home = source.parent / "b"
 
-    def action(op, admin=False, **fields):
+    def action(op, admin=False, expected="confirmed", **fields):
         path = source.parent / (uuid4().hex + ".json")
         with path.open("x") as data:
             os.fchmod(data.fileno(), 0o600)
             json.dump(dict(op=op, **fields), data)
         if admin:
             result = run(client, "admin", home, path)
-            assert result["state"] == "confirmed", op
-            return result["value"]
+            assert result["state"] == expected, op
+            return result["value"] if expected == "confirmed" else result
         return run(client, "call", *details, path)
 
     # The simulator was terminated or its transport retired. Keep the HTTP
@@ -127,10 +136,13 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release, *
     evidence = run(client, "result", *details, json.dumps(task), run_id, "0")
     assert evidence["run"]["value"] == observed
     assert base64.b64decode(evidence["body"]["value"]["bytes_base64"]) == BODY
+    if completed_probe is not None:
+        completed_probe(action, task, observed, artifact)
+        assert action("run", task=task, run=run_id)["value"] == observed
     # A read grant does not imply control or authority to replace the input.
     assert action("revise", task=task, revision=2, request="reader-edit",
                   definition={"goal": "viewer"})["state"] == "denied"
-    action("body_access", admin=True, reference=reference, allowed=False)
+    withdraw_source(action, reference, source_probe)
     assert action("body", reference=reference)["state"] == "denied"
     assert action("inspect", task=task)["value"]["phase"] == "results_available"
     action("progress_access", admin=True, task=task, allowed=False)
@@ -138,7 +150,9 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release, *
     action("progress_access", admin=True, task=task, allowed=True)
 
 
-def verify(binary, parent, *, interrupted=False):
+def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered_probe=None, source_probe=None):
+    if interrupted and any(probe is not None for probe in (completed_probe, recovered_probe, source_probe)):
+        raise ValueError("completed probe requires the successful-delivery scenario")
     bridge = Bridge(binary)
     with devices(binary, parent, tasks=True) as (launch, _, _, permit, source, _):
         selection = launch["selection"]
@@ -185,9 +199,21 @@ def verify(binary, parent, *, interrupted=False):
             assert result["binding"] is None and result["revision"] == 2
             assert receipt["phase"] == "working"
             bridge.task_reset()
+            def completed(action, ref, observed, artifact):
+                if completed_probe is not None:
+                    completed_probe(action, ref, observed, artifact, choice)
+                if recovered_probe is not None:
+                    # Resume by the original receipt while source authority is
+                    # still current. Destructive body_access follows in reader.
+                    recovered = call("detached", command=query)
+                    assert recovered["binding"] is None and recovered["phase"] == "results_available"
+                    assert recovered["detached"]["receipt"] == dict(receipt, phase="completed", artifacts=2)
+                    recovered_probe(call, recovered, source, launch, query)
             check_reader(binary, source, selection,
                          dict(task=task, binding=binding, attempt=attempt, run=receipt["id"]),
-                         reader, viewer, release, interrupted=interrupted)
+                         reader, viewer, release, interrupted=interrupted,
+                         completed_probe=completed if completed_probe or recovered_probe else None,
+                         source_probe=source_probe)
             call("detached", -8, command=start)  # stale draft rejected before mutation
             call("detached", -8, command=dict(query, attempt=dict(attempt, operation=102)))
             missing = call("detached", command=dict(query, attempt=dict(attempt, request=uuid4().hex)))

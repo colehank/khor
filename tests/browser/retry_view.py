@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import selectors
+import stat
 import subprocess
 import sys
 import threading
@@ -19,7 +20,18 @@ sys.dont_write_bytecode = True
 from proxy_probe import Proxy, Handler
 
 
-def verify(binary, root):
+def confirm_late_release(sent):
+    assert sent is True, 'late_response_cancelled_before_server_release_not_proven'
+
+
+def proof_image(path):
+    info=path.lstat()
+    assert not path.is_symlink() and stat.S_ISREG(info.st_mode) and info.st_mode & 0o777 == 0o600
+    assert 100 < info.st_size <= 8*1024*1024
+    assert path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
+
+
+def verify(binary, root, native_proof=False):
     assert sys.platform == 'darwin'
     info = root.lstat()
     assert root.is_dir() and not root.is_symlink() and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
@@ -40,9 +52,15 @@ def verify(binary, root):
                 stalled.set(); assert release.wait(20), 'old request release deadline'
             body = b'original-page' if number == 1 else b'replacement-page' if number == 3 else b'stale-page'
             try:
-                self.send_response(200); self.send_header('Content-Type', 'text/plain')
-                if number == 1: self.send_header('Set-Cookie', 'qa_session=preserved; Path=/')
-                self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+                # One sendall-backed write: separate header/body writes can
+                # observe a peer close in between and must not certify release.
+                headers = b'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n'
+                if number == 1: headers += b'Set-Cookie: qa_session=preserved; Path=/\r\n'
+                packet = headers + b'Content-Length: ' + str(len(body)).encode('ascii') + b'\r\n\r\n' + body
+                written = self.wfile.write(packet)
+                assert written == len(packet), 'synthetic_response_short_write'
+                self.wfile.flush()
+                if number == 2: self.server.old_response_sent = True
             except (BrokenPipeError, ConnectionResetError):
                 self.server.invalid_request |= number != 2
             finally:
@@ -52,6 +70,7 @@ def verify(binary, root):
             self.send_error(405)
         def log_message(self, *_): pass
     target = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Target)
+    target.old_response_sent = False
     target.gets = target.posts = target.refreshes = 0; target.cookie_preserved = False; target.invalid_request = False; target.guard = threading.Lock()
     threading.Thread(target=target.serve_forever, daemon=True).start()
     proxies = []
@@ -81,14 +100,26 @@ def verify(binary, root):
         command('stall'); stage('retained_stall')
         assert stalled.wait(8), 'stalled HTTP request never actually reached target'
         command('retry'); stage('retained_retry'); stage('replacement_loaded')
+        if native_proof:
+            command('proof-controls'); stage('proof_controls_rejected')
+            command('proof-before'); stage('snapshot_before')
         release.set(); assert old_finished.wait(3), 'old response completion deadline'
+        if native_proof:
+            confirm_late_release(target.old_response_sent)
         command('inspect'); stage('inspected')
+        if native_proof:
+            command('proof-after'); stage('snapshot_after')
+            for name in ('before','after'):
+                image=rules/('qa-native-proof-'+name+'.png')
+                proof_image(image)
+            command('proof-revoke'); stage('proof_revoked_rejected')
+
         command('boundary'); stage('authority_rejected')
         command('close'); stage('closed'); assert child.wait(timeout=5) == 0
         assert target.refreshes == 1 and target.cookie_preserved
         assert target.gets == 3 and target.posts == 0 and not target.invalid_request and all(p.authorized > 0 for p in proxies)
         assert all(set(p.methods) <= {'CONNECT'} for p in proxies)
-        return dict(passed=True, stages=stages, target_gets=target.gets+target.refreshes, ordinary_refresh_cookie_preserved=True, proxy_count=2, no_post=True)
+        return dict(passed=True, native_component_only=True, gpui_full_window_verified=False, native_pixels='two_same_view_snapshots' if native_proof else None, late_response_sent=target.old_response_sent, stages=stages, target_gets=target.gets+target.refreshes, ordinary_refresh_cookie_preserved=True, proxy_count=2, no_post=True)
     finally:
         release.set()
         if child.poll() is None: child.kill(); child.wait(timeout=5)
@@ -99,4 +130,5 @@ def verify(binary, root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--binary', type=Path, required=True); parser.add_argument('--root', type=Path, required=True)
-    args = parser.parse_args(); print(json.dumps(verify(args.binary, args.root)))
+    parser.add_argument('--native-proof',action='store_true')
+    args = parser.parse_args(); print(json.dumps(verify(args.binary, args.root, args.native_proof)))

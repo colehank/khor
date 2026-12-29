@@ -161,6 +161,13 @@ final class TerminalView extends View {
         return snapshot();
     }
 
+    // Optional synthetic-test observer. No text, key code or return value crosses it.
+    java.util.function.IntConsumer inputObserver;
+
+    void observeInput(int kind) {
+        if (inputObserver != null) inputObserver.accept(kind);
+    }
+
     boolean submit(TerminalInput caller, String value) {
         if (!write || caller == null || caller != editor || value.length() > 1024) return false;
         if (value.isEmpty()) return true;

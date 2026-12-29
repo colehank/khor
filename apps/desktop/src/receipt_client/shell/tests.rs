@@ -127,3 +127,37 @@ fn one_input_during_a_read_then_only_bounded_receipt_checks() {
     assert!(port.verify(&b, now));
     assert!(matches!(requests.try_recv().unwrap().action, Action::Check));
 }
+
+#[test]
+fn context_refresh_and_revocation_do_not_replay_or_acknowledge_unknown_input() {
+    let now = Instant::now();
+    let (screen, mut requests) = screen(now);
+    let binding = screen.binding.clone();
+    let mut port = Port {
+        current: Some(screen),
+        ..Port::default()
+    };
+    let mut authorized = task(&binding);
+    assert!(port.send(&binding, "one", now));
+    let input = requests.try_recv().unwrap();
+    assert!(matches!(&input.action, Action::Input(bytes) if bytes == b"one\r"));
+    let scope = durable::fingerprint(&("task-desktop-v1", &binding)).unwrap();
+    // The real dispatch fences the ledger before handing bytes to the host.
+    // Simulate that boundary; no response or refreshed Context is a receipt.
+    port.receipts
+        .lock()
+        .unwrap()
+        .reserve(&scope, "original-grant", 17, b"one\r")
+        .unwrap();
+    port.tick(Some(&authorized), now);
+    assert!(!port.send(&binding, "one", now));
+    assert!(requests.try_recv().is_err());
+    authorized.context.sessions[0].writable = false;
+    assert!(port.tick(Some(&authorized), now));
+    assert!(port.get(now).is_none());
+    assert!(input.response.send(Ok(Frame::Delivered)).is_err());
+    let book = port.receipts.lock().unwrap();
+    assert_eq!(book.pending(&scope), Some(17));
+    assert_eq!(book.verify(&scope, "original-grant"), Ok(17));
+    assert!(book.verify(&scope, "replacement-grant").is_err());
+}

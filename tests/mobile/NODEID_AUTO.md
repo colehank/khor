@@ -1,5 +1,9 @@
 # P2.4 explicit mobile automatic connection acceptance
 
+For an executable single-target phone fixture with independently checked
+original receipts and cleanup, see [DEVICE_HANDOFF.md](DEVICE_HANDOFF.md).
+Its initial strict-relay/direct subset is not native-auto acceptance.
+
 Run builds and device work only on an authorized build host and owned disposable
 simulator/device. MacLab is source-only. This increment adds no automatic public
 network test, relay default, new permission, system setting change or invitation

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -25,13 +26,28 @@ def mark(name):
     print("Android UI:", stage, flush=True)
 
 
+class HierarchyObservationFailure(RuntimeError):
+    """Fixed operation category only; never include command output or UI XML."""
+
+
 def snapshot():
-    adb("shell", "uiautomator", "dump", TREE)
+    operation = "hierarchy-dump"
     try:
-        document = ET.fromstring(adb("exec-out", "cat", TREE))
+        adb("shell", "uiautomator", "dump", TREE)
+        operation = "hierarchy-read"
+        raw = adb("exec-out", "cat", TREE)
+        operation = "hierarchy-parse"
+        document = ET.fromstring(raw)
         return [node.attrib for node in document.iter("node") if node.get("package") == PACKAGE]
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+        raise HierarchyObservationFailure(operation) from None
     finally:
-        adb("shell", "rm", "-f", TREE)
+        active_failure = sys.exc_info()[0] is not None
+        try:
+            adb("shell", "rm", "-f", TREE)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if not active_failure:
+                raise HierarchyObservationFailure("hierarchy-cleanup") from None
 
 
 def edits(rows):
@@ -360,6 +376,8 @@ if __name__ == "__main__":
         trace = failure.__traceback__
         while trace.tb_next:
             trace = trace.tb_next
+        if isinstance(failure, HierarchyObservationFailure):
+            print("Android UI observation:", str(failure), flush=True)
         print("::error::UI check", stage, type(failure).__name__,
               Path(trace.tb_frame.f_code.co_filename).name, trace.tb_lineno)
         sys.exit(1)

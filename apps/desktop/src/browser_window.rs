@@ -16,6 +16,8 @@ actions!(khor_browser, [OpenPage, RetryPage]);
 pub struct Settings {
     pub manager: Option<PathBuf>,
     pub cache: PathBuf,
+    #[cfg(feature = "qa")]
+    pub native_proof: Option<khor_desktop::browser_client::native_proof::Capability>,
 }
 #[derive(Clone)]
 enum Choice {
@@ -52,6 +54,10 @@ pub struct BrowserWindow {
     glyph_pixels: Option<usize>,
     #[cfg(feature = "qa")]
     barrier: Option<(u64, State)>,
+    #[cfg(feature = "qa")]
+    proof_epoch: u64,
+    #[cfg(feature = "qa")]
+    proof_results: Vec<serde_json::Value>,
 }
 fn parsed(input: &str) -> Option<url::Url> {
     let url = url::Url::parse(input).ok()?;
@@ -168,6 +174,51 @@ impl BrowserWindow {
                 })
                 .detach();
             }
+            Some("native-proof") => {
+                let Some(slot) = command
+                    .get("slot")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(khor_desktop::browser_client::native_proof::Slot::parse)
+                else {
+                    return false;
+                };
+                let Some(capability) = self.settings.native_proof.clone() else {
+                    return false;
+                };
+                let Some(client) = &self.client else {
+                    return false;
+                };
+                if self.proof_results.len() >= 3 {
+                    return false;
+                }
+                let epoch = self.proof_epoch;
+                let (reply, result) = tokio::sync::oneshot::channel();
+                if client
+                    .command(Command::NativeProof(capability, slot, reply))
+                    .is_err()
+                {
+                    return false;
+                }
+                cx.spawn_in(window, async move |weak, cx| {
+                    let result = result.await.unwrap_or(Err("proof renderer closed"));
+                    let _ = cx.update(|_, app| {
+                        weak.update(app, |this, cx| {
+                            if this.proof_epoch != epoch || this.client.is_none() {
+                                return;
+                            }
+                            let value = match result {
+                                Ok(value) => value,
+                                Err(error) => serde_json::json!({"slot":slot.name(),"error":error}),
+                            };
+                            if this.proof_results.len() < 3 {
+                                this.proof_results.push(value);
+                            }
+                            cx.notify();
+                        })
+                    });
+                })
+                .detach();
+            }
             Some("capture") => {
                 let Some(path) = command.get("path").and_then(|value| value.as_str()) else {
                     return false;
@@ -190,6 +241,7 @@ impl BrowserWindow {
         serde_json::json!({"url":self.input.read(cx).text(),"querying":self.querying,
             "manager":self.settings.manager.is_some(),"client":self.client.is_some(),"status":self.status(),"notice":self.notice,"glyph_pixels":self.glyph_pixels,
             "active_exit":self.active.as_ref().map(|active|choice_label(&active.choice)),"pending_exit":self.choice.as_ref().map(choice_label),"submitted_revision":self.submitted,"draft_revision":self.input.read(cx).revision(),
+            "native_proof":self.proof_results,
             "barrier":self.barrier.as_ref().map(|(serial,state)|serde_json::json!({"serial":serial,"content":format!("{:?}",state.content),"problem":state.problem.map(|problem|format!("{problem:?}")),"transport":state.transport})),
             "choices":self.choices.as_ref().map(|choices|choices.choices.iter().map(|choice|serde_json::json!({"label":choice.label,"node":choice.selected.exit.node,"scope":choice.selected.original_scope})).collect::<Vec<_>>()),
             "unconfirmed":self.choices.as_ref().map(|choices|choices.unconfirmed),
@@ -248,6 +300,10 @@ impl BrowserWindow {
             glyph_pixels: None,
             #[cfg(feature = "qa")]
             barrier: None,
+            #[cfg(feature = "qa")]
+            proof_epoch: 0,
+            #[cfg(feature = "qa")]
+            proof_results: Vec::new(),
         }
     }
     fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,6 +312,11 @@ impl BrowserWindow {
         cx.notify();
     }
     fn enqueue(&mut self, command: Command) -> bool {
+        #[cfg(feature = "qa")]
+        if matches!(&command, Command::Navigate(_) | Command::Retry) {
+            self.proof_epoch = self.proof_epoch.saturating_add(1);
+            self.proof_results.clear();
+        }
         let result = self
             .client
             .as_ref()
@@ -404,6 +465,11 @@ impl BrowserWindow {
                 self.submitted = self.input.read(cx).revision();
                 self.state = Some(states.borrow().clone());
                 self.client = Some(client);
+                #[cfg(feature = "qa")]
+                {
+                    self.proof_epoch = self.proof_epoch.saturating_add(1);
+                    self.proof_results.clear();
+                }
                 self.active = Some(Active {
                     choice,
                     origin: url.origin().ascii_serialization(),
@@ -456,6 +522,10 @@ impl BrowserWindow {
     fn close_page(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
         self.client = None;
+        #[cfg(feature = "qa")]
+        {
+            self.proof_epoch = self.proof_epoch.saturating_add(1);
+        }
         self.active = None;
         self.state = None;
         self.notice = None;
@@ -467,6 +537,7 @@ impl BrowserWindow {
         };
         match state.problem {
             Some(Problem::Starting) => "正在打开网页".into(),
+            Some(Problem::LoadingUnconfirmed) => "网页仍在载入。可以继续等待、重试或关闭。".into(),
             Some(Problem::ExitUnconfirmed) => "原出口未确认，页面不会自动重载".into(),
             Some(Problem::SiteUnavailable) => "网页未载入，可重试原地址".into(),
             Some(Problem::RendererUnavailable) => "浏览器内容暂不可用".into(),
