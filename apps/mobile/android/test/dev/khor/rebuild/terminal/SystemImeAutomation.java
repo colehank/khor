@@ -52,15 +52,10 @@ public final class SystemImeAutomation extends Instrumentation {
     }
 
     private boolean label(AccessibilityNodeInfo node, String request) {
-        CharSequence description = node.getContentDescription();
-        if (description == null) return false;
-        String value = description.toString();
-        if (request.startsWith("editor")) return value.equals("终端") && node.getClassName() != null &&
-                "dev.khor.rebuild.terminal.TerminalView".contentEquals(node.getClassName());
-        if (node.getClassName() == null || !"com.android.inputmethod.keyboard.Key".contentEquals(node.getClassName())) return false;
-        if (request.equals("space")) return value.equalsIgnoreCase("space") ||
-                value.equalsIgnoreCase("spacebar") || value.equals(" ");
-        return value.equals(request);
+        // Filter the provider before reading a label; do not inspect unrelated
+        // system buttons, candidate/onboarding text or other controls.
+        if (!SystemImeLabels.provider(node.getClassName(), request)) return false;
+        return SystemImeLabels.matches(node.getClassName(), node.getContentDescription(), request);
     }
 
     private void collect(AccessibilityNodeInfo node, String owner, String request,
