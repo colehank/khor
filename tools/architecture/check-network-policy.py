@@ -178,14 +178,28 @@ def check_client_boundary(sources, default):
             and '[op, data, id] if matches!(op.as_str(), "pair" | "revoke") =>' in peer[1]
             and '_ => return Err(' in peer[1], "Windows peer commands escaped identity-only scope")
     task = sources["task"]
-    guard = """#[cfg(windows)]
-    if !matches!(args.first().map(String::as_str), Some("terminal") if args.len()==8)
-        && !matches!(args.first().map(String::as_str), Some("call") if args.len()==6)
-    {
-        return Err("""
-    require(guard in task and '#[cfg(unix)]\n    if args[0] == "serve"' in task
+    compact = lambda text: re.sub(r"\s+", "", text)
+    guard = '#[cfg(windows)]if!task_result::windows_command(&args){returnErr('
+    task_code = compact(task)
+    require(guard in task_code and task_code.index(guard) < task_code.index("lethost=PeerHost::open(data)?")
+            and '#[cfg(unix)]\n    if args[0] == "serve"' in task
             and "#[cfg(windows)]\n    let action = TaskAction::terminal_file(" in task,
             "Windows task commands escaped terminal client scope")
+    # ADR 0018 approves result as read-only Run/Body, not an arbitrary action
+    # file. Check the actual shared predicate, not its former inline spelling.
+    result = sources["task_result"]
+    command = re.search(r"#\[cfg\(any\(windows,\s*test\)\)\]\s*pub\(super\)\s+fn windows_command\(args:\s*&\[String\]\)\s*->\s*bool\s*\{(.*?)\n\}", result, re.S)
+    expected = """matches!(
+        (args.first().map(String::as_str), args.len()),
+        (Some("terminal"), 8) | (Some("call"), 6) | (Some("result"), 7..=8)
+    )"""
+    require(command and compact(command[1]) == compact(expected),
+            "Windows command whitelist or argument counts widened")
+    require('#[cfg(any(unix, windows))]\nmod task_result;' in task
+            and compact('if args[0] == "result" { println!("{}", task_result::read(&host, &args).await?); return Ok(()); }') in task_code
+            and sorted(re.findall(r"TaskAction::([A-Za-z_]+)", result)) == ["Body", "Run"]
+            and ".serve(" not in result,
+            "Windows result escaped read-only Run/Body client scope")
     require('#[cfg(not(unix))]\nfn main() {\n    eprintln!("khor-route requires a Unix peer store");'
             '\n    std::process::exit(1);\n}' in sources["route"], "Windows route is not disabled")
 
@@ -194,7 +208,8 @@ def check_windows_client():
     sources = {role: (ROOT / path).read_text() for role, path in {
         "host": "crates/host/src/lib.rs", "network": "crates/network/src/lib.rs",
         "serve": "crates/host/src/peer.rs", "peer": "apps/cli/src/peer.rs",
-        "task": "apps/cli/src/task.rs", "route": "apps/cli/src/route.rs",
+        "task": "apps/cli/src/task.rs", "task_result": "apps/cli/src/task_result.rs",
+        "route": "apps/cli/src/route.rs",
     }.items()}
     output = subprocess.check_output(["cargo", "tree", "--locked", "--offline", "--target",
         "x86_64-pc-windows-msvc", "-p", "khor-cli", "--edges", "normal",
@@ -205,8 +220,17 @@ def check_windows_client():
         ("host", 'feature = "p2p"', 'feature = "tasks"'),
         ("network", 'all(feature = "p2p", any(unix, windows))', 'any(unix, windows)'),
         ("serve", "if cfg!(windows)", "if cfg!(unix)"),
-        ("peer", '"pair" | "revoke"', '"pair" | "revoke" | "serve"'),
-        ("task", 'Some("call")', 'Some("call" | "serve")'),
+        ("peer", '[op, data, id] if matches!(op.as_str(), "pair" | "revoke") =>',
+         '[op, data, id] if matches!(op.as_str(), "pair" | "revoke" | "serve") =>'),
+        ("task", 'if !task_result::windows_command(&args)', 'if false'),
+        ("task_result", 'Some("call")', 'Some("call" | "serve")'),
+        ("task_result", '(Some("terminal"), 8)', '(Some("terminal"), 7..=8)'),
+        ("task_result", '(Some("call"), 6)', '(Some("call"), 6..=8)'),
+        ("task_result", '(Some("result"), 7..=8)', '(Some("result"), 6..=9)'),
+        ("task_result", '(Some("result"), 7..=8)', '(Some("result"), 7..=8) | (_, _)'),
+        ("task_result", '#[cfg(any(windows, test))]', '#[cfg(test)]'),
+        ("task_result", 'TaskAction::Run {', 'TaskAction::Start {'),
+        ("task_result", 'TaskAction::Body {', 'TaskAction::Session {'),
         ("task", '#[cfg(unix)]\n    if args[0] == "serve"', 'if args[0] == "serve"'),
         ("task", "TaskAction::terminal_file(", "TaskAction::from_file("),
         ("route", "std::process::exit(1);", "std::process::exit(0);"),
@@ -214,7 +238,8 @@ def check_windows_client():
     ):
         bad = sources.copy()
         if role != "default":
-            bad[role] = sources[role].replace(old, new)
+            require(old in sources[role], f"Windows negative control anchor missing: {role}")
+            bad[role] = sources[role].replace(old, new, 1)
         try:
             check_client_boundary(bad, default | {new} if role == "default" else default)
         except ValueError:
