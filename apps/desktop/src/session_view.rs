@@ -3,6 +3,7 @@
 mod markdown;
 mod native;
 mod raw;
+mod receipt_query;
 mod records;
 use crate::{
     appearance::*,
@@ -945,27 +946,18 @@ impl SessionView {
         let executor = cx.background_executor().clone();
         let initial = self.query_round == 0;
         let work = cx.background_executor().spawn(async move {
-            let mut outcome = InputOutcome::Unconfirmed;
-            for delay in if initial {
-                &[0, 20, 50, 100][..]
-            } else {
-                &[0][..]
-            } {
-                if *delay != 0 {
-                    executor.timer(Duration::from_millis(*delay)).await;
-                }
-                outcome = handle.receipt(&reference);
-                if matches!(
-                    outcome,
-                    InputOutcome::Delivered | InputOutcome::Revoked | InputOutcome::NotAccepted
-                ) {
-                    break;
-                }
-            }
-            outcome
+            let started = Instant::now();
+            receipt_query::run(
+                initial,
+                current, // discarded operations retain their original four-query behavior
+                || handle.receipt(&reference),
+                |delay| executor.timer(delay),
+                || started.elapsed(),
+            )
+            .await
         });
         cx.spawn_in(window, async move |weak, cx| {
-            let outcome = work.await;
+            let (outcome, extra_elapsed) = work.await;
             let _ = cx.update(|window, app| {
                 weak.update(app, |this, cx| {
                     this.checking = false;
@@ -988,7 +980,8 @@ impl SessionView {
                                 Instant::now()
                                     + Duration::from_millis(
                                         250u64.saturating_mul(1u64 << this.query_round.min(5)),
-                                    ),
+                                    )
+                                    .saturating_sub(extra_elapsed),
                             );
                             let notice = "尚未确认，输入保留；将继续查询原请求";
                             if this.notice != notice {
