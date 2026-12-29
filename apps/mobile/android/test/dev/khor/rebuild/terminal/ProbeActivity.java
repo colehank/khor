@@ -24,6 +24,9 @@ public final class ProbeActivity extends Activity {
     private InputConnection stale;
     private Bitmap blank, visible;
     private static boolean created;
+    private static final Object PRE_BIND_CONFIG_CHANGE = new Object();
+    private static int preBindRestarts;
+    private boolean started;
     private boolean scrolled, pauseVerified, stopped, complete;
 
     private int resumes, pauses, stops, frames, down, move, up, cancel;
@@ -75,18 +78,29 @@ public final class ProbeActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        // A new Activity or process must never reset the run to "swipe"
-        // or satisfy the stale-callback assertions with a fresh terminal.
-        if (getFileStreamPath("phase").exists()) {
-            phase(created ? "FAIL-recreated" : "FAIL-restarted");
-            finish();
-            return;
+        // The first boot of a new AVD can relaunch its initial window while
+        // configuration settles. Accept only the framework's retained token
+        // from before any terminal or input assertion. Once begin() runs the
+        // exact same Activity must handle swipe, HOME and re-entry.
+        if (created || getFileStreamPath("phase").exists()) {
+            if (!created || getLastNonConfigurationInstance() != PRE_BIND_CONFIG_CHANGE) {
+                // Do not overwrite the original instance's window counters.
+                write("phase", created ? "FAIL-recreated" : "FAIL-restarted");
+                finish();
+                return;
+            }
+            preBindRestarts++;
         }
         created = true;
         phase("create");
         terminal = new TerminalView(this);
         setContentView(terminal);
         terminal.post(() -> terminal.getViewTreeObserver().addOnDrawListener(() -> frames++));
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return terminal != null && !started && isChangingConfigurations()
+                ? PRE_BIND_CONFIG_CHANGE : null;
     }
 
     @Override public void onResume() {
@@ -151,6 +165,7 @@ public final class ProbeActivity extends Activity {
     }
 
     private void begin() {
+        started = true;
         phase("binding");
         blank = draw();
         owner = terminal.attach(1, true, (ticket, bytes) -> ticket == owner && input.add(bytes));
@@ -223,6 +238,7 @@ public final class ProbeActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        if (terminal == null) return;
         stops++;
         summary();
         if (pauseVerified && !complete) {
@@ -249,7 +265,13 @@ public final class ProbeActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (terminal != null) terminal.close();
+        if (terminal != null) {
+            summary();
+            write("destroy", "configuration=" + (isChangingConfigurations() ? 1 : 0)
+                    + " mask=" + Integer.toHexString(getChangingConfigurations())
+                    + " started=" + (started ? 1 : 0) + " prebind=" + preBindRestarts);
+            terminal.close();
+        }
         super.onDestroy();
     }
 }

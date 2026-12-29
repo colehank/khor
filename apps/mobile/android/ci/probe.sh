@@ -2,7 +2,11 @@
 set -euo pipefail
 package=dev.khor.rebuild.terminal
 probe_summary() {
-    local report
+    local report prior
+    prior=$(adb shell run-as "$package" cat files/destroy 2>/dev/null | tr -d '\r' || true)
+    if [[ "$prior" =~ ^configuration=[01][[:space:]]mask=[0-9a-f]{1,8}[[:space:]]started=[01][[:space:]]prebind=[0-9]+$ ]]; then
+        echo "Prior terminal activity: $prior"
+    fi
     report=$(adb shell run-as "$package" cat files/summary 2>/dev/null | tr -d '\r' || true)
     if [[ "$report" =~ ^focus=[01][[:space:]]frames=[0-9]+[[:space:]]width=[0-9]+[[:space:]]height=[0-9]+[[:space:]]range=[01][[:space:]]changed=[01][[:space:]]down=[0-9]+[[:space:]]move=[0-9]+[[:space:]]up=[0-9]+[[:space:]]cancel=[0-9]+[[:space:]]resume=[0-9]+[[:space:]]pause=[0-9]+[[:space:]]stop=[0-9]+$ ]]; then
         echo "Terminal window: $report"
@@ -25,7 +29,7 @@ await_phase() {
     # package. No dump of terminal output or device logs.
     if [[ ! "$phase" =~ ^[A-Za-z-]{1,32}$ ]]; then phase=unavailable; fi
     probe_summary
-    if adb shell dumpsys window windows | grep -F 'mCurrentFocus=' | grep -F "$package/" >/dev/null; then
+    if adb shell dumpsys window | grep -F 'mCurrentFocus=' | grep -F "$package/" >/dev/null; then
         echo "Expected probe window focused"
     else
         echo "Probe did not own input focus"
@@ -41,6 +45,29 @@ await_phase() {
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb install --no-incremental -t "$apk"
+# sys.boot_completed can precede a usable launcher and the end of initial
+# device configuration. Require the same focused HOME and global config
+# across three samples. Never print raw window/configuration data.
+adb shell input keyevent KEYCODE_HOME
+stable=0
+prior=""
+for _ in $(seq 1 30); do
+    window=$(adb shell dumpsys window | awk '/mCurrentFocus=Window/{print}')
+    if [[ -z "$window" ]]; then
+        window=$(adb shell dumpsys activity activities | awk '/[Rr]esumedActivity.*ActivityRecord/{print}')
+    fi
+    config=$(adb shell am get-config | sed -n '1p')
+    if [[ -n "$window" && -n "$config" && "$window|$config" == "$prior" ]]; then
+        (( stable += 1 ))
+        if (( stable >= 2 )); then break; fi
+    else
+        stable=0
+    fi
+    prior="$window|$config"
+    sleep 1
+done
+(( stable >= 2 )) || die "AVD window/configuration did not stabilize"
+unset prior config window
 launch_probe() {
     adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
         -n "$package/.ProbeActivity" >/dev/null
