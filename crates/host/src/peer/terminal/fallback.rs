@@ -89,7 +89,7 @@ async fn prepare_candidates<T, F, Fut>(
     mut changes: tokio::sync::watch::Receiver<khor_network::p2p::DeliveryState>,
     attempts: &mut u8,
     mut after_revision: Option<u64>,
-    deadline: Instant,
+    deadline: tokio::time::Instant,
     mut prepare: F,
 ) -> Result<Option<(T, u64)>>
 where
@@ -97,13 +97,13 @@ where
     Fut: std::future::Future<Output = Result<T>>,
 {
     use khor_network::p2p::{CandidateSetupFailure, candidate_setup_failure};
-    while *attempts < 2 && Instant::now() < deadline {
+    while *attempts < 2 && tokio::time::Instant::now() < deadline {
         loop {
             let state = *changes.borrow_and_update();
             if state.stalled && Some(state.revision) != after_revision {
                 break;
             }
-            tokio::time::timeout_at(deadline.into(), changes.changed())
+            tokio::time::timeout_at(deadline, changes.changed())
                 .await?
                 .map_err(|_| "fallback observation closed")?;
         }
@@ -112,7 +112,7 @@ where
             // starting another network attempt after an immediately ready error.
             tokio::task::yield_now().await;
         }
-        if Instant::now() >= deadline {
+        if tokio::time::Instant::now() >= deadline {
             return Ok(None);
         }
         let state = *changes.borrow();
@@ -141,7 +141,7 @@ where
                 after_revision = Some(revision);
                 continue;
             },
-            flow=tokio::time::timeout_at(deadline.into(), &mut candidate) => match flow {
+            flow=tokio::time::timeout_at(deadline, &mut candidate) => match flow {
                 Ok(result) => result,
                 Err(error) => {
                     diagnostic.outcome = "setup_failed";
@@ -374,7 +374,7 @@ impl FallbackTerminal {
                 signal.subscribe(),
                 &mut attempts,
                 after_revision,
-                deadline,
+                deadline.into(),
                 |diagnostics| {
                     host.terminal_via_with_options(
                         &self.endpoint,
@@ -586,7 +586,7 @@ mod tests {
             changes,
             &mut attempts,
             None,
-            Instant::now() + REQUEST,
+            tokio::time::Instant::now() + REQUEST,
             |_| async {
                 if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                     return Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into());
@@ -621,7 +621,7 @@ mod tests {
                 changes,
                 &mut attempts,
                 None,
-                Instant::now() + REQUEST,
+                tokio::time::Instant::now() + REQUEST,
                 |_| async {
                     calls.fetch_add(1, Ordering::SeqCst);
                     Err::<u8, _>(std::io::Error::from(kind).into())
@@ -648,7 +648,7 @@ mod tests {
             changes,
             &mut attempts,
             None,
-            Instant::now() + REQUEST,
+            tokio::time::Instant::now() + REQUEST,
             |_| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 let notify = notify.take();
@@ -683,7 +683,7 @@ mod tests {
             changes,
             &mut attempts,
             None,
-            Instant::now() + REQUEST,
+            tokio::time::Instant::now() + REQUEST,
             |_| async {
                 if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                     started.notify_one();
@@ -721,7 +721,7 @@ mod tests {
             changes,
             &mut attempts,
             Some(0),
-            Instant::now() + REQUEST,
+            tokio::time::Instant::now() + REQUEST,
             |_| async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(8u8)
@@ -739,8 +739,9 @@ mod tests {
         assert!(matches!(prepare.await, Ok(Some((8, 1)))));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn preparation_cannot_start_or_continue_past_the_original_deadline() {
+        use std::sync::atomic::{AtomicBool, Ordering};
         let mut state = khor_network::p2p::DeliveryState::default();
         state.stalled = true;
         let (_sender, changes) = tokio::sync::watch::channel(state);
@@ -749,22 +750,52 @@ mod tests {
             changes.clone(),
             &mut attempts,
             None,
-            Instant::now(),
+            tokio::time::Instant::now(),
             |_| async { Ok(0u8) },
         )
         .await;
         assert!(matches!(result, Ok(None)));
         assert_eq!(attempts, 0);
-        let result = prepare_candidates(
-            changes,
-            &mut attempts,
-            None,
-            Instant::now() + Duration::from_millis(10),
-            |_| std::future::pending::<Result<u8>>(),
-        )
-        .await;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let entered = AtomicBool::new(false);
+        let result = {
+            let candidate = prepare_candidates(changes, &mut attempts, None, deadline, |_| {
+                entered.store(true, Ordering::SeqCst);
+                std::future::pending::<Result<u8>>()
+            });
+            tokio::pin!(candidate);
+            tokio::select! {
+                biased;
+                _ = &mut candidate => panic!("pending candidate completed before its deadline"),
+                _ = tokio::task::yield_now() => {},
+            }
+            assert!(entered.load(Ordering::SeqCst));
+            tokio::time::advance(Duration::from_millis(10)).await;
+            candidate.await
+        };
         assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
         assert_eq!(attempts, 1);
+        assert_eq!(tokio::time::Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn candidate_ready_on_deadline_tick_cannot_escape_total_budget() {
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (_sender, changes) = tokio::sync::watch::channel(state);
+        let mut attempts = 0;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let result = prepare_candidates(changes, &mut attempts, None, deadline, |_| async {
+            tokio::time::sleep_until(deadline).await;
+            Ok(9u8)
+        })
+        .await;
+        assert!(
+            result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()),
+            "candidate completed at the deadline was accepted"
+        );
+        assert_eq!(attempts, 1);
+        assert_eq!(tokio::time::Instant::now(), deadline);
     }
 
     #[test]
