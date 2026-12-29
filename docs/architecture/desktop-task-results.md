@@ -1,0 +1,86 @@
+# P5.3 · Open a phone Task on another desktop
+
+The second reader uses its own pre-paired device identity. Select the same
+execution node that accepted the original Task. Build on macOS with
+`cargo build --locked -p khor-desktop --features task-results` or use
+`--all-features` for the desktop acceptance build.
+
+```sh
+khor-desktop --node-data "$NODE" \
+    --receipt-identity "$READER" --receipt-node "$EXECUTOR" \
+    --receipt-bind relay --receipt-hint relay --receipt-network "$NETWORK"
+```
+
+For an isolated direct route use a local bind address and the peer address
+instead of the two relay values. The reader honors the existing private
+`network.json` in its identity directory. An explicit policy must match it.
+Missing setup, changed identity or pairing generation and invalid policy
+cannot fall back to another device. Each read checks the pinned identity,
+pairing and policy. A failed connection is retired. An idle channel closes
+after seven seconds.
+
+1. On the phone copy the Task reference and Run ID. These two lines identify
+   an existing execution. No credential or permission is included.
+2. Choose **查看远程任务** in the desktop sidebar. Paste the two lines into
+   the editable field, or type the Task JSON followed by a space and the
+   Run ID. Verify the execution device and choose **查询进度**.
+3. Check the original run's status, revision, operation, input digest and
+   result references. Pending reconciliation stays visible as uncertainty.
+   A read never reconciles, retries a side effect or changes an assignment.
+4. Choose **核验并预览正文** on the desired artifact. A separate read grant
+   is required. The desktop verifies the full versioned reference, length,
+   kind, run and input against the received bytes. It displays plain text
+   only. The viewer never executes or navigates response data.
+
+## Limits and mixed versions
+
+- Only a user action starts a foreground observation. One request at a time
+  checks the original Run every 2.5 seconds for up to 90 seconds. A successful
+  progress read lasts at most five seconds from request start. Transient
+  errors leave the editable field and other tasks in place. Loss of window
+  activation or visibility, navigation, editing and explicit denial discard
+  affected data and cancel pending display updates. A late reply cannot
+  restore a hidden or expired preview.
+- The existing `body` operation keeps its wire format. An optional
+  `body_check: 1` in the extensible `info` response advertises a distinct
+  read-only `body_check` action. The request supplies the exact artifact
+  reference. A confirmed response contains only `reference` and
+  `display_ms`. The host applies the original body checks and caps the
+  interval at five seconds or earlier explicit grant expiry. It reads no
+  body bytes and returns no credential.
+- Only an explicitly opened, still visible version may continue via that
+  check. A progress reply alone never extends a preview. A denial clears
+  the preview while progress can remain visible. Revocation is observed
+  at the next response or display deadline. There is no push channel.
+  An older authority without this capability supports the same explicit
+  body request, limited to four seconds per click. Older clients continue
+  using the unchanged body response.
+
+## Isolated verification
+
+Run `cargo test --locked -p khor-desktop --features task-results --lib receipt_client`,
+`cargo test --locked -p khor-host --features tasks --lib body_expiry` and the
+Linux task verification in the rebuild workflow. These cover the reader
+model and live authorization separately. They cannot establish rendering
+or a cross-host desktop handoff by themselves.
+
+For the real GPUI check use separate disposable identities, a controlled
+response and a private directory. Run the QA build with the arguments
+above plus `--acceptance-commands "$CMD" --acceptance-report "$REPORT"`.
+Send each command once via the existing private QA file protocol while
+the window is active and visible. Increase the serial for each action.
+
+```json
+{"serial":1,"receipt":{"action":"lookup","locator":"{\"node\":\"NODE\",\"store\":\"STORE\",\"task\":\"TASK\"}\nRUN"}}
+{"serial":2,"receipt":{"action":"preview","index":0}}
+```
+
+Use the actual isolated locator. These actions enter the field and invoke
+the same user handlers without accessing the clipboard. The report's
+`receipt` contains phase, artifact count and booleans for preview,
+explicit checking, following and notice. The report omits identifiers,
+locators, digests and body bytes. Request a window image only when the
+entire window contains synthetic data. Confirm denied progress, granted
+progress with body denied, grant, continued visibility beyond five seconds,
+withdrawal without losing progress, and eventual progress denial. Check the
+original execution counter throughout. Keep raw screenshots private.

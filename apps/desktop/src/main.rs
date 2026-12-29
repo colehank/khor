@@ -42,6 +42,8 @@ fn main() {
     let (mut markdown_root, mut markdown_hash) = (None, None);
     let mut root = None;
     let mut open_text = Vec::new();
+    #[cfg(feature = "task-results")]
+    let mut results = khor_desktop::receipt_client::Arguments::default();
     let (mut session, mut session_generation) = (None, None);
     #[cfg(feature = "editor")]
     let mut editor = khor_desktop::editor_client::Arguments::default();
@@ -65,6 +67,13 @@ fn main() {
             #[cfg(feature = "markdown-export")]
             Some("--trust-markdown-sha256") if markdown_hash.is_none() => {
                 markdown_hash = Some(value)
+            }
+            #[cfg(feature = "task-results")]
+            Some(flag) if flag.starts_with("--receipt-") => {
+                if let Err(error) = results.set(flag, value) {
+                    eprintln!("{error}");
+                    std::process::exit(2);
+                }
             }
             Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
             Some("--session") => session = value.to_str().map(str::to_owned),
@@ -181,7 +190,14 @@ fn main() {
                 .join("browser-cache")
         }),
     };
+    #[cfg(feature = "task-results")]
+    let results = results.finish().unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
     macos::run(macos::Options {
+        #[cfg(feature = "task-results")]
+        results,
         node_root,
         open_text,
         session,

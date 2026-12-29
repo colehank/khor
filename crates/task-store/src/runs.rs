@@ -385,16 +385,12 @@ impl Store {
         let record: Record = get(records, &format!("run:{id}"))?.ok_or(Error::NotVisible)?;
         if record.task != head.task
             || record.creator != head.creator
-            || record.run.id != id
-            || record.run.task_revision == 0
+            || !record.run.matches(&head.task, id)
             || record.run.task_revision > head.revision
-            || !valid_digest(&record.run.input_version)
             || !valid_digest(&record.authority)
             || record.run.executor != self.identity.node
-            || !valid_id(&record.run.operation)
             || record.epoch == 0
             || record.epoch > self.epoch
-            || record.run.artifacts.len() > MAX_ARTIFACTS
         {
             return Err(Error::Corrupt);
         }
@@ -422,26 +418,10 @@ impl Store {
             return Err(Error::Corrupt);
         }
         if record.run.phase == RunPhase::Completed {
-            if record.result.as_ref().is_none_or(|s| !valid_digest(s))
-                || record.run.artifacts.is_empty()
-            {
+            if record.result.as_ref().is_none_or(|s| !valid_digest(s)) {
                 return Err(Error::Corrupt);
             }
-            let mut seen = std::collections::BTreeSet::new();
-            for artifact in &record.run.artifacts {
-                if artifact.reference.task != record.task
-                    || !valid_id(&artifact.reference.artifact)
-                    || !valid_digest(&artifact.reference.version)
-                    || !seen.insert(&artifact.reference.artifact)
-                    || artifact.run != id
-                    || artifact.task_revision != record.run.task_revision
-                    || artifact.input_version != record.run.input_version
-                    || artifact.byte_len > MAX_BODY as u64
-                {
-                    return Err(Error::Corrupt);
-                }
-            }
-        } else if record.result.is_some() || !record.run.artifacts.is_empty() {
+        } else if record.result.is_some() {
             return Err(Error::Corrupt);
         }
         Ok(record)

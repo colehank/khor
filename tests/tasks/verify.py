@@ -123,7 +123,9 @@ def verify(route_bin, task_bin, interposer, parent):
         bp, baddr = serve(task_bin,b,env=env)
         grants()
         run(route_bin, 'grant-route', b, 'route', did, 60000)
-        generation = confirmed({'op':'info'})['identity']['generation']
+        info = confirmed({'op':'info'})
+        assert info['body_check'] == 1
+        generation = info['identity']['generation']
         task = submit('original-task','/maximum')
         Path(str(gate)+'.armed').touch(mode=0o600)
         accepted = start(task,'original-run',1)
@@ -160,6 +162,8 @@ def verify(route_bin, task_bin, interposer, parent):
             assert rpc({'op':'revise','task':task,'revision':1,'request':request,
                         'definition':change}, caller=d)['state'] == 'denied'
         check_read_only('progress-only')
+        visibility = {'op':'body_check','reference':reference}
+        assert rpc(visibility, caller=d)['state'] == 'denied'
         confirmed({'op':'body_grant','reference':reference,'device':did,'ttl_seconds':30}, True)
         check_read_only('with-body')
         cross_device = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'], '0')
@@ -171,6 +175,7 @@ def verify(route_bin, task_bin, interposer, parent):
         run(route_bin, 'revoke', b, did)
         run(route_bin, 'pair', b, did)
         assert rpc({'op':'body','reference':reference}, caller=d)['state'] == 'denied'
+        assert rpc(visibility, caller=d)['state'] == 'denied'
         check_read_only('after-repair')
         assert counts == ['/maximum']
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
@@ -195,6 +200,8 @@ def verify(route_bin, task_bin, interposer, parent):
         assert confirmed({'op':'body','reference':reference})
         time.sleep(short_ttl + .1)
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
+        assert rpc(visibility)['state'] == 'denied'
+        assert rpc({'op':'run','task':task,'run':original['id']})['state'] == 'confirmed'
         # A completed Run remains bound to its original input even after a Task revision.
         changed = confirmed({'op':'revise','task':task,'revision':1,'request':'edit','definition':definition('/new-input')})['progress']
         assert changed['revision'] == 2 and changed['phase'] == 'ready'

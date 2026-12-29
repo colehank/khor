@@ -1,0 +1,319 @@
+use super::*;
+use std::time::Instant;
+
+const REFRESH: Duration = Duration::from_millis(2500);
+const FOLLOW: Duration = Duration::from_secs(90);
+const PREVIEW: Duration = Duration::from_secs(4);
+
+struct Pending {
+    reply: oneshot::Receiver<Response>,
+    started: Instant,
+    body: Option<Body>,
+    explicit: bool,
+}
+struct Preview {
+    artifact: Artifact,
+    text: String,
+    renewable: bool,
+    until: Instant,
+}
+struct Follow {
+    locator: Locator,
+    next: Instant,
+    until: Instant,
+}
+
+/// The view owns its input field. Losing visibility or changing the field
+/// drops the receiver, so even a late reply cannot repopulate a new query.
+pub struct Viewer {
+    target: DeviceId,
+    queue: mpsc::Sender<Request>,
+    revision: u64,
+    pending: Option<Pending>,
+    follow: Option<Follow>,
+    progress: Option<(Run, Instant)>,
+    preview: Option<Preview>,
+    notice: &'static str,
+    body_notice: &'static str,
+}
+
+impl Viewer {
+    pub fn new(settings: Settings) -> Result<Self, &'static str> {
+        let (queue, requests) = mpsc::channel(1);
+        let viewer = Self::with_queue(settings.target, queue);
+        std::thread::Builder::new()
+            .name("khor-task-reader".into())
+            .spawn(move || {
+                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    runtime.block_on(settings.serve(requests));
+                    runtime.shutdown_timeout(Duration::from_secs(1));
+                }
+            })
+            .map_err(|_| "未能启动查询，请重新打开任务页面")?;
+        Ok(viewer)
+    }
+
+    fn with_queue(target: DeviceId, queue: mpsc::Sender<Request>) -> Self {
+        Self {
+            target,
+            queue,
+            revision: 0,
+            pending: None,
+            follow: None,
+            progress: None,
+            preview: None,
+            notice: "",
+            body_notice: "",
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.pending = None;
+        self.follow = None;
+        self.progress = None;
+        self.preview = None;
+        self.notice = "";
+        self.body_notice = "";
+    }
+    pub fn edited(&mut self, revision: u64) {
+        if revision != self.revision {
+            self.clear();
+            self.revision = revision;
+        }
+    }
+    pub fn reading(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.explicit)
+    }
+    pub fn observing(&self) -> bool {
+        self.follow.is_some()
+    }
+    pub fn notice(&self) -> &'static str {
+        if self.notice.is_empty() {
+            self.body_notice
+        } else {
+            self.notice
+        }
+    }
+    pub fn task(&self) -> Option<&str> {
+        self.follow.as_ref().map(|f| f.locator.task.task.as_str())
+    }
+    pub fn progress(&self, now: Instant) -> Option<&Run> {
+        self.progress
+            .as_ref()
+            .filter(|(_, until)| now < *until)
+            .map(|(run, _)| run)
+    }
+    pub fn preview(&self, artifact: &Artifact, now: Instant) -> Option<&str> {
+        self.progress(now)?;
+        self.preview
+            .as_ref()
+            .filter(|p| now < p.until && &p.artifact == artifact)
+            .map(|p| p.text.as_str())
+    }
+    pub fn lookup(&mut self, input: &str, revision: u64, now: Instant) {
+        self.edited(revision);
+        if self.reading() {
+            return;
+        }
+        let Some(locator) = Locator::parse(input, self.target) else {
+            self.clear();
+            self.notice = "请核对执行设备、任务引用和运行编号";
+            return;
+        };
+        if self
+            .follow
+            .as_ref()
+            .is_some_and(|watch| watch.locator != locator)
+        {
+            self.clear();
+        }
+        self.follow = Some(Follow {
+            locator,
+            next: now,
+            until: now + FOLLOW,
+        });
+        self.send(now, None, true);
+    }
+
+    /// The button captures the exact artifact. It must still belong to the
+    /// displayed result, and the server must confirm it again before Body.
+    pub fn open_preview(&mut self, artifact: &Artifact, revision: u64, now: Instant) {
+        self.edited(revision);
+        if self.reading()
+            || !self
+                .progress(now)
+                .is_some_and(|r| r.artifacts.contains(artifact))
+        {
+            return;
+        }
+        self.preview = None;
+        self.body_notice = "";
+        if let Some(watch) = &mut self.follow {
+            watch.until = now + FOLLOW;
+        }
+        self.send(now, Some(artifact.clone()), true);
+    }
+
+    fn send(&mut self, now: Instant, artifact: Option<Artifact>, explicit: bool) {
+        let Some(watch) = self.follow.as_mut() else {
+            return;
+        };
+        watch.next = now + REFRESH;
+        let body = artifact.map(Body::Open).or_else(|| {
+            self.preview
+                .as_ref()
+                .filter(|p| p.renewable && now < p.until)
+                .map(|p| Body::Check(p.artifact.clone()))
+        });
+        let query = Query {
+            locator: watch.locator.clone(),
+            body: body.clone(),
+        };
+        let (response, reply) = oneshot::channel();
+        if self.queue.try_send(Request { query, response }).is_ok() {
+            self.pending = Some(Pending {
+                reply,
+                started: now,
+                body,
+                explicit,
+            });
+        } else {
+            self.notice = "连接暂忙，可以按原编号再查";
+        }
+    }
+
+    /// Called only while visible. Start display deadlines at issue time, so
+    /// a sleeping UI cannot resurrect an expired progress or body reply.
+    pub fn tick(&mut self, revision: u64, now: Instant) -> bool {
+        let mut changed = self.revision != revision;
+        self.edited(revision);
+        if self.preview.as_ref().is_some_and(|p| now >= p.until) {
+            self.preview = None;
+            self.body_notice = "正文已收起，可再次打开";
+            changed = true;
+        }
+        if self
+            .progress
+            .as_ref()
+            .is_some_and(|(_, until)| now >= *until)
+        {
+            self.progress = None;
+            self.preview = None;
+            self.notice = "上次结果已收起，正在核对访问权限";
+            changed = true;
+        }
+        if self.follow.as_ref().is_some_and(|f| now >= f.until) {
+            self.clear();
+            self.notice = "自动刷新已暂停，可以按原编号再查";
+            return true;
+        }
+        if let Some(mut pending) = self.pending.take() {
+            let response = if now >= pending.started + BUDGET {
+                Err(Failure::Unavailable)
+            } else {
+                match pending.reply.try_recv() {
+                    Ok(answer) => answer,
+                    Err(oneshot::error::TryRecvError::Closed) => Err(Failure::Unavailable),
+                    Err(oneshot::error::TryRecvError::Empty) => {
+                        self.pending = Some(pending);
+                        return changed;
+                    }
+                }
+            };
+            let prior_notice = self.notice();
+            let redraw = pending.explicit
+                || self.progress.as_ref().map(|(run, _)| run)
+                    != response.as_ref().ok().map(|read| &read.run)
+                || !matches!(
+                    &response,
+                    Ok(Readout {
+                        display: Some(Ok(Display::Continued(_))) | None,
+                        ..
+                    })
+                );
+            self.finish(pending, response, now);
+            return changed || redraw || self.notice() != prior_notice;
+        }
+        if self.follow.as_ref().is_some_and(|f| now >= f.next) {
+            self.send(now, None, false);
+            return changed || !self.notice.is_empty();
+        }
+        changed
+    }
+
+    fn finish(&mut self, pending: Pending, result: Response, now: Instant) {
+        match result {
+            Err(Failure::Unavailable) => {
+                self.notice = "暂时无法核实进度，将按原编号重查";
+            }
+            Err(error) => {
+                self.clear();
+                self.notice = match error {
+                    Failure::Denied => "当前无法访问这次运行，请检查授权",
+                    Failure::Changed => "本机身份、配对或网络设置已变化，请重新选择执行设备",
+                    _ => "无法核对原任务与运行编号，请检查引用",
+                };
+            }
+            Ok(Readout { run, display }) => {
+                if self
+                    .progress
+                    .as_ref()
+                    .is_none_or(|(prior, _)| prior != &run)
+                {
+                    self.preview = None;
+                }
+                self.notice = "";
+                self.progress = Some((run, pending.started + BUDGET));
+                if let Some(body) = pending.body {
+                    match (body, display) {
+                        (Body::Open(artifact), Some(Ok(Display::Opened { text, visible })))
+                            if now < pending.started + visible.unwrap_or(PREVIEW) =>
+                        {
+                            self.preview = Some(Preview {
+                                artifact,
+                                text,
+                                until: pending.started + visible.unwrap_or(PREVIEW),
+                                renewable: visible.is_some(),
+                            });
+                            self.body_notice = if visible.is_some() {
+                                ""
+                            } else {
+                                "执行设备不支持持续核验，正文最多展示 4 秒"
+                            };
+                        }
+                        (Body::Check(artifact), Some(Ok(Display::Continued(duration))))
+                            if now < pending.started + duration =>
+                        {
+                            // Never recreate a body that expired or was hidden while checking.
+                            if let Some(visible) = &mut self.preview
+                                && visible.artifact == artifact
+                                && visible.renewable
+                                && visible.until > now
+                            {
+                                visible.until = pending.started + duration;
+                                self.body_notice = "";
+                            }
+                        }
+                        (_, Some(Err(Failure::Unavailable))) if self.preview.is_some() => {
+                            self.body_notice = "暂时无法核验，将在原授权到期后收起正文";
+                        }
+                        (_, error) => {
+                            self.preview = None;
+                            self.body_notice = match error {
+                                Some(Err(Failure::Denied)) => "正文需要单独授权，请联系任务所有者",
+                                Some(Err(Failure::Invalid)) => "无法核对正文版本，内容已收起",
+                                _ => "正文授权尚未核实或已到期，可再次打开",
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

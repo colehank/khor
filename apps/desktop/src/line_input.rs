@@ -77,13 +77,13 @@ pub struct LineInput {
 }
 
 impl LineInput {
-    #[cfg(feature = "browser")]
+    #[cfg(any(feature = "browser", feature = "task-results"))]
     pub fn field(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
         let mut input = Self::new(cx);
         input.placeholder = placeholder.into();
         input
     }
-    #[cfg(feature = "browser")]
+    #[cfg(any(feature = "browser", all(feature = "task-results", feature = "qa")))]
     pub fn replace_if_revision(
         &mut self,
         revision: u64,

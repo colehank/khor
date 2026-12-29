@@ -1,0 +1,268 @@
+use super::*;
+use durable::{ArtifactKind, ArtifactRef, RunPhase};
+use serde_json::json;
+
+struct Lab {
+    ui: Viewer,
+    rx: mpsc::Receiver<Request>,
+    now: Instant,
+    run: Run,
+    input: String,
+}
+impl Lab {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let target = PeerHost::initialize(&root.path().join("peer"))
+            .unwrap()
+            .id();
+        let task = TaskRef {
+            node: target.to_string(),
+            store: "generation".into(),
+            task: "task-a".into(),
+        };
+        let artifact = Artifact {
+            reference: ArtifactRef {
+                task: task.clone(),
+                artifact: "proof".into(),
+                version: durable::digest(b"version"),
+            },
+            run: "r-1".into(),
+            task_revision: 2,
+            input_version: durable::digest(b"in"),
+            byte_len: 4,
+            kind: ArtifactKind::TextReport,
+        };
+        let run = Run {
+            id: artifact.run.clone(),
+            task_revision: 2,
+            input_version: artifact.input_version.clone(),
+            executor: task.node.clone(),
+            operation: "42".into(),
+            phase: RunPhase::Completed,
+            artifacts: vec![artifact],
+        };
+        assert!(run.matches(&task, "r-1"));
+        let input = format!("{}\nr-1", serde_json::to_string(&task).unwrap());
+        let (tx, rx) = mpsc::channel(1);
+        Self {
+            ui: Viewer::with_queue(target, tx),
+            rx,
+            run,
+            input,
+            now: Instant::now(),
+        }
+    }
+    fn answer(&self, request: Request, display: Option<Result<Display, Failure>>) {
+        assert_eq!(request.query.locator.run, self.run.id);
+        assert!(
+            request
+                .response
+                .send(Ok(Readout {
+                    run: self.run.clone(),
+                    display
+                }))
+                .is_ok()
+        );
+    }
+    fn read(&mut self) {
+        self.ui.lookup(&self.input, 1, self.now);
+        let query = self.rx.try_recv().unwrap();
+        assert!(query.query.body.is_none());
+        self.answer(query, None);
+        assert!(self.ui.tick(1, self.now));
+        assert_eq!(self.ui.progress(self.now), Some(&self.run));
+    }
+    fn open(&mut self, duration: Option<Duration>) {
+        self.read();
+        self.ui.open_preview(&self.run.artifacts[0], 1, self.now);
+        let query = self.rx.try_recv().unwrap();
+        assert!(matches!(query.query.body, Some(Body::Open(_))));
+        self.answer(
+            query,
+            Some(Ok(Display::Opened {
+                text: "view".into(),
+                visible: duration,
+            })),
+        );
+        assert!(self.ui.tick(1, self.now));
+        assert_eq!(
+            self.ui.preview(&self.run.artifacts[0], self.now),
+            Some("view")
+        );
+    }
+    fn next(&mut self) -> Request {
+        self.now += REFRESH;
+        self.ui.tick(1, self.now);
+        self.rx.try_recv().unwrap()
+    }
+}
+
+#[test]
+fn mobile_handoff_is_a_locator_only() {
+    let mut lab = Lab::new();
+    let target = lab.ui.target;
+    let parse = |s: &str| Locator::parse(s, target);
+    let key = parse(&lab.input).unwrap();
+    assert_eq!(parse(&lab.input.replace('\n', "  ")), Some(key.clone()));
+    assert!(parse(&format!("{}\nextra", lab.input)).is_none());
+    assert!(parse(&lab.input.replace("r-1", "r-1/../../")).is_none());
+    assert!(parse(&lab.input.replace('{', r#"{"allow":true,"#)).is_none());
+    assert!(parse(&lab.input.replace(&key.task.node, "different")).is_none());
+    assert!(parse(&"x".repeat(2049)).is_none());
+    lab.ui.lookup("invalid", 1, lab.now);
+    assert!(lab.rx.try_recv().is_err());
+    let mut forged = lab.run.clone();
+    forged.artifacts[0].reference.task.task = "another".into();
+    assert!(!forged.matches(&key.task, &key.run));
+    assert!(!lab.run.matches(&key.task, "r-2"));
+    assert!(!preview_text(b"\x1b[0m").contains('\x1b'));
+    assert_eq!(preview_text("A\u{202e}B".as_bytes()), "AB");
+}
+
+#[test]
+fn progress_does_not_extend_old_host_preview_or_restore_after_expiry() {
+    let mut lab = Lab::new();
+    lab.open(None);
+    let query = lab.next();
+    assert!(query.query.body.is_none());
+    lab.answer(query, None);
+    lab.ui.tick(1, lab.now);
+    lab.now += PREVIEW - REFRESH;
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.preview.is_none());
+    assert!(lab.ui.progress(lab.now).is_some());
+    let mut current = Lab::new();
+    current.open(Some(Duration::from_secs(3)));
+    let check = current.next();
+    assert!(matches!(check.query.body, Some(Body::Check(_))));
+    current.now += Duration::from_secs(1);
+    current.answer(check, Some(Ok(Display::Continued(BUDGET))));
+    current.ui.tick(1, current.now);
+    assert!(current.ui.preview.is_none());
+}
+
+#[test]
+fn refresh_checks_only_and_revocation_hides_only_denied_material() {
+    let mut lab = Lab::new();
+    lab.open(Some(BUDGET));
+    for _ in 0..4 {
+        let previous = lab.ui.preview.as_ref().unwrap().until;
+        let query = lab.next();
+        assert!(matches!(query.query.body, Some(Body::Check(_))));
+        assert!(!lab.ui.reading());
+        lab.answer(query, Some(Ok(Display::Continued(BUDGET))));
+        assert!(!lab.ui.tick(1, lab.now), "stable refresh must not redraw");
+        assert!(lab.ui.preview.as_ref().unwrap().until > previous);
+    }
+    let request = lab.next();
+    lab.answer(request, Some(Err(Failure::Denied)));
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.preview.is_none());
+    assert!(lab.ui.progress(lab.now).is_some());
+    let progress = lab.next();
+    assert!(progress.query.body.is_none());
+    assert!(progress.response.send(Err(Failure::Denied)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.progress(lab.now).is_none());
+    assert!(!lab.ui.observing());
+}
+
+#[test]
+fn transient_failure_single_flight_and_no_stale_replies_after_dismissal() {
+    let mut lab = Lab::new();
+    assert!(!lab.ui.tick(0, lab.now));
+    lab.read();
+    let first = lab.next();
+    assert!(!lab.ui.tick(1, lab.now + Duration::from_secs(1)));
+    assert!(lab.rx.try_recv().is_err());
+    assert!(first.response.send(Err(Failure::Unavailable)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.progress(lab.now).is_some());
+    let late = lab.next();
+    assert!(lab.ui.progress(lab.now).is_none());
+    lab.ui.clear();
+    assert!(late.response.send(Err(Failure::Unavailable)).is_err());
+    assert!(!lab.ui.tick(1, lab.now + FOLLOW));
+    assert!(lab.rx.try_recv().is_err());
+    lab.ui.lookup(&lab.input, 1, lab.now);
+    let stale = lab.rx.try_recv().unwrap();
+    lab.ui.edited(2);
+    assert!(stale.response.send(Err(Failure::Unavailable)).is_err());
+    assert!(!lab.ui.observing());
+    lab.read();
+    lab.ui.tick(1, lab.now + FOLLOW);
+    assert!(!lab.ui.observing() && lab.ui.progress(lab.now).is_none());
+}
+
+fn confirmed(value: serde_json::Value) -> TaskReply {
+    TaskReply {
+        state: "confirmed".into(),
+        request: None,
+        value: Some(value),
+        error: None,
+    }
+}
+#[test]
+fn capability_requires_same_node_generation_and_strict_display_schema() {
+    let lab = Lab::new();
+    let artifact = &lab.run.artifacts[0];
+    let task = &artifact.reference.task;
+    let mut old = json!({"identity":{"node":task.node,"generation":task.store}});
+    assert_eq!(supports_checks(confirmed(old.clone()), task), Ok(false));
+    old["body_check"] = json!(true);
+    assert_eq!(
+        supports_checks(confirmed(old.clone()), task),
+        Err(Failure::Invalid)
+    );
+    old["body_check"] = json!(1);
+    assert_eq!(supports_checks(confirmed(old.clone()), task), Ok(true));
+    old["identity"]["generation"] = json!("new");
+    assert_eq!(supports_checks(confirmed(old), task), Err(Failure::Invalid));
+    let mut body = json!({"reference":artifact.reference,"display_ms":1500});
+    assert_eq!(
+        duration(confirmed(body.clone()), artifact).unwrap(),
+        Duration::from_millis(1500)
+    );
+    for invalid in [json!(0), json!(5001), json!("1000"), json!(null)] {
+        body["display_ms"] = invalid;
+        assert_eq!(
+            duration(confirmed(body.clone()), artifact),
+            Err(Failure::Invalid)
+        );
+    }
+    body["display_ms"] = json!(500);
+    body["bytes_base64"] = json!("cHJvb2Y=");
+    assert_eq!(duration(confirmed(body), artifact), Err(Failure::Invalid));
+}
+
+#[test]
+fn re_pairing_does_not_inherit_a_pinned_view() {
+    let root = tempfile::tempdir().unwrap();
+    let local = root.path().join("client");
+    let host = PeerHost::initialize(&local).unwrap();
+    let peer = PeerHost::initialize(&root.path().join("source"))
+        .unwrap()
+        .id();
+    let settings = || {
+        let mut params = Arguments::default();
+        params
+            .set("--receipt-node", peer.to_string().into())
+            .unwrap();
+        params
+            .set("--receipt-identity", local.clone().into_os_string())
+            .unwrap();
+        params.set("--receipt-bind", "127.0.0.1:0".into()).unwrap();
+        params.set("--receipt-hint", "127.0.0.1:1".into()).unwrap();
+        params.finish()
+    };
+    assert!(settings().is_err());
+    host.set_pair(peer, true).unwrap();
+    let original = settings().unwrap().unwrap();
+    assert!(original.check().is_ok());
+    host.set_pair(peer, false).unwrap();
+    host.set_pair(peer, true).unwrap();
+    assert!(matches!(original.check(), Err(Failure::Changed)));
+    assert!(settings().unwrap().unwrap().check().is_ok());
+    std::fs::write(local.join("network.json"), "invalid").unwrap();
+    assert!(settings().is_err());
+}

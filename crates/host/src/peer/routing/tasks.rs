@@ -86,6 +86,9 @@ pub enum TaskAction {
     Body {
         reference: ArtifactRef,
     },
+    BodyCheck {
+        reference: ArtifactRef,
+    },
     ProgressAccess {
         task: TaskRef,
         allowed: bool,
@@ -166,6 +169,46 @@ pub struct TaskReply {
     pub error: Option<durable::Error>,
 }
 impl TaskReply {
+    /// Verify only the exact body selected from an authenticated run.
+    /// The bytes cannot authorize a fresh read or another artifact.
+    pub fn verified_artifact(&self, artifact: &durable::Artifact) -> Option<Vec<u8>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        if self.state != "confirmed"
+            || self.error.is_some()
+            || self.request.is_some()
+            || artifact.byte_len > durable::MAX_BODY as u64
+        {
+            return None;
+        }
+        let body = self.value.as_ref()?;
+        if body.as_object()?.len() != 2 {
+            return None;
+        }
+        let reference: ArtifactRef = serde_json::from_value(body.get("reference")?.clone()).ok()?;
+        let text = body.get("bytes_base64")?.as_str()?;
+        if reference != artifact.reference || text.len() > 4 * durable::MAX_BODY.div_ceil(3) {
+            return None;
+        }
+        let output = Output {
+            kind: artifact.kind,
+            bytes: STANDARD.decode(text).ok()?,
+        };
+        if output.bytes.len() as u64 != artifact.byte_len
+            || output
+                .version(
+                    &reference.task,
+                    &artifact.run,
+                    artifact.task_revision,
+                    &artifact.input_version,
+                )
+                .ok()?
+                != reference.version
+        {
+            return None;
+        }
+        Some(output.bytes)
+    }
+
     /// Reject older authorities before sending any new operation.
     fn review_preflight(self, action: &TaskAction) -> Option<Self> {
         if self.state != "confirmed" {
@@ -388,6 +431,7 @@ impl PeerHost {
             | TaskAction::Abandon { task, .. }
             | TaskAction::ProgressAccess { task, .. } => Some(task),
             TaskAction::Body { reference }
+            | TaskAction::BodyCheck { reference }
             | TaskAction::BodyAccess { reference, .. }
             | TaskAction::BodyGrant { reference, .. } => Some(&reference.task),
             _ => None,
@@ -426,7 +470,7 @@ impl PeerHost {
                     if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
                     serde_json::to_value(value)?
                 },
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"body_check":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }
@@ -493,6 +537,7 @@ impl PeerHost {
                     store.grant_body(&principal, &target, &reference, now, until)?;
                     json!({"updated":true})
                 }
+                TaskAction::BodyCheck { reference } => host.task_body_check(&store, &principal, &reference)?,
                 TaskAction::Body { reference } => host.task_body(&store, &principal, &reference)?,
                 _ => return Err(durable::Error::Invalid.into()),
             };

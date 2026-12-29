@@ -64,3 +64,5 @@ CLI操作中的`ttl_seconds`是相对请求值；Host取当前整秒并加TTL，
 
 
 P5.2 在同一可选 Host 中另接不可变委派与版本审批；只有显式 `task-fixture` 构建可在精确授权下执行隔离 loopback 发布。原 Task v2 数据与 P5.1 操作保持兼容，细节、真实进程回归及三机分角色命令见[委派执行验收](delegation-validation.md)。
+
+For a second device reading a phone Run, see [Desktop Task results](desktop-task-results.md).
