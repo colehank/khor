@@ -55,7 +55,7 @@ pub(super) fn refusal(reason: Refusal) {
         return;
     }
     if USED
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
             if n < 256 { Some(n + 1) } else { None }
         })
         .is_ok()
