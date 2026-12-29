@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.khor.rebuild.terminal.remote">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:allowBackup="false" android:testOnly="true"
+        android:debuggable="true" android:extractNativeLibs="false"
+        android:label="Khor Remote Test"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="dev.khor.rebuild.terminal.RemoteProbeActivity"
+            android:exported="true" android:launchMode="singleTask"
+            android:windowSoftInputMode="stateAlwaysHidden"/>
+    </application>
+</manifest>

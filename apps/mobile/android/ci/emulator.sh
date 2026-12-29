@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# For the ephemeral hosted runner only. Never install SDKs or start an AVD
+# against a workstation, a fleet runner, or an existing user profile.
+set -euo pipefail
+
+die() { echo "::error::$*" >&2; exit 1; }
+[[ ${KHOR_HOSTED_ENV:-} == github-hosted && ${RUNNER_OS:-} == Linux &&
+   ${GITHUB_REPOSITORY:-} == colehank/khor &&
+   ${GITHUB_REF:-} == refs/heads/feat/rebuild-p45-android &&
+   ${GITHUB_EVENT_NAME:-} == push && $(uname -m) == x86_64 ]] || die "Not the isolated hosted Android job"
+
+sdk="${ANDROID_HOME:?No preinstalled SDK}"
+image='system-images;android-36;google_apis_ps16k;x86_64'
+platform="$sdk/platforms/android-36/android.jar"
+tools="$sdk/build-tools/36.0.0"
+ndk="$sdk/ndk/29.0.14206865"
+export PATH="$sdk/emulator:$sdk/platform-tools:$sdk/cmdline-tools/latest/bin:$PATH"
+[[ -f "$platform" && -s "$sdk/licenses/android-sdk-license" ]] || die "API 36 or existing SDK license absent"
+[[ -n "$ndk" && -s "$ndk/source.properties" ]] || die "No hosted NDK"
+revision=$(awk '/^Pkg.Revision/ {print $3}' "$ndk/source.properties")
+[[ ${revision%%.*} =~ ^[0-9]+$ ]] && (( ${revision%%.*} >= 28 )) || die "NDK r28+ required"
+for tool in aapt2 d8 zipalign apksigner; do
+    [[ -x "$tools/$tool" ]] || die "Missing build-tools 36.0.0/$tool"
+done
+for tool in sdkmanager avdmanager adb java javac; do
+    command -v "$tool" >/dev/null || die "Missing $tool"
+done
+# The Android Java API level and device are 36. The native minSdk follows
+# docs/research/mobile-terminal.md and must not be raised to the build SDK.
+min_api=24
+wrappers="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+printf 'Installed NDK wrappers: '
+printf '%s\n' "$wrappers"/x86_64-linux-android*-clang | sed 's|.*/||' | paste -sd ' ' -
+[[ -x "$wrappers/x86_64-linux-android${min_api}-clang" ]] || die "Missing API $min_api NDK wrapper"
+echo "SDK 36, NDK $revision, image $image"
+java -version
+
+# The runner has no other tenants. If KVM is root-owned, allow only the
+# current runner user. Never grant world access to /dev/kvm.
+[[ -c /dev/kvm ]] || die "KVM not available"
+if [[ ! -w /dev/kvm || ! -r /dev/kvm ]]; then
+    if command -v setfacl >/dev/null; then
+        sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+    else
+        sudo -n chown "$(id -u)" /dev/kvm
+    fi
+fi
+[[ -r /dev/kvm && -w /dev/kvm ]] || die "KVM permission unavailable"
+
+work=$(mktemp -d "${RUNNER_TEMP:?}/khor-android.XXXXXXXX")
+export ANDROID_USER_HOME="$work/user" ANDROID_AVD_HOME="$work/avd" ANDROID_EMULATOR_HOME="$work/emulator"
+mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$ANDROID_EMULATOR_HOME"
+if [[ ! -x "$sdk/emulator/emulator" ]]; then
+    timeout 3m sdkmanager --sdk_root="$sdk" --install emulator </dev/null
+fi
+emulator_bin="$sdk/emulator/emulator"
+[[ -x "$emulator_bin" ]] || die "Emulator unavailable under the hosted runner's existing licenses"
+"$emulator_bin" -accel-check
+if [[ ! -s "$sdk/system-images/android-36/google_apis_ps16k/x86_64/package.xml" ]]; then
+    # No stdin is offered to any license prompt. SDK Manager can return
+    # success after declining a missing license, so require the image file.
+    timeout 5m sdkmanager --sdk_root="$sdk" --install "$image" </dev/null
+fi
+[[ -s "$sdk/system-images/android-36/google_apis_ps16k/x86_64/package.xml" ]] ||
+    die "16 KiB image unavailable under the hosted runner's existing licenses"
+
+source apps/mobile/android/ci/terminal.sh
+source apps/mobile/android/ci/apk.sh
+source apps/mobile/android/ci/remote.sh
+
+# 'no' declines custom hardware. Only avdmanager receives this answer.
+printf 'no\n' | avdmanager create avd --name KhorIsolated --package "$image" --device pixel_6
+export ANDROID_SERIAL=emulator-5554
+adb start-server
+[[ -z $(adb devices | tail -n +2 | tr -d '[:space:]') ]] || die "Unexpected attached device"
+"$emulator_bin" -avd KhorIsolated -port 5554 -accel on -no-window -no-snapshot \
+    -gpu swiftshader -no-audio -no-boot-anim -no-metrics -cores 2 >"$work/boot.log" 2>&1 &
+pid=$!
+cleanup() {
+    if (( $? != 0 )); then
+        # The emulator includes ADB key material in its raw startup output.
+        awk '/^ERROR/{errors++} /^WARNING/{warnings++} END{print "Emulator errors=" errors+0, "warnings=" warnings+0}' "$work/boot.log" >&2
+    fi
+    kill "$pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+timeout 180 adb wait-for-device
+timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
+page=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
+[[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
+source apps/mobile/android/ci/probe.sh
+timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"
+timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk"

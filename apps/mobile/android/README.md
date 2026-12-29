@@ -1,0 +1,122 @@
+# Android terminal adapter
+
+The native View draws the sparse frames produced by the shared Rust mobile
+ABI. Kotlin and Java hosts can both use this package. The small Java and
+C surfaces use platform APIs directly, without a second parser or a Java
+runtime dependency. Only an authenticated host can supply a binding and a
+bounded input sink. App backgrounding clears the frame, retires the IME
+and pauses the existing authority. A foreground callback cannot restore
+control. The host must revalidate the returned binding and explicitly
+supply the new access level. A replacement or revocation clears the old
+subscription. The current PTY protocol has no separate resize or response
+channel, so neither is forwarded as input.
+
+## Isolated test
+
+The branch-only workflow runs on an ephemeral Ubuntu 24.04 GitHub runner.
+It uses the installed API 36 SDK and NDK r29. The native minimum API remains
+24. The runner must already hold the SDK licenses required by the emulator
+and its x86_64 API 36 image. Missing packages may be installed with stdin
+closed. A missing license stops the job. No workstation profile is used.
+
+The Ghostty Rust dependency has no Android entry in its built-in Zig map.
+The workflow reads the version and digests in that crate's GHOSTTY.lock,
+builds its exact VT source with the upstream Android NDK target and links
+through GHOSTTY_VT_LIB_DIR. This scalar x86_64 test build does not require
+a separate C++ runtime. CI checks ELF segment and APK alignment, then
+requires a booted 16 KiB page-size emulator.
+
+The manifest and activity in test/ exist only for this disposable APK.
+The package is test-only, has no network permission and is signed with an
+ephemeral test key discarded before installation. The probe supplies
+synthetic input to Android's InputConnection, checks that a composing edit
+commits exactly once, draws a frame, and checks that an ADB swipe changes
+the rendered viewport. The harness sends Home, returns to the same activity,
+rejects stale callbacks, explicitly restores read-only access and revokes it.
+Only fixed stage names leave the app.
+
+These checks do not establish behavior with a particular installed IME,
+real hardware, API 24 devices, a locked screen, a network transition, or a
+remote session. The probe contains no credentials, release path or real
+terminal authority. Do not use it in a production manifest.
+
+## Android to Linux probe
+
+A second test-only APK in `remote/` links the authenticated Rust
+`khor-mobile-transport` host. The JNI bridge copies each page, checks
+bounds and keeps pointers on the native side. Calls from Java and Kotlin
+run on one worker thread. A pending input permits checking only its
+original receipt. A refused file read does not cancel terminal authority.
+
+Only this second APK requests network access. The disposable runner creates
+two independent fresh installations, one for a Task user and another for
+a reviewer. Each installation creates its own private device store. Only
+the public device ID, test steps and a public peer ID with a loopback port
+are exchanged with the runner through the app's sandbox. The probe accepts
+no Intent arguments for peers, commands or approvals. All actions and
+decisions are synthetic and limited to the lab. The APK may never be used
+as a release manifest or as authorization UI.
+
+The Task test connects from the emulator via its 10.0.2.2 alias to a
+Linux gateway bound to 127.0.0.1. It checks the paired but empty catalog
+before the runner grants access, creates a Task and binds its first
+revision to an existing PTY. Input goes through the Android editor and
+Rust parser. The runner checks the side effect once and verifies the shell
+PID after restarting the gateway. The original writer proof and file grant
+must fail. A fresh lookup and explicit open must recover the same Task and
+terminal, then a real terminal revocation must reject the next write.
+The reviewer test runs the existing approval harness with an Android
+reviewer. The owner checks decline, reissue, approval and withdrawal
+against the actual request, without publishing anything.
+
+The isolated workflow is the execution entry point. It checks both packages
+and their ABI alignment, boots one fresh API 36 AVD and runs the probes.
+A passing emulator test does not provide evidence for WAN routing, a
+production device picker or approval UI, installed keyboards or hardware.
+
+## Everyday Android entry point
+
+`app/` contains a separate launchable Activity for `dev.khor.rebuild.mobile`.
+The isolated job builds an unsigned x86_64 APK. A test-only manifest with a
+different package name exercises that same Activity on the disposable AVD.
+It includes the shared `src/` terminal and `common/` transport, with no
+test Activity, automatic test commands, credentials or imported device
+stores. The APK has no release signature or publishing step.
+
+1. Create a local identity. Copy its public ID to the execution device and
+   pair it there. Select **添加执行设备** and choose **直连** with local IP:0
+   and remote IP:port, or **公共中继** with one HTTPS relay origin. Enter
+   the execution device's public ID and compare the authenticated ID and
+   route before confirming. A relay can see connection addresses and traffic
+   sizes. Never enter credentials. A fresh install has no default relay.
+   The public origin stays in memory for this selection and is passed to
+   directory, review, Task and terminal requests separately from identity.
+   An installed network.json takes precedence. The UI offers no public
+   override and the shared Rust policy rejects conflicts, invalid or disabled
+   configurations. For a provisioned relay-only connection both addresses
+   are `relay`. A host lacking the public selection field rejects that request
+   without silently falling back to a different route.
+2. Select **终端和文件** to inspect current grants. Choose a read-only or
+   controllable shell, optionally a file, then create or query a Task.
+   The initial request is saved before sending. Reopening an uncertain
+   entry queries only the original request. Explicit binding requires
+   control and the selected revision. Opening a Task rechecks its locator
+   and the current terminal grant at the execution device.
+3. On an interrupted link the authorized foreground frame can remain
+   visible with input frozen. App suspension hides the frame, retires the
+   editor and discards queued input. Resume requires the same writer proof.
+   A lost input acknowledgement is reconciled by its original number.
+   A revoked terminal clears the display. The user can still query a
+   separately authorized Task. File previews are bounded to the first
+   chunk and disappear on a failed refresh or background transition.
+4. **查看审批** works separately from a shell grant. Only the existing
+   isolated publish review is actionable. Inspect the exact target, digest
+   and deadline. Decisions require confirmation and are journaled before
+   transmission. A retry only checks the original outcome. The reviewer
+   cannot grant themselves capabilities or dispatch a publication.
+
+`ci/workbench.py` drives only the isolated UI package through Android
+accessibility and key input. No production data or real device is used.
+The test does not establish physical lock-screen, WAN, installed IME,
+power or ARM64 behavior. Android currently uses a manual address form,
+one bounded text preview and a local Task index.
