@@ -35,6 +35,28 @@ Khor 的新终端视图统一以 **libghostty-vt** 作为终端状态机和解�
 复用 Khor 的 authority epoch 规则。移动端原生视图、双后端快照对照、输入法和真机验收仍然是后续
 迁移门槛。Rust feature 测试只证明共享引擎契约，不代表 iOS 或 Android 已接入。
 
+## 本轮评估与默认选择
+
+VISION 已将 libghostty 列为优先方向，本决定已经选定共享 libghostty-vt，
+Alacritty 只保留迁移兼容作用。桌面暂时默认兼容实现，是为了遵守先数据对照、再原生平台验收的迁移顺序。
+此前双后端实测暴露了跨控制代次 CPR、同块查询时点和历史视图差异；本轮已用同一组真实解析输入
+修复并通过无窗口对照，但这些数据测试不代替原生渲染和输入接缝的验收。
+切换默认还需完成桌面与移动真机的中文 IME、直接 PTY 输入、粘贴、TUI/替代屏、尺寸与历史光标、
+控制交接和会话恢复，并记录渲染/内存预算及各平台的 Zig 构建与分发条件。
+通过后将桌面默认 feature 切到 `ghostty-vt`，兼容实现作为显式回退保留到迁移验收完成；
+不会另立长期的第二套行为标准。
+
+共享 `TerminalEngine::scroll` 以正数访问较早历史，负数返回实时输出。移动入口将既有负数向历史
+的手势值转换到此契约，不改变 Swift、Kotlin 或 C ABI 的参数意义。设备查询由上游解析器在实际
+查询位置产生，未完成控制串只在同一 authority epoch 内允许回包。历史光标与 `display_offset`
+使用上游 viewport/scrollbar 数据。
+
+桌面默认 `cargo build -p khor-desktop` 仍选择 Alacritty，不因开发依赖启用 Ghostty。Unix 默认
+桌面测试额外比较两种后端，需要明确安装已锁定的 Zig；现有 Linux quality 已具备此步骤。
+Windows 的默认桌面构建和测试不引入这项开发 feature，显式 `--features ghostty-vt` 时才比较并要求 Zig。
+`cargo test --workspace` 原本即包含默认启用 libghostty-vt 的 mobile-ffi，因此其 Zig 要求不是本轮新增。
+现有 Windows storage/Task CI 仅选择对应后端包，不选择桌面或 mobile-ffi，保持不要求 Zig。
+
 ## 验收
 
 - 同一组输入字节在两种实现中产生相同的可见网格、光标模式、替代屏状态和设备回包。

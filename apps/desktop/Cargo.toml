@@ -30,6 +30,11 @@ gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "7272919
 [dev-dependencies]
 tempfile = "3"
 
+# Unix quality jobs explicitly install Zig. Windows default tests keep the
+# compatibility backend; its Ghostty comparison requires the explicit feature.
+[target.'cfg(unix)'.dev-dependencies]
+khor-terminal = { workspace = true, features = ["ghostty-vt"] }
+
 [features]
 browser = ["khor-host/p2p", "dep:tokio", "dep:tempfile", "dep:url"]
 ghostty-vt = ["khor-terminal/ghostty-vt"]
