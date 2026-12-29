@@ -23,3 +23,30 @@ must not be described as existing GUI behavior.
 
 Run `python3 -B -m unittest discover -s tests/runtime -p test_gui_receipt_window.py`.
 Rust integration checks remain remote coordinator work; no local compilation.
+
+## Production-shared Rust entry
+
+`session_view/receipt_query.rs::run` is now the actual scheduler called by the
+ordinary GUI query worker. It accepts a clock, async timer and read-only receipt
+closure; the same function is exercised by deterministic Rust tests, not a second
+schedule implementation. On the authorized build machine run:
+
+```
+cargo test --offline --locked -p khor-desktop --lib session_view::receipt_query::tests
+```
+
+Tests exercise actual baseline four-query times, six-query ceiling, eligibility,
+noninitial rounds, uncertainty/revocation/terminal outcomes, expiry after delayed
+executor wake, and actual extra query service time deducted from 500ms backoff.
+Discarded operations explicitly disable additions; existing callback epoch and
+same-request checks remain outside this helper unchanged. Each receipt still
+performs its existing authority recheck. An already-started synchronous receipt
+call retains its existing call timeout; the helper cannot preempt it and does
+not claim a stronger wall-clock bound.
+
+Existing `receipt_publication.py` can freeze a real Host's durable publication,
+but does not launch ordinary GUI or drive this scheduler. There is no verified
+existing one-command 250ms GUI/lost-ack comparison. The deterministic Rust
+entry supplies the shared production schedule proof; hardware GUI comparison
+remains separate and must not be reported as passed from this entry. No GUI
+or Rust compilation was run in the source-only checkout.

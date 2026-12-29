@@ -22,7 +22,9 @@ def model(ready_ms, eligible=True, unconfirmed_at=None):
 
 
 def calibrate(source):
-    assert '&[0, 20, 50, 100][..]' in source
+    helper=(Path(__file__).resolve().parents[2]/'apps/desktop/src/session_view/receipt_query.rs').read_text()
+    assert '&[0, 20, 50, 100][..]' in helper
+    assert 'receipt_query::run(' in source
     assert '250u64.saturating_mul(1u64 << this.query_round.min(5))' in source
     assert 'let initial = self.query_round == 0;' in source
 

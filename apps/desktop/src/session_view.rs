@@ -3,6 +3,7 @@
 mod markdown;
 mod native;
 mod raw;
+mod receipt_query;
 mod records;
 use crate::{
     appearance::*,
@@ -945,41 +946,15 @@ impl SessionView {
         let executor = cx.background_executor().clone();
         let initial = self.query_round == 0;
         let work = cx.background_executor().spawn(async move {
-            let mut outcome = InputOutcome::Unconfirmed;
-            for delay in if initial {
-                &[0, 20, 50, 100][..]
-            } else {
-                &[0][..]
-            } {
-                if *delay != 0 {
-                    executor.timer(Duration::from_millis(*delay)).await;
-                }
-                outcome = handle.receipt(&reference);
-                if matches!(
-                    outcome,
-                    InputOutcome::Delivered | InputOutcome::Revoked | InputOutcome::NotAccepted
-                ) {
-                    break;
-                }
-            }
-            // Only a validated Waiting receipt proves the Host accepted this
-            // original request. Unknown transport/authority gets no extra work.
-            let baseline_end = Instant::now();
-            if initial {
-                for _ in 0..2 {
-                    if outcome != InputOutcome::Waiting {
-                        break;
-                    }
-                    executor.timer(Duration::from_millis(100)).await;
-                    // Do not start an added query once the original backoff
-                    // boundary has passed (e.g. after executor starvation).
-                    if baseline_end.elapsed() >= Duration::from_millis(500) {
-                        break;
-                    }
-                    outcome = handle.receipt(&reference);
-                }
-            }
-            (outcome, baseline_end.elapsed())
+            let started = Instant::now();
+            receipt_query::run(
+                initial,
+                current, // discarded operations retain their original four-query behavior
+                || handle.receipt(&reference),
+                |delay| executor.timer(delay),
+                || started.elapsed(),
+            )
+            .await
         });
         cx.spawn_in(window, async move |weak, cx| {
             let (outcome, extra_elapsed) = work.await;
