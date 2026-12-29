@@ -50,6 +50,11 @@ void khor_transport_task_reset(void);
 /* OS event only, safe on the UI callback thread. No I/O, RPC or route change.
    Existing opted-in transports receive a coalesced native network-change hint. */
 void khor_transport_network_changed(void);
+/* Task op=creator adds only kind=choices/prepare/lookup. It pins the original
+ * Submit origin, completed Run receipt (request/revision/operation/id), artifact
+ * and input version. prepare requires confirmed=true and one stable manifest
+ * request; an unknown result may only lookup that original request. It cannot
+ * grant, approve, dispatch or send generic coordination/admin actions. */
 KhorTransportPage khor_transport_task(KhorTransportRequest request);
 KhorTransportReply khor_transport_open(KhorTransportRequest request);
 KhorTransportReply khor_transport_call(uint64_t handle, uint64_t route, KhorTransportRequest request);

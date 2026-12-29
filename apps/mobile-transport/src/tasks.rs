@@ -1,5 +1,6 @@
 //! Explicit, device-pinned Task operations for native clients.
 //! Only the routing Host decides whether a binding or file grant is visible.
+mod creator;
 mod detached;
 use super::{Open, session::Refused};
 use khor_host::peer::{
@@ -21,6 +22,9 @@ use std::path::{Path, PathBuf};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Intent {
     Info,
+    Creator {
+        command: Box<creator::Command>,
+    },
     Detached {
         command: Box<detached::Command>,
     },
@@ -53,6 +57,8 @@ pub(crate) struct Status {
     latest_run: Option<RunPhase>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detached: Option<detached::Page>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    creator: Option<creator::Page>,
 }
 
 impl Status {
@@ -77,6 +83,7 @@ impl Status {
             binding,
             terminal_denied,
             detached: None,
+            creator: None,
         }
     }
 }
@@ -279,6 +286,7 @@ async fn run_connected(route: &Route, action: Intent, epoch: Option<u64>) -> Res
     let (client, selected) = (&route.client, &route.selected);
     let (store, expected, operation) = match action {
         Intent::Detached { command } => return route.detached(*command, epoch).await,
+        Intent::Creator { command } => return route.creator(*command, epoch).await,
         Intent::Info => {
             let info = confirmed(client.task(&TaskAction::Info).await, false)?;
             let identity = &info["identity"];
@@ -298,6 +306,7 @@ async fn run_connected(route: &Route, action: Intent, epoch: Option<u64>) -> Res
                 phase: None,
                 latest_run: None,
                 detached: None,
+                creator: None,
             });
         }
         Intent::Submit {
