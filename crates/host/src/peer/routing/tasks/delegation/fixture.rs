@@ -157,5 +157,5 @@ async fn remote_then_local(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

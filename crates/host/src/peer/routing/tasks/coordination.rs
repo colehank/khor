@@ -23,6 +23,23 @@ pub enum CoordinationAction {
         device: String,
         ttl_seconds: u64,
     },
+    RequestApproval {
+        manifest: String,
+        device: String,
+    },
+    ApprovalInbox {
+        after: Option<String>,
+    },
+    ReviewStatus {
+        manifest: String,
+        request: String,
+        device: Option<String>,
+    },
+    ResolveReview {
+        manifest: String,
+        request: String,
+        approve: bool,
+    },
     Approve {
         request: ApproveManifest,
     },
@@ -41,30 +58,16 @@ impl CoordinationAction {
         let request = match self {
             Self::Prepare { request } => &request.request,
             Self::Approve { request } => &request.request,
-            Self::ManifestLookup { request } | Self::ApprovalLookup { request } => request,
+            Self::ManifestLookup { request }
+            | Self::ApprovalLookup { request }
+            | Self::ResolveReview { request, .. }
+            | Self::ReviewStatus { request, .. } => request,
             _ => return None,
         };
         durable::valid_id(request).then(|| request.clone())
     }
 }
-pub(super) struct Binding {
-    actor: Principal,
-    approver: Option<Principal>,
-    proof: Option<String>,
-    target_proof: Option<String>,
-    now: u64,
-}
-impl Binding {
-    pub(super) fn context(&self) -> ApprovalContext<'_> {
-        ApprovalContext {
-            actor: &self.actor,
-            approver: self.approver.as_ref(),
-            body_authority: self.proof.as_deref(),
-            target_authority: self.target_proof.as_deref(),
-            now: self.now,
-        }
-    }
-}
+use durable::ApprovalBinding as Binding;
 impl PeerHost {
     pub(super) fn current_task_subject(&self, device: &str) -> Result<Principal> {
         let device = device.parse()?;
@@ -120,6 +123,15 @@ impl PeerHost {
         principal: &Principal,
         action: CoordinationAction,
     ) -> Result<Value> {
+        let verify = |subject: &Principal, manifest: &Manifest| {
+            self.approval_binding(store, manifest, Some(subject))
+                .map_err(|error| {
+                    error
+                        .downcast_ref::<durable::Error>()
+                        .copied()
+                        .unwrap_or(durable::Error::Storage)
+                })
+        };
         let result = match action {
             CoordinationAction::Initialize => {
                 json!({"initialized":store.initialize_coordination(principal)?})
@@ -196,6 +208,50 @@ impl PeerHost {
                 };
                 store.grant_approver(principal, &manifest, &subject, now, until)?;
                 json!({"updated":true})
+            }
+            CoordinationAction::RequestApproval { manifest, device } => {
+                if *principal != self.task_owner() {
+                    return Err(durable::Error::NotVisible.into());
+                }
+                let subject = self.current_task_subject(&device)?;
+                let request = store
+                    .request_review(principal, &subject, &manifest, |m| verify(&subject, m))?;
+                json!({"request":request})
+            }
+            CoordinationAction::ApprovalInbox { after } => {
+                let entry = store
+                    .next_review(principal, after.as_deref(), self.task_now()?)?
+                    .map(|id| store.review(principal, &id, None, |m| verify(principal, m)))
+                    .transpose()?;
+                json!({"entry":entry})
+            }
+            CoordinationAction::ReviewStatus {
+                manifest,
+                request,
+                device,
+            } => {
+                let subject = match device {
+                    Some(device) if *principal == self.task_owner() => {
+                        self.current_task_subject(&device)?
+                    }
+                    Some(_) => return Err(durable::Error::NotVisible.into()),
+                    None => principal.clone(),
+                };
+                serde_json::to_value(
+                    store.review(&subject, &manifest, Some(&request), |m| verify(&subject, m))?,
+                )?
+            }
+            CoordinationAction::ResolveReview {
+                manifest,
+                request,
+                approve,
+            } => {
+                store.resolve_review(principal, &manifest, &request, approve, |m| {
+                    verify(principal, m)
+                })?;
+                serde_json::to_value(store.review(principal, &manifest, Some(&request), |m| {
+                    verify(principal, m)
+                })?)?
             }
             CoordinationAction::Approve { request } => {
                 let manifest = store.manifest_origin(&self.task_owner(), &request.manifest)?;

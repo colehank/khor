@@ -1,0 +1,247 @@
+# iPhone terminal host
+
+This source-only UIKit adapter mounts the shared Rust terminal engine. It
+targets arm64 iOS 18 or later. The device build uses the [authenticated mobile client](../../mobile-transport/README.md).
+A new installation can create its own private identity and select authorized
+resources without an imported profile. The lab still supports explicit
+selections in Application Support/mobile-selection.json or mobile-targets.json.
+No endpoint, grant or shell is built into the app.
+
+## Build on the Mac builder
+
+Use an Apple Silicon Mac with Xcode, an iOS Simulator runtime, Python 3 and
+the workspace Rust toolchain. Install the matching targets if missing.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+apps/mobile/ios/build.sh device
+apps/mobile/ios/build.sh test
+apps/mobile/ios/build.sh remote-test
+apps/mobile/ios/build.sh task-test
+apps/mobile/ios/build.sh enroll-test
+apps/mobile/ios/build.sh approval-test
+apps/mobile/ios/build.sh simulator
+```
+
+The device command compiles the Rust static library, imports the checked-in
+C header and links an **unsigned** iPhone app under
+`target/khor-ios/iphoneos/`. It does not install, sign for distribution or
+publish an app. The simulator command uses a fresh disposable simulator and
+deletes it on exit. On success it saves a snapshot of the test view alone
+to `target/khor-ios/evidence/terminal.png`. Set `KHOR_SIM_DEVICE` to an available device type if
+the default iPhone 17e is unavailable. Apple builds of the pinned
+`ghostty-vt-sys` use its checksum-verified XCFramework.
+
+## Integration contract
+
+- Keep UI and terminal engine calls on the main actor. The remote client
+  serializes foreign calls off the main actor. Rust network futures are
+  polled on a dedicated Tokio worker to avoid the small Swift executor stack.
+  After authenticating a grant, attach the
+  authority and its observed access to `TerminalSession`. Keep the returned
+  `TerminalBinding` alongside that subscription. Deliver output or access
+  changes using the **captured** binding, never the latest global binding.
+- The view accepts whole UTF-8 commits of up to 1024 bytes. A larger paste
+  fails before enqueue. Marked text remains local until committed. Input,
+  device responses and geometry use separate writes. The transport must
+  enforce its own capability and generation checks at the final write and
+  discard queued data on disconnect. Reject a write if the route cannot
+  accept it immediately. The adapter never replays rejected input.
+- Scene deactivation hides and clears the native surface and composition.
+  On activation or a transport change, complete `revalidate` with a fresh
+  authorization and the same callback binding. For a change of authority,
+  attach a new grant. Use `revoke` on the current subscription to destroy
+  parser state and scrollback. Old callbacks cannot authorize a replacement.
+- `TerminalController` draws sparse snapshots with shared semantic tokens,
+  supplies native marked-text input, touch keys, pan scrolling and bottom
+  navigation. A suspended or disconnected view cannot write through a prior
+  route. The renderer does not create an identity, network connection or PTY.
+
+## What the simulator tests prove
+
+The test target uses UIKit marked-text APIs to commit a Chinese phrase. The
+test runner checks the committed bytes and sends them to a fixed shell reader
+on a real Mac pseudo-terminal. Its ANSI prompt and output pass through the
+same Rust engine and Swift viewport used by the device build. The simulator
+sandbox carries these test bytes only. No listener is opened. The test also
+checks scrollback, read-only suppression, duplicate and stale callbacks,
+revocation, route rejection, oversized input and clearing uncommitted text.
+
+The separate `remote-test` target provisions two private identities, opens a
+real authenticated QUIC view into a Mac test Node, types in its PTY, reads
+a 20 KiB selected file across a simulated inactive/active callback, then
+forces a path-change callback. It checks the unchanged Shell PID, one side
+effect, rejection of stale bindings and screen removal after actual grant
+revocation. Only a synthetic command and the isolated Shell prompt appear
+in `target/khor-ios/evidence/remote.png`. The simulator sandbox contains the
+test selection, device identity and test verdict. It carries no terminal
+input, file payloads or remote output between peers.
+
+Separate deterministic controls exercise delayed and permanently unknown
+input receipts, bounded same-number verification, initial refusal, temporary
+read failure, retry with retained history and confirmed revocation. Retry
+does not resubmit a command. The UI preserves the old frame only during a
+foreground reconnect to the same authority. Backgrounding always hides it.
+
+Physical typing, hardware keyboards, text selection, a real lock/unlock,
+Wi-Fi ↔ cellular, cross-host onboarding, remote resize,
+device replies and energy use remain separate acceptance items.
+
+## Pair a new installation
+
+1. Open **添加执行设备** on the task list, choose **创建设备身份** and copy
+   the public ID. The private key stays in the installation's private store.
+   Have the other operator verify and admit that public ID, for example
+   with `khor-peer pair "$store" "$phone_id"` on an isolated executor.
+2. Choose **添加执行设备** and provide the executor's public ID, local bind
+   address and executor address. Direct access needs an explicit local
+   unicast IP with port zero and a reachable peer IP and port. A provisioned
+   relay-only policy requires `relay` for both. The form accepts no secret,
+   trust token, command or private key. Network-policy setup remains external.
+3. Check the full ID returned on the confirmation page against the trusted
+   device. Confirm within 60 seconds. Cancellation or leaving the app before
+   confirmation discards the pending local admission. The operator can remove
+   the pair locally by swiping the row and confirming removal.
+4. Select an admitted device and verify its route. The live catalog only
+   offers granted sessions and confirmed files. Choose a read-only view or
+   control when available. Optionally select a file. Tap Done to return to
+   the task list. No task, writer or file read starts on selection.
+
+The isolated `enroll-test` starts with an empty simulator installation. It
+drives the native controller actions, including a cancelled preview, explicit
+confirmation and a separately granted real Shell and file over loopback QUIC.
+It captures `device-picker.png` only on the new disposable simulator. It
+also checks terminal withdrawal, task progress without terminal authority
+and local pair removal. This does not exercise physical touches or a remote
+approval flow. All paired IDs and session IDs in the capture are disposable.
+
+## Task workbench
+
+The device and normal simulator builds start in the same UIKit task list.
+The user selects a paired executor and a terminal. The list displays the
+executor's Task phase and the current revision's latest Run phase when known.
+A denied terminal does not by itself hide independently authorized progress.
+The client rechecks the same task and revision before showing this status.
+A pending Run is never displayed as a pending approval.
+Creating a task records
+its request ID on the phone before Submit. The list can look up a pending
+request, inspect a saved task, or open a known Task by store generation and
+ID. It never retries a submission or changes devices on its own. A local
+journal stores the user-entered label and identifiers using iOS complete
+file protection, without terminal output, grants or file contents.
+
+Binding requires a separate tap and a currently granted terminal. The user
+then opens that exact Task revision. After a gateway restart, a previous
+writer cannot automatically reclaim control. Return to the list, select
+the saved task, verify the current revision and tap Open. The gateway can
+grant a fresh view of the original running PTY. A new revision needs a new
+explicit binding. The file button previews up to 16 KiB from a separately
+authorized file on the same executor. It is not a Task artifact. A retired
+terminal binding clears the preview. The app does not continuously renew a
+file preview after its initial read.
+
+`task-test` uses disposable identities and a real gateway, Task store and PTY
+on one Mac. It drives the production controller methods. It requests a gateway
+restart and grant withdrawal through test-only flags inside the simulator.
+It records `tasks.png`, `task-terminal.png` and `task-file.png` in
+`target/khor-ios/evidence`. All contents come from the isolated lab. The
+test invokes lifecycle callbacks programmatically and does not validate
+physical interaction, a real device lock or switching cellular networks.
+
+### Manual simulator provisioning
+
+From the repository root, build `apps/mobile/ios/build.sh simulator`, then
+run `python3 apps/mobile/ios/Tests/prepare.py create`. It returns the new
+simulator ID and the public identity of the lab device. Configure a separate
+isolated executor with this public identity and an explicit terminal grant.
+Use `khor-task init` to initialize its Task store and
+`khor-task serve "$store" "$bind" "$runtime"` for the gateway. The executor
+provides the public node ID, the session and its current generation, and
+an address reachable from the simulator. Set `bind` to the simulator's
+specific unicast address with port 0. Wildcard addresses are rejected.
+A preconfigured relay-only lab can use `bind=relay` and `hint=relay`.
+Do not transmit a private key.
+
+```sh
+python3 apps/mobile/ios/Tests/prepare.py select "$sim" \
+  --node "$node" --session "$session" --generation "$generation" \
+  --bind "$bind" --hint "$hint" --write --file document "$file_generation"
+xcrun simctl launch "$sim" dev.khor.rebuild.terminal
+```
+
+Omit `--file` if no file was shared. Omit `--write` for read-only selection.
+Use `--append` to add another explicit target before launch. The provisioner
+accepts only its own fresh simulator and does not issue any remote grant.
+The normal app does not run a test command. Shut down and delete that
+disposable simulator after acceptance. Revoke the lab grants and remove
+the executor fixture independently.
+
+### Driven cross-host acceptance
+
+`task-fixture` is a separate simulator-only binary. Its only supported
+target is a new, disposable PTY in an empty private lab directory with a
+new identity on each side. Use neither a personal Shell nor a persistent
+grant. The fixed commands append one byte to `task-output` and print two
+markers. Both commands execute on the granted machine.
+
+1. Run `apps/mobile/ios/build.sh task-fixture` and then
+   `python3 apps/mobile/ios/Tests/prepare.py create --task-fixture`.
+   Record the simulator ID and public actor. Configure the isolated
+   executor and network policy separately, as for manual provisioning.
+2. Publish a file named `document` containing exactly the output of
+   `printf 'Khor mobile preview\n'`. Grant its read and the isolated
+   terminal's write access to that actor. Keep the file TTL long enough
+   for the first preview. The same-host test uses 60 seconds.
+3. Run the `select` command above with both `--write` and `--file`. Replace
+   manual launch with the command below. A matching lab marker, single
+   profile, fresh journal and an exclusive approval are required. Swift
+   consumes that approval before creating a task. Keep the launcher
+   running until it reports the Documents directory. Only the explicitly
+   identified disposable simulator is captured. The launcher waits for
+   each screen to become visible, obtains the composited system image and
+   writes it atomically. The fixture checks separate regions for title,
+   navigation controls and content. Transparent or uniform captures fail.
+   A bare `simctl launch` cannot drive this acceptance test.
+
+   ```sh
+   python3 apps/mobile/ios/Tests/prepare.py start "$sim" \
+     --confirm-node "$node" --confirm-session "$session"
+   ```
+
+4. Monitor the returned Documents directory. When `restart` appears, restart
+   only that Task gateway at its original address, wait for readiness and
+   touch `restarted`. Keep the Node and Shell running. Do **not** regrant
+   the temporary file. The second preview must receive the executor’s
+   explicit file refusal. A timeout, skipped action or stale completion
+   cannot satisfy this assertion. Verify the terminal remains usable. At `revoke`, withdraw the terminal grant. There are 180
+   seconds for each external action.
+5. Require `task-result` to contain `PASS`, a matching original Shell PID
+   and `task-output` containing exactly `X`. The three screenshots are in
+   Documents. If the run fails, inspect `task-phase.json` for the stage,
+   preview outcome and connection state. This simulator-only diagnostic
+   contains no identities, tokens or content. Capture only these controlled artifacts. Confirm the
+   executor's grant removal, close the temporary PTY, stop the isolated
+   processes, shut down and delete only the created simulator. No grant,
+   simulator fixture or writer should remain live after the test.
+
+`task-test` enforces the same one-shot approval and checks both wrong-target
+and duplicate-start rejection before driving the loopback test.
+
+## Review an authorized request
+
+Build the ordinary `simulator` or unsigned `device` target. From **执行设备**
+choose the paired Task authority, enter its address and choose **查看审批**.
+This does not require a Shell or file grant. The approver can accept or
+decline a specific, unexpired request. Review status survives a lost reply
+on the authority. Returning to the screen only queries the existing request.
+The current operation is an isolated fixture publication. No publishing
+adapter is enabled or invoked by the app.
+
+The [cross-machine walkthrough](../../../docs/architecture/approval-inbox.md)
+describes owner setup and independent receipt lookup with the regular CLI.
+
+The simulator-only `approval-test` uses a separate, newly paired reviewer
+with no Task body, Shell or file rights. It exercises the production UIKit
+controller handlers over authenticated loopback QUIC, including decline,
+replacement, stale confirmation, approval, foreground lookup and withdrawal.
+It does not simulate physical touches or authorize real publication.

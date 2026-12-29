@@ -255,3 +255,104 @@ fn concurrent_claims_only_one_and_old_pending_is_not_requeued() {
         Err(Error::Conflict)
     ));
 }
+
+#[test]
+fn viewing_progress_or_an_artifact_never_grants_task_control() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::initialize(&root.path().join("tasks"), "owner").unwrap();
+    let actor = actor();
+    let owner = owner();
+    let viewer = Principal {
+        device: "observer".into(),
+        admission: "initial".into(),
+    };
+    let repaired = Principal {
+        device: viewer.device.clone(),
+        admission: "new".into(),
+    };
+    let other_epoch = Principal {
+        device: actor.device.clone(),
+        admission: "new".into(),
+    };
+    let task = store
+        .submit(
+            &actor,
+            &store.identity().generation,
+            "create",
+            &definition(),
+        )
+        .unwrap()
+        .progress
+        .task;
+    let authority = digest(b"resource proof");
+    let run = store
+        .begin_run(&actor, &task, 1, "start", "operation", &authority)
+        .unwrap()
+        .run;
+    let denied = |principal: &Principal| {
+        assert!(matches!(
+            store.revise(principal, &task, 1, "edit", &definition()),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            store.execution_definition(principal, &task, 1),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            store.begin_run(principal, &task, 1, "try", "other", &authority),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            store.abandon_pending(principal, &task, &run.id),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            store.reconciliation(principal, &task, &run.id),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            store.mark_unknown(principal, &task, &run.id),
+            Err(Error::NotVisible)
+        ));
+        assert!(matches!(
+            store.complete_run(principal, &task, &run.id, &authority, &outputs()),
+            Err(Error::NotVisible)
+        ));
+    };
+    store.set_progress_access(&owner, &task, true).unwrap();
+    assert_eq!(store.inspect(&viewer, &task).unwrap().revision, 1);
+    denied(&viewer);
+    denied(&other_epoch);
+    store.claim_run(&actor, &task, &run.id, &authority).unwrap();
+    denied(&viewer);
+    store.mark_unknown(&actor, &task, &run.id).unwrap();
+    denied(&viewer);
+    assert!(store.reconciliation(&owner, &task, &run.id).is_ok());
+    let completed = store
+        .complete_run(&owner, &task, &run.id, &authority, &outputs())
+        .unwrap();
+    let reference = &completed.artifacts[0].reference;
+    store
+        .grant_body(&owner, &viewer, reference, 100, Some(200))
+        .unwrap();
+    assert!(store.body(&viewer, reference, None, 101).is_ok());
+    denied(&viewer);
+    for (subject, time) in [(&viewer, 200), (&repaired, 101)] {
+        assert!(matches!(
+            store.body(subject, reference, None, time),
+            Err(Error::NotVisible)
+        ));
+        assert_eq!(store.inspect(subject, &task).unwrap().revision, 1);
+        denied(subject);
+    }
+    store.set_progress_access(&owner, &task, false).unwrap();
+    assert!(store.body(&viewer, reference, None, 101).is_ok());
+    denied(&viewer);
+    store.set_progress_access(&owner, &task, true).unwrap();
+    assert!(
+        store
+            .revise(&actor, &task, 1, "edit", &definition())
+            .unwrap()
+            .applied
+    );
+}

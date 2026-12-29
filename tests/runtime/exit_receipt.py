@@ -138,6 +138,19 @@ def check(root, node, host, interposer, case):
         assert lab.call({'Receipt': target(request='1')})['state'] == expected
         final = json.loads((record.parent.parent/'final.json').read_text())
         assert final['exited'] is True
+        if case == 'capture':
+            # The Host is gone. A new reader must be able to drain the same
+            # tail from Node's final.json without stopping at the first block.
+            cursor, persisted = final['start'], []
+            while cursor < final['next']:
+                part = lab.read(session, cursor)
+                assert not part['gap'] and part['start'] == cursor
+                assert cursor < part['next'] <= final['next']
+                assert part['exited'] == (part['next'] == final['next']), 'premature persisted EOF'
+                persisted.append(bytes(part['bytes']))
+                cursor = part['next']
+            assert len(persisted) >= 3 and b''.join(persisted) == b''.join(chunks)
+            result['persisted_blocks'] = len(persisted)
         output = lab.read(session, max(0, final['next']-128))
         # PTY echo also includes the source command; the standalone output is unique.
         assert bytes(output['bytes']).replace(b'\r\n', b'\n').count(('\n'+marker+'\n').encode()) == 1, output

@@ -259,3 +259,36 @@ fn fixture_configuration_requires_a_native_owner_and_an_explicit_build_feature()
         ));
     }
 }
+
+#[test]
+fn unsupported_review_preflight_does_not_downgrade_to_legacy_approval() {
+    let request = "a".repeat(64);
+    let answer = TaskAction::Coordination {
+        action: CoordinationAction::ResolveReview {
+            manifest: "b".repeat(64),
+            request: request.clone(),
+            approve: true,
+        },
+    };
+    assert!(answer.requires_review());
+    for info in [json!({"delegation":1}), json!({"approval_inbox":2})] {
+        let denied = TaskReply::from_result(None, Ok(info))
+            .review_preflight(&answer)
+            .unwrap();
+        assert_eq!(denied.state, "rejected");
+        assert_eq!(denied.request.as_ref(), Some(&request));
+        assert_eq!(denied.error, Some(durable::Error::Unsupported));
+    }
+    assert!(
+        TaskReply::from_result(None, Ok(json!({"approval_inbox":1})))
+            .review_preflight(&answer)
+            .is_none()
+    );
+    assert_eq!(
+        TaskReply::unknown(None)
+            .review_preflight(&answer)
+            .unwrap()
+            .state,
+        "unknown"
+    );
+}

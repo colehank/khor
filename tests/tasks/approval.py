@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'routing'))
 from egress import run
 
 
-def verify(route_bin, task_bin, parent, client_bin=None):
+def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None):
     client_bin = client_bin or task_bin
     root = Path(tempfile.mkdtemp(prefix='approvals-', dir=parent))
     os.chmod(root, 0o700)
@@ -105,6 +105,51 @@ def verify(route_bin, task_bin, parent, client_bin=None):
         assert submitted['applied']
         assert not ok(original)['applied']
         assert ok({'op':'manifest_lookup','request':'original-manifest'})['manifest']==manifest
+        if client_bin == task_bin:
+            assert confirmed({'op':'info'})['approval_inbox']==1
+            inbox = {'op':'approval_inbox'}
+            assert ok(inbox)=={'entry':None}
+            for choice in (False, True):
+                review = ok(prepare(task1, artifact, 'review-' + str(choice)))['manifest']
+                mid = review['id']
+                issue = {'op':'request_approval','device':aid,'manifest':mid}
+                assert coord(issue)['state']=='denied'
+                assert coord(issue,True)['state']=='denied'
+                grant = {'op':'grant_approver','manifest':mid,'device':aid,'ttl_seconds':30}
+                ok(grant,True)
+                assert ok(inbox)=={'entry':None}
+                rid = ok(issue,True)['request']
+                entry = ok(inbox)['entry']
+                assert entry['manifest']==mid and entry['request']==rid
+                assert entry['artifact']==artifact and entry['target']['node']==cid
+                assert 'admission' not in json.dumps(entry) and entry['applicable']
+                assert entry['outcome']=={'state':'pending'}
+                assert ok({'op':'approval_inbox','after':mid})=={'entry':None}
+                answer = {'op':'resolve_review','manifest':mid,'request':rid,'approve':choice}
+                assert coord(answer,True)['state']=='denied'
+                # Deliberately discard the first application reply. Only query its original request.
+                coord(answer)
+                status = {'op':'review_status','manifest':mid,'request':rid}
+                saved = ok(status)
+                assert saved['outcome']['state']==('approved' if choice else 'declined')
+                assert saved['applicable']==choice
+                assert ok(dict(status, device=aid),True)['outcome']==saved['outcome']
+                assert coord(dict(status, device=aid))['state']=='denied'
+                assert coord(answer)['state']=='rejected'
+                assert coord(dict(answer, approve=not choice))['state']=='rejected'
+                assert coord({'op':'approve','request':{'request':'bypass','manifest':mid,'until':entry['until']}})['state']=='rejected'
+                if choice:
+                    assert ok({'op':'approval','decision':saved['outcome']['decision']})['applicable']
+                ok(dict(grant,ttl_seconds=0),True)
+                assert ok(inbox)=={'entry':None} and coord(status)['state']=='denied'
+                ok(grant,True)
+                assert ok(issue,True)['request']!=rid
+                assert coord(answer)['state']=='rejected'
+                ok(dict(grant,ttl_seconds=0),True)
+            if inspect_inbox:
+                inspect_inbox(b, bid, baddr, ok, lambda name: ok(prepare(task1, artifact, name))['manifest'])
+                assert counts==['/artifact']
+                return
         approve = {'op':'approve','request':{'manifest':manifest['id'],'request':'original-decision','until':int(time.time())+25}}
         assert coord(approve)['state']=='denied'
         ok({'op':'grant_approver','manifest':manifest['id'],'device':aid,'ttl_seconds':30},True)

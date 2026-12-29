@@ -1,0 +1,355 @@
+import UIKit
+
+/// Pairing and resource selection are separate user actions. A candidate
+/// never appears in the trusted list until the local confirmation succeeds.
+final class DevicePicker: UITableViewController {
+    var onSelect: ((Selection) -> Void)?
+    var onRemove: ((String) -> Void)?
+    private let directory = DeviceDirectory()
+    private(set) weak var inbox: ApprovalInbox?
+
+    private var epoch = UUID()
+    private var job: Task<Void, Never>?
+    private var expiry: Task<Void, Never>?
+    private var active = false
+    private(set) var loaded = false
+    private lazy var refreshButton = UIBarButtonItem(systemItem: .refresh,
+        primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            if let route = self.catalog?.route { self.inspect(route) }
+            else { self.loadIdentity() }
+        })
+    private lazy var useButton = UIBarButtonItem(systemItem: .done,
+        primaryAction: UIAction { [weak self] _ in self?.useSelection() })
+    private(set) var actorID: String?
+    private(set) var peers: [String] = []
+    private(set) var pending: (route: DeviceRoute, value: PairProposal)?
+    private(set) var catalog: DeviceCatalog?
+    private(set) var shell: DeviceResource?
+    private(set) var document: DeviceResource?
+    private var message = ""
+    private var routes: [String: DeviceRoute] = [:]
+    var idle: Bool { job == nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "执行设备"
+        applyTheme()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self]) {
+            (controller: DevicePicker, _) in controller.applyTheme()
+        }
+        setActive(true)
+    }
+
+    private func applyTheme() {
+        let theme = khor_mobile_theme(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
+                                      traitCollection.verticalSizeClass == .compact ? 1 : 0)
+        tableView.backgroundColor = UIColor(token: theme.canvas)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || navigationController == nil { setActive(false) }
+    }
+
+    func setActive(_ value: Bool) {
+        active = value
+        inbox?.setActive(value)
+        if value {
+            loadIdentity()
+        } else {
+            epoch = UUID()
+            job?.cancel()
+            job = nil
+            cancelProposal()
+            clearCatalog()
+            presentedViewController?.dismiss(animated: false)
+        }
+    }
+
+    private func clearCatalog() {
+        catalog = nil
+        shell = nil
+        document = nil
+    }
+
+    private func refresh() {
+        refreshButton.isEnabled = active && idle && pending == nil
+        useButton.isEnabled = active && idle && shell != nil
+        navigationItem.rightBarButtonItems = shell == nil ? [refreshButton] : [useButton, refreshButton]
+        sections = rows()
+        tableView.reloadData()
+    }
+
+    private func perform(_ label: String, action: @escaping @MainActor (DevicePicker) async throws -> Void) {
+        guard active, idle else { return }
+        let key = UUID()
+        epoch = key
+        message = label
+        job = Task { [weak self] in
+            guard let self, self.epoch == key else { return }
+            do {
+                try await action(self)
+                guard self.epoch == key else { return }
+                self.message = ""
+            } catch {
+                guard self.epoch == key else { return }
+                if case TerminalError.rejected(let code) = error, code == KHOR_TRANSPORT_REJECTED {
+                    self.message = "操作未获准，核对设备 ID、配对和网络设置"
+                } else {
+                    self.message = "暂时无法核实，检查连接或在执行设备上确认配对"
+                }
+            }
+            self.job = nil
+            self.refresh()
+        }
+        refresh()
+    }
+
+    func loadIdentity(create: Bool = false) {
+        guard idle, active, pending == nil, !create || (loaded && actorID == nil) else { return }
+        clearCatalog()
+        loaded = false
+        actorID = nil
+        peers = []
+        perform(create ? "正在创建身份…" : "正在读取设备…") { picker in
+            let actor = try await picker.directory.identity(create: create)
+            let nodes = if let actor { try await picker.directory.peers(actor) } else { [String]() }
+            try Task.checkCancellation()
+            picker.actorID = actor
+            picker.peers = nodes
+            picker.loaded = true
+        }
+    }
+
+    func preview(_ route: DeviceRoute) {
+        guard active, idle, let actorID, pending == nil, !peers.contains(route.node) else { return }
+        clearCatalog()
+        perform("正在验证执行设备…") { picker in
+            let result = try await picker.directory.preview(actorID, route: route)
+            if Task.isCancelled {
+                picker.discard(actorID, node: route.node, proposal: result.proposal)
+                return
+            }
+            picker.pending = (route, result)
+            picker.expiry = Task { [weak picker] in
+                try? await Task.sleep(for: .seconds(min(result.seconds, 60)))
+                guard !Task.isCancelled, picker?.pending?.value.proposal == result.proposal else { return }
+                picker?.cancelProposal()
+            }
+        }
+    }
+
+    private func discard(_ actor: String, node: String, proposal: UInt64) {
+        Task { [directory] in try? await directory.cancel(actor, node: node, proposal: proposal) }
+    }
+
+    func cancelProposal() {
+        expiry?.cancel()
+        expiry = nil
+        if let actorID, let pending {
+            discard(actorID, node: pending.route.node, proposal: pending.value.proposal)
+        }
+        pending = nil
+        refresh()
+    }
+
+    func confirm(_ proposal: UInt64) {
+        guard active, idle, let actorID, let current = pending, current.value.proposal == proposal else { return }
+        pending = nil
+        expiry?.cancel()
+        let route = current.route
+        perform("正在配对…") { picker in
+            try await picker.directory.confirm(actorID, node: route.node, proposal: proposal)
+            try Task.checkCancellation()
+            picker.routes[route.node] = route
+            picker.peers.append(route.node)
+        }
+    }
+
+    func remove(_ node: String) {
+        guard active, idle, let actorID, peers.contains(node), pending == nil else { return }
+        clearCatalog()
+        perform("正在移除配对…") { picker in
+            try await picker.directory.remove(actorID, node: node)
+            try Task.checkCancellation()
+            picker.routes[node] = nil
+            picker.peers.removeAll { $0 == node }
+            picker.onRemove?(node)
+        }
+    }
+
+    func inspect(_ route: DeviceRoute) {
+        guard active, idle, let actorID, peers.contains(route.node), pending == nil else { return }
+        clearCatalog()
+        perform("正在读取授权目录…") { picker in
+            let snapshot = try await picker.directory.inspect(actorID, route: route)
+            try Task.checkCancellation()
+            picker.routes[route.node] = route
+            picker.catalog = snapshot
+        }
+    }
+
+    func pick(_ entry: DeviceResource) {
+        guard active, idle, entry.selectable, catalog?.resources.contains(entry) == true else { return }
+        if entry.kind == "file" { document = document == entry ? nil : entry }
+        else { shell = entry }
+        refresh()
+    }
+
+    func useSelection() {
+        guard active, idle, let actorID, let shell, let catalog,
+              let choice = try? catalog.choose(actor: actorID, session: shell, file: document)
+        else { return }
+        onSelect?(choice)
+    }
+
+    func approvals(_ route: DeviceRoute) {
+        guard active, idle, let actorID, pending == nil, peers.contains(route.node),
+              navigationController?.topViewController === self else { return }
+        routes[route.node] = route
+        let screen = ApprovalInbox(directory: directory, actor: actorID, route: route)
+        inbox = screen
+        navigationController?.pushViewController(screen, animated: true)
+    }
+
+    private func routePrompt(_ node: String? = nil) {
+        let dialog = UIAlertController(title: node == nil ? "配对执行设备" : "访问已配对设备",
+            message: "直连时填写本机 IP:0 和对端 IP:端口。仅中继模式下两项都填 relay", preferredStyle: .alert)
+        let saved = node.flatMap { routes[$0] }
+        for (label, value) in [("执行设备 ID", node), ("本机地址", saved?.bind), ("对端地址", saved?.hint)] {
+            dialog.addTextField { text in
+                text.placeholder = label
+                text.accessibilityLabel = label
+                text.text = value
+                text.isEnabled = label != "执行设备 ID" || node == nil
+                text.autocorrectionType = .no
+                text.autocapitalizationType = .none
+                text.keyboardType = .asciiCapable
+            }
+        }
+        dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
+        dialog.addAction(UIAlertAction(title: node == nil ? "验证" : "终端和文件", style: .default) {
+            [weak self, weak dialog] _ in
+            guard let fields = dialog?.textFields, fields.count == 3 else { return }
+            let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            let route = DeviceRoute(node: node ?? values[0], bind: values[1], hint: values[2])
+            if node == nil { self?.preview(route) } else { self?.inspect(route) }
+        })
+        if let node {
+            dialog.addAction(UIAlertAction(title: "查看审批", style: .default) { [weak self, weak dialog] _ in
+                guard let fields = dialog?.textFields, fields.count == 3 else { return }
+                let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                self?.approvals(DeviceRoute(node: node, bind: values[1], hint: values[2]))
+            })
+        }
+        present(dialog, animated: true)
+    }
+
+    private func confirmRemoval(_ node: String) {
+        let dialog = UIAlertController(title: "从本机移除配对？", message: node, preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
+        dialog.addAction(UIAlertAction(title: "移除", style: .destructive) { [weak self] _ in self?.remove(node) })
+        present(dialog, animated: true)
+    }
+
+    private struct Row {
+        let title: String
+        var detail: String?
+        var image: String?
+        var checked = false
+        var action: ((DevicePicker) -> Void)?
+    }
+    private var sections: [(String, [Row])] = []
+
+    private func rows() -> [(String, [Row])] {
+        guard loaded else { return [(message, [])] }
+        guard let actorID else {
+            return [("本机尚未设置设备身份", [Row(title: "创建设备身份", image: "iphone") {
+                $0.loadIdentity(create: true)
+            }])]
+        }
+        var result = [("本机公开 ID", [Row(title: actorID, detail: "点按复制，在执行设备上配对", image: "doc.on.doc") { _ in
+            UIPasteboard.general.setItems([["public.utf8-plain-text": actorID]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+        }])]
+        if let pending {
+            let id = pending.value.proposal
+            result.append(("核对执行设备 ID · 60 秒内确认", [
+                Row(title: pending.route.node, detail: "配对后仍需对端单独授予资源权限"),
+                Row(title: "确认配对", image: "checkmark") { $0.confirm(id) },
+                Row(title: "取消") { $0.cancelProposal() }
+            ]))
+            return result
+        }
+        var nodes = peers.map { node in
+            Row(title: node, detail: "查看审批、终端和文件", image: "desktopcomputer",
+                checked: catalog?.route.node == node) { $0.routePrompt(node) }
+        }
+        nodes.append(Row(title: "添加执行设备", image: "plus") { $0.routePrompt() })
+        result.append(("已配对", nodes))
+        guard let catalog else { return result }
+        for (kind, label) in [("session", "终端"), ("file", "可选文件")] {
+            var rows = catalog.resources.filter { $0.kind == kind }.map { entry in
+                var status = entry.capability == "input" ? "控制" : "只读"
+                if !entry.selectable {
+                    status += entry.writerAttached == true ? " · 已有控制端" : " · 暂不可用"
+                }
+                let row = Row(title: kind == "file" ? entry.resource : status,
+                    detail: kind == "file" ? status : entry.resource,
+                    image: kind == "file" ? "doc.text" : "terminal",
+                    checked: entry == shell || entry == document,
+                    action: entry.selectable ? { $0.pick(entry) } : nil)
+                return row
+            }
+            if rows.isEmpty {
+                rows.append(Row(title: kind == "file" && !catalog.sourcesConfirmed ? "文件状态待核实" : "暂无授权"))
+            }
+            result.append((label, rows))
+        }
+        return result
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].1.count
+    }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].0
+    }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        loaded && !message.isEmpty && section == 0 ? message : nil
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let row = sections[path.section].1[path.row]
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        var config = cell.defaultContentConfiguration()
+        config.text = row.title
+        config.textProperties.numberOfLines = pending != nil && path.section == 1 ? 0 : 1
+        config.textProperties.lineBreakMode = config.textProperties.numberOfLines == 0 ? .byCharWrapping : .byTruncatingMiddle
+        config.secondaryText = row.detail
+        config.secondaryTextProperties.numberOfLines = path.section == 2 ? 1 : 0
+        if path.section == 2 { config.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle }
+        config.image = row.image.flatMap { UIImage(systemName: $0) }
+        cell.contentConfiguration = config
+        cell.isUserInteractionEnabled = idle && row.action != nil
+        cell.accessoryType = row.checked ? .checkmark : .none
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        tableView.deselectRow(at: path, animated: true)
+        guard idle, active else { return }
+        sections[path.section].1[path.row].action?(self)
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        guard path.section == 1, pending == nil, peers.indices.contains(path.row), idle else { return nil }
+        let node = peers[path.row]
+        let action = UIContextualAction(style: .destructive, title: "移除") { [weak self] _, _, finish in
+            finish(false)
+            self?.confirmRemoval(node)
+        }
+        return UISwipeActionsConfiguration(actions: [action])
+    }
+}
