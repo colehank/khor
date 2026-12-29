@@ -165,9 +165,19 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
       probe.holdPacked=new Promise(resolve=>{probe.releasePacked=resolve;});
     });
     const review=page.locator(width<760?'[data-import-preview-sheet]':'[data-import-preview-panel]');
+    const bar=review.locator(width<760?'[data-import-preview-deck]':'[data-import-preview-header]');
+    const back=bar.locator('[data-import-preview-back]');
+    const previewTitle=async()=>{
+      // WebKit mounts the deck before it reaches the viewport. Wait for the
+      // actual back action to be hittable, without dismissing the preview.
+      await back.click({trial:true});
+      const title=bar.locator('[data-import-preview-title]');
+      await title.waitFor();
+      return title.innerText();
+    };
     const waitingForPacked=async()=>{
       await review.locator('[data-import-preview-loading]').waitFor({timeout:2000});
-      assert.equal(await review.locator('[data-import-preview-title]').innerText(),'压缩历史（仅大小）');
+      assert.equal(await previewTitle(),'压缩历史（仅大小）');
       assert(await review.locator('[data-import-confirm]').isDisabled(),'pending reads cannot be submitted');
       assert.equal(await review.locator('[data-chat-surface]').count(),0,'no reader before a locator arrives');
       // The sheet first mounts at zero height, then slides up while the
@@ -229,20 +239,16 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.evaluate(()=>{document.documentElement.dataset.labSource='local-read';});
     try{
       await timeline.locator('[data-import-row*="original-a"] [data-import-session-icon]').click();
-      const preview=page.locator(width<760?'[data-import-preview-deck]':'[data-import-preview-header]');
-      const selector=preview.locator('[data-import-mode-menu]');
-      const back=preview.locator('[data-import-preview-back]');
-      // A forced click skips stability checks and can hit the scrim as the sheet slides in.
-      await back.click({trial:true});
+      const selector=bar.locator('[data-import-mode-menu]');
       await selector.waitFor();
-      assert.equal(await preview.locator('[data-import-preview-title]').innerText(),'项目讨论');
-      const confirm=preview.locator('[data-import-confirm]');
+      assert.equal(await previewTitle(),'项目讨论');
+      const confirm=bar.locator('[data-import-confirm]');
       assert(await confirm.isDisabled()&&await selector.isDisabled(),'read-only preview disables both halves of the split action');
       await selector.click({force:true});
       assert.equal(await page.locator('[data-import-mode-option]:visible').count(),0);
       assert(await back.isVisible(),'a disabled mode selector leaves the preview open');
       await back.click();
-      await preview.waitFor({state:'hidden'});
+      await bar.waitFor({state:'hidden'});
     }finally{
       await page.evaluate(()=>{document.documentElement.dataset.labSource='fixture';});
     }
@@ -411,7 +417,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     if(width<760)await review.locator('[data-chat-scroll][data-sheet-reader="ready"]').waitFor();
     await page.evaluate(()=>window.__importProbe.releasePacked());
     await page.waitForFunction(()=>window.__importProbe.replies.some(r=>r.body.action.kind==='preview'&&r.body.action.native_id==='packed-history'));
-    assert.equal(await review.locator('[data-import-preview-title]').innerText(),'其他宿主运行中的任务','late responses cannot replace a new selection');
+    assert.equal(await previewTitle(),'其他宿主运行中的任务','late responses cannot replace a new selection');
     if(width<760)await page.locator('.mobile-content-scrim-creation:visible').click({position:{x:2,y:2}});
     else await page.locator('[data-import-preview-header] [data-import-preview-back]:not([inert])').click();
     await page.locator('[data-chat-surface]:visible').waitFor({state:'hidden'});
@@ -568,10 +574,9 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     // runs the isolated Lab fixture, including the apply operation.
     await page.locator('[data-import-preview-back]:not([inert])').click();
     await firstImportRow.locator('.session-import-entry-main').click();
-    const bar=page.locator(width<760?'[data-import-preview-deck]':'[data-import-preview-header]');
     await bar.locator('[data-import-confirm]:enabled').waitFor();
     assert.equal(await page.locator('[data-import-confirm]').count(),1);
-    assert.equal(await bar.locator('[data-import-preview-title]').innerText(),'项目讨论');
+    assert.equal(await previewTitle(),'项目讨论');
     await bar.locator('[data-import-confirm]').click();
     await bar.waitFor({state:'detached'});
     const applied=await page.evaluate(()=>window.__importProbe.calls.filter(c=>c.action.kind==='apply').map(c=>c.action.native_id));
