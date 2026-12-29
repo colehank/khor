@@ -17,6 +17,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     private var selected: Selection?
     private var chosen: Selection?
     private(set) weak var picker: DevicePicker?
+    private(set) weak var artifactPage: TaskArtifacts?
     private(set) var targets: [Selection] = []
     private(set) var entries: [TaskEntry] = []
     private(set) var current: TaskView?
@@ -76,6 +77,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func active(_ value: Bool) {
         foreground = value
+        artifactPage?.setActive(value)
         if !value {
             pathMonitor?.cancel()
             pathMonitor = nil
@@ -204,7 +206,6 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func inspect(_ entry: TaskEntry) {
         guard ready, let selected else { return }
-        if current?.entry != entry { current = nil }
         perform("正在核实任务…") { list in
             do {
                 let result = try await list.directory.inspect(selected, entry: entry)
@@ -212,10 +213,17 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_REJECTED
                     || code == KHOR_TRANSPORT_STALE_TASK || code == KHOR_TRANSPORT_REVOKED {
                 try Task.checkCancellation()
-                list.current = nil
                 throw TerminalError.rejected(code)
             }
         }
+    }
+
+    func showArtifacts() {
+        guard ready, let target = selected, let view = current, view.canContinueArtifacts,
+              navigationController?.topViewController === self else { return }
+        let page = TaskArtifacts(directory: directory, target: target, task: view)
+        artifactPage = page
+        navigationController?.pushViewController(page, animated: true)
     }
 
     private func find(store: String, id: String) {
@@ -425,6 +433,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         if section == 0 { return max(1, targets.count) }
         if section == 1 {
             guard current != nil else { return 0 }
+            if current?.canContinueArtifacts == true { return 2 }
             return canPrepare ? 2 + (choices?.count ?? 0) : 1
         }
         return 2 + entries.count
@@ -445,6 +454,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             content.secondaryTextProperties.numberOfLines = 1
             content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
             if selected == target { cell.accessoryType = .checkmark }
+        } else if path.section == 1 && path.row == 1 && current?.canContinueArtifacts == true {
+            content.text = "查看原任务成果"
+            content.secondaryText = "保留同一执行与版本，准备前另行明确确认"
+            content.image = UIImage(systemName: "doc.text")
+            cell.accessoryType = .disclosureIndicator
         } else if path.section == 1 && path.row == 1 {
             content.text = choices == nil ? "选择执行出口" : "刷新执行出口"
             content.secondaryText = choices?.isEmpty == true ? "当前没有授权的出口" : "新建版本，交给执行设备获取 HTTP 响应"
@@ -494,7 +508,8 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         if path.section == 0 && targets.isEmpty { manageDevices() }
         else if path.section == 0 { choose(targets[path.row]) }
         else if path.section == 1 {
-            if path.row == 1 { prepareDelivery() }
+            if path.row == 1 && current?.canContinueArtifacts == true { showArtifacts() }
+            else if path.row == 1 { prepareDelivery() }
             else if path.row > 1, let choices, choices.indices.contains(path.row - 2) {
                 confirmDelivery(choices[path.row - 2])
             } else if let current, current.terminalDenied || current.deliveryLabel != nil

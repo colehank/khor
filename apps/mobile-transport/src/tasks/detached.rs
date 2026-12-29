@@ -32,7 +32,7 @@ pub(crate) struct Draft {
     origin: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Attempt {
     revision: u64,
@@ -57,7 +57,7 @@ struct Receipt {
 }
 
 impl Attempt {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         if self.revision != 2
             || self.operation == 0
             || !valid_id(&self.request)
@@ -66,6 +66,13 @@ impl Attempt {
             return Err(Refused.into());
         }
         Ok(())
+    }
+
+    pub(super) fn pins(&self) -> (u64, &str, u64) {
+        (self.revision, &self.request, self.operation)
+    }
+    pub(super) fn original_run(&self, task: &TaskRef, run: &Run) -> Result<()> {
+        self.receipt(task, run.clone()).map(|_| ())
     }
 
     fn edit_id(&self) -> String {
@@ -122,7 +129,7 @@ fn definition(goal: String, fetch: Fetch, node: &str) -> Result<Definition> {
 }
 
 impl Route {
-    fn fence(&self, epoch: Option<u64>) -> Result<()> {
+    pub(super) fn fence(&self, epoch: Option<u64>) -> Result<()> {
         if epoch.is_none_or(|e| e == 0 || e != crate::ffi::khor_transport_task_epoch()) {
             return Err(StaleTask.into());
         }

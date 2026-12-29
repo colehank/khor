@@ -106,3 +106,74 @@ identical builds. `--scenario task` and `--scenario approval` allow focused reru
 passed.json explicitly names the scenario, so a focused run is not full-suite
 acceptance. Per-phase `rollback-*.json` records the alternate and restored-original
 checks even if either fails. No failure is silently converted into approval.
+
+
+### Native Windows debug Task attach stack boundary
+
+The retained native x64 MSVC/Rust1.100.1 comparison at `890236151` passed the
+same release cross-network Task test, including original PID/receipt and denial
+and withdrawal, while two dev (`debug=0`) attempts overflowed the main-thread
+stack during the first `Attach write`, before its attached frame or any Input.
+Local Shell controls passed both profiles. This is not a timeout or permission
+reason to retry a Task or change its execution device.
+
+`khor-task` now uses one explicitly heap-pinned dispatcher at its process entry.
+The existing Tokio runtime, command parser, allowed Windows operations, Task
+Session lookup, selected terminal, connection/attach sequence, ownership and
+all original deadlines remain unchanged. It spawns no extra thread/task and
+sends no extra request. No linker/thread stack setting is changed. The ordinary
+main-thread carrier retains only the small owning pointer instead of the whole
+nested async dispatcher state while its child futures are polled.
+
+The pure layout regression measures actual opaque future types through generic
+function factories which are **never called**. It creates no host/endpoint/Task,
+constructs no large future on the test stack and does not poll or contact any
+peer. It prints only fixed byte counts for the entry, dispatcher, routing
+connection, terminal connection and selected attach. The entry must remain at
+most1KiB, independent of the OS's stack setting. This layout condition alone is
+not a native attach pass: repeat the original `windows-pair.py` / ordinary
+`windows-client.ps1` gate with the same explicit relay/network configuration,
+compiler, features, dev profile and unchanged native stack. Keep release as an
+independent positive comparison and retain all original identity, permission,
+resume, original receipt/effect, read-only and withdrawal checks.
+
+On the authorized native acceptance machine, with the original features:
+
+```sh
+cargo test --locked -p khor-cli --features khor-cli/peer-relay,khor-cli/tasks \
+  --bin khor-task task_dispatch_entry_is_heap_bounded -- --nocapture
+```
+
+`32390d343` is the unboxed layout-control commit before this heap boundary. The
+actual native debug stack overflow is retained as RED evidence; the type-bound
+control and native debug/release comparison must be checked independently.
+No process-stack increase, new timeout, request retry, permission change or
+removed Windows assertion is part of this change.
+
+
+Native validation of the single thin-entry candidate `03942c5c6` then measured
+entry8 bytes with the other four future sizes unchanged, and passed the original
+MSVC dev cross-network gate three times (`wan41d` through `wan41f`), retaining all
+seven original scenarios. This is the runtime evidence; the8-byte carrier alone
+cannot establish a peak-stack bound or prove which debug temporary caused the
+old overflow. Tokio's own size-based boxing may already protect an outer future.
+The fix therefore makes this process boundary explicit without increasing the
+stack or changing any nested operation. Additional inner boxing is unnecessary
+for this accepted candidate and is not part of this branch.
+
+Cargo feature declarations are unchanged: the Task binary still requires
+`tasks`, and the ordinary default package does not gain Windows coordination or
+administration. On an authorized Unix acceptance host, validate both the default
+package and the ordinary tasks configuration without peer-relay, in addition to
+the existing peer-relay/tasks Windows matrix:
+
+```sh
+cargo check --locked -p khor-cli
+cargo clippy --locked -p khor-cli --all-targets -- -D warnings
+cargo test --locked -p khor-cli --features tasks --bin khor-task future_layout_tests -- --nocapture
+cargo clippy --locked -p khor-cli --features tasks --bin khor-task --tests -- -D warnings
+```
+
+These are acceptance-host commands; the source-only Mac does not compile them.
+The platform cfg guards, restricted Windows parser and all Task/terminal code
+inside the dispatcher remain unchanged.

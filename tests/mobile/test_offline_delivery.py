@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from detached import withdraw_source
-from offline_delivery import ReaderBoundary, ReconnectedReview, confirmed, original_artifact, original_receipt, pin_review, require_denied, unsupported_mobile_prepare, require_stale_revision_rejected, require_unknown_artifact_denied
+from detached import withdraw_source, resources
+from offline_delivery import ReaderBoundary, ReconnectedReview, confirmed, original_artifact, original_receipt, pin_native_creator, pin_review, require_denied, unsupported_mobile_prepare, require_stale_revision_rejected, require_unknown_artifact_denied
 
 
 class OfflineBoundaryControls(unittest.TestCase):
@@ -17,6 +17,98 @@ class OfflineBoundaryControls(unittest.TestCase):
                              run="original-run", task_revision=2, input_version="input")
         self.run = dict(id="original-run", task_revision=2, phase="completed", input_version="input",
                         artifacts=[self.artifact])
+
+    def test_creator_exit_initializes_task_runtime_before_serving_admin_endpoint(self):
+        for task_exit in (False, True):
+            events = []
+            binary, source = Path('/synthetic/bin'), Path('/synthetic/lab/source')
+            def command(tool, *args):
+                events.append((tool.name, args[0]))
+                if args[0] == 'init': return dict(id=args[1].name)
+                if args[0] == 'publish-exit': return dict(generation='exit-generation')
+                return dict(synthetic=True)
+            process, server = Mock(), Mock(server_port=1234)
+            def serving(tool, home, root):
+                events.append((tool.name, 'serve'))
+                if task_exit: self.assertIn(('khor-task', 'init'), events[:-1])
+                return process, '127.0.0.1:4321'
+            with self.subTest(task_exit=task_exit), patch('detached.run', side_effect=command), \
+                    patch('detached.serve', side_effect=serving), \
+                    patch('detached.http.server.ThreadingHTTPServer', return_value=server), \
+                    patch('detached.threading.Thread'):
+                with resources(binary, source, dict(node='node', actor='actor'), task_exit=task_exit):
+                    pass
+            self.assertIn(('khor-task' if task_exit else 'khor-route', 'serve'), events)
+            self.assertEqual(('khor-task', 'init') in events, task_exit)
+            process.terminate.assert_called_once_with()
+            process.wait.assert_called_once_with(timeout=10)
+            server.shutdown.assert_called_once_with()
+            server.server_close.assert_called_once_with()
+
+    def test_native_creator_is_pinned_to_original_receipt_and_configured_target(self):
+        run = dict(self.run, operation='42')
+        accepted = dict(task=self.task, run=run['id'], attempt=dict(revision=2, operation=42))
+        target = dict(node='actual-independent-target', resource='publisher',
+                      generation='actual-configured-generation', capability='fixture_publish')
+        prepared = dict(task=self.task, run=run['id'], artifact=self.artifact['reference'],
+                        target=target, request='one-native-request', manifest='one-manifest', applicable=True)
+        status = dict(applicable=True, manifest=dict(id='one-manifest', binding=dict(task=self.task,
+            artifact=self.artifact['reference'], revision=2, input_version='input', target=target,
+            initiator=dict(device='actual-creator'))))
+        self.assertEqual(pin_native_creator(prepared, status, accepted, run, self.artifact, target,
+                                            'actual-creator'), status['manifest'])
+        for field, value in [('task', dict(self.task, task='other')), ('run', 'other'),
+                             ('artifact', dict(self.artifact['reference'], artifact='other')),
+                             ('target', dict(target, generation='other')), ('request', ''),
+                             ('manifest', 'other'), ('applicable', False)]:
+            with self.subTest(native_field=field), self.assertRaises(RuntimeError):
+                pin_native_creator(dict(prepared, **{field: value}), status, accepted, run,
+                                   self.artifact, target, 'actual-creator')
+        for field, value in [('task', dict(self.task, task='other')), ('revision', 1),
+                             ('input_version', 'other'), ('target', dict(target, node='other')),
+                             ('artifact', dict(self.artifact['reference'], version='other')),
+                             ('initiator', dict(device='reader'))]:
+            wrong = deepcopy(status)
+            wrong['manifest']['binding'][field] = value
+            with self.subTest(binding_field=field), self.assertRaises(RuntimeError):
+                pin_native_creator(prepared, wrong, accepted, run, self.artifact, target, 'actual-creator')
+        with self.assertRaises(RuntimeError):
+            pin_native_creator(prepared, dict(status, applicable=False), accepted, run,
+                               self.artifact, target, 'actual-creator')
+        with self.assertRaises(RuntimeError):
+            pin_native_creator(prepared, status, dict(accepted, attempt=dict(revision=2, operation=43)),
+                               run, self.artifact, target, 'actual-creator')
+
+    def test_mobile_creator_uses_only_narrow_explicit_prepare_and_original_lookup(self):
+        probe = ReconnectedReview(Path('/not-executed'), mobile_creator=True)
+        probe.mobile_selection = dict(original=dict(task=self.task, run=self.run['id'],
+            origin='original-submit', attempt=dict(revision=2, request='original-start', operation=42)),
+            artifact=self.artifact['reference'], input_version=self.run['input_version'],
+            target=dict(node='publisher'), request='original-manifest')
+        frozen = deepcopy(probe.mobile_selection)
+        calls = []
+        manifest = dict(id='manifest', binding=dict(task=self.task))
+        def call(op, **fields):
+            calls.append((op, deepcopy(fields)))
+            return dict(task=self.task, creator=dict(run=self.run['id'], applied=True,
+                manifest=dict(manifest=manifest, applicable=True)))
+        request = dict(task=self.task, revision=2, artifact=self.artifact['reference'],
+                       target=dict(node='publisher'), request='original-manifest')
+        prepared = probe.mobile_action(call, dict(op='coordination', action=dict(op='prepare', request=request)))
+        self.assertEqual(prepared['value']['manifest'], manifest)
+        self.assertEqual(calls[0][0], 'creator')
+        self.assertIs(calls[0][1]['command']['confirmed'], True)
+        probe.mobile_action(call, dict(op='coordination', action=dict(op='manifest_lookup', request='original-manifest')))
+        self.assertEqual(calls[1][1]['command']['kind'], 'lookup')
+        self.assertEqual(calls[1][1]['command']['selection']['request'], 'original-manifest')
+        self.assertEqual(probe.mobile_selection, frozen)
+        for action in (dict(op='coordination', action=dict(op='grant_approver')),
+                       dict(op='coordination', action=dict(op='dispatch')), dict(op='body_check')):
+            with self.assertRaises(RuntimeError): probe.mobile_action(call, action)
+        bad = deepcopy(request); bad['task']['task'] = 'replacement'
+        with self.assertRaises(RuntimeError):
+            probe.mobile_action(call, dict(op='coordination', action=dict(op='prepare', request=bad)))
+        self.assertEqual(len(calls), 2)
 
     def test_unknown_mobile_intent_requires_malformed_not_authorization_rejection(self):
         calls = []

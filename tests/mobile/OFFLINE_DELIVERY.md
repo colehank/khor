@@ -74,11 +74,11 @@ the mobile-created GET is still working, or on its behalf while absent, would
 change existing rules and is excluded.
 
 The CLI already exposes authenticated `coordination.prepare` and explicit
-review grant/request/resolve/status actions. Mobile `tasks::Intent` currently
-only exposes info/submit/lookup/inspect/bind/detached; iOS TaskDirectory exposes
+review grant/request/resolve/status actions. The original mobile `tasks::Intent` exposed
+info/submit/lookup/inspect/bind/detached; iOS TaskDirectory exposes
 route selection, one Start and original receipt recovery. The mobile review
-directory is a reviewer inbox/status/answer client. None provides the creator's
-explicit artifact-to-manifest preparation. Therefore a complete phone chain
+directory is a reviewer inbox/status/answer client. The reviewer directory does not provide creator preparation. The narrow shared
+creator ABI below now provides that boundary; a complete phone chain
 needs a separately reviewed, narrow creator preparation entry after reconnect,
 with original TaskRef/Run/artifact/revision pins and current permission checks;
 it must never forward unrestricted coordination/admin actions. A same-Run CLI
@@ -199,3 +199,168 @@ identical. An already-denied creator, expired/changed route, alternate artifact,
 unknown response or absent positive control fails. No authorization TTL is
 extended, no new grant/Run/GET is issued, and original progress/terminal withdrawal
 and cleanup assertions still run after the continuation.
+
+
+## Original creator through the shared Rust ABI
+
+Use the same aligned binaries and a new private evidence root:
+
+```sh
+python3 -BS tests/mobile/offline_delivery.py headless-mobile-creator \
+  --bins "$QA_BINS" --root "$NEW_EVIDENCE/offline-mobile-creator-01"
+```
+
+This preserves the real Task submission, detached GET, offline reader, original
+receipt recovery and independent reviewer sequence above. After reconnect the
+same creator uses `khor_transport_task`'s narrow `creator` entry to list the
+original completed artifact, explicitly confirm its selection, prepare once and
+query only the same manifest request. No generic coordination action crosses
+the ABI. The fixture rejects an unconfirmed prepare without mutation, a wrong
+Submit origin, Run, input version and artifact, and an independently paired
+reader's attempt to use the creator entry. Error replies must be empty and zeroed.
+The original Run/Task/revision/artifact remain pinned through review expiry and
+body withdrawal; a later own-manifest lookup must report it no longer applicable.
+
+The creator's auxiliary read-only activity/body checks and the independent
+reviewer's grant/decision still use existing authenticated CLI counterparts.
+This is a headless shared-ABI integration gate, not native UI or physical-phone
+acceptance. It dispatches no publication and does not give the creator the
+reviewer's private status. The prior `headless-review` mode remains the CLI
+counterpart control. The same pure fixture unit-test command above covers both.
+
+
+## iOS original artifact continuation
+
+Normal Task history and the device's original-request recovery page both expose
+“查看原任务成果” only for a mobile-created completed original Run. It lists
+bounded metadata through the same creator ABI without opening or restoring a
+terminal. Foreground refresh never prepares. Permission failures retain the
+last rows disabled until a fresh read; neither this page nor its errors replaces
+the parent Task, Session or local Shell. An original pending preparation locator
+is saved before the write and is queried by its same request after uncertainty.
+No body, route credential or replayable Start is journaled.
+
+Normal builds honestly report that no production publication target is currently
+discoverable. The existing test-only publisher is native-private and must not be
+presented as a general resource or inferred from a GET route. A synthetic target
+can be injected only in `KHOR_DETACHED_TEST` Simulator code, using the exact
+locator returned by the existing owner's Configure action. This is not a new
+authorization or a production input file.
+
+The existing `bash apps/mobile/ios/build.sh detached-test` now also taps the
+original artifact row after offline recovery with terminal authority withdrawn,
+checks both real original artifacts, and invalidates an in-flight refresh while
+retaining the parent and prior metadata. `detached-blocked-test` keeps its
+original reconciliation condition and never exposes completed-artifact actions.
+Simulator compilation and execution remain acceptance-host work.
+
+
+## Android original creator continuation
+
+The normal workbench now creates and journals its own Task, offers only actual
+ABI-provided GET routes after the original binding, and requires a path form
+plus an explicit “创建版本并执行” confirmation. The stable revision-2 Run request
+is stored before Start. Neither the path nor the chosen route is persisted;
+unknown Start results are read by that original request only. Repeated old
+confirmation/draft pages cannot bypass the journal's existing attempt.
+
+The paired device page's “原任务进度” reads this installation's locators using a
+read-only historical session selection. It requires no still-visible terminal
+resource, restores no control and issues no new Task or Run. Completed originals
+show bounded artifact metadata through the shared creator ABI. Other phases keep
+the real Run phase and receipt, including needs-reconciliation. No production
+publication target is inferred or fabricated. Authoritative refusals and stale
+results retain the current page; native lifecycle/page tickets fence callbacks
+before they can replace a newer Task or Shell. Every new access still reaches
+the existing live authorization checks.
+
+Android APK compilation and real emulator/phone acceptance are required on the
+acceptance host; this source-only change does not claim a physical Android
+continuity verdict. Existing ordinary workbench/reference-copy gates must still
+pass without changes to CI steps or their time limits.
+
+
+## Independent iOS creator UI fixture
+
+On the authorized macOS acceptance host:
+
+```sh
+bash apps/mobile/ios/build.sh creator-test
+```
+
+This new, separately selected mode builds the ordinary source plus isolated
+`KHOR_CREATOR_TEST` Simulator commands and `khor-cli/task-fixture` counterparts.
+It creates and removes its own disposable Simulator. `creator-fixture` builds
+that test-only app without launching it for an independently managed lab.
+Neither device/device-qa nor the normal simulator app contains the locator input
+or synthetic confirmation driver. No CI step is changed.
+
+The fixture retains one real native-created Task, one GET and the original Run
+journal across termination. An actual owner Configure returns the target's
+random generation for an isolated loopback publisher; only that four-field
+locator enters the QA page. The artifact table row opens the real confirmation,
+a lifecycle change refuses that old consent, and the fresh primary action
+prepares once. Native lifecycle/write journals are then reread on a new launch;
+the creator never acquires reviewer authority. The separately paired reader
+requires an explicit 30-second review grant, resolves exactly once and reconciles
+only its original request. The same actual server deadline must naturally expire;
+expired private review access must be exactly denied. Source withdrawal then
+requires the same native manifest/request to become inapplicable. Both real
+publisher POST/effect counts must remain zero. Existing detached/blocked modes,
+limits, negative controls and actual HTTP payload verification remain intact.
+
+This proves a synthetic Simulator UI/shared-ABI/CLI scope chain, not physical
+phone continuity or production publication-target discovery. The pure fixture
+suite also rejects substituted native Task/Run/version/artifact/target/creator
+and wrong original operation before any acceptance outcome is emitted.
+
+
+The creator fixture's independent exit initializes its Task store **before**
+starting `khor-task serve`, so owner initialization/Configure reaches that live
+Host's private Task admin endpoint. Initializing a store after `khor-route serve`
+starts cannot upgrade the running Host; its unknown admin result is a failure.
+Only `creator-test` opts into the Task-backed exit. Existing route-only detached
+and headless fixtures retain their previous startup path and strict checks.
+
+
+## Independent ordinary Android creator UI gate
+
+Inside the existing authorized disposable GitHub-hosted API36/16KiB AVD, use the
+same frozen CLI binaries and ordinary smoke APK. Select an absent evidence root:
+
+```sh
+timeout 4m python3 -BS apps/mobile/android/ci/creator.py \
+  --bins "$QA_BINS" --apk "$APP_SMOKE_APK" --root "$NEW_EVIDENCE/android-creator-01"
+```
+
+The controlled Android `emulator.sh` entry runs this gate after all original
+IME, remote, workbench and references gates, using the same ordinary smoke APK
+and tasks-only host binaries with a fresh private root. Its separate 4-minute
+outer bound and the workflow's 30-minute total bound do not change any existing
+gate. No `task-fixture` capability is built into the Android app or its host
+counterparts. Run `python3 -BS tests/ci/rebuild_android.py` to check that wiring.
+The standalone command neither creates nor reconfigures an AVD.
+Its original UI helpers keep their existing observation bounds and never
+retry a business tap or a failed hierarchy dump. A separate 180-second budget
+includes setup and owned cleanup; no existing gate or authorization lifetime is
+extended. It refuses physical targets, non-hosted contexts, pre-existing smoke
+packages and an existing root. Cleanup removes only its installed smoke package
+and fixture-owned processes/resources; success evidence is written afterwards.
+
+The **normal app UI** creates its own independent identity and Task, binds the
+original terminal, selects a real authorized GET route, supplies its path and
+confirms Start once. The app is force-stopped after the actual GET enters; the
+independent granted reader must observe the same working Run and exact HTTP
+payload while the app is absent. Terminal authority is withdrawn. The same app
+then reconnects with an explicit dial hint, uses “原任务进度” without a terminal
+grant, recovers the same Task/Run/operation and displays the exact original
+artifact/version. One GET and the original shell PID must remain. No app storage,
+identity key or journal is read or fabricated by the driver. Production-target
+absence must remain visible; this gate does not claim preparation, approval,
+publication or physical-phone continuity on Android.
+
+Pure verdict controls:
+
+```sh
+python3 -BS apps/mobile/android/ci/creator_test.py
+```

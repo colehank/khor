@@ -11,12 +11,14 @@ from remote_smoke import BUNDLE, devices, simulator
 from detached import check_reader, resources
 
 
-def exercise(sim, docs, selection, choice, phase):
+def exercise(sim, docs, selection, choice, phase, *, creator_target=None):
     nonce = uuid4().hex
     result = docs / "detached-result"
     result.unlink(missing_ok=True)
     with (docs / "detached-once.json").open("x") as gate:
-        json.dump(dict(nonce=nonce, selection=selection, route=choice, phase=phase), gate)
+        value = dict(nonce=nonce, selection=selection, route=choice, phase=phase)
+        if creator_target is not None: value["creator_target"] = creator_target
+        json.dump(value, gate)
     simulator("launch", sim, BUNDLE, "--detached-fixture", nonce)
     try:
         end = time.monotonic() + 100

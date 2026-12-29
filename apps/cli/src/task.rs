@@ -6,6 +6,20 @@ mod terminal_input;
 #[cfg(any(unix, windows))]
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> khor_host::peer::Result<()> {
+    command_entry().await
+}
+
+#[cfg(any(unix, windows))]
+fn command_entry() -> impl std::future::Future<Output = khor_host::peer::Result<()>> {
+    // Make the Task dispatcher allocation explicit at this process boundary,
+    // independently of tokio's size-based block_on boxing. The thin carrier's
+    // type size does not bound nested debug poll/construction stack peaks.
+    // No task, thread, request, deadline, or native stack setting is changed.
+    Box::pin(run())
+}
+
+#[cfg(any(unix, windows))]
+async fn run() -> khor_host::peer::Result<()> {
     use khor_host::peer::{PeerHost, routing::tasks::TaskAction};
     use std::path::Path;
     #[cfg(unix)]
@@ -287,4 +301,63 @@ fn read_action(
 fn main() {
     eprintln!("khor-task requires a Unix peer host; the core store supports native Windows");
     std::process::exit(1);
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod future_layout_tests {
+    use super::*;
+    use khor_host::peer::{Address, DeviceId, DirectEndpoint, PeerHost};
+    use std::future::Future;
+
+    fn no_args<F, R>(_: F) -> usize
+    where
+        F: FnOnce() -> R,
+        R: Future,
+    {
+        std::mem::size_of::<R>()
+    }
+
+    fn connect<F, R>(_: F) -> usize
+    where
+        F: FnOnce(&'static PeerHost, &'static DirectEndpoint, DeviceId, Address) -> R,
+        R: Future,
+    {
+        std::mem::size_of::<R>()
+    }
+
+    fn selected<F, R>(_: F) -> usize
+    where
+        F: FnOnce(
+            &'static PeerHost,
+            &'static DirectEndpoint,
+            khor_workbench::routing::Selection,
+            Address,
+            String,
+            bool,
+        ) -> R,
+        R: Future,
+    {
+        std::mem::size_of::<R>()
+    }
+
+    #[test]
+    fn task_dispatch_entry_is_heap_bounded() {
+        // These generic factories are NEVER called: only their actual opaque
+        // return types are measured. No host, endpoint, network, Task or input
+        // is constructed, and no future is polled, boxed or placed on a stack.
+        let entry = no_args(command_entry);
+        let dispatch = no_args(run);
+        let routing = connect(PeerHost::routing_connect_address);
+        let terminal = connect(PeerHost::terminal_connect_address);
+        let selected = selected(PeerHost::connect_selected_terminal);
+        eprintln!(
+            "task_future_layout entry_bytes={entry} dispatch_bytes={dispatch} routing_connect_bytes={routing} terminal_connect_bytes={terminal} selected_attach_bytes={selected}"
+        );
+        // Bound the outer block_on carrier, independently of the OS stack size
+        // and without weakening any operation, deadline or authorization.
+        assert!(
+            entry <= 1024,
+            "Task dispatch entry carries {entry} bytes inline"
+        );
+    }
 }

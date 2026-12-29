@@ -17,6 +17,7 @@ struct TaskEntry: Codable, Equatable {
     var reference: TaskRef?
     var createdHere: Bool?
     var attempt: RunAttempt?
+    var creator: CreatorSelection?
 
     func matches(_ target: Selection) -> Bool {
         actor == target.actor && node == target.node && session == target.session
@@ -295,6 +296,82 @@ actor TaskDirectory {
     nonisolated static func validPath(_ path: String) -> Bool {
         path.hasPrefix("/") && !path.hasPrefix("//") && path.utf8.count <= 1024 &&
             path.utf8.allSatisfy { (33...126).contains($0) && $0 != 35 && $0 != 92 }
+    }
+
+    private func creatorOriginal(_ target: Selection, _ view: TaskView) throws -> CreatorOriginal {
+        guard view.canContinueArtifacts, view.entry.actor == target.actor,
+              view.entry.node == target.node, let task = view.entry.reference,
+              let attempt = view.entry.attempt, let receipt = view.receipt,
+              let saved = try entries().first(where: { $0.request == view.entry.request }),
+              saved.reference == task, saved.attempt == attempt, saved.createdHere == true
+        else { throw TerminalError.staleBinding }
+        return CreatorOriginal(task: task, origin: view.entry.request, run: receipt.id, attempt: attempt)
+    }
+
+    func creatorChoices(_ target: Selection, view: TaskView) throws -> [CreatorArtifact] {
+        let original = try creatorOriginal(target, view)
+        let epoch = khor_transport_task_epoch()
+        var artifacts = [CreatorArtifact]()
+        while true {
+            let page = try creatorCall(target, original: original,
+                command: CreatorCommand(kind: "choices", original: original, offset: artifacts.count), epoch: epoch)
+            guard page.artifacts.allSatisfy({ $0.reference.task == original.task && $0.run == original.run
+                && $0.task_revision == original.attempt.revision }),
+                artifacts.count + page.artifacts.count <= 8 else { throw TerminalError.staleBinding }
+            artifacts.append(contentsOf: page.artifacts)
+            guard Set(artifacts.map { $0.reference.artifact }).count == artifacts.count
+            else { throw TerminalError.staleBinding }
+            guard let next = page.next else { return artifacts }
+            guard !page.artifacts.isEmpty, next == artifacts.count, next < 8
+            else { throw TerminalError.invalidFrame }
+        }
+    }
+
+    func creatorPending(_ target: Selection, view: TaskView) throws -> CreatorSelection? {
+        let original = try creatorOriginal(target, view)
+        let saved = try entries().first { $0.request == original.origin }?.creator
+        guard saved == nil || saved?.original == original else { throw TerminalError.staleBinding }
+        return saved
+    }
+
+    func creatorLookup(_ target: Selection, view: TaskView, selection: CreatorSelection) throws -> CreatorPage {
+        let original = try creatorOriginal(target, view)
+        guard original == selection.original,
+              try creatorPending(target, view: view) == selection else { throw TerminalError.staleBinding }
+        return try creatorCall(target, original: original,
+            command: CreatorCommand(kind: "lookup", selection: selection), epoch: khor_transport_task_epoch())
+    }
+
+    // The journal is saved before Prepare. A lost reply exposes only Lookup,
+    // never a second Prepare or a replacement request on reconnect.
+    func creatorPrepare(_ target: Selection, view: TaskView, artifact: CreatorArtifact,
+                        destination: CreatorTarget, epoch: UInt64) throws -> CreatorPage {
+        let original = try creatorOriginal(target, view)
+        guard epoch == khor_transport_task_epoch(), try creatorPending(target, view: view) == nil,
+              artifact.reference.task == original.task, artifact.run == original.run,
+              artifact.task_revision == original.attempt.revision,
+              var entry = try entries().first(where: { $0.request == original.origin })
+        else { throw TerminalError.staleBinding }
+        let selection = CreatorSelection(original: original, artifact: artifact.reference,
+            input_version: artifact.input_version, target: destination, request: UUID().uuidString.lowercased())
+        try Task.checkCancellation()
+        entry.creator = selection
+        try save(entry)
+        try Task.checkCancellation()
+        return try creatorCall(target, original: original,
+            command: CreatorCommand(kind: "prepare", selection: selection, confirmed: true), epoch: epoch)
+    }
+
+    private func creatorCall(_ target: Selection, original: CreatorOriginal,
+                             command: CreatorCommand, epoch: UInt64) throws -> CreatorPage {
+        let body = try packet(CreatorEnvelope(launch: Launch(target, epoch: epoch),
+            action: CreatorAction(command: command)))
+        try Task.checkCancellation()
+        let reply: CreatorResponse = try decodePage(khor_transport_task(body))
+        guard epoch == khor_transport_task_epoch(), reply.task == original.task,
+              reply.store == original.task.store, reply.revision == original.attempt.revision,
+              reply.creator.run == original.run else { throw TerminalError.staleBinding }
+        return reply.creator
     }
 
     private func delivery(_ target: Selection, _ entry: TaskEntry, _ result: ResultEnvelope) throws -> TaskView {

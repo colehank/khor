@@ -105,3 +105,8 @@ timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/pr
 # Separate fresh install/identity/fixture: fixed 122s expiry waits cannot consume
 # the original workbench's unchanged 4m budget. No retries or extended UI waits.
 timeout 6m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk" --references-only
+
+# Ordinary app, fresh identity and fixture, after all original gates. This uses
+# the same tasks-only host binaries; no creator-test/management app capability.
+python3 -BS "$android/ci/creator_test.py"
+timeout 4m python3 -BS "$android/ci/creator.py" --bins "$CARGO_TARGET_DIR/debug" --apk "$app/probe.apk" --root "$work/creator"
