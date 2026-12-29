@@ -94,3 +94,7 @@ python3 "$android/ci/boot_guard_test.py"
 source apps/mobile/android/ci/probe.sh
 timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"
 timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk"
+
+# Separate fresh install/identity/fixture: fixed 122s expiry waits cannot consume
+# the original workbench's unchanged 4m budget. No retries or extended UI waits.
+timeout 6m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk" --references-only

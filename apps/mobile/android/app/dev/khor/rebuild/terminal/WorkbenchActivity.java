@@ -352,11 +352,11 @@ public final class WorkbenchActivity extends MobileScreen {
         private static final Handler timer = new Handler(android.os.Looper.getMainLooper());
         private static Runnable pending;
         private static final String OWNER = "dev.khor.reference-owner";
-        static void copy(android.content.Context context, String text) {
+        static boolean copy(android.content.Context context, String text) {
             try {
                 android.content.ClipboardManager clipboard = context.getApplicationContext()
                         .getSystemService(android.content.ClipboardManager.class);
-                if (clipboard == null) return;
+                if (clipboard == null) return false;
                 String token = java.util.UUID.randomUUID().toString();
                 android.content.ClipData clip = android.content.ClipData.newPlainText("Khor 任务引用", text);
                 android.os.PersistableBundle extras = new android.os.PersistableBundle();
@@ -368,7 +368,8 @@ public final class WorkbenchActivity extends MobileScreen {
                 if (pending != null) timer.removeCallbacks(pending);
                 pending = null;
                 if (written == null || written.getExtras() == null
-                        || !token.equals(written.getExtras().getString(OWNER))) return;
+                        || !ClipboardOwnership.matches(token, written.getTimestamp(),
+                                written.getExtras().getString(OWNER), written.getTimestamp())) return false;
                 long stamp = written.getTimestamp();
                 pending = () -> {
                     pending = null;
@@ -380,7 +381,8 @@ public final class WorkbenchActivity extends MobileScreen {
                     } catch (RuntimeException unavailable) { /* System may refuse background access. */ }
                 };
                 timer.postDelayed(pending, 60_000);
-            } catch (RuntimeException unavailable) { /* Clipboard is optional; retain the current page. */ }
+                return true;
+            } catch (RuntimeException unavailable) { return false; /* Retain the current page. */ }
         }
     }
 
@@ -404,7 +406,8 @@ public final class WorkbenchActivity extends MobileScreen {
                 // Copy the three-field locator only, never the task response or grants.
                 String text = fields("node", ref.optString("node"), "store", ref.optString("store"),
                         "task", ref.optString("task")).toString();
-                ReferenceClipboard.copy(getApplicationContext(), text);
+                status(ReferenceClipboard.copy(getApplicationContext(), text)
+                        ? "任务引用已复制" : "暂时无法复制任务引用");
             });
         });
         MobileTask store = tasks;
