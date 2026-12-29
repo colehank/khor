@@ -50,22 +50,46 @@ authorization mapping before it can affect a remote node.
 
 ## P6.3 Markdown export package
 
-`plugins/markdown-export` is the first separately named package delivered for
-this contract. Its `markdown.export` capability accepts only text that the
-caller has already selected and authorized, then returns a deterministic
-fenced Markdown document. It has no direct access to paths, devices, Trust,
-transport, processes or credentials. The registry still initializes it lazily.
+The optional `khor-host/markdown-export` feature runs the standalone
+`plugins/markdown-export` package. The helper is a separate executable
+with the same deterministic text implementation as the built-in example.
+Neither the default CLI nor the Session Host links the Markdown package.
 
-This package is a capability implementation, while `khor_runtime::catalog`
-provides the independent-directory package metadata boundary. Version
-selection, install, upgrade and uninstall are covered there. Signature
-verification and dynamic code loading remain separate concerns. The catalog uses
-an independent directory, atomically publishes a manifest on install and
-upgrade, rejects path traversal, incompatible API versions and non-monotonic
-upgrades, and removes the package on uninstall. It still never loads
-executable code or grants a capability. Registration remains an explicit Host
-decision, and signature verification plus a dynamic loader remain separate
-future boundaries.
+An application adapter implements `markdown::Source`. Its live authority
+is a local owner, source, session, generation and one-selection grant.
+The adapter must check the server and attachment again on every confirmation.
+Guests, unconfirmed responses and any change of those five fields deny access.
+The same adapter must supply only immutable, explicitly selected UTF-8 text.
+It must reject a retired view even if its display still has cached lines.
+
+1. The action checks owner access and pins the package install generation
+   without collecting the selection or spawning the helper. A reviewed
+   SHA-256 comes from outside the package. The admission check runs again
+   under the catalog lock before spawn. The only allowed package has one
+   capability, `markdown.export`, program `export`, no arguments and no
+   optional permissions.
+2. The host sends a single string of at most 16 KiB inside a versioned JSON
+   envelope. The helper never receives the destination, a source handle,
+   user or session identity, surrounding transcript, or grant.
+   The host checks a five-second process budget, a 128 KiB output cap and
+   a 64 MiB memory limit using the runner semantics below. Only a fenced
+   document containing exactly the selected bytes may reach the preview.
+3. An owner must choose a new absolute `.md` destination outside the catalog
+   separately. Preview alone creates no document. The host stages private
+   bytes in that directory, confirms the same authority again and publishes
+   without overwriting an existing destination. A failed confirmation
+   drops staging. Only this last publication and short admission checks
+   share a lock with package management. Revoke, upgrade and reinstall
+   invalidate old operations even when the new install has identical bytes.
+   The save API consumes the preview. Dropping a preview discards the action.
+
+`Execution::Required` requires the isolation profile below and has no
+trusted fallback. `Execution::TrustedLocal` explicitly trusts the reviewed
+binary, catalog and local account. Neither a hash nor environment clearing
+protects against a hostile process running as that same user. Catalog
+locking coordinates administrative operations, not arbitrary file edits.
+The raw administration CLI only tests the helper protocol and never
+retrieves application selections. This slice grants no remote access.
 
 The catalog boundary is covered by:
 
@@ -86,9 +110,8 @@ directory. `Catalog::discover` returns only direct package directories in
 stable identifier order. It ignores hidden staging entries and rejects a
 package directory or manifest that is a symlink, so a catalog cannot follow a
 package path outside its root while discovering metadata. These operations
-never load, execute or authorize package code. A package becomes executable
-only when a trusted Host explicitly registers a built-in implementation and
-applies its normal Trust checks.
+never load, execute or authorize package code. The Host chooses whether to register
+a built-in implementation or admit a local program through the helper boundary.
 
 The catalog is therefore a metadata and installation boundary, not a package
 market or a dynamic loader. Signature verification, third-party process

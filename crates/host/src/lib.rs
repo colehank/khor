@@ -9,6 +9,9 @@ use khor_workbench::{Executor, TaskError};
 
 pub use khor_resource_graph::Scope;
 
+#[cfg(feature = "markdown-export")]
+pub mod markdown;
+
 /// Local package administration exposed through the composition root.
 ///
 /// Keeping the catalog behind this facade prevents application crates from

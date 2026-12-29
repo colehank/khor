@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 khor-runtime.workspace = true
+serde_json = "1"

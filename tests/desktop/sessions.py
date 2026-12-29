@@ -224,6 +224,54 @@ try:
     number=command(persistent,refresh_catalog=True);completed(persistent,number);wait(lambda:read(persistent)['session_count']==2)
     assert read(persistent)['active_session'] is None and read(persistent)['active_task']==1
 
+    if sys.argv[3:] == ['--markdown']:
+        import hashlib
+        # Additional real GPUI windows, after the unmodified session assertions.
+        package, catalog = root/'package', root/'catalog'
+        catalog.mkdir(mode=0o700)
+        binary = bins/'khor-markdown-export'
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        subprocess.run([sys.executable, str(Path(__file__).resolve().parents[2]/'plugins/markdown-export/package.py'),
+                        str(binary), str(package)], check=True)
+        def admin(*args):
+            subprocess.run([bins/'khor-cli', '--root', catalog, *args], timeout=20, check=True)
+        admin('package','install',package)
+        created = call(endpoint, {'Create': dict(request='markdown-test', cwd=str(root), program='/bin/sh',
+                       args=['-c', "printf 'PRIVATE-BEFORE\\nSELECTED\\nPRIVATE-AFTER\\n'; exec /bin/cat"])})
+        assert created['ok']
+        target = created['value']
+        created_sessions.append(target)
+
+        def check(window, action, expected):
+            completed(window, command(window, markdown=action))
+            wait(lambda:state(window)['markdown']==expected)
+
+        disabled = launch('markdown-disabled','400x500',target=target)
+        check(disabled, 'open', 'hidden')
+        def with_hash(name, approved):
+            return launch(name,'820x600',target=target,extra=('--markdown-catalog',str(catalog),'--trust-markdown-sha256',approved))
+        untrusted = with_hash('markdown-untrusted','0'*64)
+        check(untrusted,'open','notice')
+        check(untrusted,'preview','notice')
+        approved = with_hash('markdown-approved',digest)
+        wait(lambda:state(approved)['markdown']=='ready')
+        check(approved,'preview','ready')  # cannot skip consent
+        check(approved,'open','choose')
+        check(approved,'preview','choose')  # empty selection
+        check(approved,1,'selected')
+        check(approved,'preview','preview')
+        preview = root/'markdown-preview.png'
+        completed(approved, command(approved,capture_image=str(preview)))
+        wait(lambda:read(approved)['image_ready'] and preview.exists())
+        subprocess.run([bins/'khor-desktop','--verify-image',preview], timeout=15, check=True)
+        check(approved,'cancel','ready')
+        check(approved,'open','choose')
+        check(approved,1,'selected')
+        admin('helper','revoke','markdown.export')
+        check(approved,'preview','notice')
+        admin('package','uninstall','markdown.export')
+        assert not (catalog/'markdown.export').exists()
+
 
 finally:
     errors=[]
@@ -269,4 +317,6 @@ finally:
     if errors:raise errors[0]
 for window in windows:subprocess.run([bins/'khor-desktop','--verify-image',window['image']],check=True,timeout=15)
 result={'passed':True,'native_windows':7,'same_offer_single_winner':True,'actual_effects':4,'node_partial_write_keeps_input':True,'scoped_partial_write_retains_draft_focus':True,'oversize_paste_does_not_execute_old_draft':True,'final_90k_tail_retained':True,'ended_revocation_clears_both_views':True,'live_170k_catchup_seconds':round(catchup_seconds,3),'live_and_ended_scroll_retained':True,'new_output_preserves_scrolled_draft':True,'host_unreachable_expires_old_offer':True,'output_busy_keeps_fresh_write_confirmation':True,'capacity_refusal_keeps_draft_focus_and_backs_off_without_replay':True,'cold_requested_partial_record_recovers':True,'inactive_partial_keeps_draft':True,'inactive_replacement_clears_before_restoration':True,'manual_task_selection_cancels_late_startup':True,'empty_narrow_source_shows_waiting_and_revocation':True,'ordinary_partial_discovery_recovers_once':True,'persistent_bad_rows_stop_and_explicit_retry_recovers':True}
+if sys.argv[3:] == ['--markdown']:
+    result.update(native_windows=len(windows),markdown_preview=True,markdown_save_picker_verified=False)
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
