@@ -215,6 +215,8 @@ fn validate_hint(value: &str) -> Result<Address> {
 #[cfg(feature = "peer-relay")]
 mod service;
 #[cfg(feature = "peer-relay")]
+pub(in crate::peer) use service::read_lease;
+#[cfg(feature = "peer-relay")]
 pub(super) use service::{ClientAdmission, Gateway, Proof};
 #[cfg(feature = "peer-relay")]
 pub use service::{GrantInfo, RelayedTerminal};

@@ -1,9 +1,15 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
-#[cfg(feature = "peer-relay")]
+#[cfg(feature = "carrier")]
 pub mod carrier;
 mod network_events;
 mod policy;
+mod pool_monitor;
+mod pool_trace;
 mod recovery;
+mod request_ack;
+pub use request_ack::RequestAck;
+mod recovery_ack;
+mod recovery_spans;
 #[cfg(all(test, unix))]
 mod recovery_tests;
 mod reprobe;
@@ -122,6 +128,8 @@ pub struct PathInfo {
     pub kind: &'static str,
     pub selected: bool,
     pub on_configured_relay: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configured_relay_index: Option<usize>,
     pub tx_bytes: u64,
     pub rx_bytes: u64,
     pub tx_datagrams: u64,
@@ -138,16 +146,34 @@ fn zero_recoveries(value: &u32) -> bool {
 }
 fn paths(connection: &Connection, config: &NetworkConfig) -> Vec<PathInfo> {
     connection.paths().iter().map(|path| {
-        let stats=path.stats();
-        PathInfo{id:format!("{:?}",path.id()),kind:transport_kind(path.remote_addr()),selected:path.is_selected(),on_configured_relay:matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==config.relay_url()),tx_bytes:stats.udp_tx.bytes,rx_bytes:stats.udp_rx.bytes,tx_datagrams:stats.udp_tx.datagrams,rx_datagrams:stats.udp_rx.datagrams,stream_frames_tx:stats.frame_tx.stream,stream_frames_rx:stats.frame_rx.stream,rtt_ms:stats.rtt.as_secs_f64()*1000.0}
+        let stats = path.stats();
+        PathInfo {
+            id: format!("{:?}", path.id()),
+            kind: transport_kind(path.remote_addr()),
+            selected: path.is_selected(),
+            on_configured_relay: matches!(path.remote_addr(), iroh::TransportAddr::Relay(url) if config.allows_relay(url)),
+            configured_relay_index: match path.remote_addr() {
+                iroh::TransportAddr::Relay(url) => config.relay_index(url),
+                _ => None,
+            },
+            tx_bytes: stats.udp_tx.bytes,
+            rx_bytes: stats.udp_rx.bytes,
+            tx_datagrams: stats.udp_tx.datagrams,
+            rx_datagrams: stats.udp_rx.datagrams,
+            stream_frames_tx: stats.frame_tx.stream,
+            stream_frames_rx: stats.frame_rx.stream,
+            rtt_ms: stats.rtt.as_secs_f64() * 1000.0,
+        }
     }).collect()
 }
 fn transport_kind(address: &iroh::TransportAddr) -> &'static str {
     match address {
         iroh::TransportAddr::Relay(_) => "relay",
         iroh::TransportAddr::Ip(_) => "ip",
-        #[cfg(feature = "peer-relay")]
-        iroh::TransportAddr::Custom(address) if carrier::is_address(address) => "peer_relay",
+        #[cfg(feature = "carrier")]
+        iroh::TransportAddr::Custom(address) if carrier::is_address(address) => {
+            carrier::kind(address).unwrap_or("other")
+        }
         _ => "other",
     }
 }
@@ -292,24 +318,14 @@ impl PeerRelayDialer {
         let hint = match address {
             Address::NativeAuto => {
                 self.config.check_address(address)?;
-                EndpointAddr::new(peer).with_relay_url(
-                    self.config
-                        .relay_url()
-                        .ok_or("relay not configured")?
-                        .clone(),
-                )
+                self.config.with_relay_hints(EndpointAddr::new(peer))?
             }
-            Address::Relay => EndpointAddr::new(peer).with_relay_url(
-                self.config
-                    .relay_url()
-                    .ok_or("relay not configured")?
-                    .clone(),
-            ),
+            Address::Relay => self.config.with_relay_hints(EndpointAddr::new(peer))?,
             Address::Ip(ip) => {
                 self.config.check_address(address)?;
                 let hint = EndpointAddr::new(peer).with_ip_addr(ip);
-                if let Some(url) = self.config.relay_url() {
-                    hint.with_relay_url(url.clone())
+                if self.config.relay_url().is_some() {
+                    self.config.with_relay_hints(hint)?
                 } else {
                     hint
                 }
@@ -572,12 +588,7 @@ impl DirectEndpoint {
                 generation.address = Some(route);
                 generation.isolated.take();
             }
-            let url = self
-                .config
-                .relay_url()
-                .ok_or("relay not configured")?
-                .clone();
-            let hint = EndpointAddr::new(peer).with_relay_url(url);
+            let hint = self.config.with_relay_hints(EndpointAddr::new(peer))?;
             // A route invalidated by peer-relay recovery must not fall back to
             // the primary endpoint. iroh keeps that endpoint's old relay dial
             // eligible, so use a fresh isolated carrier and leave `changed`
@@ -686,12 +697,7 @@ impl DirectEndpoint {
             }
             let mut hint = EndpointAddr::new(peer).with_ip_addr(address);
             if self.config.automatic() {
-                hint = hint.with_relay_url(
-                    self.config
-                        .relay_url()
-                        .ok_or("relay not configured")?
-                        .clone(),
-                );
+                hint = self.config.with_relay_hints(hint)?;
             }
             let (connection, owner) = if self.config.automatic() && (generation.changed || generation.isolated.is_some()) {
                 // An isolated direct hint must never discard the configured Relay.
@@ -953,6 +959,7 @@ async fn build_with_until(
 ) -> Result<Endpoint> {
     config.check_address(bind)?;
     let transport = stream_config(config.automatic());
+    let observer = pool_trace::Observer::new(config);
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .keylog(false)
@@ -962,9 +969,28 @@ async fn build_with_until(
             vec![]
         })
         .clear_address_lookup()
-        .address_lookup(hints)
         .relay_mode(RelayMode::Disabled)
+        .net_report_config(config.net_report_config())
         .transport_config(transport);
+    if config.relay_pool() {
+        builder = builder
+            .hooks(policy::PoolHooks(config.clone()))
+            .relay_pool_recovery();
+    } else {
+        builder = builder.address_lookup(hints);
+    }
+    if let Some(observer) = &observer {
+        builder = builder.hooks(observer.clone());
+    }
+    if config.system_dns_only() {
+        use iroh::dns::{DnsResolver, FallbackMode};
+        builder = builder.dns_resolver(
+            DnsResolver::builder()
+                .with_system_defaults()
+                .with_fallback_mode(FallbackMode::Never)
+                .build(),
+        );
+    }
     if !config.native_automatic() {
         builder = builder.clear_ip_transports();
     }
@@ -986,6 +1012,9 @@ async fn build_with_until(
         .await
         .map_err(|_| std::io::Error::other("network ready deadline at transport_bind"))?
         .map_err(|_| std::io::Error::other("network ready failed at transport_bind"))?;
+    if let Some(observer) = observer {
+        observer.home(&endpoint);
+    }
     if config.relay_url().is_some() {
         let sockets = endpoint.bound_sockets();
         let bound_correctly = match bind {

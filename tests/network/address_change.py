@@ -44,6 +44,10 @@ def main():
     parser.add_argument('--family',choices=('ipv4','ipv6'),required=True)
     parser.add_argument('--case',choices=('stable','rebind','blackhole'),required=True)
     args=parser.parse_args()
+    run_case(args)
+
+
+def run_case(args,*,isolated=None):
     api,confirm_delivery,wait_for_effect=fixture_api()
     if not __debug__ or not sys.platform.startswith('linux') or sys.byteorder!='little':
         raise RuntimeError('G6 real fixture requires Linux little endian without Python -O')
@@ -56,6 +60,10 @@ def main():
     children=[];buffers={};gates=[];flow=None;reserved=None;lab=None;phase='setup';failure=None
     result=dict(passed=False,family=args.family,case=args.case,scope='owned_loopback_nat_rebinding',
                 input_submissions=0,withdrawn_input_submissions=0,nic_change='unmeasured',prefix_change='unmeasured',energy='unmeasured')
+
+    if isolated is not None:
+        isolated.recheck()
+        result.update(isolated.summary())
 
     def text(address):return f'{address[0]}:{address[1]}' if family==socket.AF_INET else f'[{address[0]}]:{address[1]}'
     def parsed(value):
@@ -122,7 +130,8 @@ def main():
         ready=receive(serving,time.monotonic()+8)
         assert ready['id']==bid and len(ready['addresses'])==1
         target=parsed(ready['addresses'][0]);assert target[0]==host
-        flow=AddressFlow(family,client_address,target,second_host='127.0.0.2' if family==socket.AF_INET else None)
+        flow=(AddressFlow(family,client_address,target,second_host='127.0.0.2' if family==socket.AF_INET else None)
+              if isolated is None else isolated.flow(family,client_address,target))
         run('grant-terminal',b,lab.root,aid,session['id'],'write')
         env=gate('caller',target[1]);reserved.close();reserved=None
         client=launch(peer('terminal',a,text(client_address),bid,text(flow.hint),session['id'],session['generation'],'g6-view','write'),env)
@@ -157,6 +166,10 @@ def main():
             result['read_result']='same_primary_connection_business_reply'
         result['read_elapsed_ms']=(time.monotonic()-started)*1000
         result['read_submissions_after_change']=read_sent
+        if isolated is not None:
+            result['tuple_change']=isolated.tuple_proof(flow)
+            if result['tuple_change']['actual_source_address_change']:
+                result['prefix_change']=result['tuple_change']['configured_prefix_relation']
         after=flow.snapshot()
         if args.case!='stable':migration_proof(before,after,blackhole=args.case=='blackhole')
         else:assert after['active']==0 and after['routes'][1]['sent']==after['routes'][1]['received']==0

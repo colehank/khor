@@ -27,6 +27,7 @@ pub struct FallbackTerminal {
     endpoint: Arc<DirectEndpoint>,
     plan: SinglePeerFallback,
     active: Option<RelayedTerminal>,
+    read_choice: super::read_choice::Choice,
 }
 
 // A replacement Peer Relay can require a fresh authenticated carrier and a
@@ -83,7 +84,7 @@ fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 's
         || khor_network::p2p::is_transport_failure(error)
 }
 
-async fn candidate_within_deadline<T, F, Fut>(
+pub(super) async fn candidate_within_deadline<T, F, Fut>(
     deadline: tokio::time::Instant,
     prepare: F,
 ) -> Result<T>
@@ -247,20 +248,31 @@ impl TerminalClient {
             endpoint,
             plan,
             active: None,
+            read_choice: Default::default(),
         })
     }
 }
 impl FallbackTerminal {
+    /// Enable the bounded foreground read-only experiment for this controller.
+    /// The explicitly authorized fallback plan remains the only candidate.
+    pub fn with_foreground_read_choice(mut self) -> Self {
+        self.read_choice.enabled = true;
+        self
+    }
     fn current(&self) -> &TerminalClient {
         self.active
             .as_ref()
             .map_or(&self.primary, |flow| flow.client_ref())
     }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
-        self.current().diagnostics()
+        self.read_choice
+            .diagnostics(&self.primary, &self.plan)
+            .unwrap_or_else(|| self.current().diagnostics())
     }
     pub fn route_evidence(&self) -> khor_network::p2p::RouteEvidence {
-        self.current().route_evidence()
+        self.read_choice
+            .route(&self.primary, &self.plan)
+            .unwrap_or_else(|| self.current().route_evidence())
     }
     pub fn failure_context(&self) -> Option<Value> {
         self.current().failure_context()
@@ -272,18 +284,95 @@ impl FallbackTerminal {
         self.current().keep_alive_at()
     }
     pub async fn keep_alive(&mut self) -> Result<bool> {
-        match self.active.as_mut() {
-            Some(flow) => flow.client().keep_alive().await,
-            None => self.primary.keep_alive().await,
+        self.keep_alive_inner(None).await
+    }
+    pub async fn keep_alive_with_ack(&mut self, ack: &super::super::RequestAck) -> Result<bool> {
+        self.keep_alive_inner(Some(ack)).await
+    }
+    async fn keep_alive_inner(&mut self, ack: Option<&super::super::RequestAck>) -> Result<bool> {
+        let result = match self.active.as_mut() {
+            Some(flow) => match ack {
+                Some(ack) => flow.client().keep_alive_with_ack(ack).await,
+                None => flow.client().keep_alive().await,
+            },
+            None => match ack {
+                Some(ack) => self.primary.keep_alive_with_ack(ack).await,
+                None => self.primary.keep_alive().await,
+            },
+        };
+        if !matches!(result, Ok(true)) {
+            self.read_choice.reset();
         }
+        result
     }
     pub async fn act_foreground(&mut self, action: Action) -> Result<Reply> {
-        let deadline = Instant::now() + REQUEST;
-        tokio::time::timeout_at(
+        self.act_before(action, Instant::now() + REQUEST).await
+    }
+    pub async fn act_before(&mut self, action: Action, deadline: Instant) -> Result<Reply> {
+        // Cancellation of any foreground action invalidates observational work,
+        // without touching the original operation's write/receipt semantics.
+        struct Operation<'a>(&'a mut FallbackTerminal, bool);
+        impl Drop for Operation<'_> {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.read_choice.reset();
+                }
+            }
+        }
+        let deadline = deadline.min(Instant::now() + REQUEST);
+        if Instant::now() >= deadline {
+            return error("terminal request expired");
+        }
+        let mut operation = Operation(self, false);
+        let result = tokio::time::timeout_at(
             (deadline + HANDOFF_GRACE + HANDOFF_OUTER_SLACK).into(),
-            self.act_until(action, deadline),
+            operation.0.act_read_choice(action, deadline),
         )
-        .await?
+        .await;
+        operation.1 = true;
+        match result {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(error)) => {
+                operation.0.read_choice.reset();
+                Err(error)
+            }
+            Err(error) => {
+                operation.0.read_choice.reset();
+                Err(error.into())
+            }
+        }
+    }
+    async fn act_read_choice(&mut self, action: Action, deadline: Instant) -> Result<Reply> {
+        let cursor = match &action {
+            Action::Read { cursor } => Some(*cursor),
+            _ => None,
+        };
+        if let Some(cursor) = cursor.filter(|_| self.active.is_none()) {
+            if let Some(result) = self
+                .read_choice
+                .selected_read(&self.primary, &self.plan, cursor, deadline)
+                .await
+            {
+                return result;
+            }
+        } else {
+            // Input/Receipt and control commands retain their original route,
+            // epoch and G2 behavior. A speed candidate never becomes a writer.
+            self.read_choice.reset();
+        }
+        let result = self.act_until(action, deadline).await;
+        match (&result, cursor) {
+            (Ok(reply), Some(cursor)) if self.active.is_none() => self.read_choice.observe(
+                &self.primary,
+                &self.plan,
+                self.endpoint.clone(),
+                cursor,
+                deadline,
+                reply,
+            ),
+            _ => self.read_choice.reset(),
+        }
+        result
     }
     async fn act_until(&mut self, action: Action, deadline: Instant) -> Result<Reply> {
         if matches!(action, Action::Input { .. }) {
@@ -584,6 +673,7 @@ impl FallbackTerminal {
         Ok(reply)
     }
     pub async fn close(mut self) -> Result<()> {
+        self.read_choice.reset();
         self.primary.close();
         match self.active.take() {
             Some(flow) => flow.close().await,

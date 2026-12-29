@@ -42,11 +42,12 @@ def masked_binary(payload):
 
 
 class RelayGate:
-    def __init__(self):
+    def __init__(self, on_data=None):
         self.listener = socket.socket(); self.listener.bind(('127.0.0.1', 0)); self.listener.listen()
         self.url = 'http://127.0.0.1:%d/' % self.listener.getsockname()[1]
         self.backend = None; self.wedged = False; self.probing = False; self.closed = False
         self.connection_count = 0; self.drop_existing_before = None
+        self.on_data=on_data
         self.data_delay=0; self.drop_from=None; self.data_seen=0
         self.data_dropped = self.control_pongs = 0; self.connections = []; self.errors = []
         self.thread = threading.Thread(target=self.accept, daemon=True); self.thread.start()
@@ -103,7 +104,9 @@ class RelayGate:
                             self.control_pongs += 1
                             continue
                         data_frame=opcode==2 and payload[:1] in [b'\x04',b'\x05',b'\x06',b'\x07']
-                        if data_frame: self.data_seen+=1
+                        if data_frame:
+                            self.data_seen+=1
+                            if self.on_data is not None:self.on_data(from_server,payload)
                         source_blocked=(from_server and self.drop_from is not None and payload[1:33]==self.drop_from)
                         if data_frame and (self.wedged or (self.drop_existing_before is not None and connection_id <= self.drop_existing_before) or source_blocked):
                             self.data_dropped += 1

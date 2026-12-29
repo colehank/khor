@@ -111,6 +111,21 @@ impl Drop for OwnedCarrier {
     }
 }
 
+// Only actual adapter IO end is a failure signal; no idle/quality timer here.
+async fn read_while_carried<T>(
+    reading: impl std::future::Future<Output = Result<T>>,
+    ended: impl std::future::Future<Output = std::io::Result<()>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        result=reading=>result,
+        result=ended=>{
+            let error=match result {Ok(())=>std::io::Error::new(std::io::ErrorKind::BrokenPipe,"peer relay carrier ended during read"),Err(error)=>error};
+            Err(Box::new(error) as _)
+        },
+    }
+}
+
 pub struct RelayedTerminal {
     client: terminal::TerminalClient,
     owned: Option<OwnedCarrier>,
@@ -129,6 +144,32 @@ impl RelayedTerminal {
     }
     pub fn client(&mut self) -> &mut terminal::TerminalClient {
         &mut self.client
+    }
+    /// A pending safe Read must learn actual carrier EOF even while its inner
+    /// QUIC connection has not reached an idle timeout. Writes keep their API.
+    pub async fn read(&mut self, cursor: u64) -> Result<terminal::Reply> {
+        self.read_before(
+            cursor,
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .await
+    }
+    pub async fn read_before(
+        &mut self,
+        cursor: u64,
+        deadline: std::time::Instant,
+    ) -> Result<terminal::Reply> {
+        let attachment = self
+            .owned
+            .as_mut()
+            .and_then(|owned| owned.attachment.as_mut())
+            .ok_or("peer relay carrier unavailable")?;
+        read_while_carried(
+            self.client
+                .act_before(terminal::Action::Read { cursor }, false, deadline),
+            attachment.closed(),
+        )
+        .await
     }
     pub async fn close(mut self) -> Result<()> {
         self.client.close();
@@ -397,10 +438,11 @@ impl PeerHost {
                     epoch: epoch.clone(),
                     terminal_grant: terminal_grant.clone(),
                     deadline,
+                    candidate: Default::default(),
                     live: live.clone(),
                 });
                 let mut inner = self.clone().with_network(NetworkConfig::default());
-                inner.forward_context = Some(proof);
+                inner.forward_context = Some(proof.clone());
                 tokio::time::timeout_at(
                     ready_by,
                     write_header(
@@ -432,6 +474,7 @@ impl PeerHost {
                         result=self.forwarding_watch(actor,&hello,&epoch,deadline)=>result,
                         _=tokio::time::sleep_until(deadline.into())=>error("forwarding expired"),
                         _=outer.closed()=>Ok(()),
+                        _=proof.candidate.expired()=>error("read candidate lease expired"),
                     }
                 }.await;
                 live.store(false, Ordering::Release);
@@ -693,4 +736,62 @@ fn remaining(deadline: Instant) -> Result<u64> {
         return error("forwarding expired");
     }
     Ok(ms.min(MAX_TTL))
+}
+
+#[cfg(test)]
+mod read_end_tests {
+    use super::*;
+    #[tokio::test]
+    async fn real_carrier_end_interrupts_only_pending_read_and_keeps_original_error() {
+        let error = read_while_carried(std::future::pending::<Result<()>>(), async { Ok(()) })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        let error = read_while_carried(
+            async {
+                Err::<(), _>(
+                    Box::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                        as Box<dyn std::error::Error + Send + Sync>,
+                )
+            },
+            std::future::pending::<std::io::Result<()>>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        // A fully validated reply ready with EOF keeps its original result.
+        assert_eq!(
+            read_while_carried(async { Ok(7) }, async { Ok(()) })
+                .await
+                .unwrap(),
+            7
+        );
+    }
+    #[tokio::test]
+    async fn healthy_carrier_does_not_shorten_or_extend_the_original_read_deadline() {
+        let original = async {
+            tokio::time::timeout(Duration::from_millis(10), std::future::pending::<()>()).await?;
+            Result::Ok(())
+        };
+        let error = read_while_carried(original, std::future::pending::<std::io::Result<()>>())
+            .await
+            .unwrap_err();
+        assert!(error.is::<tokio::time::error::Elapsed>());
+        let slow = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Result::Ok(9)
+        };
+        assert_eq!(
+            read_while_carried(slow, std::future::pending::<std::io::Result<()>>())
+                .await
+                .unwrap(),
+            9
+        );
+    }
 }

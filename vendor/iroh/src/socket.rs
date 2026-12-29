@@ -247,6 +247,7 @@ pub(crate) struct StaticConfig {
     #[debug("Arc<dyn TokenStore>")]
     pub(crate) token_store: Arc<dyn TokenStore>,
     pub(crate) transport_config: QuicTransportConfig,
+    pub(crate) relay_pool_recovery: bool,
 }
 
 impl StaticConfig {
@@ -730,12 +731,36 @@ enum UpdateReason {
     LinkChangeMajor,
     LinkChangeMinor,
     RelayMapChange,
+    RelayPoolHomeLost,
 }
 
 impl UpdateReason {
     fn is_major(self) -> bool {
         matches!(self, Self::LinkChangeMajor | Self::RelayMapChange)
     }
+    fn coalesce(self, next: Self) -> Self {
+        if self == Self::RelayPoolHomeLost || next == Self::RelayPoolHomeLost {
+            if self.is_major() {
+                self
+            } else if next.is_major() {
+                next
+            } else {
+                Self::RelayPoolHomeLost
+            }
+        } else {
+            // Preserve the previous last-wins behavior outside this opt-in reason.
+            next
+        }
+    }
+}
+
+fn pool_home_lost(previous: &[RelayStatus], current: &[RelayStatus]) -> bool {
+    current.iter().any(|now| {
+        !now.is_connected()
+            && previous
+                .iter()
+                .any(|was| was.url() == now.url() && was.is_connected())
+    })
 }
 
 impl DirectAddrUpdateState {
@@ -766,7 +791,10 @@ impl DirectAddrUpdateState {
                 self.run(why, if_state, net_reporter);
             }
             Err(_) => {
-                let _ = self.want_update.insert(why);
+                self.want_update = Some(
+                    self.want_update
+                        .map_or(why, |pending| pending.coalesce(why)),
+                );
             }
         }
     }
@@ -810,6 +838,9 @@ impl DirectAddrUpdateState {
         self.sock.metrics.net_report.portmap_attempts.inc();
         self.port_mapper.procure_mapping();
 
+        if why == UpdateReason::RelayPoolHomeLost {
+            net_reporter.request_full_report();
+        }
         trace!("requesting net_report report");
         let sock = self.sock.clone();
 
@@ -926,6 +957,10 @@ impl EndpointInner {
             })
             .next()
             .unwrap_or_else(RelayMap::empty);
+
+        if static_config.relay_pool_recovery && !(2..=4).contains(&relay_map.len()) {
+            bail!(BindError::InvalidTransportConfig);
+        }
 
         let ipv6_reported = Arc::new(AtomicBool::new(false));
 
@@ -1100,6 +1135,7 @@ impl EndpointInner {
             transports_network_change,
             direct_addr_done_rx,
             call_notify_quic_network_change: None,
+            relay_pool_recovery: static_config.relay_pool_recovery,
         };
         // Initialize addresses
         #[cfg(not(wasm_browser))]
@@ -1416,6 +1452,15 @@ impl EndpointInner {
         path: noq_proto::PathId,
         expires: n0_future::time::Instant,
     ) -> bool {
+        let pool_relays = if self.static_config.relay_pool_recovery {
+            let urls = self.relay_map.urls::<Vec<_>>();
+            if urls.is_empty() || urls.len() > 4 {
+                return false;
+            }
+            Some(urls)
+        } else {
+            None
+        };
         let (reply, rx) = oneshot::channel();
         let Some(actor) = self.remote_actors.get(&id) else {
             return false;
@@ -1429,6 +1474,7 @@ impl EndpointInner {
                         path,
                         expires,
                         reply,
+                        pool_relays,
                     })
                     .await
                     .is_err()
@@ -1610,6 +1656,7 @@ struct Actor {
     /// until the gateway appears. Once it does, we notify immediately.
     /// After 5s total we notify anyway even without a gateway.
     call_notify_quic_network_change: Option<PendingNetworkChangeNotify>,
+    relay_pool_recovery: bool,
 }
 
 impl Actor {
@@ -1631,6 +1678,14 @@ impl Actor {
         let mut portmap_watcher_closed = false;
 
         let mut net_report_watcher = self.sock.net_report.watch();
+        let mut pool_home = self
+            .relay_pool_recovery
+            .then(|| self.sock.home_relay_status());
+        let mut previous_pool_home = pool_home
+            .as_mut()
+            .map(|watcher| watcher.get())
+            .unwrap_or_default();
+        let mut pool_home_closed = false;
 
         // ensure we are doing an initial publish of our addresses
         self.sock.publish_my_addr();
@@ -1680,6 +1735,21 @@ impl Actor {
                         Err(_) => {
                             warn!("local addr watcher stopped");
                         }
+                    }
+                }
+                home = async {
+                    match pool_home.as_mut() {
+                        Some(watcher) => watcher.updated().await,
+                        None => std::future::pending().await,
+                    }
+                }, if self.relay_pool_recovery && !pool_home_closed => {
+                    match home {
+                        Ok(current) => {
+                            let lost = pool_home_lost(&previous_pool_home, &current);
+                            previous_pool_home = current;
+                            if lost { self.re_stun(UpdateReason::RelayPoolHomeLost); }
+                        }
+                        Err(_) => { pool_home_closed = true; }
                     }
                 }
                 report = net_report_watcher.updated() => {
@@ -2301,6 +2371,73 @@ mod tests {
 
     const ALPN: &[u8] = b"n0/test/1";
 
+    #[test]
+    fn pool_home_loss_is_one_established_same_origin_transition() {
+        use super::{RelayStatus, pool_home_lost, transports::RelayConnectionState};
+        let first: iroh_base::RelayUrl = "http://127.0.0.1:4011/".parse().unwrap();
+        let second: iroh_base::RelayUrl = "http://127.0.0.1:4012/".parse().unwrap();
+        let up = RelayStatus::new(first.clone(), RelayConnectionState::Connected);
+        let retry = RelayStatus::new(first.clone(), RelayConnectionState::Connecting);
+        let down = RelayStatus::new(
+            first,
+            RelayConnectionState::Disconnected { last_failure: None },
+        );
+        let changed = RelayStatus::new(second, RelayConnectionState::Connecting);
+        assert!(pool_home_lost(
+            std::slice::from_ref(&up),
+            std::slice::from_ref(&down)
+        ));
+        assert!(pool_home_lost(
+            std::slice::from_ref(&up),
+            std::slice::from_ref(&retry)
+        ));
+        assert!(!pool_home_lost(
+            std::slice::from_ref(&retry),
+            std::slice::from_ref(&down)
+        ));
+        assert!(!pool_home_lost(
+            std::slice::from_ref(&down),
+            std::slice::from_ref(&retry)
+        ));
+        assert!(!pool_home_lost(
+            std::slice::from_ref(&up),
+            std::slice::from_ref(&up)
+        ));
+        assert!(!pool_home_lost(
+            std::slice::from_ref(&up),
+            std::slice::from_ref(&changed)
+        ));
+        assert!(!pool_home_lost(std::slice::from_ref(&up), &[]));
+        assert!(!pool_home_lost(&[], std::slice::from_ref(&down)));
+    }
+
+    #[test]
+    fn pool_full_report_pending_coalesces_without_changing_legacy_order() {
+        use super::UpdateReason::*;
+        for ordinary in [
+            None,
+            Periodic,
+            PortmapUpdated,
+            LinkChangeMinor,
+            RelayMapChange,
+            LinkChangeMajor,
+        ] {
+            assert_eq!(ordinary.coalesce(Periodic), Periodic);
+            let expected = if ordinary.is_major() {
+                ordinary
+            } else {
+                RelayPoolHomeLost
+            };
+            assert_eq!(ordinary.coalesce(RelayPoolHomeLost), expected);
+            assert_eq!(RelayPoolHomeLost.coalesce(ordinary), expected);
+        }
+        assert_eq!(
+            RelayPoolHomeLost.coalesce(RelayPoolHomeLost),
+            RelayPoolHomeLost
+        );
+        assert!(!RelayPoolHomeLost.is_major());
+    }
+
     fn default_options(rng: &mut impl CryptoRng) -> Options {
         let crypto_provider = default_provider();
         let secret_key = SecretKey::from_bytes(&rng.random());
@@ -2316,6 +2453,7 @@ mod tests {
             token_key: Arc::new(RustlsTokenKey::new(rng, &crypto_provider).unwrap()),
             token_store: Arc::new(noq::TokenMemoryCache::default()),
             transport_config: QuicTransportConfig::default(),
+            relay_pool_recovery: false,
         };
         let server_config = static_config.create_server_config(vec![]);
         Options {
@@ -2732,6 +2870,7 @@ mod tests {
             token_key: Arc::new(RustlsTokenKey::new(&mut rand::rng(), &crypto_provider).unwrap()),
             token_store: Arc::new(noq::TokenMemoryCache::default()),
             transport_config: QuicTransportConfig::default(),
+            relay_pool_recovery: false,
         };
         let server_config = static_config.create_server_config(vec![ALPN.to_vec()]);
 

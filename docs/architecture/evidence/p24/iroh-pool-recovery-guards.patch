@@ -1,0 +1,22 @@
+diff --git a/src/socket.rs b/src/socket.rs
+index 79d4d8981..6ac8980d4 100644
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -1454,0 +1455,9 @@ impl EndpointInner {
++        let pool_relays = if self.static_config.relay_pool_recovery {
++            let urls = self.relay_map.urls::<Vec<_>>();
++            if urls.is_empty() || urls.len() > 4 {
++                return false;
++            }
++            Some(urls)
++        } else {
++            None
++        };
+@@ -1468,6 +1477 @@ impl EndpointInner {
+-                        pool_relays: if self.static_config.relay_pool_recovery {
+-                            let urls = self.relay_map.urls::<Vec<_>>();
+-                            (urls.len() <= 4).then_some(urls)
+-                        } else {
+-                            None
+-                        },
++                        pool_relays,

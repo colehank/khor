@@ -5,6 +5,11 @@ mod business_evidence;
 mod fallback;
 mod lease;
 #[cfg(feature = "peer-relay")]
+mod read_choice;
+mod read_completion;
+#[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
+mod read_delivery;
+#[cfg(feature = "peer-relay")]
 pub use fallback::{FallbackTerminal, SinglePeerFallback};
 use khor_protocol as local;
 use serde_json::{Value, json};
@@ -14,11 +19,20 @@ use std::{collections::BTreeMap, fs::File, path::PathBuf, sync::Mutex, time::Ins
 #[allow(dead_code)]
 fn trace_operation(action: &Action) -> local::input_trace::Operation {
     match action {
+        Action::Read { .. } => local::input_trace::Operation::Read,
         Action::WriteReady => local::input_trace::Operation::WriteReady,
         Action::Input { .. } => local::input_trace::Operation::Input,
         Action::Receipt { .. } => local::input_trace::Operation::Receipt,
         _ => local::input_trace::Operation::Other,
     }
+}
+
+#[cfg(feature = "peer-relay")]
+fn candidate_connection_allowed(
+    mut writers: impl Iterator<Item = usize>,
+    connection: usize,
+) -> bool {
+    !writers.any(|owner| owner == connection)
 }
 
 const FRAME: usize = 8192;
@@ -449,6 +463,8 @@ struct Request {
     progress: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     renew: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    candidate_lease_ms: Option<u64>,
 }
 struct ResponseCheck {
     scope: Scope,
@@ -520,6 +536,15 @@ pub(super) fn session(runtime: &Path, id: &str) -> Result<local::Session> {
         return error("session identity mismatch");
     }
     Ok(session)
+}
+
+// A single nonblocking poll, only after an identified safe renewal's actual
+// response/progress write failed. No protocol, business or timeout error enters
+// this exception; unknown/unparsed requests retain the original close behavior.
+fn cancelled_renewal_reply(send: &khor_network::p2p::SendStream) -> bool {
+    let mut stopped = std::pin::pin!(send.stopped());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    matches!(stopped.as_mut().poll(&mut cx),std::task::Poll::Ready(Ok(Some(code))) if u64::from(code)==1)
 }
 impl PeerHost {
     /// Explicit local administration. This does not grant arbitrary Runtime access.
@@ -658,6 +683,8 @@ impl PeerHost {
                 writable: false,
                 write_view: false,
                 recovery_version: false,
+                #[cfg(feature = "peer-relay")]
+                read_candidate_lease_supported: false,
                 write_epoch: None,
                 phase: "connected",
                 lease: Mutex::new(None),
@@ -669,7 +696,7 @@ impl PeerHost {
         .await
         .map_err(|_| std::io::Error::other("network deadline at peer_connect"))?
     }
-    #[cfg(feature = "peer-relay")]
+    #[cfg(any(feature = "peer-relay", all(feature = "ssh-carrier", unix)))]
     pub(super) async fn terminal_connect_carrier(
         &self,
         endpoint: &khor_network::p2p::carrier::CarrierEndpoint,
@@ -687,6 +714,8 @@ impl PeerHost {
             writable: false,
             write_view: false,
             recovery_version: false,
+            #[cfg(feature = "peer-relay")]
+            read_candidate_lease_supported: false,
             write_epoch: None,
             phase: "connected",
             lease: Mutex::new(None),
@@ -723,6 +752,8 @@ impl PeerHost {
                     retiring: false,
                 },
             );
+        #[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
+        let mut read_delivery: Option<read_delivery::Observer> = None;
         loop {
             self.network.check_connection(connection)?;
             let (mut send, mut recv) = tokio::time::timeout_at(
@@ -740,7 +771,13 @@ impl PeerHost {
             let operation_deadline = self
                 .forward_deadline()
                 .map_or(operation_deadline, |until| operation_deadline.min(until));
-            tokio::time::timeout_at(operation_deadline.into(), async {
+            #[cfg(all(feature = "ssh-carrier", unix))]
+            let operation_deadline = self.ssh_scope.as_ref().map_or(operation_deadline, |scope| {
+                operation_deadline.min(scope.until)
+            });
+            let mut safe_renewal = false;
+            let mut cancelled_response_write = false;
+            let stream_result = tokio::time::timeout_at(operation_deadline.into(), async {
                 let bytes = recv.read_to_end(FRAME).await?;
                 let request: Request = serde_json::from_slice(&bytes)?;
                 if request.version != VERSION {
@@ -751,6 +788,8 @@ impl PeerHost {
                 local::qa_input_trace_scope!(server_trace_kind, trace_operation(&request.action));
                 #[cfg(feature = "peer-relay")]
                 self.check_forward_scope(peer, &request.scope)?;
+                #[cfg(all(feature = "ssh-carrier", unix))]
+                self.check_ssh_scope(peer, &request.scope)?;
                 let detach = matches!(request.action, Action::Detach);
                 let attach = matches!(request.action, Action::Attach { .. });
                 let renewing = request.renew;
@@ -762,6 +801,7 @@ impl PeerHost {
                 {
                     return error("renewal must use a safe operation");
                 }
+                safe_renewal = matches!(request.action, Action::KeepAlive) && renewing.is_some();
                 let scope_due = gateway
                     .active
                     .lock()
@@ -803,6 +843,8 @@ impl PeerHost {
                 if framed && matches!(request.action, Action::Attach { .. } | Action::Detach) {
                     return error("progress requires an established view");
                 }
+                let read_check = matches!(&request.action, Action::Read { .. })
+                    .then(|| ResponseCheck::of(&request));
                 let check = framed.then(|| ResponseCheck::of(&request));
                 // A guessed scope, a fresh attach or a random grant must get
                 // the same opaque failure, including for a missing session.
@@ -821,6 +863,12 @@ impl PeerHost {
                     });
                     (known || recovery).then(|| ResponseCheck::of(&request))
                 });
+                #[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
+                if prior.is_some()
+                    && let Some(observer) = &read_delivery
+                {
+                    observer.progress();
+                }
                 #[cfg(feature = "peer-relay")]
                 let forward_scope = self.forward_context.as_ref().map(|_| request.scope.clone());
                 let value = match tokio::time::timeout_at(
@@ -834,6 +882,7 @@ impl PeerHost {
                                 check,
                                 deadline,
                                 &live,
+                                false,
                             )
                             .await?;
                             local::qa_input_trace!(server_trace_kind, ResponseEnd);
@@ -856,6 +905,7 @@ impl PeerHost {
                                 check,
                                 deadline,
                                 &live,
+                                false,
                             )
                             .await?;
                             local::qa_input_trace!(server_trace_kind, ResponseEnd);
@@ -865,7 +915,11 @@ impl PeerHost {
                 )
                 .await
                 {
-                    Ok(value) => value?,
+                    Ok(Ok(value)) => value,
+                    Ok(Err(error)) => {
+                        cancelled_response_write = safe_renewal && cancelled_renewal_reply(&send);
+                        return Err(error);
+                    }
                     Err(_) => error("terminal operation expired; input outcome may be unknown"),
                 };
                 let value = match value {
@@ -895,6 +949,30 @@ impl PeerHost {
                 if let Some(scope) = forward_scope {
                     self.forward_response_allowed(peer, scope, deadline, live.clone())
                         .await?;
+                }
+                let value = if value.is_ok()
+                    && let Some(check) = &read_check
+                {
+                    match self
+                        .terminal_response_allowed(
+                            peer,
+                            connection.stable_id(),
+                            check,
+                            deadline,
+                            &live,
+                            true,
+                        )
+                        .await
+                    {
+                        Ok(()) => value,
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    value
+                };
+                #[cfg(all(feature = "ssh-carrier", unix))]
+                if let Some(check) = &read_check {
+                    self.check_ssh_scope(peer, &check.scope)?;
                 }
                 let reply = match value {
                     Ok(mut value) => {
@@ -934,24 +1012,85 @@ impl PeerHost {
                     return error("terminal reply oversized");
                 }
                 if framed {
-                    send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
+                    let sent = send.write_all(&(bytes.len() as u32).to_be_bytes()).await;
+                    if let Err(error) = sent {
+                        cancelled_response_write = safe_renewal && cancelled_renewal_reply(&send);
+                        return Err(error.into());
+                    }
                 }
-                send.write_all(&bytes).await?;
-                send.finish()?;
+                let sent = send.write_all(&bytes).await;
+                if let Err(error) = sent {
+                    cancelled_response_write = safe_renewal && cancelled_renewal_reply(&send);
+                    return Err(error.into());
+                }
+                if let Err(error) = send.finish() {
+                    cancelled_response_write = safe_renewal && cancelled_renewal_reply(&send);
+                    return Err(error.into());
+                }
                 // Detach can remove the final surviving view of a multiplexed
                 // connection. Keep Pending until that reply is acknowledged,
                 // before it can close the otherwise superseded connection.
                 if (budget.exhausted() || detach) && send.stopped().await?.is_some() {
                     return error("reply stopped");
                 }
+                #[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
+                if read_delivery::observes(
+                    self.scoped_read_transport(),
+                    reply.ok && read_check.is_some(),
+                ) {
+                    let observer = read_delivery.get_or_insert_with(|| {
+                        let original = connection.clone();
+                        let reason = self.scoped_read_close_reason();
+                        read_delivery::Observer::new(move || {
+                            original.close(1u32.into(), reason);
+                        })
+                    });
+                    observer.arm(deadline, async move {
+                        // QUIC ACK/STOP/reset is transport evidence only.
+                        let _ = send.stopped().await;
+                    });
+                }
                 Result::Ok(())
             })
-            .await??;
+            .await;
+            match stream_result {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) if safe_renewal && cancelled_response_write && !budget.exhausted() => {}
+                Ok(Err(error)) => return Err(error),
+                Err(error) => return Err(error.into()),
+            }
             if budget.exhausted() {
                 break;
             }
         }
         Ok(())
+    }
+    #[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
+    fn scoped_read_transport(&self) -> bool {
+        #[cfg(all(feature = "peer-relay", feature = "ssh-carrier", unix))]
+        {
+            self.forward_context.is_some() || self.ssh_scope.is_some()
+        }
+        #[cfg(all(feature = "peer-relay", not(all(feature = "ssh-carrier", unix))))]
+        {
+            self.forward_context.is_some()
+        }
+        #[cfg(all(not(feature = "peer-relay"), feature = "ssh-carrier", unix))]
+        {
+            self.ssh_scope.is_some()
+        }
+        #[cfg(all(not(feature = "peer-relay"), not(all(feature = "ssh-carrier", unix))))]
+        {
+            false
+        }
+    }
+    #[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
+    fn scoped_read_close_reason(&self) -> &'static [u8] {
+        #[cfg(all(feature = "ssh-carrier", unix))]
+        if self.ssh_scope.is_some() {
+            return b"SSH read response unacknowledged";
+        }
+        b"forwarded read response unacknowledged"
     }
     async fn confirm_lost_grant(&self, peer: DeviceId, prior: ResponseCheck) -> Result<bool> {
         let permit = self.io.clone().acquire_owned().await?;
@@ -1001,8 +1140,13 @@ impl PeerHost {
         request: &ResponseCheck,
         deadline: Instant,
         live: &Arc<std::sync::atomic::AtomicBool>,
+        require_read_view: bool,
     ) -> Result<()> {
-        let permit = self.io.clone().acquire_owned().await?;
+        let permit = if require_read_view {
+            tokio::time::timeout_at(deadline.into(), self.io.clone().acquire_owned()).await??
+        } else {
+            self.io.clone().acquire_owned().await?
+        };
         let store = self.store.clone();
         let node = self.id;
         let gateway = self.terminal.clone().ok_or("terminal disabled")?;
@@ -1036,18 +1180,38 @@ impl PeerHost {
             {
                 return error("terminal authorization changed");
             }
-            if write {
+            if write || require_read_view {
                 let active = gateway
                     .active
                     .lock()
                     .map_err(|_| "writer registry poisoned")?;
-                if !active.writers.get(&scope.session).is_some_and(|w| {
-                    w.connection == connection
-                        && w.view.attachment == scope.attachment
-                        && Some(&w.view.grant) == grant.as_ref()
-                }) {
+                if require_read_view {
+                    read_completion::current_view(
+                        &active,
+                        connection,
+                        &View::new(
+                            &scope,
+                            grant.as_deref().ok_or("read grant missing")?,
+                            peer,
+                            false,
+                        ),
+                        Instant::now(),
+                    )?;
+                }
+                if write
+                    && !active.writers.get(&scope.session).is_some_and(|w| {
+                        w.connection == connection
+                            && w.view.attachment == scope.attachment
+                            && Some(&w.view.grant) == grant.as_ref()
+                    })
+                {
                     return error("writer superseded");
                 }
+            }
+            if require_read_view
+                && (Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire))
+            {
+                return error("read response expired or cancelled");
             }
             Ok(())
         })
@@ -1265,6 +1429,34 @@ impl PeerHost {
         let permit = self.io.clone().acquire_owned().await?;
         #[cfg(feature = "peer-relay")]
         let forwarding = self.forward_enforcement()?;
+        let pure_read = matches!(&request.action, Action::Read { .. });
+        let read_completion = if pure_read {
+            let active = gateway
+                .active
+                .lock()
+                .map_err(|_| "writer registry poisoned")?;
+            Some(read_completion::Completion::capture(
+                &active,
+                peer,
+                connection,
+                request.scope.clone(),
+                request.grant.clone().ok_or("stale grant")?,
+                deadline,
+                live.clone(),
+            )?)
+        } else {
+            None
+        };
+        let candidate_supported = {
+            #[cfg(feature = "peer-relay")]
+            {
+                self.read_candidate_leases_enabled()
+            }
+            #[cfg(not(feature = "peer-relay"))]
+            {
+                false
+            }
+        };
         let value = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _session = session_lock;
@@ -1295,6 +1487,30 @@ impl PeerHost {
             if current.generation != request.scope.generation {
                 return error("stale generation");
             }
+            #[cfg(feature = "peer-relay")]
+            if request.candidate_lease_ms.is_some() {
+                let active = gateway.active.lock().map_err(|_| "writer registry poisoned")?;
+                if !candidate_connection_allowed(active.writers.values().map(|v| v.connection), connection) {
+                    return error("an existing writer carrier cannot become a read candidate");
+                }
+            }
+            let _candidate_validation: Option<Value> = {
+                #[cfg(feature = "peer-relay")]
+                {
+                    match &forwarding {
+                        Some(check) => check.candidate_request(connection, &request.scope, &grant.id, &request.action, request.candidate_lease_ms)?.map(|ack| ack.value()),
+                        None => {
+                            if request.candidate_lease_ms.is_some() { return error("read candidate requires explicit forwarding"); }
+                            None
+                        }
+                    }
+                }
+                #[cfg(not(feature = "peer-relay"))]
+                {
+                    if request.candidate_lease_ms.is_some() { return error("read candidate lease unsupported"); }
+                    None
+                }
+            };
             gateway
                 .active
                 .lock()
@@ -1311,6 +1527,10 @@ impl PeerHost {
                 if write && !grant.writable {
                     return error("read-only grant");
                 }
+                #[cfg(feature = "peer-relay")]
+                let mut candidate_ack: Option<Value> = None;
+                #[cfg(not(feature = "peer-relay"))]
+                let candidate_ack: Option<Value> = None;
                 if write {
                     if grant
                         .attachment
@@ -1412,17 +1632,29 @@ impl PeerHost {
                     drop(active);
                     close_superseded(close);
                 } else {
-                    gateway
-                        .active
-                        .lock()
-                        .map_err(|_| "writer registry poisoned")?
-                        .add_view(
-                            connection,
-                            View::new(&request.scope, &grant.id, peer, false),
-                            false,
-                        )?;
+                    let mut active = gateway.active.lock().map_err(|_| "writer registry poisoned")?;
+                    let view = View::new(&request.scope, &grant.id, peer, false);
+                    let mut publish_view = || {
+                        if request.candidate_lease_ms.is_some() && (Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire)) {
+                            return error("attachment cancelled before publication");
+                        }
+                        #[cfg(feature = "peer-relay")]
+                        if request.candidate_lease_ms.is_some() && !candidate_connection_allowed(active.writers.values().map(|v| v.connection), connection) {
+                            return error("an existing writer carrier cannot become a read candidate");
+                        }
+                        active.add_view(connection, view.clone(), false)
+                    };
+                    #[cfg(feature = "peer-relay")]
+                    if let Some(check) = &forwarding {
+                        candidate_ack = check.publish_candidate(connection, &request.scope, &grant.id, request.candidate_lease_ms, publish_view)?.map(|ack| ack.value());
+                    } else { publish_view()?; }
+                    #[cfg(not(feature = "peer-relay"))]
+                    publish_view()?;
                 }
-                return Ok(json!({"session":current.public(),"grant":grant.id,"writable":write,"recovery_version":1,"write_epoch":write_epoch}));
+                let mut reply = json!({"session":current.public(),"grant":grant.id,"writable":write,"recovery_version":1,"write_epoch":write_epoch});
+                if candidate_supported { reply["read_candidate_lease_version"] = json!(1); }
+                if let Some(ack) = candidate_ack { reply["read_candidate_lease"] = ack; }
+                return Ok(reply);
             }
             if request.grant.as_deref() != Some(&grant.id) {
                 return error("stale grant");
@@ -1526,7 +1758,7 @@ impl PeerHost {
             let output = matches!(op, local::Op::Read { .. });
             // Capacity may be occupied by a slow durable receipt publication.
             // Do not hold authorization serialization across this readonly IPC.
-            let _session = if preflight {
+            let _session = if preflight || pure_read {
                 drop(_session);
                 None
             } else {
@@ -1569,11 +1801,6 @@ impl PeerHost {
                     return error("read cancelled");
                 }
                 output.input_ready = None;
-                gateway
-                    .active
-                    .lock()
-                    .map_err(|_| "writer registry poisoned")?
-                    .add_view(connection, View::new(scope, &grant.id, peer, false), true)?;
                 Ok(serde_json::to_value(output)?)
             } else {
                 Ok(serde_json::to_value(serde_json::from_value::<
@@ -1582,6 +1809,9 @@ impl PeerHost {
             }
         })
         .await??;
+        if let Some(proof) = read_completion {
+            self.complete_observed_read(proof).await?;
+        }
         if let Some((scope, grant, live)) = recheck {
             local::qa_input_trace!(
                 local::input_trace::Operation::WriteReady,
@@ -1652,6 +1882,8 @@ pub struct TerminalClient {
     writable: bool,
     write_view: bool,
     recovery_version: bool,
+    #[cfg(feature = "peer-relay")]
+    read_candidate_lease_supported: bool,
     write_epoch: Option<String>,
     phase: &'static str,
     lease: Mutex<Option<lease::Client>>,
@@ -1686,9 +1918,15 @@ impl TerminalClient {
         })
     }
     pub async fn keep_alive(&mut self) -> Result<bool> {
+        self.keep_alive_inner(None).await
+    }
+    pub async fn keep_alive_with_ack(&mut self, ack: &super::RequestAck) -> Result<bool> {
+        self.keep_alive_inner(Some(ack)).await
+    }
+    async fn keep_alive_inner(&mut self, ack: Option<&super::RequestAck>) -> Result<bool> {
         let scope = self.scope.clone().ok_or("not attached")?;
         let reply = self
-            .exchange(
+            .exchange_observed_with_ack(
                 Request {
                     resume_epoch: None,
                     progress: false,
@@ -1699,8 +1937,12 @@ impl TerminalClient {
                     action: Action::KeepAlive,
                     within_ms: 5000,
                     renew: Some(self.write_view),
+                    candidate_lease_ms: None,
                 },
                 Instant::now() + REQUEST,
+                None,
+                false,
+                ack,
             )
             .await?;
         if !reply.ok
@@ -1710,6 +1952,10 @@ impl TerminalClient {
             lease.heartbeat = false;
         }
         Ok(reply.ok)
+    }
+    #[cfg(all(test, feature = "ssh-carrier", unix))]
+    pub(in crate::peer) fn component_connection_marker(&self) -> usize {
+        self.connection.stable_id()
     }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
         let mut diagnostics = self.connection.diagnostics();
@@ -1727,7 +1973,22 @@ impl TerminalClient {
         self.connection.transport()
     }
     pub async fn attach(&mut self, scope: Scope, write: bool, resume: bool) -> Result<Reply> {
+        self.attach_inner(scope, write, resume, None, Instant::now() + REQUEST)
+            .await
+    }
+    async fn attach_inner(
+        &mut self,
+        scope: Scope,
+        write: bool,
+        resume: bool,
+        candidate_lease_ms: Option<u64>,
+        deadline: Instant,
+    ) -> Result<Reply> {
         scope.validate()?;
+        #[cfg(feature = "peer-relay")]
+        {
+            self.read_candidate_lease_supported = false;
+        }
         self.scope = None;
         self.grant = None;
         self.writable = false;
@@ -1744,8 +2005,9 @@ impl TerminalClient {
                     resume_epoch: None,
                     progress: false,
                     renew: None,
+                    candidate_lease_ms,
                 },
-                Instant::now() + REQUEST,
+                deadline,
             )
             .await?;
         if reply.ok {
@@ -1758,9 +2020,54 @@ impl TerminalClient {
             self.write_view = self.writable;
             self.scope = Some(scope);
             self.recovery_version = reply.value["recovery_version"] == 1;
+            #[cfg(feature = "peer-relay")]
+            {
+                self.read_candidate_lease_supported =
+                    reply.value["read_candidate_lease_version"] == 1;
+            }
             self.write_epoch = reply.value["write_epoch"].as_str().map(str::to_owned);
         }
         Ok(reply)
+    }
+    #[cfg(feature = "peer-relay")]
+    pub(super) async fn attach_read_candidate(
+        &mut self,
+        scope: Scope,
+        deadline: Instant,
+        lease_until: Instant,
+    ) -> Result<(Reply, Instant)> {
+        let started = Instant::now();
+        let requested = lease_until
+            .saturating_duration_since(started)
+            .as_millis()
+            .min(u128::from(peer_relay::read_lease::MAX_MS)) as u64;
+        if requested == 0 || started >= deadline {
+            return error("read candidate lease expired before Attach");
+        }
+        let reply = self
+            .attach_inner(scope, false, false, Some(requested), deadline)
+            .await?;
+        let ack = &reply.value["read_candidate_lease"];
+        let remaining = ack["within_ms"]
+            .as_u64()
+            .ok_or("read candidate lease acknowledgement missing")?;
+        if !reply.ok
+            || reply.value["writable"] != false
+            || self.write_view
+            || self.write_epoch.is_some()
+            || ack["version"] != 1
+            || ack["readonly"] != true
+            || remaining == 0
+            || remaining > requested
+            || !self.read_candidate_lease_supported
+        {
+            return error("read candidate lease acknowledgement invalid");
+        }
+        let until = lease_until.min(started + Duration::from_millis(remaining));
+        if Instant::now() >= until || Instant::now() >= deadline {
+            return error("read candidate lease acknowledgement expired");
+        }
+        Ok((reply, until))
     }
     /// Prepare once using the executor's current high-water mark. Fence
     /// locally before the only write attempt. The closure must never send.
@@ -1819,8 +2126,25 @@ impl TerminalClient {
         self.act_mode(action, true).await
     }
     async fn act_mode(&mut self, action: Action, foreground: bool) -> Result<Reply> {
-        let deadline = Instant::now() + REQUEST;
-        tokio::time::timeout(REQUEST, self.act_within(action, deadline, foreground)).await?
+        self.act_before(action, foreground, Instant::now() + REQUEST)
+            .await
+    }
+    /// A caller may only shorten the ordinary request budget, never extend it.
+    pub async fn act_before(
+        &mut self,
+        action: Action,
+        foreground: bool,
+        deadline: Instant,
+    ) -> Result<Reply> {
+        let deadline = deadline.min(Instant::now() + REQUEST);
+        if Instant::now() >= deadline {
+            return error("terminal request expired");
+        }
+        tokio::time::timeout_at(
+            deadline.into(),
+            self.act_within(action, deadline, foreground),
+        )
+        .await?
     }
     async fn act_within(
         &mut self,
@@ -1892,6 +2216,7 @@ impl TerminalClient {
                         resume_epoch: None,
                         progress: false,
                         renew: self.renewal_request(2),
+                        candidate_lease_ms: None,
                     },
                     deadline,
                     observer,
@@ -1931,6 +2256,7 @@ impl TerminalClient {
                     resume_epoch: None,
                     progress: false,
                     renew: renewal,
+                    candidate_lease_ms: None,
                 },
                 deadline,
                 observer,
@@ -1992,6 +2318,10 @@ impl TerminalClient {
         let next = self.connection.redial_until(deadline.into()).await?;
         self.host.authorize(next.remote_id()).await?;
         self.connection = next;
+        #[cfg(feature = "peer-relay")]
+        {
+            self.read_candidate_lease_supported = false;
+        }
         self.business_generation = self.business_generation.saturating_add(1);
         if let Ok(mut sample) = self.business_evidence.lock() {
             *sample = None;
@@ -2004,6 +2334,7 @@ impl TerminalClient {
         self.exchange(
             Request {
                 renew: None,
+                candidate_lease_ms: None,
 
                 version: VERSION,
                 scope,
@@ -2052,6 +2383,10 @@ impl TerminalClient {
             return error("recovery authenticated subject or target changed");
         }
         self.writable = false;
+        #[cfg(feature = "peer-relay")]
+        {
+            self.read_candidate_lease_supported = false;
+        }
         self.phase = "restore";
         // A retired carrier can need a short window to unregister its writer.
         // Keep that handoff retry bounded independently of the outer request
@@ -2072,6 +2407,7 @@ impl TerminalClient {
                         resume_epoch: binding.write_epoch.clone(),
                         progress: false,
                         renew: None,
+                        candidate_lease_ms: None,
                     },
                     deadline,
                 )
@@ -2083,6 +2419,11 @@ impl TerminalClient {
                 self.write_view = binding.write_view;
                 self.writable = binding.writable && binding.write_view;
                 self.recovery_version = true;
+                #[cfg(feature = "peer-relay")]
+                {
+                    self.read_candidate_lease_supported =
+                        reply.value["read_candidate_lease_version"] == 1;
+                }
                 self.write_epoch = epoch;
                 return Ok(reply);
             }
@@ -2105,10 +2446,21 @@ impl TerminalClient {
     }
     async fn exchange_observed(
         &self,
+        request: Request,
+        deadline: Instant,
+        observer: Option<&khor_network::p2p::RecoveryObserver>,
+        handoff_on_stall: bool,
+    ) -> Result<Reply> {
+        self.exchange_observed_with_ack(request, deadline, observer, handoff_on_stall, None)
+            .await
+    }
+    async fn exchange_observed_with_ack(
+        &self,
         mut request: Request,
         deadline: Instant,
         observer: Option<&khor_network::p2p::RecoveryObserver>,
         handoff_on_stall: bool,
+        request_ack: Option<&super::RequestAck>,
     ) -> Result<Reply> {
         let started = business_evidence::start();
         // Dropped/cancelled futures cannot leave the previous reply looking
@@ -2124,7 +2476,9 @@ impl TerminalClient {
             self.connection.check_policy()?;
             let peer = self.connection.remote_id();
             local::qa_input_trace!(trace_operation(&request.action), ClientAuthorizeBegin);
-            self.host.authorize(peer).await?;
+            self.host
+                .authorize_observed(peer, trace_operation(&request.action))
+                .await?;
             local::qa_input_trace!(trace_operation(&request.action), ClientAuthorizeEnd);
             if let Ok(mut lease) = self.lease.lock()
                 && let Some(lease) = lease.as_mut()
@@ -2161,11 +2515,26 @@ impl TerminalClient {
                             trace_operation(&request.action),
                             ClientAuthorizeBegin,
                             ClientAuthorizeEnd,
-                            self.host.authorize(peer)
+                            async {
+                                local::qa_input_trace!(
+                                    trace_operation(&request.action),
+                                    ClientReauthorizeBegin
+                                );
+                                let result = self
+                                    .host
+                                    .authorize_observed(peer, trace_operation(&request.action))
+                                    .await;
+                                local::qa_input_trace!(
+                                    trace_operation(&request.action),
+                                    ClientReauthorizeEnd
+                                );
+                                result
+                            }
                         )
                     },
                     observer,
                     handoff_on_stall,
+                    request_ack,
                 )
                 .await?
             {
@@ -2231,8 +2600,46 @@ impl TerminalClient {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    mod read_lock_regression {
+        include!("terminal/read_lock_regression.rs");
+    }
     use tokio::sync::oneshot;
 
+    #[cfg(feature = "peer-relay")]
+    #[test]
+    fn candidate_connection_cannot_convert_an_existing_writer_carrier() {
+        assert!(!candidate_connection_allowed([7, 8].into_iter(), 7));
+        assert!(candidate_connection_allowed([7, 8].into_iter(), 9));
+    }
+    #[test]
+    fn read_candidate_attach_negotiation_decoder_accepts_explicit_lifetime() {
+        let request = json!({"version":VERSION,"scope":{"session":"s","generation":"g","attachment":"v"},
+            "grant":null,"op":"attach","action":{"op":"attach","write":false},"within_ms":500,
+            "candidate_lease_ms":1000});
+        let mut request = request;
+        request.as_object_mut().unwrap().remove("op");
+        assert!(serde_json::from_value::<Request>(request).is_ok());
+    }
+    #[test]
+    fn ordinary_request_serialization_has_no_new_lease_field() {
+        let original = json!({"version":VERSION,"scope":{"session":"s","generation":"g","attachment":"v"},
+            "grant":null,"action":{"op":"attach","write":false},"within_ms":500});
+        let request: Request = serde_json::from_value(original).unwrap();
+        let encoded = serde_json::to_value(request).unwrap();
+        assert!(encoded.get("candidate_lease_ms").is_none());
+    }
+    #[test]
+    fn unchanged_reply_decoder_ignores_nested_candidate_capability() {
+        // Reply and its Value payload decoder are unchanged from the old CLI.
+        // Full old-binary Attach/Read/Input interop is a separate real fixture.
+        let reply = json!({"version":VERSION,"node":"old-target","subject":"old-source","ok":true,
+            "value":{"session":{"id":"s","generation":"g"},"grant":"t","writable":false,
+                "recovery_version":1,"write_epoch":null,"read_candidate_lease_version":1}});
+        let reply: Reply = serde_json::from_value(reply).unwrap();
+        assert!(reply.ok);
+        assert_eq!(reply.value["session"]["generation"], "g");
+        assert_eq!(reply.value["read_candidate_lease_version"], 1);
+    }
     #[test]
     fn final_terminal_gateway_owner_releases_an_inherited_description() {
         let root = tempfile::tempdir().unwrap();
@@ -2253,6 +2660,11 @@ mod tests {
         assert!(local::lock(&path).is_err());
         drop(successor);
         assert!(local::lock(&path).is_ok());
+    }
+
+    #[cfg(feature = "ssh-carrier")]
+    mod ssh_carrier_tests {
+        include!("ssh_carrier/terminal_tests.rs");
     }
 
     struct Lab {
@@ -2374,6 +2786,46 @@ mod tests {
             self.task.await.unwrap().unwrap();
         }
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn source_pair_revocation_denies_terminal_read_before_any_stream_send() {
+        let lab = Lab::new().await;
+        let mut client = lab.client().await;
+        assert!(
+            client
+                .attach(scope("alpha"), false, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        let sent = || {
+            client
+                .connection
+                .paths()
+                .iter()
+                .map(|path| path.stats().frame_tx.stream)
+                .sum::<u64>()
+        };
+        let before = sent();
+        let original = client.connection.stable_id();
+        lab.caller.set_pair(lab.owner.id, false).unwrap();
+        let denied = client.act(Action::Read { cursor: 0 }).await;
+        assert!(denied.is_err(), "revoked source pairing admitted a Read");
+        assert_eq!(client.connection.stable_id(), original);
+        assert_eq!(
+            client
+                .connection
+                .paths()
+                .iter()
+                .map(|path| path.stats().frame_tx.stream)
+                .sum::<u64>(),
+            before,
+            "revoked source pairing sent a request STREAM"
+        );
+        assert!(client.diagnostics().business_reply.is_none());
+        client.close();
+        lab.finish().await;
+    }
+
     async fn raw(client: &TerminalClient, scope: Scope, grant: String, action: Action) -> Reply {
         client
             .exchange(
@@ -2387,6 +2839,7 @@ mod tests {
                     action,
                     within_ms: 5000,
                     renew: None,
+                    candidate_lease_ms: None,
                 },
                 Instant::now() + REQUEST,
             )
@@ -2406,6 +2859,7 @@ mod tests {
                     action: Action::KeepAlive,
                     within_ms: 5000,
                     renew: Some(write),
+                    candidate_lease_ms: None,
                 },
                 Instant::now() + REQUEST,
             )
@@ -3298,6 +3752,7 @@ mod tests {
             .exchange(
                 Request {
                     renew: None,
+                    candidate_lease_ms: None,
 
                     version: VERSION,
                     scope: scope("alpha"),
@@ -3427,5 +3882,290 @@ mod tests {
         late.close();
         lab.connections(0).await;
         lab.finish().await;
+    }
+    async fn cancelled_reply_preserves_connection(action: Action, renew: Option<bool>) -> bool {
+        let lab = Lab::new().await;
+        let mut client = lab.client().await;
+        assert!(client.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let owner = lab.writer("alpha");
+        let original = client.connection.stable_id();
+        let server_connection = lab
+            .owner
+            .terminal
+            .as_ref()
+            .unwrap()
+            .active
+            .lock()
+            .unwrap()
+            .connections[&owner]
+            .connection
+            .clone();
+        let permits = lab.owner.io.available_permits();
+        assert!(permits > 0);
+        let held = lab
+            .owner
+            .io
+            .clone()
+            .acquire_many_owned(permits as u32)
+            .await
+            .unwrap();
+        let request = Request {
+            version: VERSION,
+            scope: scope("alpha"),
+            grant: client.grant.clone(),
+            action,
+            within_ms: 5000,
+            resume_epoch: None,
+            progress: true,
+            renew,
+            candidate_lease_ms: None,
+        };
+        let (mut send, mut recv) = client.connection.open_bi().await.unwrap();
+        send.write_all(&serde_json::to_vec(&request).unwrap())
+            .await
+            .unwrap();
+        send.finish().unwrap();
+        let mut progress = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(2), recv.read_exact(&mut progress))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            progress, [0; 4],
+            "synthetic renewal did not enter the controlled authorization wait"
+        );
+        let stops = server_connection.stats().frame_rx.stop_sending;
+        let _ = send.reset(1u32.into());
+        let _ = recv.stop(1u32.into());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while server_connection.stats().frame_rx.stop_sending == stops {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("owned cancellation did not reach the original server stream");
+        drop(held);
+        let remained_open =
+            tokio::time::timeout(Duration::from_millis(500), client.connection.closed())
+                .await
+                .is_err();
+        let same = client.connection.stable_id() == original;
+        let view_retained = lab
+            .owner
+            .terminal
+            .as_ref()
+            .unwrap()
+            .active
+            .lock()
+            .unwrap()
+            .connections
+            .contains_key(&owner);
+        client.close();
+        lab.finish().await;
+        remained_open && same && view_retained
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_keep_alive_stream_must_preserve_original_connection_and_view() {
+        assert!(
+            cancelled_reply_preserves_connection(Action::KeepAlive, Some(true)).await,
+            "cancelled safe KeepAlive tore down the original terminal view"
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopping_a_business_reply_keeps_its_original_failure_semantics() {
+        assert!(
+            !cancelled_reply_preserves_connection(Action::WriteReady, None).await,
+            "business stream error was treated as safe idle renewal"
+        );
+    }
+    async fn cancel_acknowledged_renewal(lab: &Lab, client: &mut TerminalClient, revoke: bool) {
+        let owner = lab.writer("alpha");
+        let server_connection = lab
+            .owner
+            .terminal
+            .as_ref()
+            .unwrap()
+            .active
+            .lock()
+            .unwrap()
+            .connections[&owner]
+            .connection
+            .clone();
+        let resets = server_connection.stats().frame_rx.reset_stream;
+        let stops = server_connection.stats().frame_rx.stop_sending;
+        let permits = lab.owner.io.available_permits();
+        assert!(permits > 0);
+        let held = lab
+            .owner
+            .io
+            .clone()
+            .acquire_many_owned(permits as u32)
+            .await
+            .unwrap();
+        let ack = super::super::RequestAck::default();
+        {
+            let renewal = client.keep_alive_with_ack(&ack);
+            tokio::pin!(renewal);
+            tokio::time::timeout(Duration::from_secs(2),async {
+                tokio::select! {biased;
+                    _=&mut renewal=>panic!("controlled renewal completed before server IO was released"),
+                    _=ack.wait()=>{},
+                }
+            }).await.unwrap();
+            assert!(ack.acknowledged());
+            // Dropping the future now must not RESET the already-ACKed request.
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while server_connection.stats().frame_rx.stop_sending == stops {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        if revoke {
+            lab.owner.revoke_terminal(lab.caller.id, "alpha").unwrap();
+        }
+        drop(held);
+        assert_eq!(
+            server_connection.stats().frame_rx.reset_stream,
+            resets,
+            "fully acknowledged request was reset"
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn acknowledged_renewal_can_cancel_before_any_reply_without_replacing_nonautomatic_connection()
+     {
+        let lab = Lab::new().await;
+        let mut client = lab.client().await;
+        assert!(client.attach(scope("alpha"), true, false).await.unwrap().ok);
+        assert!(!client.connection.automatic_recovery());
+        let original = client.connection.stable_id();
+        let owner = lab.writer("alpha");
+        let before = client.lease.lock().unwrap().as_ref().unwrap().deadline;
+        cancel_acknowledged_renewal(&lab, &mut client, false).await;
+        assert_eq!(
+            client.lease.lock().unwrap().as_ref().unwrap().deadline,
+            before,
+            "cancelled renewal invented a client lease"
+        );
+        let reply = client.keep_alive().await;
+        let valid = matches!(reply, Ok(true))
+            && client.connection.stable_id() == original
+            && lab.writer("alpha") == owner;
+        client.close();
+        lab.connections(0).await;
+        lab.finish().await;
+        assert!(
+            valid,
+            "ACKed safe renewal cancellation lost original authority/view"
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_renewal_cannot_hide_revocation_or_refresh_its_client_lease() {
+        let lab = Lab::new().await;
+        let mut client = lab.client().await;
+        assert!(client.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let before = client.lease.lock().unwrap().as_ref().unwrap().deadline;
+        cancel_acknowledged_renewal(&lab, &mut client, true).await;
+        assert_eq!(
+            client.lease.lock().unwrap().as_ref().unwrap().deadline,
+            before
+        );
+        let ready = client.act(Action::WriteReady).await;
+        let denied = ready.as_ref().is_ok_and(|reply| !reply.ok);
+        let renewal = client.keep_alive().await;
+        let stopped = matches!(renewal, Ok(false)) && client.keep_alive_at().is_none();
+        client.close();
+        lab.connections(0).await;
+        lab.finish().await;
+        assert!(
+            denied && stopped,
+            "cancelled renewal hid a current authority refusal"
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn acknowledged_renewal_waiting_behind_another_stream_keeps_its_complete_request() {
+        let lab = Lab::new().await;
+        let mut client = lab.client().await;
+        assert!(client.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let original = client.connection.stable_id();
+        let owner = lab.writer("alpha");
+        let server_connection = lab
+            .owner
+            .terminal
+            .as_ref()
+            .unwrap()
+            .active
+            .lock()
+            .unwrap()
+            .connections[&owner]
+            .connection
+            .clone();
+        let permits = lab.owner.io.available_permits();
+        let held = lab
+            .owner
+            .io
+            .clone()
+            .acquire_many_owned(permits as u32)
+            .await
+            .unwrap();
+        // The first owned safe request occupies the serial Host dispatch. The
+        // second request can be transport-ACKed but has not been read by Host.
+        let first = Request {
+            version: VERSION,
+            scope: scope("alpha"),
+            grant: client.grant.clone(),
+            action: Action::KeepAlive,
+            within_ms: 5000,
+            resume_epoch: None,
+            progress: false,
+            renew: Some(true),
+            candidate_lease_ms: None,
+        };
+        let (mut first_send, mut first_recv) = client.connection.open_bi().await.unwrap();
+        first_send
+            .write_all(&serde_json::to_vec(&first).unwrap())
+            .await
+            .unwrap();
+        first_send.finish().unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), first_send.stopped())
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        let ack = super::super::RequestAck::default();
+        {
+            let second = client.keep_alive_with_ack(&ack);
+            tokio::pin!(second);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::select! {biased;
+                    _=&mut second=>panic!("queued renewal completed before Host IO release"),
+                    _=ack.wait()=>{},
+                }
+            })
+            .await
+            .unwrap();
+        }
+        drop(held);
+        let first_reply =
+            tokio::time::timeout(Duration::from_secs(2), first_recv.read_to_end(REPLY))
+                .await
+                .unwrap()
+                .unwrap();
+        let first_reply: Reply = serde_json::from_slice(&first_reply).unwrap();
+        assert!(first_reply.ok);
+        let ready = client.keep_alive().await;
+        let valid = matches!(ready, Ok(true))
+            && client.connection.stable_id() == original
+            && server_connection.stats().frame_rx.reset_stream == 0;
+        client.close();
+        lab.connections(0).await;
+        lab.finish().await;
+        assert!(
+            valid,
+            "cancelled unread but ACKed renewal poisoned the original connection"
+        );
     }
 }

@@ -1,6 +1,7 @@
 //! Opt-in bounded QA timings. Never accepts runtime text, identifiers or payloads.
 #[derive(Clone, Copy)]
 pub enum Operation {
+    Read,
     WriteReady,
     Input,
     Receipt,
@@ -8,6 +9,16 @@ pub enum Operation {
 }
 #[derive(Clone, Copy)]
 pub enum Event {
+    ClientReauthorizeBegin,
+    ClientReauthorizeEnd,
+    AuthorityQueued,
+    AuthorityWorkBegin,
+    AuthorityIdentityBegin,
+    AuthorityIdentityEnd,
+    AuthorityRecordBegin,
+    AuthorityRecordEnd,
+    AuthorityWorkEnd,
+    AuthorityReturned,
     ClientAuthorizeBegin,
     ClientAuthorizeEnd,
     ClientSend,
@@ -131,12 +142,23 @@ mod enabled {
     }
     fn line(operation: Operation, event: Event, elapsed: u128) -> Option<String> {
         let operation = match operation {
+            Operation::Read => "read",
             Operation::WriteReady => "write_ready",
             Operation::Input => "input",
             Operation::Receipt => "receipt",
             Operation::Other => return None,
         };
         let event = match event {
+            Event::ClientReauthorizeBegin => "client_reauthorize_begin",
+            Event::ClientReauthorizeEnd => "client_reauthorize_end",
+            Event::AuthorityQueued => "authority_queued",
+            Event::AuthorityWorkBegin => "authority_work_begin",
+            Event::AuthorityIdentityBegin => "authority_identity_begin",
+            Event::AuthorityIdentityEnd => "authority_identity_end",
+            Event::AuthorityRecordBegin => "authority_record_begin",
+            Event::AuthorityRecordEnd => "authority_record_end",
+            Event::AuthorityWorkEnd => "authority_work_end",
+            Event::AuthorityReturned => "authority_returned",
             Event::ClientAuthorizeBegin => "client_authorize_begin",
             Event::ClientAuthorizeEnd => "client_authorize_end",
             Event::ClientSend => "client_send",
@@ -178,7 +200,30 @@ mod enabled {
             })
             .is_some()
     }
+    fn recovery_only(operation: Operation, event: Event) -> bool {
+        matches!(operation, Operation::Read)
+            || matches!(
+                event,
+                Event::ClientReauthorizeBegin
+                    | Event::ClientReauthorizeEnd
+                    | Event::AuthorityQueued
+                    | Event::AuthorityWorkBegin
+                    | Event::AuthorityIdentityBegin
+                    | Event::AuthorityIdentityEnd
+                    | Event::AuthorityRecordBegin
+                    | Event::AuthorityRecordEnd
+                    | Event::AuthorityWorkEnd
+                    | Event::AuthorityReturned
+            )
+    }
     pub fn emit(operation: Operation, event: Event) {
+        static RECOVERY: OnceLock<bool> = OnceLock::new();
+        if recovery_only(operation, event)
+            && !*RECOVERY
+                .get_or_init(|| requested(std::env::var("KHOR_QA_RECOVERY_SPANS").ok().as_deref()))
+        {
+            return;
+        }
         if matches!(operation, Operation::Other) {
             return;
         }
@@ -227,6 +272,24 @@ mod enabled {
             assert_eq!(accepted.load(Ordering::Relaxed), LIMIT);
         }
 
+        #[test]
+        fn recovery_extensions_do_not_change_legacy_input_events() {
+            assert!(recovery_only(Operation::Read, Event::ClientSend));
+            assert!(recovery_only(Operation::Input, Event::AuthorityQueued));
+            assert!(recovery_only(
+                Operation::Receipt,
+                Event::ClientReauthorizeBegin
+            ));
+            assert!(!recovery_only(
+                Operation::Input,
+                Event::ClientAuthorizeBegin
+            ));
+            assert!(!recovery_only(Operation::Input, Event::ClientSend));
+            let row = line(Operation::Read, Event::AuthorityRecordEnd, 7).unwrap();
+            let row: serde_json::Value = serde_json::from_str(&row).unwrap();
+            assert_eq!(row["qa_input"]["operation"], "read");
+            assert_eq!(row["qa_input"]["event"], "authority_record_end");
+        }
         #[test]
         fn bounded_fixed_schema_and_budget() {
             assert!(!requested(None));

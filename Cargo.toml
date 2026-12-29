@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "plugins/*", "tools/*"]
-exclude = ["vendor/iroh", "third_party/vte", "crates/browser-embed"]
+exclude = ["vendor/noq-proto", "vendor/iroh", "third_party/vte", "crates/browser-embed"]
 
 [profile.release.package.khor-cli]
 opt-level = "s"
@@ -37,5 +37,6 @@ todo = "deny"
 
 # Exact published baselines plus reviewed minimal extensions; see vendor policy records.
 [patch.crates-io]
+noq-proto = { path = "vendor/noq-proto" }
 iroh = { path = "vendor/iroh" }
 vte = { path = "third_party/vte" }

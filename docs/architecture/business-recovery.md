@@ -70,3 +70,57 @@
 建议的正式分发只维护一个标准 iroh 包及上述三文件补丁，保留 `MIT OR Apache-2.0` 许可及 Tailscale 衍生部分的 `LICENSE-BSD3` 告知，许可全文与来源见[固定记录](evidence/p24/licenses/sources.json)。用固定原包哈希、87 文件清单和小补丁做离线正反校验，反向应用后不得有缺失、额外或变动文件。第三方包排除在 workspace 成员之外，保持现有默认 feature、其余锁内版本及轻量角色边界，CI 显式执行启用 p2p 的路径。公开材料仅用合成夹具。版本变化、补丁变化和许可来源需要重新审查。
 
 固定独立 git 提交仍需额外仓库和取源，现有原生公开 API 又不足以按连接处理指定失效路径，Sticky 也无法承载控制帧。标准单包方案因此更易离线复现，但在审查通过前不设为产品依赖。后续上游覆盖时，须通过同条件故障、并发、授权、未知输入和成本对照，再移除此补丁。
+
+
+## Single-origin NativeAuto transport observation
+
+The retained G6 namespace samples `ndual37`/`nmon37` distinguish a native path
+prerequisite from recovery. Native iroh deliberately closes redundant IP paths;
+a simultaneous dual-family snapshot does not establish two persistent backups.
+The separate monitored single-origin cases retained Relay, one original stream
+and the original five-second request. Two cases still timed out with
+`read_unacknowledged`, `probe=unavailable`, one observation and no path report;
+server receive counts stayed at the completed warm-up count. The successful
+opposite-direction sample remains mixed/unknown carrier evidence, not proof
+inferred from a selected path.
+
+The earlier pool increment `ffbccd57a` explicitly preserved non-pool probe
+eligibility. Its helper accepted NativeAuto only for a configured pool, leaving
+legal single-origin NativeAuto without a transport hint. This was an incremental
+scope boundary, not evidence that a same-origin authenticated transport probe is
+unsafe. On that route the observation returned unavailable, preventing a guarded
+path report and leaving the original stream waiting until its unchanged deadline.
+`read_unacknowledged` means sender completion had not been observed; stage2 still
+permits preparation/probing and is not a requirement to await an ACK first.
+
+Single-origin automatic native observations now use the same explicit approved
+Relay hint builder and existing Endpoint, ALPN, TLS identity verification,
+capacity limit, observation window and original absolute deadline as pool
+observations. They carry no business payload and do not redial/replay the pending
+request. A single-origin observation cannot add Relay hints for a legacy isolated
+owner (`include_relays=false`). Strict Relay-only, direct and explicit-IP policies
+retain their previous eligibility. No discovery provider, extra origin, policy
+conversion, native path-selection/old-path guard or vendor change is introduced.
+
+Like pools, a native single-origin probe releases the shared device lock before
+its bounded network await. It checks route retirement before starting, then
+reacquires without waiting and rejects closure, changed route/address/generation,
+or a busy device afterward. These are transport observations only; application
+identity, permissions, version and receipt guarantees remain their existing
+independent checks. Cancellation releases the local guard/permit as before.
+
+Independent red control: commit `da42dcf17`, then the separate green increment:
+
+```sh
+cargo test --locked --offline -p khor-network --features p2p --lib single_native_auto_transport_probe_uses_only_the_authorized_origin
+cargo test --locked --offline -p khor-network --features p2p --lib single_native_probe_releases_device_lock_and_cancellation_reclaims_it
+cargo test --locked --offline -p khor-network --features p2p --lib
+cargo test --locked --offline -p khor-network --features peer-relay --lib
+```
+
+Retain and rerun the three `monitor-*` namespace cases from
+`tests/network/ADDRESS_CHANGE.md` using a newly built lib-test executable; do not
+replace the earlier failures. Eligibility/lock controls alone do not prove live
+recovery, target-family delivery, Host grant/PTY continuity or a universal five-
+second restoration bound. If the native report/alternate path still fails, keep
+that strict result and diagnose it separately without relaxing the business gate.

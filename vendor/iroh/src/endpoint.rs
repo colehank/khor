@@ -151,6 +151,7 @@ pub struct Builder {
     path_selector: Arc<dyn PathSelector>,
     portmapper_config: PortmapperConfig,
     net_report_config: NetReportConfig,
+    relay_pool_recovery: bool,
     crypto_provider: Option<Arc<rustls::crypto::CryptoProvider>>,
     configured_addrs: BTreeSet<SocketAddr>,
 }
@@ -220,6 +221,7 @@ impl Builder {
             path_selector: Arc::new(BiasedRttPathSelector::default()),
             portmapper_config: Default::default(),
             net_report_config: Default::default(),
+            relay_pool_recovery: false,
             crypto_provider: None,
             configured_addrs: Default::default(),
         }
@@ -253,6 +255,7 @@ impl Builder {
             client_config: tls_config.make_client_config(self.keylog)?,
             tls_config,
             transport_config: self.transport_config.clone(),
+            relay_pool_recovery: self.relay_pool_recovery,
             token_key,
             token_store: Arc::new(noq::TokenMemoryCache::default()),
         };
@@ -869,6 +872,16 @@ impl Builder {
     /// Some non-essential features of the net report component can be disabled via this configuration.
     pub fn net_report_config(mut self, config: NetReportConfig) -> Self {
         self.net_report_config = config;
+        self
+    }
+
+    /// Opt in to bounded recovery within an explicitly configured 2..=4 Relay pool.
+    /// Default and single-source endpoints retain their existing behavior.
+    /// Home loss schedules one full report without rebinding or a major network
+    /// change. Existing per-connection preparation may validate other known,
+    /// still-configured Relays; this never closes a connection or replays data.
+    pub fn relay_pool_recovery(mut self) -> Self {
+        self.relay_pool_recovery = true;
         self
     }
 

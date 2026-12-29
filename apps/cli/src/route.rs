@@ -182,18 +182,34 @@ async fn main() -> Result<()> {
                     {
                         terminal_input::Event::Command(line) => line,
                         terminal_input::Event::Renew => {
-                            if !terminal.keep_alive().await? {
-                                eprintln!("terminal view renewal denied; current view retained");
+                            let ack = khor_host::peer::RequestAck::default();
+                            match input
+                                .during_renewal(
+                                    terminal.supports_renewal(),
+                                    &ack,
+                                    terminal.keep_alive_with_ack(&ack),
+                                )
+                                .await?
+                            {
+                                terminal_input::Renewal::Command(line) => line,
+                                terminal_input::Renewal::Eof => break,
+                                terminal_input::Renewal::Completed(alive) => {
+                                    if !alive {
+                                        eprintln!(
+                                            "terminal view renewal denied; current view retained"
+                                        );
+                                    }
+                                    continue;
+                                }
                             }
-                            continue;
                         }
                         terminal_input::Event::Eof => break,
                     };
                     let action = serde_json::from_slice(&line)?;
                     let mut reply = if active_reprobe {
-                        terminal.act_foreground(action).await?
+                        terminal.act_before(action, true, line.deadline()).await?
                     } else {
-                        terminal.act(action).await?
+                        terminal.act_before(action, false, line.deadline()).await?
                     };
                     if let Some(value) = reply.value.as_object_mut() {
                         value.remove("grant");

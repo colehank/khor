@@ -8,7 +8,7 @@ use std::{
     task::Poll,
 };
 
-use iroh_base::{EndpointId, TransportAddr};
+use iroh_base::{EndpointId, RelayUrl, TransportAddr};
 use n0_error::StackResultExt;
 use n0_future::{
     FuturesUnordered, FuturesUnorderedBounded, MaybeFuture, MergeUnbounded, Stream, StreamExt,
@@ -407,8 +407,9 @@ impl RemoteStateActor {
                 path,
                 expires,
                 reply,
+                pool_relays,
             } => {
-                self.begin_path_preparation(connection, path, expires, reply);
+                self.begin_path_preparation(connection, path, expires, reply, pool_relays);
             }
             RemoteStateMessage::FailedPath {
                 connection,
@@ -580,6 +581,7 @@ impl RemoteStateActor {
         path: PathId,
         expires: Instant,
         reply: oneshot::Sender<bool>,
+        pool_relays: Option<Vec<RelayUrl>>,
     ) {
         if reply.is_closed() || Instant::now() >= expires {
             let _ = reply.send(false);
@@ -609,8 +611,18 @@ impl RemoteStateActor {
             let _ = reply.send(false);
             return;
         }
+        let pool_relays = pool_relays.filter(|urls| urls.len() <= 4);
+        let expected_peer = self.state.endpoint_id;
         if origin.paths.iter().any(|(id, addr)| {
             ((bad.is_ip() && addr.is_relay()) || (bad.is_relay() && addr.is_ip()))
+                && pool_relays
+                    .as_ref()
+                    .is_none_or(|allowed| match addr.remote() {
+                        transports::Addr::Relay(url, peer) => {
+                            peer == expected_peer && allowed.contains(&url)
+                        }
+                        _ => true,
+                    })
                 && conn.path(*id).is_some_and(|p| p.status().is_ok())
         }) {
             let _ = reply.send(true);
@@ -627,20 +639,55 @@ impl RemoteStateActor {
         if let Some(old) = origin.pending_preparation.take() {
             let _ = old.reply.send(false);
         }
-        let candidates: SmallVec<[transports::FourTuple; 2]> = self
+        let pool_alternative =
+            |addr: &transports::Addr| match (bad.remote(), addr, pool_relays.as_ref()) {
+                (
+                    transports::Addr::Relay(old, peer),
+                    transports::Addr::Relay(next, next_peer),
+                    Some(allowed),
+                ) => {
+                    peer == expected_peer
+                        && *next_peer == expected_peer
+                        && &old != next
+                        && allowed.contains(next)
+                }
+                _ => false,
+            };
+        let mut candidates: SmallVec<[transports::FourTuple; 4]> = self
             .state
             .paths
             .addrs()
             .filter(|a| {
-                (bad.is_ip() && a.is_relay())
-                    || (bad.is_relay() && matches!(a, transports::Addr::Ip(_)))
+                ((bad.is_ip() && a.is_relay())
+                    || (bad.is_relay() && matches!(a, transports::Addr::Ip(_))))
+                    && pool_relays.as_ref().is_none_or(|allowed| match a {
+                        transports::Addr::Relay(url, peer) => {
+                            *peer == expected_peer && allowed.contains(url)
+                        }
+                        _ => true,
+                    })
             })
-            .take(2)
+            .take(if bad.is_relay() && pool_relays.is_some() {
+                1
+            } else {
+                2
+            })
             .cloned()
             .map(transports::FourTuple::from_remote)
             .collect();
+        if bad.is_relay() && pool_relays.is_some() {
+            candidates.extend(
+                self.state
+                    .paths
+                    .addrs()
+                    .filter(|addr| pool_alternative(addr))
+                    .take(3)
+                    .cloned()
+                    .map(transports::FourTuple::from_remote),
+            );
+        }
         origin.managed_paths.retain(|id| conn.path(*id).is_some());
-        let mut probe_ids = SmallVec::<[PathId; 2]>::new();
+        let mut probe_ids = SmallVec::<[PathId; 4]>::new();
         for addr in candidates {
             if origin.managed_paths.len() >= 8 {
                 break;
@@ -1759,6 +1806,7 @@ pub(crate) enum RemoteStateMessage {
         path: PathId,
         expires: Instant,
         reply: oneshot::Sender<bool>,
+        pool_relays: Option<Vec<RelayUrl>>,
     },
     FailedPath {
         connection: crate::endpoint::WeakConnectionHandle,
@@ -1842,7 +1890,7 @@ struct PendingPathPreparation {
     path: PathId,
     expires: Instant,
     reply: oneshot::Sender<bool>,
-    probe_ids: SmallVec<[PathId; 2]>,
+    probe_ids: SmallVec<[PathId; 4]>,
     generation: u64,
 }
 

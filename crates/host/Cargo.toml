@@ -19,6 +19,7 @@ khor-workbench.workspace = true
 markdown-export = ["khor-runtime/helper-session", "dep:sha2", "dep:tempfile", "dep:serde_json"]
 linux-sandbox = ["khor-runtime/linux-sandbox"]
 peer-relay = ["p2p", "khor-network/peer-relay", "dep:rustix"]
+ssh-carrier = ["p2p", "khor-network/ssh-carrier", "tokio/process", "tokio/io-std", "tokio/io-util", "dep:rustix", "rustix/net"]
 task-fixture = ["tasks"]
 tasks = ["p2p", "dep:khor-task-store"]
 p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]

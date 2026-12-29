@@ -290,6 +290,11 @@ impl Client {
         }
     }
 
+    /// Request the existing full plan without pretending the interfaces changed.
+    pub(crate) fn request_full_report(&mut self) {
+        self.reports.next_full = true;
+    }
+
     /// Generates a [`Report`].
     ///
     /// Look at [`Options`] for the different configuration options.

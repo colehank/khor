@@ -8,6 +8,10 @@ fn micros(at: Instant) -> u64 {
         .as_micros()
         .min(u128::from(u64::MAX)) as u64
 }
+#[cfg(feature = "peer-relay")]
+pub(super) fn timestamp() -> u64 {
+    micros(Instant::now())
+}
 pub(super) fn start() -> Instant {
     ORIGIN.get_or_init(Instant::now);
     Instant::now()

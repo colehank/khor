@@ -33,8 +33,11 @@ def proc(pid):
 
 def resource_summary(rows, ticks_per_second, elapsed):
     valid = [row for row in rows if row is not None]
-    if not valid or len({row['start_ticks'] for row in valid}) != 1:
+    if len(valid) != len(rows) or len(valid)<2 or len({row['start_ticks'] for row in valid}) != 1:
         return dict(observed=False, reason='missing_or_replaced_process')
+    if (not math.isfinite(elapsed) or elapsed<=0 or ticks_per_second<=0
+            or any(b['cpu_ticks']<a['cpu_ticks'] for a,b in zip(valid,valid[1:]))):
+        return dict(observed=False, reason='invalid_duration_or_cpu_counter')
     def peak(key):
         values = [row[key] for row in valid if row[key] is not None]
         return max(values) if values else None

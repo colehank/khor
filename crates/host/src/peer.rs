@@ -1,11 +1,14 @@
 //! Authenticated status and an explicitly authorized gateway to existing local PTYs.
 pub use khor_network::p2p::{
-    Address, DeviceId, DirectEndpoint, NetworkConfig, Result, RouteEvidence, TransportInfo,
+    Address, DeviceId, DirectEndpoint, NetworkConfig, RequestAck, Result, RouteEvidence,
+    TransportInfo,
 };
 pub mod catalog;
 pub mod peer_relay;
 pub mod routing;
 pub mod sharing;
+#[cfg(all(feature = "ssh-carrier", unix))]
+pub mod ssh_carrier;
 pub mod terminal;
 use khor_network::p2p::{Identity, PrivateStore, VerifiedPeer, error};
 use khor_trust::PairedDevices;
@@ -113,7 +116,13 @@ pub struct PeerHost {
     #[cfg(feature = "peer-relay")]
     forward_context: Option<Arc<peer_relay::Proof>>,
     #[cfg(feature = "peer-relay")]
+    read_candidate_leases: bool,
+    #[cfg(feature = "peer-relay")]
     carrier_admission: Option<Arc<peer_relay::ClientAdmission>>,
+    #[cfg(all(feature = "ssh-carrier", unix))]
+    ssh_service: Option<Arc<ssh_carrier::Admin>>,
+    #[cfg(all(feature = "ssh-carrier", unix))]
+    ssh_scope: Option<Arc<ssh_carrier::Bound>>,
     #[cfg(feature = "tasks")]
     tasks: Option<Arc<routing::tasks::Service>>,
 }
@@ -153,7 +162,13 @@ impl PeerHost {
             #[cfg(feature = "peer-relay")]
             forward_context: None,
             #[cfg(feature = "peer-relay")]
+            read_candidate_leases: false,
+            #[cfg(feature = "peer-relay")]
             carrier_admission: None,
+            #[cfg(all(feature = "ssh-carrier", unix))]
+            ssh_service: None,
+            #[cfg(all(feature = "ssh-carrier", unix))]
+            ssh_scope: None,
             #[cfg(feature = "tasks")]
             tasks: None,
         })
@@ -316,27 +331,50 @@ impl PeerHost {
         self.record_io(move || store.identity()).await
     }
     async fn authorize(&self, peer: DeviceId) -> Result<()> {
+        self.authorize_observed(peer, khor_protocol::input_trace::Operation::Other)
+            .await
+    }
+    async fn authorize_observed(
+        &self,
+        peer: DeviceId,
+        _operation: khor_protocol::input_trace::Operation,
+    ) -> Result<()> {
         let store = self.store.clone();
         let node = self.id;
         #[cfg(feature = "peer-relay")]
         let admission = self.carrier_admission.clone();
         // A timed-out NFS job keeps its own slot until the real call returns.
-        self.record_io(move || {
-            if store.identity()?.id() != node {
-                return error("identity changed; restart explicitly");
-            }
-            let record: PairRecord = store.read_record()?.ok_or("device is not paired")?;
-            record.validate(node)?;
-            #[cfg(feature = "peer-relay")]
-            if let Some(admission) = admission {
-                admission.check(&record)?;
-            }
-            if !record.allows(peer) {
-                return error("device is not paired");
-            }
-            Ok(())
-        })
-        .await
+        khor_protocol::qa_input_trace!(_operation, AuthorityQueued);
+        let result = self
+            .record_io(move || {
+                khor_protocol::qa_input_trace!(_operation, AuthorityWorkBegin);
+                let result: Result<()> = (|| {
+                    khor_protocol::qa_input_trace!(_operation, AuthorityIdentityBegin);
+                    let identity = store.identity();
+                    khor_protocol::qa_input_trace!(_operation, AuthorityIdentityEnd);
+                    if identity?.id() != node {
+                        return error("identity changed; restart explicitly");
+                    }
+                    khor_protocol::qa_input_trace!(_operation, AuthorityRecordBegin);
+                    let record = store.read_record::<PairRecord>();
+                    khor_protocol::qa_input_trace!(_operation, AuthorityRecordEnd);
+                    let record = record?.ok_or("device is not paired")?;
+                    record.validate(node)?;
+                    #[cfg(feature = "peer-relay")]
+                    if let Some(admission) = admission {
+                        admission.check(&record)?;
+                    }
+                    if !record.allows(peer) {
+                        return error("device is not paired");
+                    }
+                    Ok(())
+                })();
+                khor_protocol::qa_input_trace!(_operation, AuthorityWorkEnd);
+                result
+            })
+            .await;
+        khor_protocol::qa_input_trace!(_operation, AuthorityReturned);
+        result
     }
     pub async fn bind(&self, bind: SocketAddr) -> Result<DirectEndpoint> {
         self.bind_address(Address::Ip(bind)).await
@@ -426,6 +464,10 @@ impl PeerHost {
         let mut tasks = JoinSet::new();
         #[cfg(all(feature = "tasks", unix))]
         self.start_task_admin(&mut tasks)?;
+        #[cfg(all(feature = "ssh-carrier", unix))]
+        if let Some(admin) = &self.ssh_service {
+            admin.clone().start(&mut tasks).await?;
+        }
         tokio::pin!(shutdown);
         loop {
             tokio::select! {

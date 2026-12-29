@@ -1,0 +1,267 @@
+diff --git a/src/endpoint.rs b/src/endpoint.rs
+index ed9908f56..0c3827ae1 100644
+--- a/src/endpoint.rs
++++ b/src/endpoint.rs
+@@ -153,0 +154 @@ pub struct Builder {
++    relay_pool_recovery: bool,
+@@ -222,0 +224 @@ impl Builder {
++            relay_pool_recovery: false,
+@@ -255,0 +258 @@ impl Builder {
++            relay_pool_recovery: self.relay_pool_recovery,
+@@ -874,0 +878,10 @@ impl Builder {
++    /// Opt in to bounded recovery within an explicitly configured 2..=4 Relay pool.
++    /// Default and single-source endpoints retain their existing behavior.
++    /// Home loss schedules one full report without rebinding or a major network
++    /// change. Existing per-connection preparation may validate other known,
++    /// still-configured Relays; this never closes a connection or replays data.
++    pub fn relay_pool_recovery(mut self) -> Self {
++        self.relay_pool_recovery = true;
++        self
++    }
++
+diff --git a/src/net_report.rs b/src/net_report.rs
+index 2646f1481..b61ee8843 100644
+--- a/src/net_report.rs
++++ b/src/net_report.rs
+@@ -292,0 +293,5 @@ impl Client {
++    /// Request the existing full plan without pretending the interfaces changed.
++    pub(crate) fn request_full_report(&mut self) {
++        self.reports.next_full = true;
++    }
++
+diff --git a/src/socket.rs b/src/socket.rs
+index f090ca7e7..e1f6e83ae 100644
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -249,0 +250 @@ pub(crate) struct StaticConfig {
++    pub(crate) relay_pool_recovery: bool,
+@@ -732,0 +734 @@ enum UpdateReason {
++    RelayPoolHomeLost,
+@@ -738,0 +741,23 @@ impl UpdateReason {
++    fn coalesce(self, next: Self) -> Self {
++        if self == Self::RelayPoolHomeLost || next == Self::RelayPoolHomeLost {
++            if self.is_major() {
++                self
++            } else if next.is_major() {
++                next
++            } else {
++                Self::RelayPoolHomeLost
++            }
++        } else {
++            // Preserve the previous last-wins behavior outside this opt-in reason.
++            next
++        }
++    }
++}
++
++fn pool_home_lost(previous: &[RelayStatus], current: &[RelayStatus]) -> bool {
++    current.iter().any(|now| {
++        !now.is_connected()
++            && previous
++                .iter()
++                .any(|was| was.url() == now.url() && was.is_connected())
++    })
+@@ -769 +794,4 @@ impl DirectAddrUpdateState {
+-                let _ = self.want_update.insert(why);
++                self.want_update = Some(
++                    self.want_update
++                        .map_or(why, |pending| pending.coalesce(why)),
++                );
+@@ -812,0 +841,3 @@ impl DirectAddrUpdateState {
++        if why == UpdateReason::RelayPoolHomeLost {
++            net_reporter.request_full_report();
++        }
+@@ -929,0 +961,4 @@ impl EndpointInner {
++        if static_config.relay_pool_recovery && !(2..=4).contains(&relay_map.len()) {
++            bail!(BindError::InvalidTransportConfig);
++        }
++
+@@ -1102,0 +1138 @@ impl EndpointInner {
++            relay_pool_recovery: static_config.relay_pool_recovery,
+@@ -1431,0 +1468,6 @@ impl EndpointInner {
++                        pool_relays: if self.static_config.relay_pool_recovery {
++                            let urls = self.relay_map.urls::<Vec<_>>();
++                            (urls.len() <= 4).then_some(urls)
++                        } else {
++                            None
++                        },
+@@ -1612,0 +1655 @@ struct Actor {
++    relay_pool_recovery: bool,
+@@ -1633,0 +1677,8 @@ impl Actor {
++        let mut pool_home = self
++            .relay_pool_recovery
++            .then(|| self.sock.home_relay_status());
++        let mut previous_pool_home = pool_home
++            .as_ref()
++            .map(|watcher| watcher.get())
++            .unwrap_or_default();
++        let mut pool_home_closed = false;
+@@ -1684,0 +1736,15 @@ impl Actor {
++                home = async {
++                    match pool_home.as_mut() {
++                        Some(watcher) => watcher.updated().await,
++                        None => std::future::pending().await,
++                    }
++                }, if self.relay_pool_recovery && !pool_home_closed => {
++                    match home {
++                        Ok(current) => {
++                            let lost = pool_home_lost(&previous_pool_home, &current);
++                            previous_pool_home = current;
++                            if lost { self.re_stun(UpdateReason::RelayPoolHomeLost); }
++                        }
++                        Err(_) => { pool_home_closed = true; }
++                    }
++                }
+@@ -2303,0 +2370,67 @@ mod tests {
++    #[test]
++    fn pool_home_loss_is_one_established_same_origin_transition() {
++        use super::{RelayStatus, pool_home_lost, transports::RelayConnectionState};
++        let first: iroh_base::RelayUrl = "http://127.0.0.1:4011/".parse().unwrap();
++        let second: iroh_base::RelayUrl = "http://127.0.0.1:4012/".parse().unwrap();
++        let up = RelayStatus::new(first.clone(), RelayConnectionState::Connected);
++        let retry = RelayStatus::new(first.clone(), RelayConnectionState::Connecting);
++        let down = RelayStatus::new(
++            first,
++            RelayConnectionState::Disconnected { last_failure: None },
++        );
++        let changed = RelayStatus::new(second, RelayConnectionState::Connecting);
++        assert!(pool_home_lost(
++            std::slice::from_ref(&up),
++            std::slice::from_ref(&down)
++        ));
++        assert!(pool_home_lost(
++            std::slice::from_ref(&up),
++            std::slice::from_ref(&retry)
++        ));
++        assert!(!pool_home_lost(
++            std::slice::from_ref(&retry),
++            std::slice::from_ref(&down)
++        ));
++        assert!(!pool_home_lost(
++            std::slice::from_ref(&down),
++            std::slice::from_ref(&retry)
++        ));
++        assert!(!pool_home_lost(
++            std::slice::from_ref(&up),
++            std::slice::from_ref(&up)
++        ));
++        assert!(!pool_home_lost(
++            std::slice::from_ref(&up),
++            std::slice::from_ref(&changed)
++        ));
++        assert!(!pool_home_lost(std::slice::from_ref(&up), &[]));
++        assert!(!pool_home_lost(&[], std::slice::from_ref(&down)));
++    }
++
++    #[test]
++    fn pool_full_report_pending_coalesces_without_changing_legacy_order() {
++        use super::UpdateReason::*;
++        for ordinary in [
++            None,
++            Periodic,
++            PortmapUpdated,
++            LinkChangeMinor,
++            RelayMapChange,
++            LinkChangeMajor,
++        ] {
++            assert_eq!(ordinary.coalesce(Periodic), Periodic);
++            let expected = if ordinary.is_major() {
++                ordinary
++            } else {
++                RelayPoolHomeLost
++            };
++            assert_eq!(ordinary.coalesce(RelayPoolHomeLost), expected);
++            assert_eq!(RelayPoolHomeLost.coalesce(ordinary), expected);
++        }
++        assert_eq!(
++            RelayPoolHomeLost.coalesce(RelayPoolHomeLost),
++            RelayPoolHomeLost
++        );
++        assert!(!RelayPoolHomeLost.is_major());
++    }
++
+@@ -2318,0 +2452 @@ mod tests {
++            relay_pool_recovery: false,
+@@ -2734,0 +2869 @@ mod tests {
++            relay_pool_recovery: false,
+diff --git a/src/socket/remote_map/remote_state.rs b/src/socket/remote_map/remote_state.rs
+index 1d045d7ae..1054eb5e4 100644
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -11 +11 @@ use std::{
+-use iroh_base::{EndpointId, TransportAddr};
++use iroh_base::{EndpointId, RelayUrl, TransportAddr};
+@@ -409,0 +410 @@ impl RemoteStateActor {
++                pool_relays,
+@@ -411 +412 @@ impl RemoteStateActor {
+-                self.begin_path_preparation(connection, path, expires, reply);
++                self.begin_path_preparation(connection, path, expires, reply, pool_relays);
+@@ -582,0 +584 @@ impl RemoteStateActor {
++        pool_relays: Option<Vec<RelayUrl>>,
+@@ -611,0 +614,2 @@ impl RemoteStateActor {
++        let pool_relays = pool_relays.filter(|urls| urls.len() <= 4);
++        let expected_peer = self.state.endpoint_id;
+@@ -613,0 +618,8 @@ impl RemoteStateActor {
++                && pool_relays
++                    .as_ref()
++                    .is_none_or(|allowed| match addr.remote() {
++                        transports::Addr::Relay(url, peer) => {
++                            peer == expected_peer && allowed.contains(&url)
++                        }
++                        _ => true,
++                    })
+@@ -630 +642,15 @@ impl RemoteStateActor {
+-        let candidates: SmallVec<[transports::FourTuple; 2]> = self
++        let pool_alternative =
++            |addr: &transports::Addr| match (bad.remote(), addr, pool_relays.as_ref()) {
++                (
++                    transports::Addr::Relay(old, peer),
++                    transports::Addr::Relay(next, next_peer),
++                    Some(allowed),
++                ) => {
++                    peer == expected_peer
++                        && *next_peer == expected_peer
++                        && &old != next
++                        && allowed.contains(next)
++                }
++                _ => false,
++            };
++        let mut candidates: SmallVec<[transports::FourTuple; 4]> = self
+@@ -635,2 +661,13 @@ impl RemoteStateActor {
+-                (bad.is_ip() && a.is_relay())
+-                    || (bad.is_relay() && matches!(a, transports::Addr::Ip(_)))
++                ((bad.is_ip() && a.is_relay())
++                    || (bad.is_relay() && matches!(a, transports::Addr::Ip(_))))
++                    && pool_relays.as_ref().is_none_or(|allowed| match a {
++                        transports::Addr::Relay(url, peer) => {
++                            *peer == expected_peer && allowed.contains(url)
++                        }
++                        _ => true,
++                    })
++            })
++            .take(if bad.is_relay() && pool_relays.is_some() {
++                1
++            } else {
++                2
+@@ -638 +674,0 @@ impl RemoteStateActor {
+-            .take(2)
+@@ -641,0 +678,11 @@ impl RemoteStateActor {
++        if bad.is_relay() && pool_relays.is_some() {
++            candidates.extend(
++                self.state
++                    .paths
++                    .addrs()
++                    .filter(|addr| pool_alternative(addr))
++                    .take(3)
++                    .cloned()
++                    .map(transports::FourTuple::from_remote),
++            );
++        }
+@@ -643 +690 @@ impl RemoteStateActor {
+-        let mut probe_ids = SmallVec::<[PathId; 2]>::new();
++        let mut probe_ids = SmallVec::<[PathId; 4]>::new();
+@@ -1761,0 +1809 @@ pub(crate) enum RemoteStateMessage {
++        pool_relays: Option<Vec<RelayUrl>>,
+@@ -1845 +1893 @@ struct PendingPathPreparation {
+-    probe_ids: SmallVec<[PathId; 2]>,
++    probe_ids: SmallVec<[PathId; 4]>,

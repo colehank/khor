@@ -27,19 +27,57 @@ const QUEUE: usize = 32;
 const MAX_FRAME: usize = 16 * 1024;
 const MAX_LEASE: Duration = Duration::from_secs(300);
 
+#[cfg(feature = "ssh-carrier")]
+const SSH_TRANSPORT: u64 = 0x6b68_7373;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    PeerRelay,
+    #[cfg(feature = "ssh-carrier")]
+    Ssh,
+}
+impl Kind {
+    fn id(self) -> u64 {
+        match self {
+            Self::PeerRelay => TRANSPORT,
+            #[cfg(feature = "ssh-carrier")]
+            Self::Ssh => SSH_TRANSPORT,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::PeerRelay => "peer_relay",
+            #[cfg(feature = "ssh-carrier")]
+            Self::Ssh => "ssh",
+        }
+    }
+    fn address(self, id: EndpointId) -> CustomAddr {
+        CustomAddr::from((self.id(), &id.as_bytes()[..]))
+    }
+}
 pub fn address(id: EndpointId) -> TransportAddr {
-    TransportAddr::Custom(custom_address(id))
+    TransportAddr::Custom(Kind::PeerRelay.address(id))
+}
+#[cfg(feature = "ssh-carrier")]
+pub fn ssh_address(id: EndpointId) -> TransportAddr {
+    TransportAddr::Custom(Kind::Ssh.address(id))
+}
+fn address_kind(address: &CustomAddr) -> Option<Kind> {
+    match address.id() {
+        TRANSPORT => Some(Kind::PeerRelay),
+        #[cfg(feature = "ssh-carrier")]
+        SSH_TRANSPORT => Some(Kind::Ssh),
+        _ => None,
+    }
 }
 pub(super) fn is_address(address: &CustomAddr) -> bool {
     peer(address).is_some()
 }
-fn custom_address(id: EndpointId) -> CustomAddr {
-    CustomAddr::from((TRANSPORT, &id.as_bytes()[..]))
+pub(super) fn kind(address: &CustomAddr) -> Option<&'static str> {
+    peer(address)?;
+    Some(address_kind(address)?.name())
 }
 fn peer(address: &CustomAddr) -> Option<EndpointId> {
-    if address.id() != TRANSPORT {
-        return None;
-    }
+    address_kind(address)?;
     EndpointId::from_bytes(address.data().try_into().ok()?).ok()
 }
 
@@ -52,8 +90,15 @@ pub struct CarrierEndpoint {
     closing: tokio::sync::Mutex<()>,
 }
 impl CarrierEndpoint {
+    #[cfg(feature = "ssh-carrier")]
+    pub async fn bind_ssh(identity: &super::Identity) -> super::Result<Self> {
+        Self::bind_kind(identity, Kind::Ssh).await
+    }
     pub async fn bind(identity: &super::Identity) -> super::Result<Self> {
-        let links = Links::new(identity.id());
+        Self::bind_kind(identity, Kind::PeerRelay).await
+    }
+    async fn bind_kind(identity: &super::Identity, kind: Kind) -> super::Result<Self> {
+        let links = Links::with_kind(identity.id(), kind);
         let endpoint = tokio::time::timeout(
             super::WITHIN,
             iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -114,7 +159,8 @@ impl CarrierEndpoint {
         let Some(serial) = serial else {
             return super::error("target has no current carrier");
         };
-        let hint = iroh::EndpointAddr::new(target).with_addrs([address(target)]);
+        let hint = iroh::EndpointAddr::new(target)
+            .with_addrs([TransportAddr::Custom(self.links.0.kind.address(target))]);
         let connection = tokio::time::timeout(
             super::WITHIN,
             self.endpoint.connect(hint, super::TERMINAL_ALPN),
@@ -123,7 +169,7 @@ impl CarrierEndpoint {
         if !self.links.current(target, serial) || self.endpoint.is_closed()
             || connection.remote_id() != target || connection.paths().is_empty()
             || connection.paths().iter().any(|path|
-                !matches!(path.remote_addr(), TransportAddr::Custom(custom) if peer(custom)==Some(target))) {
+                !matches!(path.remote_addr(), TransportAddr::Custom(custom) if address_kind(custom)==Some(self.links.0.kind) && peer(custom)==Some(target))) {
             connection.close(1u32.into(), b"carrier identity or path mismatch");
             return super::error("carrier identity or path mismatch");
         }
@@ -136,7 +182,7 @@ impl CarrierEndpoint {
                 business_reply: None,
                 isolated: false,
                 local_addresses: Vec::new(),
-                mode: "peer_relay",
+                mode: self.links.0.kind.name(),
                 paths: Vec::new(),
                 address_discovery: None,
                 recoveries: 0,
@@ -176,6 +222,7 @@ struct State {
 #[derive(Debug)]
 struct Inner {
     me: EndpointId,
+    kind: Kind,
     state: Mutex<State>,
     addresses: n0_watcher::Watchable<Vec<CustomAddr>>,
     slots: Arc<Semaphore>,
@@ -195,17 +242,36 @@ pub struct Attachment {
     peer: EndpointId,
     serial: u64,
     ended: oneshot::Receiver<()>,
+    ended_ack: Option<bool>,
 }
 impl Attachment {
     pub fn serial(&self) -> u64 {
         self.serial
     }
+    /// Observe this exact generation's real IO retirement without detaching it.
+    /// Cancellation leaves the observation/owner intact; close can reuse its ack.
+    pub async fn closed(&mut self) -> io::Result<()> {
+        let acknowledged = match self.ended_ack {
+            Some(value) => value,
+            None => {
+                let value = (&mut self.ended).await.is_ok();
+                self.ended_ack = Some(value);
+                value
+            }
+        };
+        if acknowledged {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "carrier task ended without acknowledgement",
+            ))
+        }
+    }
     pub async fn close(mut self) -> io::Result<()> {
         self.detach();
-        tokio::time::timeout(Duration::from_millis(500), &mut self.ended)
+        tokio::time::timeout(Duration::from_millis(500), self.closed())
             .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "carrier close deadline"))?
-            .map_err(|_| io::Error::other("carrier task ended without acknowledgement"))?;
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "carrier close deadline"))??;
         Ok(())
     }
     fn detach(&self) {
@@ -229,10 +295,18 @@ impl Drop for Attachment {
 
 impl Links {
     pub fn new(me: EndpointId) -> Self {
+        Self::with_kind(me, Kind::PeerRelay)
+    }
+    #[cfg(feature = "ssh-carrier")]
+    pub fn new_ssh(me: EndpointId) -> Self {
+        Self::with_kind(me, Kind::Ssh)
+    }
+    fn with_kind(me: EndpointId, kind: Kind) -> Self {
         Self(Arc::new(Inner {
             me,
+            kind,
             state: Mutex::default(),
-            addresses: n0_watcher::Watchable::new(vec![custom_address(me)]),
+            addresses: n0_watcher::Watchable::new(vec![kind.address(me)]),
             slots: Arc::new(Semaphore::new(MAX_LINKS)),
             #[cfg(test)]
             after_ack: Mutex::default(),
@@ -366,6 +440,7 @@ impl Links {
             peer: target,
             serial,
             ended,
+            ended_ack: None,
         })
     }
     async fn read_frames<R: AsyncRead + Unpin>(
@@ -515,8 +590,8 @@ impl CustomEndpoint for Bound {
             metas[count].len = frame.bytes.len();
             metas[count].stride = frame.bytes.len();
             infos[count] = RecvInfo::new(
-                custom_address(frame.peer),
-                Some(custom_address(self.links.0.me)),
+                self.links.0.kind.address(frame.peer),
+                Some(self.links.0.kind.address(self.links.0.me)),
             );
             count += 1;
         }
@@ -530,7 +605,7 @@ impl CustomEndpoint for Bound {
 }
 impl CustomSender for Links {
     fn is_valid_send_addr(&self, address: &CustomAddr) -> bool {
-        peer(address).is_some()
+        address_kind(address) == Some(self.0.kind) && peer(address).is_some()
     }
     fn poll_send(
         &self,
@@ -539,7 +614,9 @@ impl CustomSender for Links {
         _src: Option<&CustomAddr>,
         transmit: &Transmit<'_>,
     ) -> Poll<io::Result<()>> {
-        let Some(target) = peer(destination) else {
+        let Some(target) =
+            peer(destination).filter(|_| address_kind(destination) == Some(self.0.kind))
+        else {
             return Poll::Ready(Err(io::Error::other("invalid carrier address")));
         };
         self.send_packets(target, transmit.contents, transmit.segment_size);
@@ -721,6 +798,40 @@ mod tests {
     #[tokio::test]
     async fn current_thread_readable_flood_keeps_reverse_and_revocation_live() {
         flood_fairness(None).await;
+    }
+
+    #[tokio::test]
+    async fn observing_real_carrier_end_is_cancel_safe_cached_and_owner_bound() {
+        let links = Links::new(id(1));
+        let _bound = links.transport().bind().unwrap();
+        let (handle, stream) = attachment(&links, id(2), None, TTL);
+        let mut handle = handle.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), handle.closed())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            links.active(),
+            1,
+            "cancelled observation detached a healthy carrier"
+        );
+        drop(stream);
+        tokio::time::timeout(Duration::from_millis(200), handle.closed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(links.active(), 0);
+        handle.closed().await.unwrap(); // cached ack must not poll oneshot twice
+        let (next, _stream) = attachment(&links, id(2), None, TTL);
+        let next = next.unwrap();
+        handle.close().await.unwrap();
+        assert_eq!(
+            links.active(),
+            1,
+            "old observer/close detached the replacement owner"
+        );
+        next.close().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1138,5 +1249,112 @@ mod tests {
                 .unwrap()
                 .unwrap();
         }
+    }
+}
+
+#[cfg(all(test, unix, feature = "ssh-carrier"))]
+mod ssh_primitive_tests {
+    use super::super::PrivateStore;
+    use super::*;
+    use tokio::io::{duplex, split};
+    #[test]
+    fn ssh_and_peer_relay_namespaces_cannot_be_substituted() {
+        let id = iroh::SecretKey::from_bytes(&[41; 32]).public();
+        let peer = Links::new(id);
+        let ssh = Links::new_ssh(id);
+        let TransportAddr::Custom(peer_addr) = address(id) else {
+            panic!("expected custom");
+        };
+        let TransportAddr::Custom(ssh_addr) = ssh_address(id) else {
+            panic!("expected custom");
+        };
+        assert_ne!(peer_addr.id(), ssh_addr.id());
+        assert!(peer.is_valid_send_addr(&peer_addr));
+        assert!(!peer.is_valid_send_addr(&ssh_addr));
+        assert!(ssh.is_valid_send_addr(&ssh_addr));
+        assert!(!ssh.is_valid_send_addr(&peer_addr));
+        assert_eq!(kind(&ssh_addr), Some("ssh"));
+        assert_eq!(kind(&peer_addr), Some("peer_relay"));
+    }
+    #[tokio::test]
+    async fn ssh_carried_tls_keeps_device_identity_and_has_no_relay_or_ip()
+    -> super::super::Result<()> {
+        let root = tempfile::tempdir()?;
+        let a_identity = PrivateStore::initialize(&root.path().join("a"))?.identity()?;
+        let b_identity = PrivateStore::initialize(&root.path().join("b"))?.identity()?;
+        let a = CarrierEndpoint::bind_ssh(&a_identity).await?;
+        let b = CarrierEndpoint::bind_ssh(&b_identity).await?;
+        let (left, right) = duplex(64 * 1024);
+        let (ar, aw) = split(left);
+        let (br, bw) = split(right);
+        let aa = a
+            .links()
+            .attach(b.id(), None, ar, aw, Duration::from_secs(30))?;
+        let ba = b
+            .links()
+            .attach(a.id(), None, br, bw, Duration::from_secs(30))?;
+        let (client, server) = tokio::join!(a.connect_terminal(b.id()), async {
+            b.incoming().await.unwrap().await
+        });
+        let client = client?;
+        let server = server?;
+        assert_eq!(client.remote_id(), b_identity.id());
+        assert_eq!(server.remote_id(), a_identity.id());
+        let observed = client.diagnostics();
+        assert!(observed.local_addresses.is_empty());
+        assert_eq!(observed.mode, "ssh");
+        assert!(!observed.paths.is_empty());
+        assert!(observed.paths.iter().all(|path| path.kind == "ssh"));
+        let served = tokio::spawn(async move {
+            let (mut send, mut recv) = server.accept_bi().await.unwrap();
+            assert_eq!(recv.read_to_end(32).await.unwrap(), b"one-original-request");
+            send.write_all(b"one-original-response").await.unwrap();
+            send.finish().unwrap();
+            let _ = send.stopped().await;
+        });
+        let (mut send, mut recv) = client.open_bi().await?;
+        send.write_all(b"one-original-request").await?;
+        send.finish()?;
+        assert_eq!(recv.read_to_end(32).await?, b"one-original-response");
+        served.await?;
+        client.close(0u32.into(), b"done");
+        aa.close().await?;
+        ba.close().await?;
+        a.close().await?;
+        b.close().await?;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn ssh_byte_peer_cannot_substitute_a_different_tls_device() -> super::super::Result<()> {
+        let root = tempfile::tempdir()?;
+        let a_identity = PrivateStore::initialize(&root.path().join("a"))?.identity()?;
+        let b_identity = PrivateStore::initialize(&root.path().join("b"))?.identity()?;
+        let wrong = PrivateStore::initialize(&root.path().join("wrong"))?
+            .identity()?
+            .id();
+        let a = CarrierEndpoint::bind_ssh(&a_identity).await?;
+        let b = CarrierEndpoint::bind_ssh(&b_identity).await?;
+        let (left, right) = duplex(64 * 1024);
+        let (ar, aw) = split(left);
+        let (br, bw) = split(right);
+        // Even an explicitly attached byte stream cannot make B authenticate C.
+        let aa = a
+            .links()
+            .attach(wrong, None, ar, aw, Duration::from_secs(30))?;
+        let ba = b
+            .links()
+            .attach(a.id(), None, br, bw, Duration::from_secs(30))?;
+        let (client, _server) = tokio::join!(a.connect_terminal(wrong), async {
+            tokio::time::timeout(super::super::WITHIN, async {
+                b.incoming().await.unwrap().await
+            })
+            .await
+        });
+        assert!(client.is_err());
+        aa.close().await?;
+        ba.close().await?;
+        a.close().await?;
+        b.close().await?;
+        Ok(())
     }
 }

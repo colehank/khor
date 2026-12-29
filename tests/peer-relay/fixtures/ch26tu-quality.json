@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "case": "cancel",
+      "source_sha256": "7685716c5a8cb593adaada58a83f0e1e8f55b9101852215cb3abf992a8964f72",
+      "original_passed": false,
+      "original_phase": "selection",
+      "paired_costs": [
+        {
+          "primary_us": 351413,
+          "candidate_us": 99883,
+          "primary_issued_us": 1519839,
+          "candidate_issued_us": 1871747,
+          "primary_completed_us": 1871252,
+          "candidate_completed_us": 1971630
+        },
+        {
+          "primary_us": 330090,
+          "candidate_us": 31590,
+          "primary_issued_us": 2220587,
+          "candidate_issued_us": 2551123,
+          "primary_completed_us": 2550677,
+          "candidate_completed_us": 2582713
+        },
+        {
+          "primary_us": 426199,
+          "candidate_us": 31960,
+          "primary_issued_us": 2920240,
+          "candidate_issued_us": 3346910,
+          "primary_completed_us": 3346439,
+          "candidate_completed_us": 3378870
+        }
+      ],
+      "gates": [
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 0,
+          "marker_us": 1037636,
+          "observed_us": 1519568,
+          "span_us": 481938
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 0,
+          "marker_us": 1037636,
+          "observed_us": 1871433,
+          "span_us": 833803
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 1,
+          "marker_us": 1037636,
+          "observed_us": 2220305,
+          "span_us": 1182675
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 1,
+          "marker_us": 1037636,
+          "observed_us": 2550836,
+          "span_us": 1513206
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 2,
+          "marker_us": 1037636,
+          "observed_us": 2919973,
+          "span_us": 1882343
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 2,
+          "marker_us": 1037636,
+          "observed_us": 3346596,
+          "span_us": 2308966
+        },
+        {
+          "stage": "gate",
+          "reason": "unstable",
+          "pairs": 3,
+          "marker_us": 1037636,
+          "observed_us": 3569982,
+          "span_us": 2532352
+        },
+        {
+          "stage": "gate",
+          "reason": "stale",
+          "pairs": 3,
+          "marker_us": 1037636,
+          "observed_us": 3900282,
+          "span_us": 2862652
+        }
+      ]
+    },
+    {
+      "case": "candidate-loss-kill",
+      "source_sha256": "e40384e5e1ad166a65b9022d74fba175b73cab4a73645d09e5a40de7cc3cf57d",
+      "original_passed": true,
+      "original_phase": "slots-reclaimed",
+      "paired_costs": [
+        {
+          "primary_us": 350411,
+          "candidate_us": 28039,
+          "primary_issued_us": 1268238,
+          "candidate_issued_us": 1619060,
+          "primary_completed_us": 1618649,
+          "candidate_completed_us": 1647099
+        },
+        {
+          "primary_us": 330960,
+          "candidate_us": 30488,
+          "primary_issued_us": 1969276,
+          "candidate_issued_us": 2300663,
+          "primary_completed_us": 2300236,
+          "candidate_completed_us": 2331151
+        },
+        {
+          "primary_us": 352872,
+          "candidate_us": 31579,
+          "primary_issued_us": 2669676,
+          "candidate_issued_us": 3023005,
+          "primary_completed_us": 3022548,
+          "candidate_completed_us": 3054584
+        }
+      ],
+      "gates": [
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 0,
+          "marker_us": 899428,
+          "observed_us": 1268063,
+          "span_us": 368639
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 0,
+          "marker_us": 899428,
+          "observed_us": 1618793,
+          "span_us": 719370
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 1,
+          "marker_us": 899428,
+          "observed_us": 1969012,
+          "span_us": 1069589
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 1,
+          "marker_us": 899428,
+          "observed_us": 2300383,
+          "span_us": 1400960
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 2,
+          "marker_us": 899428,
+          "observed_us": 2669393,
+          "span_us": 1769969
+        },
+        {
+          "stage": "gate",
+          "reason": "missing_pairs",
+          "pairs": 2,
+          "marker_us": 899428,
+          "observed_us": 3022705,
+          "span_us": 2123282
+        },
+        {
+          "stage": "gate",
+          "reason": "eligible",
+          "pairs": 3,
+          "marker_us": 899428,
+          "observed_us": 3319389,
+          "span_us": 2419965
+        }
+      ]
+    }
+  ]
+}

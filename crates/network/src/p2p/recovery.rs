@@ -297,7 +297,7 @@ fn selected_route(
         .map(|path| match super::transport_kind(path.remote_addr()) {
             "ip" => "direct",
             "peer_relay" => "peer_relay",
-            "relay" if matches!(path.remote_addr(), iroh::TransportAddr::Relay(url) if Some(url) == config.relay_url()) => {
+            "relay" if matches!(path.remote_addr(), iroh::TransportAddr::Relay(url) if config.allows_relay(url)) => {
                 "configured_relay"
             }
             "relay" => "relay",
@@ -412,7 +412,7 @@ impl OpenedConnection {
         permission: impl Fn() -> P,
     ) -> Result<Exchange> {
         self.exchange_until_observed(
-            bytes, limit, deadline, monitor, framed, permission, None, false,
+            bytes, limit, deadline, monitor, framed, permission, None, false, None,
         )
         .await
     }
@@ -429,7 +429,11 @@ impl OpenedConnection {
         permission: impl Fn() -> P,
         observer: Option<&RecoveryObserver>,
         handoff_on_stall: bool,
+        request_ack: Option<&super::RequestAck>,
     ) -> Result<Exchange> {
+        if let Some(ack) = request_ack {
+            ack.bind()?;
+        }
         let observer = observer.filter(|_| monitor && framed && self.recovery.is_some());
         if let Some(observer) = observer {
             observer.progress();
@@ -439,11 +443,16 @@ impl OpenedConnection {
         let probe_count = AtomicU8::new(0);
         let reported = AtomicU8::new(0);
         let diagnose = monitor && self.recovery.is_some();
+        let mut spans = super::recovery_spans::Spans::begin();
+        let ack_window = (diagnose && framed && self.config.relay_pool())
+            .then(super::recovery_ack::Evidence::new);
+        let timeline = pool_monitor::Trace::new(self, &phase, diagnose && framed);
+        let mark = |stage, outcome| pool_monitor::mark(timeline.as_ref(), stage, outcome);
         let result: std::result::Result<Result<Exchange>, _> = tokio::time::timeout_at(deadline, async {
             let monitor = monitor && self.recovery.is_some();
             let progress = AtomicU64::new(0);
             let acknowledged_after=AtomicU64::new(0);
-            let operation = self.wire(bytes, limit, monitor.then_some(&phase), framed, &progress, &acknowledged_after, observer);
+            let operation = self.wire(bytes, limit, monitor.then_some(&phase), framed, &progress, &acknowledged_after, ack_window.as_ref(), observer, request_ack);
             tokio::pin!(operation);
             let Some(recovery) = self.recovery.as_ref().filter(|_| monitor) else {
                 return Ok(Exchange::Reply(operation.await?));
@@ -491,30 +500,32 @@ impl OpenedConnection {
                 for _ in 0..20 {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     let current=progress.load(Ordering::Acquire);
-                    if current!=previous {previous=current;last=tokio::time::Instant::now();proof=None;shared=self.delivery_progress.load(Ordering::Acquire);remember_quiet();continue;}
+                    if current!=previous {mark("progress_reset","application");previous=current;last=tokio::time::Instant::now();proof=None;shared=self.delivery_progress.load(Ordering::Acquire);remember_quiet();continue;}
                     let delivered=self.delivery_progress.load(Ordering::Acquire);
                     if delivered!=shared {
-                        shared=delivered;last=tokio::time::Instant::now();proof=None;
+                        mark("progress_reset","shared_delivery");shared=delivered;last=tokio::time::Instant::now();proof=None;
                         concurrent_delivery=true;remember_quiet();continue;
                     }
                     let stage=phase.load(Ordering::Acquire);
-                    if !framed && stage==3 {return Result::Ok(false);}
+                    if !framed && stage==3 {mark("monitor_exit","unframed");return Result::Ok(false);}
                     // Stream/send capacity can become available later. Keep
                     // observing; do not redial or replay to escape local limits.
-                    if stage<2 {continue;}
+                    if stage<2 {mark("capacity_wait","pending");continue;}
                     // Normal high-RTT replies get their measured observation
                     // window before any alternate-path preparation.
-                    if !prepared && last.elapsed()<window {continue;}
+                    if !prepared && last.elapsed()<window {pool_monitor::budget(timeline.as_ref(),"quiet_wait","initial_window",window);continue;}
                     if !prepared || proof.is_none() {
-                        if proof.is_none() && (probes==3 || deadline.saturating_duration_since(tokio::time::Instant::now())<window) {return Result::Ok(false);}
-                        permission().await?;
+                        if proof.is_none() && (probes==3 || deadline.saturating_duration_since(tokio::time::Instant::now())<window) {mark("monitor_exit","probe_budget");return Result::Ok(false);}
+                        mark("permission_begin","pending");permission().await?;mark("permission_return","allowed");
                         if !prepared && observer.is_some() && proof.is_none() {
                             // Opt-in candidate preparation can overlap native
                             // path validation. It still requires a bounded
                             // fresh transport observation and submitted bytes;
                             // only the later full native decision may hand off.
                             probes+=1;probe_count.store(probes,Ordering::Release);
-                            proof=Some(recovery.probe(self,window,deadline).await);
+                            pool_monitor::budget(timeline.as_ref(),"probe_begin","pending",window);
+                            proof=Some(recovery.probe(self,window,deadline,timeline.as_ref()).await);
+                            mark("probe_return",match proof {Some(Probe::Fresh)=>"fresh",Some(Probe::Silent)=>"silent",_=>"unavailable"});
                             observed_probe.store(match proof {Some(Probe::Fresh)=>1,Some(Probe::Silent)=>2,Some(Probe::Unavailable)=>3,None=>0},Ordering::Release);
                             if progress.load(Ordering::Acquire)==current
                                 && matches!(proof,Some(Probe::Fresh|Probe::Silent))
@@ -529,16 +540,19 @@ impl OpenedConnection {
                                 while preparations<5 {
                                     if preparations>0 && observer.is_some_and(|observer| {
                                         let state=observer.state(); state.stalled && state.handoff
-                                    }) { break; }
+                                    }) {mark("prepare_exit","handoff");break;}
                                     let budget=deadline.saturating_duration_since(tokio::time::Instant::now()).saturating_sub(Duration::from_millis(500)).min(Duration::from_millis(750));
-                                    if budget.is_zero() {break;}
-                                    if preparations>0 {permission().await?;}
+                                    if budget.is_zero() {mark("prepare_exit","budget");break;}
+                                    if preparations>0 {mark("permission_begin","pending");permission().await?;mark("permission_return","allowed");}
                                     preparations+=1;
                                     let began=tokio::time::Instant::now();
+                                    pool_monitor::budget(timeline.as_ref(),"prepare_begin","pending",budget);
                                     let ready=match recovery.probes.clone().try_acquire_owned() {
                                         Ok(_slot)=>endpoint.prepare_alternative_path(self.remote_id(),self.connection.weak_handle(),carrier,budget).await,
-                                        Err(_)=>false,
+                                        Err(_)=>{mark("prepare_refused","capacity_busy");false},
                                     };
+                                    if ready && let Some(evidence)=ack_window.as_ref() {evidence.prepared();}
+                                    mark("prepare_return",if ready{"ready"}else{"rejected"});
                                     if ready || progress.load(Ordering::Acquire)!=current {break;}
                                     // A fast capacity refusal must not spin. An
                                     // old validation PTO must not monopolize all
@@ -551,37 +565,43 @@ impl OpenedConnection {
                         }
                         if proof.is_none() {
                             probes+=1;probe_count.store(probes,Ordering::Release);
-                            proof=Some(recovery.probe(self,window,deadline).await);
+                            pool_monitor::budget(timeline.as_ref(),"probe_begin","pending",window);
+                            proof=Some(recovery.probe(self,window,deadline,timeline.as_ref()).await);
+                            mark("probe_return",match proof {Some(Probe::Fresh)=>"fresh",Some(Probe::Silent)=>"silent",_=>"unavailable"});
                             observed_probe.store(match proof {Some(Probe::Fresh)=>1,Some(Probe::Silent)=>2,Some(Probe::Unavailable)=>3,None=>0},Ordering::Release);
                         }
-                        if progress.load(Ordering::Acquire)!=current {previous=progress.load(Ordering::Acquire);last=tokio::time::Instant::now();proof=None;shared=self.delivery_progress.load(Ordering::Acquire);remember_quiet();continue;}
+                        if progress.load(Ordering::Acquire)!=current {mark("progress_reset","after_prepare");previous=progress.load(Ordering::Acquire);last=tokio::time::Instant::now();proof=None;shared=self.delivery_progress.load(Ordering::Acquire);remember_quiet();continue;}
                     }
                     let delivered=self.delivery_progress.load(Ordering::Acquire);
                     if delivered!=shared {
-                        shared=delivered;last=tokio::time::Instant::now();proof=None;
+                        mark("progress_reset","after_probe_shared");shared=delivered;last=tokio::time::Instant::now();proof=None;
                         concurrent_delivery=true;remember_quiet();continue;
                     }
-                    if matches!(proof,Some(Probe::Unavailable)) {return Result::Ok(false);}
-                    let observed=rtt.max(Duration::from_millis(acknowledged_after.load(Ordering::Acquire)));
+                    if matches!(proof,Some(Probe::Unavailable)) {mark("monitor_exit","probe_unavailable");return Result::Ok(false);}
+                    let ready_before_ack=ack_window.as_ref().is_some_and(|evidence|evidence.ready_before_ack());
+                    let native_at_ack=if matches!(proof,Some(Probe::Fresh|Probe::Silent)) {ack_window.as_ref().and_then(|evidence|evidence.native_at_ack())}else{None};
+                    let observed=super::recovery_ack::observation_rtt(self.config.relay_pool(),rtt,Duration::from_millis(acknowledged_after.load(Ordering::Acquire)),ready_before_ack,native_at_ack);
+                    pool_monitor::budget(timeline.as_ref(),"rtt_input",if ready_before_ack && native_at_ack.is_some(){"recovered_native"}else{"legacy_elapsed"},observed);
                     let quiet=observed.saturating_add((observed/2).max(Duration::from_millis(200)))
                         .max(if matches!(proof,Some(Probe::Silent)){Duration::from_millis(750)}else{Duration::from_millis(400)});
                     let quiet=if concurrent_delivery {quiet.max(Duration::from_secs(1))} else {quiet};
-                    if last.elapsed()<quiet {continue;}
+                    if last.elapsed()<quiet {pool_monitor::budget(timeline.as_ref(),"quiet_wait","measured_quiet",quiet);continue;}
                     let transmitted=self.connection.paths().iter().any(|p|Some(p.id())==path&&p.stats().frame_tx.stream>before);
-                    let Some(stats)=self.connection.paths().iter().find(|p|Some(p.id())==native_path.map(|(id,_)|id)).map(|p|p.stats()) else {return Result::Ok(false);};
+                    let Some(stats)=self.connection.paths().iter().find(|p|Some(p.id())==native_path.map(|(id,_)|id)).map(|p|p.stats()) else {mark("monitor_exit","old_path_missing");return Result::Ok(false);};
                     // Actual carrier STREAM reception also protects concurrent
                     // readers not yet polled by their application futures.
                     if stats.frame_rx.stream!=carrier_streams.load(Ordering::Acquire)
                         || self.delivery_progress.load(Ordering::Acquire)!=shared {
-                        shared=self.delivery_progress.load(Ordering::Acquire);
+                        mark("progress_reset","carrier_or_shared");shared=self.delivery_progress.load(Ordering::Acquire);
                         last=tokio::time::Instant::now();proof=None;concurrent_delivery=true;
                         remember_quiet();continue;
                     }
                     report_rx.store(stats.udp_rx.datagrams,Ordering::Release);
                     report_activity.store(shared,Ordering::Release);
+                    mark("monitor_confirm",if transmitted{"transmitted"}else{"no_transmission"});
                     return Result::Ok(transmitted && matches!(proof,Some(Probe::Fresh|Probe::Silent)));
                 }
-                Result::Ok(false)
+                mark("monitor_exit","observations_exhausted");Result::Ok(false)
             };
                     tokio::pin!(observation);
                     tokio::select! {
@@ -593,14 +613,16 @@ impl OpenedConnection {
                 let mut report_rejected = false;
                 if confirmed {
                     if let Some(observer) = observer { observer.stalled(); }
+                    mark("permission_begin","pending");
                     tokio::select! {
                         biased;
                         reply=&mut operation=>return Ok(Exchange::Reply(reply?)),
                         allowed=permission()=>allowed?,
                     }
-                        let applied=if self.delivery_progress.load(Ordering::Acquire)!=report_activity.load(Ordering::Acquire) {false} else if let Some((path,_))=native_path {
+                    mark("permission_return","allowed");
+                        let applied=if self.delivery_progress.load(Ordering::Acquire)!=report_activity.load(Ordering::Acquire) {mark("report_skipped","shared_progress");false} else if let Some((path,_))=native_path {
                             let endpoint=self._owner.as_ref().map_or(&recovery.endpoint,|owner|&owner.endpoint);
-                            reported.store(3,Ordering::Release);
+                            mark("report_begin","pending");reported.store(3,Ordering::Release);
                             let feedback=endpoint.report_unresponsive_path(self.remote_id(),self.connection.weak_handle(),path,before,report_rx.load(Ordering::Acquire),deadline.saturating_duration_since(tokio::time::Instant::now()).min(Duration::from_millis(500)));
                             tokio::pin!(feedback);
                             tokio::select! {
@@ -608,8 +630,8 @@ impl OpenedConnection {
                                 reply=&mut operation=>return Ok(Exchange::Reply(reply?)),
                                 applied=&mut feedback=>applied,
                             }
-                        } else {false};
-                        report_attempts+=1;
+                        } else {mark("report_skipped","no_path");false};
+                        mark("report_return",if applied{"accepted"}else{"rejected"});report_attempts+=1;
                         reported.store(if applied {2}else{1},Ordering::Release);
                         report_rejected = !applied;
                         eprintln!("{{\"business_recovery\":{{\"path_report\":\"{}\",\"connection_preserved\":true}}}}",if applied {"accepted"}else{"rejected"});
@@ -625,7 +647,7 @@ impl OpenedConnection {
                                 && self.connection.paths().iter().find(|p|p.id()==carrier)
                                     .is_some_and(|p|p.stats().udp_rx.datagrams!=report_rx.load(Ordering::Acquire))
                             {last=tokio::time::Instant::now();}
-                            prepared=false;
+                            mark("monitor_restart","report_rejected");prepared=false;
                             continue;
                         }
 
@@ -635,7 +657,7 @@ impl OpenedConnection {
                 // been rejected twice, return immediately so that controller
                 // can spend the remaining request budget on a fresh carrier.
                 if confirmed && handoff_on_stall && report_rejected {
-                    break Ok(Exchange::Unresponsive);
+                    mark("monitor_exit","handoff");break Ok(Exchange::Unresponsive);
                 }
                 if confirmed && let Some(observer) = observer {
                     // Native restoration gets its original observation window.
@@ -665,12 +687,17 @@ impl OpenedConnection {
                     }
                     break decision;
                 }
+                mark("monitor_exit",if confirmed {"reported_wait"}else{"unconfirmed_wait"});
                 break Ok(Exchange::Reply(operation.await?));
             }
         }).await;
         let reply = match result {
             Ok(Ok(reply)) => reply,
             Ok(Err(error)) => {
+                if let Some(span) = spans.as_mut() {
+                    span.outcome = super::recovery_spans::Outcome::PreReplyError;
+                }
+                pool_monitor::finish(timeline.as_ref(), "request_error");
                 if diagnose {
                     failure_event(
                         "request_failed",
@@ -684,6 +711,10 @@ impl OpenedConnection {
                 return Err(error);
             }
             Err(error) => {
+                if let Some(span) = spans.as_mut() {
+                    span.outcome = super::recovery_spans::Outcome::PreReplyDeadline;
+                }
+                pool_monitor::finish(timeline.as_ref(), "deadline");
                 if diagnose {
                     failure_event(
                         "deadline",
@@ -697,15 +728,44 @@ impl OpenedConnection {
                 return Err(error.into());
             }
         };
+        mark(
+            "wire_return",
+            if matches!(reply, Exchange::Reply(_)) {
+                "reply"
+            } else {
+                "unresponsive"
+            },
+        );
         // Every Reply, including both biased-select fast exits, crosses the
         // same current-permission barrier before any bytes reach the caller.
         if matches!(reply, Exchange::Reply(_)) {
+            if let Some(span) = spans.as_mut() {
+                span.reply();
+            }
             if tokio::time::Instant::now() >= deadline {
+                if let Some(span) = spans.as_mut() {
+                    span.outcome = super::recovery_spans::Outcome::ReplyExpired;
+                }
+                pool_monitor::finish(timeline.as_ref(), "response_expired");
                 return error("business response expired before permission check");
             }
+            if let Some(span) = spans.as_mut() {
+                span.permission_begin();
+            }
+            mark("permission_begin", "pending");
             match tokio::time::timeout_at(deadline, permission()).await {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => {
+                    if let Some(span) = spans.as_mut() {
+                        span.permission_end();
+                    }
+                    mark("permission_return", "allowed");
+                }
                 Ok(Err(error)) => {
+                    if let Some(span) = spans.as_mut() {
+                        span.permission_end();
+                        span.outcome = super::recovery_spans::Outcome::PermissionError;
+                    }
+                    pool_monitor::finish(timeline.as_ref(), "permission_error");
                     if diagnose {
                         failure_event(
                             "permission_after_reply",
@@ -719,6 +779,10 @@ impl OpenedConnection {
                     return Err(error);
                 }
                 Err(error) => {
+                    if let Some(span) = spans.as_mut() {
+                        span.outcome = super::recovery_spans::Outcome::PermissionDeadline;
+                    }
+                    pool_monitor::finish(timeline.as_ref(), "permission_deadline");
                     if diagnose {
                         failure_event(
                             "permission_deadline",
@@ -733,8 +797,27 @@ impl OpenedConnection {
                 }
             }
             if tokio::time::Instant::now() >= deadline {
+                if let Some(span) = spans.as_mut() {
+                    span.outcome = super::recovery_spans::Outcome::PermissionCompletedTooLate;
+                }
+                pool_monitor::finish(timeline.as_ref(), "response_expired");
                 return error("business response expired after permission check");
             }
+        }
+        pool_monitor::finish(
+            timeline.as_ref(),
+            if matches!(reply, Exchange::Reply(_)) {
+                "reply"
+            } else {
+                "unresponsive"
+            },
+        );
+        if let Some(span) = spans.as_mut() {
+            span.outcome = if matches!(reply, Exchange::Reply(_)) {
+                super::recovery_spans::Outcome::Complete
+            } else {
+                super::recovery_spans::Outcome::Unresponsive
+            };
         }
         Ok(reply)
     }
@@ -747,7 +830,9 @@ impl OpenedConnection {
         framed: bool,
         progress: &AtomicU64,
         acknowledged_after: &AtomicU64,
+        ack_window: Option<&super::recovery_ack::Evidence>,
         observer: Option<&RecoveryObserver>,
+        request_ack: Option<&super::RequestAck>,
     ) -> Result<Vec<u8>> {
         self.check_policy()?;
         let started = tokio::time::Instant::now();
@@ -782,8 +867,8 @@ impl OpenedConnection {
             );
             tokio::pin!(response);
             match phase {
-                None => response.await?,
-                Some(phase) => {
+                None if request_ack.is_none() => response.await?,
+                _ => {
                     let acknowledged = streams.send.stopped();
                     tokio::pin!(acknowledged);
                     tokio::select! {
@@ -791,11 +876,26 @@ impl OpenedConnection {
                         reply=&mut response=>reply?,
                         stopped=&mut acknowledged=>{
                             if stopped?.is_some() {return error("peer stopped the request");}
+                            if let Some(ack)=request_ack {ack.complete();}
+                            if let Some(evidence)=ack_window {
+                                evidence.acknowledge(|| {
+                                    let paths=self.connection.paths();
+                                    if paths.is_empty() || paths.len()>8 || paths.iter().any(|path|match path.remote_addr(){
+                                        iroh::TransportAddr::Relay(url)=>!self.config.allows_relay(url),
+                                        iroh::TransportAddr::Ip(_)=>!self.config.automatic(),
+                                        _=>true,
+                                    }) {return None;}
+                                    // Use every registered native path on this original
+                                    // connection, including a slower original carrier.
+                                    // Never choose only the new low-RTT route.
+                                    super::recovery_ack::maximum_native_rtt(paths.iter().map(|path|path.rtt()))
+                                });
+                            }
                             acknowledged_after.store(started.elapsed().as_millis().min(u64::MAX as u128) as u64,Ordering::Release);
                             progress.fetch_add(1,Ordering::Release);
                             if let Some(observer) = observer { observer.progress(); }
                             self.delivery_progress.fetch_add(1,Ordering::Release);
-                            phase.store(3,Ordering::Release);response.await?
+                            if let Some(phase)=phase {phase.store(3,Ordering::Release);}response.await?
                         }
                     }
                 }
@@ -904,6 +1004,63 @@ impl OpenedConnection {
         .await?
     }
 }
+// A probe only authenticates a fresh transport. It never carries the pending
+// operation, selects a replacement path, or relaxes the native path guard.
+// Native automatic policies may observe only their explicitly authorized Relay
+// origins. Legacy IP and strict Relay eligibility remains unchanged.
+pub(super) fn probe_hint(
+    config: &NetworkConfig,
+    route: Option<Address>,
+    peer: DeviceId,
+    include_relays: bool,
+) -> Option<EndpointAddr> {
+    match route? {
+        Address::NativeAuto
+            if config.native_automatic() && (config.relay_pool() || include_relays) =>
+        {
+            config.check_address(Address::NativeAuto).ok()?;
+            config.with_relay_hints(EndpointAddr::new(peer)).ok()
+        }
+        Address::Ip(address) => {
+            let hint = EndpointAddr::new(peer).with_ip_addr(address);
+            if include_relays {
+                config.with_relay_hints(hint).ok()
+            } else {
+                Some(hint)
+            }
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProbeRoute {
+    address: Option<Address>,
+    generation: u64,
+    changed: bool,
+}
+impl ProbeRoute {
+    fn snapshot(state: &DeviceState) -> Self {
+        Self {
+            address: state.address,
+            generation: state.route_generation,
+            changed: state.changed,
+        }
+    }
+}
+fn guarded_probe(config: &NetworkConfig) -> bool {
+    config.relay_pool() || config.native_automatic()
+}
+fn probe_route<'a>(
+    state: tokio::sync::MutexGuard<'a, DeviceState>,
+    guarded: bool,
+) -> (ProbeRoute, Option<tokio::sync::MutexGuard<'a, DeviceState>>) {
+    let route = ProbeRoute::snapshot(&state);
+    // A guarded native observation is read-only. Never serialize sibling handshakes by
+    // keeping their shared device lock through a bounded network await.
+    (route, (!guarded).then_some(state))
+}
+
 impl Recovery {
     async fn fresh_dial(
         &self,
@@ -916,8 +1073,7 @@ impl Recovery {
             config.check_address(route)?;
             // The failed QUIC connection was closed above. Reuse the native
             // endpoint/registration so sibling peers and ALPNs retain theirs.
-            let hint = EndpointAddr::new(peer)
-                .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone());
+            let hint = config.with_relay_hints(EndpointAddr::new(peer))?;
             let connection = connect_native(&self.endpoint, hint, self.alpn, config).await?;
             return Ok((connection, None));
         }
@@ -938,13 +1094,11 @@ impl Recovery {
         };
         let hint = match route {
             Address::NativeAuto => return error("native auto policy mismatch"),
-            Address::Relay => EndpointAddr::new(peer)
-                .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone()),
+            Address::Relay => config.with_relay_hints(EndpointAddr::new(peer))?,
             Address::Ip(address) => {
                 let mut hint = EndpointAddr::new(peer).with_ip_addr(address);
                 if config.automatic() {
-                    hint = hint
-                        .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone());
+                    hint = config.with_relay_hints(hint)?;
                 }
                 hint
             }
@@ -975,33 +1129,42 @@ impl Recovery {
         original: &OpenedConnection,
         window: Duration,
         deadline: tokio::time::Instant,
+        timeline: Option<&pool_monitor::Trace<'_>>,
     ) -> Probe {
         let Ok(_slot) = self.probes.clone().try_acquire_owned() else {
+            pool_monitor::mark(timeline, "probe_refused", "capacity_busy");
             return Probe::Unavailable;
         };
         let Ok(state) = self.device.try_lock() else {
+            pool_monitor::mark(timeline, "probe_refused", "device_busy");
             return Probe::Unavailable;
         };
         if self.closed.load(Ordering::Acquire) {
+            pool_monitor::mark(timeline, "probe_refused", "closed");
+            return Probe::Unavailable;
+        }
+        let guarded = guarded_probe(&original.config);
+        let (route, _legacy_guard) = probe_route(state, guarded);
+        if guarded && route.changed {
+            pool_monitor::mark(timeline, "probe_refused", "route_changed");
             return Probe::Unavailable;
         }
         let endpoint = original
             ._owner
             .as_ref()
             .map_or(&self.endpoint, |owner| &owner.endpoint);
-        let Some(Address::Ip(address)) = state.address else {
+        let Some(hint) = probe_hint(
+            &original.config,
+            route.address,
+            original.remote_id(),
+            original._owner.is_none(),
+        ) else {
+            pool_monitor::mark(timeline, "probe_refused", "hint_unavailable");
             return Probe::Unavailable;
         };
-        let mut hint = EndpointAddr::new(original.remote_id()).with_ip_addr(address);
-        if original._owner.is_none() {
-            let Some(url) = original.config.relay_url() else {
-                return Probe::Unavailable;
-            };
-            hint = hint.with_relay_url(url.clone());
-        }
         self.stage.store(4, Ordering::Release);
         self.attempts.fetch_add(1, Ordering::Relaxed);
-        match tokio::time::timeout_at(
+        let observed = match tokio::time::timeout_at(
             deadline.min(tokio::time::Instant::now() + window),
             endpoint.connect(hint, ALPN),
         )
@@ -1013,7 +1176,18 @@ impl Recovery {
             }
             Ok(Err(_)) => Probe::Unavailable,
             Err(_) => Probe::Silent,
+        };
+        if guarded {
+            let Ok(state) = self.device.try_lock() else {
+                pool_monitor::mark(timeline, "probe_refused", "post_device_busy");
+                return Probe::Unavailable;
+            };
+            if self.closed.load(Ordering::Acquire) || ProbeRoute::snapshot(&state) != route {
+                pool_monitor::mark(timeline, "probe_refused", "post_route_changed");
+                return Probe::Unavailable;
+            }
         }
+        observed
     }
 }
 
@@ -1190,6 +1364,75 @@ mod observer_tests {
 
     async fn poll_once<F: Future>(mut future: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
         std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+    }
+
+    #[tokio::test]
+    async fn single_native_probe_releases_device_lock_and_cancellation_reclaims_it() -> Result<()> {
+        for (config, guarded) in [
+            (
+                NetworkConfig::public_native_auto_direct_relay("https://relay.example/")?,
+                true,
+            ),
+            (
+                NetworkConfig::public_relay_only("https://relay.example/")?,
+                false,
+            ),
+            (
+                NetworkConfig::public_auto_direct_relay("https://relay.example/")?,
+                false,
+            ),
+            (NetworkConfig::default(), false),
+        ] {
+            let device = Mutex::new(DeviceState::default());
+            let mut observation = Box::pin(async {
+                let (_route, _retained) = probe_route(device.lock().await, guarded_probe(&config));
+                std::future::pending::<()>().await;
+            });
+            assert!(poll_once(observation.as_mut()).await.is_pending());
+            assert_eq!(device.try_lock().is_ok(), guarded);
+            drop(observation);
+            assert!(
+                device.try_lock().is_ok(),
+                "canceled probe retained the device lock"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pool_observation_releases_device_lock_but_legacy_retains_it() {
+        for pool in [true, false] {
+            let device = Mutex::new(DeviceState::default());
+            let observation = async {
+                let (_route, _retained) = probe_route(device.lock().await, pool);
+                std::future::pending::<()>().await;
+            };
+            tokio::pin!(observation);
+            assert!(poll_once(observation.as_mut()).await.is_pending());
+            // This is a real second task's acquisition while the original
+            // observation future remains pending, not after it has returned.
+            let sibling = async { device.try_lock().is_ok() };
+            assert_eq!(sibling.await, pool);
+        }
+    }
+    #[test]
+    fn released_pool_snapshot_never_accepts_changed_route_generation_or_retirement() {
+        let mut state = DeviceState {
+            address: Some(Address::NativeAuto),
+            route_generation: 7,
+            ..Default::default()
+        };
+        let route = ProbeRoute::snapshot(&state);
+        state.route_generation = 8;
+        assert_ne!(ProbeRoute::snapshot(&state), route);
+        state.route_generation = 7;
+        state.changed = true;
+        assert_ne!(ProbeRoute::snapshot(&state), route);
+        state.changed = false;
+        state.address = Some(Address::Relay);
+        assert_ne!(ProbeRoute::snapshot(&state), route);
+        state.address = Some(Address::NativeAuto);
+        assert_eq!(ProbeRoute::snapshot(&state), route);
     }
 
     #[tokio::test(start_paused = true)]
