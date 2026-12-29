@@ -17,6 +17,8 @@ todo = "deny"
 
 [features]
 default = []
+# Development-only response metadata; never part of ordinary device builds.
+device-qa = ["p2p"]
 native = ["p2p", "dep:khor-mobile-ffi", "khor-mobile-ffi/libghostty-vt"]
 p2p = ["khor-host/tasks", "dep:khor-protocol", "dep:khor-workbench", "dep:serde", "dep:serde_json", "dep:tokio"]
 

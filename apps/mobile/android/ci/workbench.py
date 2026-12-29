@@ -1,5 +1,6 @@
 """Exercise only the disposable Android UI variant. No app storage access."""
 import os
+import json
 from pathlib import Path
 import re
 import sys
@@ -10,6 +11,7 @@ import xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 from hosted import require_hosted
 from remote import adb, devices, run
+from reference_check import COPY, COPIED, FAILED, source_ready, copy_result, target_field, validate_reference, unchanged_sentinel
 
 PACKAGE = "dev.khor.rebuild.mobile.smoke"
 ACTIVITY = "dev.khor.rebuild.terminal.WorkbenchActivity"
@@ -62,6 +64,8 @@ def diagnostic(rows):
         "绑定终端需要控制权限": "read-only", "终端授权已失效": "revoked",
         "打开终端": "bound", "终端和文件": "catalog", "继续": "continue",
         "创建结果待核实，请打开刚才的任务查询": "check-receipt",
+        COPIED: "copy-confirmed", FAILED: "copy-failed",
+        "正在创建任务": "task-creating", "正在核实任务引用": "copy-checking",
     }
     flags = sorted({known[r["text"]] for r in rows if r["text"] in known})
     windows = adb("shell", "dumpsys", "window", check=False).splitlines()
@@ -124,11 +128,105 @@ def enter(form, fields):
     press("继续")
 
 
+def reference_state(predicate):
+    # The same existing UI observation budget; never repeats an action.
+    until = time.monotonic() + 20
+    while time.monotonic() < until:
+        rows = snapshot()
+        if predicate(rows):
+            return rows
+        time.sleep(0.15)
+    diagnostic(rows)
+    raise RuntimeError("reference UI stage not reached")
+
+
+def copy_reference(name):
+    mark(name + "-source")
+    rows = reference_state(source_ready)
+    if copy_result(rows) == "copied":
+        # A fresh read-only rendering removes the previous acknowledgment.
+        # This is not another Copy attempt and does not replace its pending timer.
+        mark(name + "-clear-old-ack")
+        press("刷新任务")
+        reference_state(lambda rows: source_ready(rows) and copy_result(rows) != "copied")
+    mark(name + "-tap")
+    press(COPY)
+    mark(name + "-await-ack")
+    rows = reference_state(lambda rows: copy_result(rows) in ("copied", "failed"))
+    assert copy_result(rows) == "copied", "reference copy was not confirmed"
+    mark(name + "-acknowledged")
+
+
+def open_paste_form(name):
+    mark(name + "-leave-source")
+    if keyboard_visible():
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        reference_state(source_ready)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    press("新建任务")
+
+
+def paste_once(name, node, expected=None, cleared=False):
+    mark(name + "-field")
+    field = visible(lambda n: n["class"] == "android.widget.EditText" and n["content-desc"] == "目标")[0]
+    tap(field)
+    # A nonempty unique sentinel distinguishes an empty clipboard from the
+    # framework exposing the field's hint as its accessibility text.
+    sentinel = "paste-marker-" + name
+    text(sentinel)
+    before = visible(lambda n: n["class"] == "android.widget.EditText" and n["text"] == sentinel)[0]["text"]
+    adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    mark(name + "-paste")
+    adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+    if cleared:
+        after = target_field(snapshot())["text"]
+        assert unchanged_sentinel(before, after, sentinel), "reference cleanup not confirmed"
+        return None
+    pasted = visible(lambda n: n["class"] == "android.widget.EditText" and n["text"].startswith("{"))[0]["text"]
+    return pasted, validate_reference(pasted, node, expected)
+
+
+def close_paste_form():
+    if keyboard_visible():
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    press("取消")
+
+
 def launch():
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{ACTIVITY}")
 
 
-def exercise(binary, root):
+def reference_checks(node):
+    copy_reference("copy-basic")
+    open_paste_form("copy-basic")
+    pasted, reference = paste_once("copy-basic", node)
+    close_paste_form()
+    press("android-ui-test")
+    copy_reference("copy-expiry")
+    mark("copy-expiry-wait")
+    time.sleep(61)
+    open_paste_form("copy-expiry")
+    paste_once("copy-expiry", node, cleared=True)
+    close_paste_form()
+    press("android-ui-test")
+    copy_reference("copy-replace-first")
+    copy_reference("copy-replace-second")
+    open_paste_form("copy-recopy")
+    same, _ = paste_once("copy-recopy", node, expected=reference)
+    assert same == pasted, "reference changed before user recopy"
+    mark("copy-recopy-user-action")
+    adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_C")
+    close_paste_form()
+    mark("copy-recopy-wait")
+    time.sleep(61)
+    press("新建任务")
+    retained, _ = paste_once("copy-retained", node, expected=reference)
+    assert retained == pasted, "user recopy was cleared or changed"
+    close_paste_form()
+
+
+def exercise(binary, root, references_only=False):
     peer = binary / "khor-peer"
     with devices(binary, root, tasks=True, payload=b"Android UI preview") as fixture:
         launch_info, lab, session, _, source, _ = fixture
@@ -146,11 +244,12 @@ def exercise(binary, root):
         mark("confirm-peer")
         run(peer, "pair", home, actor)
         press("添加执行设备")
-        mark("public-choice")
-        press("公共中继")
-        enter("reject-origin", [("执行设备 ID", selection["node"]), ("HTTPS 中继地址", "invalid")])
-        mark("origin-error")
-        visible(lambda n: n["text"] == "请核对 HTTPS 中继地址")
+        if not references_only:
+            mark("public-choice")
+            press("公共中继")
+            enter("reject-origin", [("执行设备 ID", selection["node"]), ("HTTPS 中继地址", "invalid")])
+            mark("origin-error")
+            visible(lambda n: n["text"] == "请核对 HTTPS 中继地址")
         mark("direct-choice")
         press("直连")
         enter("direct", [("执行设备 ID", selection["node"]), ("本机地址", local[1] + ":0"),
@@ -170,6 +269,21 @@ def exercise(binary, root):
         mark("create-and-bind")
         press("新建任务")
         enter("task-title", [("目标", "android-ui-test")])
+        mark("reference-await-created-detail")
+        reference_state(source_ready)
+        mark("reference-created-detail")
+        if references_only:
+            mark("reference-bind-original")
+            press("绑定当前终端")
+            press("绑定")
+            visible(lambda n: n["text"] == "打开终端")
+            mark("reference-terminal-withdrawal")
+            run(peer, "revoke-terminal", home, actor, session["id"])
+            press("刷新任务")
+            visible(lambda n: n["text"] == "当前任务仍可查看，终端权限已失效")
+            reference_checks(selection["node"])
+            mark("passed")
+            return
         press("绑定当前终端")
         press("绑定")
         press("打开终端")
@@ -221,8 +335,9 @@ def exercise(binary, root):
     mark("passed")
 
 
-def main(binary, apk):
+def main(binary, apk, references_only=False):
     require_hosted()
+    mark("references-mode" if references_only else "workbench-mode")
     if os.environ.get("ANDROID_SERIAL") != "emulator-5554":
         raise RuntimeError("isolated emulator required")
     assert adb("emu", "avd", "name").splitlines()[0] == "KhorIsolated"
@@ -231,14 +346,16 @@ def main(binary, apk):
     adb("install", "-t", str(apk))
     try:
         with tempfile.TemporaryDirectory(prefix="p45-") as name:
-            exercise(binary, Path(name))
+            exercise(binary, Path(name), references_only)
     finally:
         adb("uninstall", PACKAGE)
 
 
 if __name__ == "__main__":
     try:
-        main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        if sys.argv[3:] not in ([], ["--references-only"]):
+            raise ValueError("unknown workbench mode")
+        main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), bool(sys.argv[3:]))
     except Exception as failure:
         trace = failure.__traceback__
         while trace.tb_next:

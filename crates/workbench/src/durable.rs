@@ -1,6 +1,10 @@
 //! Persistent domain identities. Neither a Task ID nor a source declaration grants access.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+mod activity;
+pub use activity::*;
+mod context;
+pub use context::*;
 mod coordination;
 pub use coordination::*;
 mod delegation;
@@ -206,6 +210,35 @@ pub struct Run {
     pub operation: String,
     pub phase: RunPhase,
     pub artifacts: Vec<Artifact>,
+}
+impl Run {
+    /// Validate a summary against the original read, regardless of whether
+    /// it came from the durable log or a remote authenticated reply.
+    pub fn matches(&self, task: &TaskRef, run: &str) -> bool {
+        if task.validate().is_err()
+            || !valid_id(run)
+            || self.id != run
+            || self.task_revision == 0
+            || self.executor != task.node
+            || !valid_id(&self.operation)
+            || !valid_digest(&self.input_version)
+            || self.artifacts.len() > MAX_ARTIFACTS
+            || (self.phase == RunPhase::Completed) == self.artifacts.is_empty()
+        {
+            return false;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.artifacts.iter().all(|artifact| {
+            artifact.reference.task == *task
+                && valid_id(&artifact.reference.artifact)
+                && valid_digest(&artifact.reference.version)
+                && seen.insert(&artifact.reference.artifact)
+                && artifact.run == run
+                && artifact.task_revision == self.task_revision
+                && artifact.input_version == self.input_version
+                && artifact.byte_len <= MAX_BODY as u64
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

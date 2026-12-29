@@ -347,6 +347,45 @@ public final class WorkbenchActivity extends MobileScreen {
         perform("正在核实任务", (client, epoch) -> store.inspect(client, epoch, row), this::showTask);
     }
 
+    /** One process-wide cleanup; no Activity or Task is retained. */
+    static final class ReferenceClipboard {
+        private static final Handler timer = new Handler(android.os.Looper.getMainLooper());
+        private static Runnable pending;
+        private static final String OWNER = "dev.khor.reference-owner";
+        static boolean copy(android.content.Context context, String text) {
+            try {
+                android.content.ClipboardManager clipboard = context.getApplicationContext()
+                        .getSystemService(android.content.ClipboardManager.class);
+                if (clipboard == null) return false;
+                String token = java.util.UUID.randomUUID().toString();
+                android.content.ClipData clip = android.content.ClipData.newPlainText("Khor 任务引用", text);
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                extras.putString(OWNER, token);
+                clip.getDescription().setExtras(extras);
+                clipboard.setPrimaryClip(clip);
+                android.content.ClipDescription written = clipboard.getPrimaryClipDescription();
+                if (pending != null) timer.removeCallbacks(pending);
+                pending = null;
+                if (written == null || written.getExtras() == null
+                        || !ClipboardOwnership.matches(token, written.getTimestamp(),
+                                written.getExtras().getString(OWNER), written.getTimestamp())) return false;
+                long stamp = written.getTimestamp();
+                pending = () -> {
+                    pending = null;
+                    try {
+                        android.content.ClipDescription current = clipboard.getPrimaryClipDescription();
+                        if (current != null && current.getExtras() != null
+                                && ClipboardOwnership.matches(token, stamp, current.getExtras().getString(OWNER), current.getTimestamp()))
+                            clipboard.clearPrimaryClip();
+                    } catch (RuntimeException unavailable) { /* System may refuse background access. */ }
+                };
+                timer.postDelayed(pending, 60_000);
+                return true;
+            } catch (RuntimeException unavailable) { return false; /* Retain the current page. */ }
+        }
+    }
+
     private void showTask(MobileTask.State task) {
         returnTo = () -> inspect(task.locator);
         page("任务", this::taskList);
@@ -354,6 +393,23 @@ public final class WorkbenchActivity extends MobileScreen {
         note("任务库 ID", task.ref.optString("store"));
         note("任务 ID", task.ref.optString("task"));
         action("刷新任务", returnTo);
+        note("复制引用不授予访问", "约 60 秒后尝试清除；后台可能延迟，系统同步取决于设备设置");
+        action("复制任务引用", () -> {
+            MobileTask origin = tasks;
+            perform("正在核实任务引用", (client, epoch) -> origin.inspect(client, epoch, task.locator), verified -> {
+                if (tasks != origin) return;
+                JSONObject ref = verified.ref;
+                if (!origin.selected.optString("node").equals(ref.optString("node"))) return;
+                for (String key : new String[]{"node", "store", "task"}) {
+                    if (ref.optString(key).isEmpty() || !task.ref.optString(key).equals(ref.optString(key))) return;
+                }
+                // Copy the three-field locator only, never the task response or grants.
+                String text = fields("node", ref.optString("node"), "store", ref.optString("store"),
+                        "task", ref.optString("task")).toString();
+                status(ReferenceClipboard.copy(getApplicationContext(), text)
+                        ? "任务引用已复制" : "暂时无法复制任务引用");
+            });
+        });
         MobileTask store = tasks;
         if (task.denied) status("当前任务仍可查看，终端权限已失效");
         else if (task.binding != null) action("打开终端", () -> {

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recovery'))
 from relay_gate import RelayGate
 from effect import wait_for_effect
 from runtime_gate import RuntimeGate
+from native_return_proof import check_sibling, confirm as confirm_native_return
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
@@ -38,6 +39,8 @@ created_sessions=[]
 race_started=time.monotonic();race_times={};preparation_reads=0;preparation_observations=[]
 input_observations=[];input_confirmed=False;input_started=None
 admin_refusals=[];diagnostic_roles={}
+native_proof=dict(passed=False,kind='primary_business_not_confirmed',stage='setup') if case=='native-return' else None
+native_proof_verified=False
 traces={};business_observation=None;business_reply=None;original_entered=None
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
@@ -313,21 +316,36 @@ try:
         if case=='native-return':
             original_entered,original_release=runtime_gate.pause_operation('Read',cursor=0)
             preparing,prepare_release=runtime_gate.pause_operation('Read',cursor=2**64-1)
+            sibling_ready,_=act(healthy,{'op':'write_ready'})
+            sibling_isolated=check_sibling(sibling_ready, original_entered=original_entered.is_set(),
+                candidate_entered=preparing.is_set(), original_hits=original_entered.hits,candidate_hits=preparing.hits)
+            native_proof['sibling_isolated']=sibling_isolated
             at=time.monotonic()
             client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
             wait(original_entered.is_set)
-            # The original business request is already at B. Lose its return
-            # traffic while the candidate is held at B's real Ready preflight.
+            assert original_entered.reply['ok'] and original_entered.reply['value']['bytes'], 'business_failure: original Node snapshot missing'
+            native_proof['stage']='original_read_buffered'
+            # Carrier Ready is a separate sentinel Read, not terminal WriteReady.
+            # Hold it until the exact original business response is confirmed.
             fault_at=time.monotonic();gate.wedged=True
             server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
             wait(preparing.is_set,within=1.5)
+            assert preparing.reply['ok'], 'business_failure: carrier Node preflight rejected'
             assert slots(a)>0 and not runtime_gate.errors
             assert struct.unpack('QQQ',server_mapping)[1]>0, 'original business return traffic was not blocked'
-            server_mapping[:8]=struct.pack('Q',0);original_release.set()
+            native_proof['stage']='carrier_preflight_held'
+            # Restore every original carrier, including Relay: retired IP does
+            # not become ready merely because its UDP gates have been opened.
+            server_mapping[:8]=struct.pack('Q',0);mapping[:8]=struct.pack('Q',0);gate.wedged=False
+            carriers_restored=struct.unpack('QQQ',server_mapping)[0]==0 and struct.unpack('QQQ',mapping)[0]==0 and not gate.wedged
+            original_release.set()
             reply=receive(client);elapsed=(time.monotonic()-at)*1000
-            assert reply['ok'] and elapsed<5000 and reply['_network']['after']['mode']=='auto_direct_relay'
-            assert not prepare_release.is_set() and not runtime_gate.errors
-            assert b'candidate_ready' not in stderr_bytes(root/f'process-{children.index(client)}.stderr')
+            native_proof.update(confirm_native_return(original_entered.reply,preparing.reply,reply,
+                original_hits=original_entered.hits,candidate_hits=preparing.hits,elapsed_ms=elapsed,
+                candidate_held=not prepare_release.is_set(),
+                candidate_ready=b'candidate_ready' in stderr_bytes(root/f'process-{children.index(client)}.stderr'),
+                barrier_errors=runtime_gate.errors,sibling_isolated=sibling_isolated,carriers_restored=carriers_restored))
+            native_proof['stage']='original_confirmed'
             prepare_release.set()
         elif case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
             log=root/f'process-{children.index(client)}.stderr';trace=traces[log]
@@ -522,6 +540,12 @@ try:
     client.stdin.close();assert client.wait(timeout=7)==0
     healthy.stdin.close();assert healthy.wait(timeout=7)==0
     wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+    if native_proof is not None:
+        assert original_entered.hits==1 and preparing.hits==1, 'wrong_dispatch: late Read or preflight replay'
+        native_proof.update(same_shell=True,original_receipt=True,input_dispatches=1,one_input_effect=True,
+            sibling_healthy=True,slots_reclaimed=True)
+        native_proof['stage']='shared_checks_complete'
+        native_proof_verified=True
     if business_observation is not None:business_observation['passed']=True
     print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'native_recovery':actual_mode=='auto_direct_relay'}))
 finally:
@@ -581,3 +605,10 @@ finally:
                 server.append(dict(origin=diagnostic_roles.get(path,'client_or_admin'),stage=event['stage'],outcome=event.get('outcome'),failure=event.get('failure'),outer_closed=event.get('outer_closed')))
         (root/'candidate-refusals.json').write_text(json.dumps(refusals,indent=2)+'\n')
         (root/'candidate-server-trace.json').write_text(json.dumps(server,indent=2)+'\n')
+
+    if native_proof is not None:
+        # Reached only after owned cleanup and bounded stderr collection succeed.
+        # A pre-existing business exception keeps the evidence explicitly red.
+        native_proof['passed']=native_proof_verified and sys.exc_info()[0] is None
+        native_proof['cleanup_completed']=True
+        (root/'business-proof.json').write_text(json.dumps(native_proof,indent=2)+'\n')

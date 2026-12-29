@@ -258,7 +258,7 @@ async fn borrowed_exit_authority_mismatch_is_rejected_before_lease_or_renderer()
 
 // Private Unix management and renderer fixtures. This tests the actual client
 // pipes/HTTP-upgrade cancellation boundary, not Noq or WebKit authorization.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
 async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopens() {
     use std::sync::{Arc, Mutex};
@@ -311,8 +311,13 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
         "timed_out",
         "native_unconfirmed",
         "scope_changed",
+        "silent_flow",
+        "silent_no_response",
+        "silent_slow_body",
+        "normal_refresh",
     ] {
         for retry in [false, true] {
+            let quiet = failure.starts_with("silent_") || failure == "normal_refresh";
             let root = tempfile::tempdir().unwrap();
             std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
             let control = root.path().join("control.sock");
@@ -329,6 +334,13 @@ async fn lost_exit_fences_delayed_renderer_events_and_only_explicit_retry_reopen
                 let value = request(&mut io).await;
                 observed.lock().unwrap().push(value);
                 ready(&mut io, &"a".repeat(64)).await;
+                if quiet {
+                    io.write_all(
+                        format!("{}\n", json!({"active":1,"last":"connected"})).as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                }
                 lost.await.unwrap();
                 if matches!(
                     failure,
@@ -414,22 +426,44 @@ while True:
                 .await;
             }
             lose.send(()).unwrap();
-            wait(&mut state, |s| s.problem == Some(Problem::ExitUnconfirmed)).await;
+            if !quiet {
+                wait(&mut state, |s| s.problem == Some(Problem::ExitUnconfirmed)).await;
+            }
             let stale = vec![
+                json!({"event":"response_started","ticket":old}),
                 json!({"event":"loaded","ticket":old}),
                 json!({"event":"location","ticket":old,"url":"http://fixture.test:8080/stale"}),
                 json!({"event":"site_error","ticket":old,"code":503}),
                 json!({"event":"navigation_requested","ticket":old,"url":"http://fixture.test:8080/unwanted"}),
             ];
-            if failure != "native_unconfirmed" {
+            if failure != "native_unconfirmed" && !quiet {
                 let stopped = output.next().await.unwrap();
                 assert_eq!(stopped["action"], "transport_lost");
             }
-            for event in &stale {
-                emit(&mut writer, event.clone()).await;
+            if !quiet {
+                for event in &stale {
+                    emit(&mut writer, event.clone()).await;
+                }
             }
             if retry {
-                client.command(Command::Retry).unwrap();
+                client
+                    .command(if failure == "normal_refresh" {
+                        Command::Navigate("http://fixture.test:8080/start".into())
+                    } else {
+                        Command::Retry
+                    })
+                    .unwrap();
+                if failure.starts_with("silent_") {
+                    let stopped = tokio::time::timeout(WAIT, output.next())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        stopped["action"], "transport_lost",
+                        "explicit retry must retire a silently stalled flow"
+                    );
+                    assert_eq!(stopped["ticket"], old);
+                }
                 if failure == "scope_changed" {
                     // The old authorization scope is pinned to the selected
                     // exit. A changed scope must reject Retry and never mount
@@ -465,21 +499,75 @@ while True:
                         .await
                         .unwrap()
                         .unwrap();
-                    assert_eq!(next["action"], "mount");
+                    if failure == "normal_refresh" {
+                        assert_eq!(
+                            next["action"], "navigate",
+                            "ordinary refresh preserves website state and lease"
+                        );
+                    } else if failure.starts_with("silent_") {
+                        assert_eq!(next["action"], "reconnect");
+                    } else {
+                        assert!(matches!(
+                            next["action"].as_str(),
+                            Some("mount" | "reconnect")
+                        ));
+                    }
                     assert_eq!(next["url"], "http://fixture.test:8080/start");
                     assert_ne!(next["ticket"], old);
                     for event in stale {
                         emit(&mut writer, event).await;
                     }
-                    emit(
-                        &mut writer,
-                        json!({"event":"loaded","ticket":next["ticket"]}),
-                    )
-                    .await;
-                    wait(&mut state, |s| {
-                        s.content == Content::Ready && s.problem.is_none()
-                    })
-                    .await;
+                    if failure == "silent_no_response" {
+                        tokio::time::timeout(WAIT + Duration::from_millis(100), async {
+                            while state.borrow().problem != Some(Problem::ExitUnconfirmed) {
+                                state.changed().await.unwrap();
+                            }
+                        })
+                        .await
+                        .expect("CONNECT alone must not certify a browser retry");
+                        let stopped = output.next().await.unwrap();
+                        assert_eq!(stopped["action"], "transport_lost");
+                        assert_eq!(stopped["ticket"], next["ticket"]);
+                        state.borrow_and_update();
+                        emit(
+                            &mut writer,
+                            json!({"event":"loaded","ticket":next["ticket"]}),
+                        )
+                        .await;
+                        assert!(
+                            tokio::time::timeout(Duration::from_millis(100), state.changed())
+                                .await
+                                .is_err(),
+                            "a late page result cannot revive the timed-out ticket"
+                        );
+                        assert_eq!(state.borrow().problem, Some(Problem::ExitUnconfirmed));
+                    } else {
+                        emit(
+                            &mut writer,
+                            json!({"event":"response_started","ticket":next["ticket"]}),
+                        )
+                        .await;
+                        if failure == "silent_slow_body" {
+                            assert!(
+                                tokio::time::timeout(
+                                    WAIT + Duration::from_millis(100),
+                                    output.next()
+                                )
+                                .await
+                                .is_err(),
+                                "a real first response releases the connection watchdog, even with a slow body"
+                            );
+                        }
+                        emit(
+                            &mut writer,
+                            json!({"event":"loaded","ticket":next["ticket"]}),
+                        )
+                        .await;
+                        wait(&mut state, |s| {
+                            s.content == Content::Ready && s.problem.is_none()
+                        })
+                        .await;
+                    }
                     assert_eq!(state.borrow().url, "http://fixture.test:8080/start");
                     emit(
                         &mut writer,
@@ -501,9 +589,16 @@ while True:
                 .unwrap();
             {
                 let seen = calls.lock().unwrap();
-                assert_eq!(seen.len(), if retry { 2 } else { 1 });
+                assert_eq!(
+                    seen.len(),
+                    if retry && failure != "normal_refresh" {
+                        2
+                    } else {
+                        1
+                    }
+                );
                 assert!(seen[0]["original_scope"].is_null());
-                if retry {
+                if retry && failure != "normal_refresh" {
                     assert_eq!(seen[1]["original_scope"], "a".repeat(64));
                 }
             }

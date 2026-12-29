@@ -25,14 +25,19 @@ def verify(task_bin, peer, route, node, host, parent):
         a, b = root / "a", root / "b"
         aid, bid = [run(peer, "init", path)["id"] for path in (a, b)]
         run(peer, "pair", a, bid); run(peer, "pair", b, aid)
+        c = root / "independent-viewer"
+        cid = run(peer,"init",c)["id"]
+        run(peer,"pair",c,bid); run(peer,"pair",b,cid)
         run(task_bin, "init", b)
         service, address = serve(task_bin, b, root, runtime=lab.root); services.append(service)
-        def rpc(action):
+        def rpc(action, reader=a, admin=False):
             nonlocal serial
             serial += 1
             file = root / ("action-" + str(serial) + ".json")
             file.write_text(json.dumps(action)); file.chmod(0o600)
-            return run(task_bin, "call", a, "127.0.0.1:0", bid, address, file)
+            if admin:
+                return run(task_bin, "admin", b, file)
+            return run(task_bin, "call", reader, "127.0.0.1:0", bid, address, file)
         def confirmed(action):
             reply = rpc(action)
             assert reply["state"] == "confirmed", reply
@@ -48,6 +53,30 @@ def verify(task_bin, peer, route, node, host, parent):
         assert confirmed({"op":"bind_session", "binding":binding}) == binding
         for changed in ({"generation":"stale-generation"}, {"node":aid}):
             assert rpc({"op":"bind_session", "binding":dict(binding, **changed)})["state"] == "denied"
+        # A separately paired reader needs both the progress share and the
+        # original generation's independent grant. No run or body is assumed.
+        context = {"op":"context", "task":task}
+        def visible(reader):
+            reply = rpc(context,reader)
+            assert reply["state"] == "confirmed",reply
+            result = reply["value"]
+            assert result["progress"]["task"] == task
+            assert result["progress"]["latest_run"] is None
+            if reader == c: assert result["plan"] is None
+            return result
+        def share(allowed):
+            assert rpc({"op":"progress_access","task":task,"allowed":allowed},admin=True)["state"] == "confirmed"
+        assert visible(a)["plan"]["goal"].startswith("retain the original")
+        assert visible(a)["sessions"] == [{"binding":binding,"writable":True}]
+        assert rpc(context,c)["state"] == "denied"
+        run(peer,"grant-terminal",b,lab.root,cid,session["id"],"read")
+        assert rpc(context,c)["state"] == "denied"
+        share(True)
+        assert visible(c)["sessions"] == [{"binding":binding,"writable":False}]
+        assert rpc({"op":"session","task":task},c)["state"] == "denied"
+        assert rpc({"op":"bind_session","binding":binding},c)["state"] == "denied"
+        run(peer,"revoke-terminal",b,cid,session["id"])
+        assert visible(c)["sessions"] == []
         def view(mode="resume", attachment="task-view"):
             client = subprocess.Popen([str(task_bin), "terminal", str(a), "127.0.0.1:0", bid, address,
                 json.dumps(task), attachment, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -111,7 +140,42 @@ def verify(task_bin, peer, route, node, host, parent):
         assert readonly.wait(timeout=10) != 0
         assert "view is not writable" in (root / ("client-" + str(len(clients)-1) + ".stderr")).read_text()
         assert (lab.root / "task-artifact").read_bytes() == b"X" + b"Y"*32
-        report = {"passed":True, "task":task, "binding":binding, "same_shell_pid":session["shell_pid"],
+        run(peer,"grant-terminal",b,lab.root,cid,session["id"],"write")
+        assert visible(c)["sessions"] == [{"binding":binding,"writable":True}]
+        assert visible(a)["sessions"] == [{"binding":binding,"writable":False}]
+        assert rpc({"op":"session","task":task,"write":True},c)["state"] == "denied"
+        # Revising never transfers the previous control. An inaccessible
+        # session leaves no placeholder, identifier or unfiltered count.
+        original = visible(c)
+        assert set(original) == {"progress", "plan", "sessions"}
+        assert set(original["progress"]) == {"task","revision","input_version","phase","latest_run"}
+        newer = lab.create("other-shell", args=["-i"])
+        run(peer,"grant-terminal",b,lab.root,aid,newer["id"],"write")
+        revision = confirmed({"op":"revise","task":task,"revision":1,"request":"different-shell","definition":{
+            "goal":"private second goal","criteria":["independently granted session"],
+            "execution":{"node":bid,"capability":"terminal"}}})
+        assert revision["progress"]["revision"] == 2
+        binding2 = dict(binding,revision=2,session=newer["id"],generation=newer["generation"])
+        assert confirmed({"op":"bind_session","binding":binding2}) == binding2
+        assert [s["binding"] for s in visible(a)["sessions"]] == [binding2,binding]
+        seen = visible(c)
+        assert seen["progress"]["revision"] == 2
+        assert seen["sessions"] == [{"binding":binding,"writable":False}]
+        assert all(private not in json.dumps(seen) for private in (newer["id"],newer["generation"],"private second goal"))
+        run(peer,"grant-terminal",b,lab.root,cid,newer["id"],"read")
+        assert [s["binding"] for s in visible(c)["sessions"]] == [binding2,binding]
+        run(peer,"revoke-terminal",b,cid,session["id"])
+        assert visible(c)["sessions"] == [{"binding":binding2,"writable":False}]
+        share(False)
+        assert rpc(context,c)["state"] == "denied"
+        share(True)
+        assert visible(c)["sessions"] == [{"binding":binding2,"writable":False}]
+        run(peer,"revoke",b,aid)
+        assert rpc(context,c)["state"] == "denied"
+        run(peer,"pair",b,aid)
+        assert rpc(context,c)["state"] == "denied"
+        run(peer,"revoke-terminal",b,cid,newer["id"])
+        report = {"passed":True, "separate_reader_context":True, "task":task, "binding":binding, "same_shell_pid":session["shell_pid"],
             "recovery_ms":recovery_ms, "parallel_read_round_max_ms":max(read_round_ms), "file_revision":artifact["revision"], "node_and_gateway_restart":True, "inputs_once":33, "readers":8, "revoked":"denied",
             "scope":"real CLI and PTY; desktop rendering and physical-device network switching not measured"}
         (root / "result.json").write_text(json.dumps(report)+"\n"); print(json.dumps(report))

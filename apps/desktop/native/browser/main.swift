@@ -143,6 +143,15 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
                 window?.contentViewController = controller; window?.setContentSize(size)
                 window?.contentView?.layoutSubtreeIfNeeded()
                 title(); window?.orderFront(nil); controller?.start()
+            case "reconnect":
+                guard command.mode == "borrowed", let controller = controller,
+                      let url = command.url, let next = command.ticket,
+                      let proxy = command.proxy, let scope = command.scope else { exit(2) }
+                let origin = try BrowserOrigin(url: url, authority: proxy.authority)
+                let key = "borrowed:\(scope):\(origin.scheme):\(origin.host):\(origin.port)"
+                guard binding == key else { exit(2) }
+                ticket = next; active = true
+                try controller.reconnect(to: url, ticket: next, proxy: proxy)
             case "navigate":
                 guard active else { return }
                 guard let controller = controller, let url = command.url, let next = command.ticket else { exit(2) }
@@ -160,7 +169,7 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
     }
     private func event(_ event: BrowserViewEvent) {
         switch event {
-        case .location(let observed, _), .loading(let observed), .loaded(let observed),
+        case .location(let observed, _), .loading(let observed), .responseStarted(let observed), .loaded(let observed),
              .emptyDocument(let observed), .siteError(let observed, _), .navigationError(let observed, _),
              .navigationRequested(let observed, _), .exitUnconfirmed(let observed), .closed(let observed):
             guard observed == ticket else { return }
@@ -174,6 +183,7 @@ final class BrowserOwner: NSObject, NSWindowDelegate {
         switch event {
         case .location(let ticket, let url): source = url.host ?? "网页"; title(); value = ["event": "location", "ticket": ticket, "url": url.absoluteString]
         case .loading(let ticket): value = ["event": "loading", "ticket": ticket]
+        case .responseStarted(let ticket): value = ["event": "response_started", "ticket": ticket]
         case .loaded(let ticket): title(); value = ["event": "loaded", "ticket": ticket]
         case .emptyDocument(let ticket): title("没有文字内容"); value = ["event": "empty_document", "ticket": ticket]
         case .siteError(let ticket, let code): title("站点返回 \(code)"); value = ["event": "site_error", "ticket": ticket, "code": code]

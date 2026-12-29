@@ -150,6 +150,12 @@ try {
     Assert ($id -ne $otherId -and (Run $Peer @('id',$Data)).id -eq $id) 'identity not stable'
     Run $Peer @('serve',$Data,'relay') 'Windows client supports'
     Run $Task @('admin',$Data,'action') 'Windows client supports'
+    Run $Task @('serve',$Data,'relay') 'Windows client supports'
+    $localTaskRef = Json @{node=$otherId;store='store';task='task'}
+    Run $Task @('takeover',$Data,'relay',$otherId,'relay',$localTaskRef,'run') 'Windows client supports'
+    Run $Task @('result',$Data,'relay',$otherId,'relay',$localTaskRef) 'Windows client supports'
+    Run $Task @('result',$Data,'relay',$id,'relay',$localTaskRef,'run') 'task execution device mismatch'
+    Run $Task @('result',$Data,'relay',$otherId,'relay',$localTaskRef,'run','8') 'invalid artifact index'
     Write-Private $Network @{mode='relay_only'; relay_url=$Relay}
     $link = Join-Path $Data 'linked-config'
     New-Item -ItemType HardLink -Path $link -Target $Network | Out-Null
@@ -158,6 +164,7 @@ try {
     Run $Task @('--network',$Network,'init',$Data) 'Windows client supports'
     $Gateway = @{node=$otherId}
     Call @{op='submit'; request='forbidden'; store='test'; definition=@{goal='scope'}} $Data 'only terminal task'
+    Call @{op='run'; task=@{node=$otherId;store='store';task='task'}; run='run'} $Data 'only terminal task'
     Assert (Run $Peer @('pair',$Data,$otherId)).paired 'private pairing failed'
     Assert ((Run $Peer @('revoke',$Data,$otherId)).paired -eq $false) 'private revocation failed'
     if ($LocalOnly) { Json @{private_controls=$true}; return }

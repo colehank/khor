@@ -1,5 +1,7 @@
 //! Application-side native content ownership. No Endpoint, identity creation or business replay.
-use khor_host::peer::routing::{BrowserLease, BrowserOpen, ProxyEvent, ProxyState};
+use khor_host::peer::routing::{
+    BrowserLease, BrowserOpen, BrowserStage, BrowserTiming, ProxyEvent, ProxyState,
+};
 use khor_workbench::browser::{BrowserSurface, Content, Exit, Network, Page};
 use serde_json::{Value, json};
 use std::{
@@ -183,6 +185,7 @@ async fn lease(
     configuration: &mut Configuration,
     done: &mut oneshot::Receiver<()>,
 ) -> Result<Option<BrowserLease>> {
+    let mut timing = BrowserTiming::new(BrowserStage::DesktopLease);
     match &mut configuration.selection {
         Selection::Local => Ok(None),
         Selection::Borrowed(selected) => {
@@ -190,6 +193,8 @@ async fn lease(
             // changed grant, pairing generation, or authority requires a new
             // user-selected BrowserOpen and never silently becomes Local.
             let active = tokio::select! { biased; _=done=>return Err("closed"), active=BrowserLease::open(&configuration.data,selected)=>active.map_err(|_|"original browser exit unconfirmed")?, };
+            timing.step(BrowserStage::LeaseReady);
+            timing.complete();
             selected.original_scope = Some(active.scope().into());
             Ok(Some(active))
         }
@@ -287,6 +292,7 @@ async fn generation(
     let mut sequence = 1u64;
     let mut ticket = format!("{mount}.{sequence}");
     let mut native_current = true;
+    let mut retry_until: Option<tokio::time::Instant> = None;
     let executable = renderer::executable(&configuration.helper, temporary.path())?;
     let mut child = tokio::process::Command::new(executable)
         .stdin(std::process::Stdio::piped())
@@ -326,6 +332,7 @@ async fn generation(
             Native(Result<Value>),
             Transport(std::result::Result<ProxyState, ()>),
             Closed,
+            RetryDeadline,
         }
         loop {
             let wake = {
@@ -335,9 +342,16 @@ async fn generation(
                         None => std::future::pending().await,
                     }
                 };
+                let retry_timeout = async {
+                    match retry_until {
+                        Some(until) => tokio::time::sleep_until(until).await,
+                        None => std::future::pending().await,
+                    }
+                };
                 tokio::select! {
                     biased;
                     _ = &mut *done => Wake::Closed,
+                    _ = retry_timeout => Wake::RetryDeadline,
                     command = commands.recv() => Wake::Command(command),
                     status = transport => Wake::Transport(status),
                     event = output.next() => Wake::Native(event),
@@ -355,9 +369,19 @@ async fn generation(
             };
             match wake {
                 Wake::Closed | Wake::Command(None) => break,
+                Wake::RetryDeadline => {
+                    let _timing = BrowserTiming::new(BrowserStage::Deadline);
+                    retry_until = None;
+                    native_current = false;
+                    active = None;
+                    surface.observe_network(Network::Unavailable);
+                    observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
+                    send(&mut input, &json!({"action":"transport_lost","ticket":ticket}), done).await?;
+                }
                 Wake::Transport(Ok(status)) => {
                     state.send_modify(|s| s.transport = Some(status));
                     if matches!(status.last, ProxyEvent::AccessBlocked | ProxyEvent::Unconfirmed | ProxyEvent::TimedOut) {
+                        retry_until = None;
                         native_current = false;
                         active = None;
                         surface.observe_network(Network::Unavailable);
@@ -366,6 +390,7 @@ async fn generation(
                     }
                 }
                 Wake::Transport(Err(_)) => {
+                    retry_until = None;
                     native_current = false;
                     active = None;
                     surface.observe_network(Network::Unavailable);
@@ -386,13 +411,16 @@ async fn generation(
                     if event.get("event").and_then(Value::as_str) == Some("closed") { break; }
                     if !native_current { continue; }
                     match event.get("event").and_then(Value::as_str) {
+                        Some("response_started") => { let _timing = BrowserTiming::new(BrowserStage::ResponseStarted); retry_until = None; }
                         Some("loaded") | Some("empty_document") => {
+                            retry_until = None;
                             surface.observe_network(Network::Available);
                             let content = if event["event"] == "loaded" {Content::Ready} else {Content::Blank};
                             surface.observe_content(content);
                             observe(surface.page(), state, None);
                         }
                         Some("site_error") => {
+                            retry_until = None;
                             let code = event.get("code").and_then(Value::as_u64)
                                 .and_then(|n| u16::try_from(n).ok()).filter(|c| (400..=599).contains(c))
                                 .ok_or("invalid site response")?;
@@ -401,6 +429,7 @@ async fn generation(
                         }
                         Some("navigation_error") => observe(surface.page(), state, Some(Problem::SiteUnavailable)),
                         Some("exit_unconfirmed") => {
+                            retry_until = None;
                             native_current = false;
                             active = None;
                             surface.observe_network(Network::Unavailable);
@@ -416,7 +445,9 @@ async fn generation(
                     }
                 }
                 Wake::Command(command) => {
-                    let url = match command.ok_or("closed")? {
+                    let command = command.ok_or("closed")?;
+                    let retrying = borrowed && matches!(&command, Command::Retry);
+                    let url = match command {
                         #[cfg(feature="qa")]
                         Command::Barrier(reply)=>{let _=reply.send(state.borrow().clone());continue;},
                         Command::Focus => {
@@ -428,16 +459,42 @@ async fn generation(
                         Command::Retry => surface.page().url().into(),
                     };
                     if same_origin(&url, &original, borrowed).is_err() { continue; }
+                    if retrying {
+                        let _timing = BrowserTiming::new(BrowserStage::Retry);
+                        // Explicit intent cancels a silently stalled CONNECT too.
+                        // A recent Connected observation is not a reachability proof.
+                        retry_until = Some(tokio::time::Instant::now() + WAIT);
+                        active = None;
+                        if native_current {
+                            native_current = false;
+                            send(&mut input, &json!({"action":"transport_lost","ticket":ticket}), done).await?;
+                        }
+                    }
                     let remount = borrowed && active.is_none();
                     if remount {
-                        match lease(configuration, done).await {
+                        let reconnecting = lease(configuration, done);
+                        let result = match retry_until {
+                            Some(until) => tokio::time::timeout_at(until, reconnecting).await.unwrap_or(Err("original browser exit unconfirmed")),
+                            None => reconnecting.await,
+                        };
+                        match result {
                             Ok(reconnected) => active = reconnected,
                             Err("closed") => break,
                             Err(_) => {
+                                retry_until = None;
+                                surface.observe_network(Network::Unavailable);
                                 observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
                                 continue;
                             }
                         }
+                    }
+                    if retry_until.is_some_and(|until| tokio::time::Instant::now() >= until) {
+                        retry_until = None;
+                        active = None;
+                        native_current = false;
+                        surface.observe_network(Network::Unavailable);
+                        observe(surface.page(), state, Some(Problem::ExitUnconfirmed));
+                        continue;
                     }
                     let exit = if remount {
                         selected_exit(configuration)?
@@ -462,13 +519,22 @@ async fn generation(
                     if remount { state.send_modify(|s| s.transport = None); }
                     observe(surface.page(), state, None);
                     let command = if remount {
-                        json!({"action":"mount","mode":"borrowed","url":surface.page().url(),"ticket":ticket,
+                        json!({"action":"reconnect","mode":"borrowed","url":surface.page().url(),"ticket":ticket,
                             "proxy":active.as_ref().map(|l|l.credentials()),"scope":active.as_ref().map(BrowserLease::scope),
                             "rulesDirectory":temporary.path(),"exitLabel":exit_label})
                     } else {
                         json!({"action":"navigate","ticket":ticket,"url":surface.page().url()})
                     };
-                    send(&mut input, &command, done).await?;
+                    let mut timing = BrowserTiming::new(BrowserStage::RendererSend);
+                    let sending = send(&mut input, &command, done);
+                    if let Some(until) = retry_until {
+                        tokio::time::timeout_at(until, sending)
+                            .await
+                            .map_err(|_| "original browser exit unconfirmed")??;
+                    } else {
+                        sending.await?;
+                    }
+                    timing.complete();
                 }
             }
         }

@@ -1,0 +1,177 @@
+{
+  "baseline": "7429496f35ec7bc1fac6a26daf8291e3f409a220",
+  "steps": [
+    {
+      "name": "Check release materials and workspace layout",
+      "sha256": "89d2bcfd56304b314a5fa408081dee25c7ce7e91e7d3008bd860bcc081b23ff7",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Load pinned toolchain",
+      "sha256": "088c5aadde2167175f94ded78a3e0077c66f22d43858bac857dd601223df0818",
+      "jobs": [
+        "linux_contracts",
+        "rust"
+      ]
+    },
+    {
+      "name": "Check formatting",
+      "sha256": "b6e19c16e0d5f97094745b63c78c4f15238111c4de91b081bba774a71abff1e8",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Check architecture",
+      "sha256": "4ff2dc95e42ba63701f84503641ebce5afe0345ba342a155ebd4ddcb9fa7264d",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Lint",
+      "sha256": "75695e49a45bb928abbb0d1b42a5d878e88c785fb2abb75a28d5d3d2deeefcb8",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Test workspace",
+      "sha256": "993b810a9baf76d20e07d27b08ca18484909c108b9dd563e59038d3e40b12067",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Verify P6 plugin and helper acceptance evidence",
+      "sha256": "7781462f15aa4d3b7212a83e7093d8e1d1faca0822013fcff3cec428b91f612a",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Verify macOS dispatch, receipts and gate controls",
+      "sha256": "36b8b9a7003b6818a340032b334f59ff220050c2a5322d61d950b05bf08d18d2",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Test optional browser lifecycle without a GUI",
+      "sha256": "a50b299362d0cb83e7af6309910b9e8954d4a56929759e03a578616382ddcc4c",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test authenticated private network feature",
+      "sha256": "d93624a0142aba82432934880241da13484bed448d3c8be85ffe4fd2832fe45b",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test real local Runtime processes",
+      "sha256": "59634dca03c3f21e60f23893ef733b32bf31eab4d1bfaf9f94529d6284596210",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test bounded Runtime admission under real read pressure",
+      "sha256": "7fc2be116d848b2051433ddb486fc143ec2d5eeed8638b1ad3bf099137a8adc5",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test remote terminal over authenticated QUIC",
+      "sha256": "b9c7dc273258ad50d911427ad7d396bd57009129d4bbd3939c3a44b21fe4e435",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test terminal resume resource reclamation",
+      "sha256": "0d0799b1ce3df1bb68efedc6e74394a1427832ebbc9239db5ca3652638f8e15d",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test scoped expiring guest access",
+      "sha256": "8245739485e1a54be459eb9c9de91823f9e600f33b6589e6cc177bf09febf275",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test pinned execution and explicitly delegated fixed exits",
+      "sha256": "442f9826cdcff3bb0eee4698c94472aa8a61e3dc67922a080d9d0960eecac730",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test native private Relay and TLS",
+      "sha256": "c9fb09e32a3d3ba5c5f7bdda0c19503076abba6c034cf213b7a1be40560713e2",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test durable tasks across real private device processes",
+      "sha256": "aeaefa554357917533c6af6f0b3769436e4877875c5cf0059c0577aa5b5341b2",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Test owned delegated jobs and isolated publication effects",
+      "sha256": "a19dfa3aababdd6c6eee9e38d5a9c5f8d0d8bf7efbac455677ec8badfbd847b0",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Check old library preserves new coordination records",
+      "sha256": "24cfaf36844fd44aaf8505d6085d47ca8b64330196daf47704b85588597ac67c",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Check target binding upgrade and rollback refusal",
+      "sha256": "46007b0ebe95815e9cceb965d444d17d4ac35ad25c1196561420168a5da3a444",
+      "jobs": [
+        "linux_contracts"
+      ]
+    },
+    {
+      "name": "Check release CLI behavior and resource budgets",
+      "sha256": "56aef08777b77c940abc27d8ce48ffe2fff790c616436d9b27db1b3bf4bb9047",
+      "jobs": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Check dependency policy",
+      "sha256": "ba18a2cad648e4fe57beb8ea6b2f3aaad3aecdea89a76709bebbd5e376b53ef7",
+      "jobs": [
+        "linux_contracts"
+      ]
+    }
+  ],
+  "unchanged_jobs": {
+    "changes": "e377c9de34941df8155593e5775448983ea8d356f8425ed6218defa3677f53c0",
+    "storage-windows": "2216028e15a91eb16ae7b13fd517fd670e95f4254985d24fdba4ec84bbce4c31",
+    "core-msrv": "6225ada9867d77341406ef04a8c77f895a14180826e2b0b238472145a78cc3d3",
+    "native_runtime": "ee8abf66fdda76e8e378bbed5df84ebd97bff2674381f636e0a2c88127fba184",
+    "desktop": "ddee4d86af20d59f47297a93277fcc0bb7de3be7a9f5b244eb35024bcb476bb9",
+    "signed_macos": "4755969c381597cb50e149197c1b0a003815cb986ef4c93d2e3f506723b043ae",
+    "business_recovery": "3c96b7e679baf6fbe62135799d9ccef5e06391b3c969109912617749b2b63122",
+    "terminal_lifetime": "86a2b349dd22736fa0164770c937515105c7c150de63c1d5b7f99d1351c91827"
+  }
+}

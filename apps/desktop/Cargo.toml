@@ -36,6 +36,7 @@ tempfile = "3"
 khor-terminal = { workspace = true, features = ["ghostty-vt"] }
 
 [features]
+task-results = ["khor-host/tasks", "dep:tokio"]
 editor = ["khor-host/p2p", "dep:tokio", "dep:tempfile"]
 markdown-export = ["khor-host/markdown-export"]
 browser = ["khor-host/p2p", "dep:tokio", "dep:tempfile", "dep:url"]
