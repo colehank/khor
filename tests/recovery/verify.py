@@ -22,8 +22,7 @@ from startup_barrier import receipt_captured
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'peer-relay'))
 from create_receipt import create_session
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
-from fixture_cleanup import FixtureCleanup, require_cleanup
-from cleanup_diagnostics import note_failure
+from fixture_cleanup import FixtureCleanup, require_cleanup, note_failure
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]

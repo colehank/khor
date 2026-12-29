@@ -68,6 +68,26 @@ class CleanupEvidenceTests(unittest.TestCase):
             self.assertEqual(report['failure_details'],[{'stage':'recovery_stop','error':'RuntimeError'}])
             with self.assertRaises(RuntimeError):require_cleanup(report)
 
+    def test_fixture_loads_from_one_staged_file_without_sibling_imports(self):
+        import subprocess
+        source=Path(__file__).resolve().parents[1]/'runtime'/'fixture_cleanup.py'
+        with tempfile.TemporaryDirectory() as temporary:
+            staged=Path(temporary)/'fixture_cleanup.py'
+            staged.write_bytes(source.read_bytes())
+            code="""import importlib.util,json,sys
+spec=importlib.util.spec_from_file_location('khor_infra_fixture_cleanup',sys.argv[1])
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+report={'failures':[]}
+module.note_failure(report,'end',RuntimeError('PRIVATE_SENTINEL'))
+assert report['failure_details']==[{'stage':'end','error':'RuntimeError'}]
+assert 'PRIVATE_SENTINEL' not in json.dumps(report)
+assert module.FixtureCleanup and module.require_cleanup
+"""
+            result=subprocess.run([sys.executable,'-B','-S','-c',code,str(staged)],
+                                  cwd=temporary,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+
     def test_real_popen_send_signal_suppresses_disappeared_process(self):
         # Exercise CPython's actual implementation without spawning/signalling.
         import subprocess

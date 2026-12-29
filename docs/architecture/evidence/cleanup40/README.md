@@ -40,7 +40,7 @@ python3 -BS tests/recovery/context_test.py /path/to/fresh-private-context-direct
 ```
 
 The existing context CI entry retains all prior commands and additionally runs
-the four diagnostic controls. The narrow real rerun uses the original command:
+the five diagnostic controls. The narrow real rerun uses the original command:
 
 ```sh
 python3 -BS tests/recovery/case_runner.py "$LOGS/boundary-server-ipv4.bootstrap.json" tests/recovery/verify.py "$PEER" "$NODE" "$HOST" "$RELAY" "$GATE" "$LOGS/boundary-server-ipv4" "$RUNTIMES/boundary-server-ipv4" boundary-server wan
@@ -51,3 +51,11 @@ The next failing run can distinguish owner lock/start/read/End/process-exit/fina
 Stop/publication and outer fixture resource cleanup without exposing private logs.
 Any behavioral repair requires that actual classification and an independent red
 reproduction; this patch changes neither the measurement nor authorization.
+
+Single-file compatibility is retained: `fixture_cleanup.py` owns the fixed
+classifications and failure helper without any sibling imports; the optional
+summary reader reuses those definitions. A regression copies only that file to
+a fresh directory and loads it through the relay fixture's real
+`spec_from_file_location` pattern in a clean `python -B -S` subprocess. The
+relay loader and network address-change loader therefore need no import-path or
+staging changes.

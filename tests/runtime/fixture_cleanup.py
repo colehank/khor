@@ -8,7 +8,20 @@ import stat
 import subprocess
 import sys
 import time
-from cleanup_diagnostics import note_failure
+# Keep this fixture independently loadable by spec_from_file_location and
+# single-file test staging. The optional summary reader imports these definitions.
+STAGES=frozenset('scope owner_stop owner_quiesce owner_lock recovery_start recovery_ready binding receipt process_identity tail_read end final_read process_exit recovery_stop recovery_wait report_publish udp_restore child_stop runtime_gate_close dispatch_observation relay_gate_close mapping_close mapping_file_close'.split())
+ERRORS=frozenset('AssertionError TimeoutError RuntimeError BrokenPipeError OSError ValueError KeyError IndexError FileNotFoundError PermissionError ProcessLookupError TimeoutExpired OtherError'.split())
+
+
+def note_failure(report, stage, error):
+    # Preserve the original failure list and therefore every existing verdict.
+    report['failures'].append(type(error).__name__)
+    details=report.setdefault('failure_details',[])
+    if len(details)<64:
+        name=type(error).__name__
+        details.append({'stage':stage if stage in STAGES else 'scope',
+                        'error':name if name in ERRORS else 'OtherError'})
 
 
 class FixtureCleanup:
