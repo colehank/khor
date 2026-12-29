@@ -83,6 +83,32 @@ fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 's
         || khor_network::p2p::is_transport_failure(error)
 }
 
+async fn candidate_within_deadline<T, F, Fut>(
+    deadline: tokio::time::Instant,
+    prepare: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    async fn elapsed(deadline: tokio::time::Instant) -> tokio::time::error::Elapsed {
+        tokio::time::timeout_at(deadline, std::future::pending::<()>())
+            .await
+            .expect_err("pending future cannot complete")
+    }
+    // Timeout polls its inner future first. Guard both the factory and a ready
+    // result explicitly, including a result that wakes on the deadline tick.
+    if tokio::time::Instant::now() >= deadline {
+        return Err(elapsed(deadline).await.into());
+    }
+    let result = tokio::time::timeout_at(deadline, prepare()).await?;
+    if result.is_ok() && tokio::time::Instant::now() >= deadline {
+        drop(result);
+        return Err(elapsed(deadline).await.into());
+    }
+    result
+}
+
 // Keep the observation and candidate future independently injectable so the
 // foreground race can be verified without a live transport or timing fixture.
 async fn prepare_candidates<T, F, Fut>(
@@ -132,7 +158,8 @@ where
                 }
             }
         };
-        let candidate = prepare(diagnostic.report.clone());
+        let report = diagnostic.report.clone();
+        let candidate = candidate_within_deadline(deadline, || prepare(report));
         tokio::pin!(candidate);
         let flow = tokio::select! {
             biased;
@@ -141,14 +168,7 @@ where
                 after_revision = Some(revision);
                 continue;
             },
-            flow=tokio::time::timeout_at(deadline, &mut candidate) => match flow {
-                Ok(result) => result,
-                Err(error) => {
-                    diagnostic.outcome = "setup_failed";
-                    diagnostic.failure = Some(CandidateSetupFailure::Deadline);
-                    return Err(error.into());
-                }
-            },
+            flow=&mut candidate => flow,
         };
         diagnostic.outcome = if flow.is_ok() {
             "setup_completed"
@@ -776,6 +796,19 @@ mod tests {
         assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
         assert_eq!(attempts, 1);
         assert_eq!(tokio::time::Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_candidate_deadline_never_invokes_the_factory() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let result = candidate_within_deadline(tokio::time::Instant::now(), || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Ok(1u8) }
+        })
+        .await;
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test(start_paused = true)]
