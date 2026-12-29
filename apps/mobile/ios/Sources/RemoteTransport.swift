@@ -1,6 +1,31 @@
 import Foundation
 import Network
 
+#if KHOR_DEVICE_QA
+/// Development builds only. Fixed vocabulary; never accepts payloads or identifiers.
+private enum DeviceQA {
+    enum Event: String { case pathChanged, inactive, opening, attached, reconnecting, recovered,
+        receiptChecking, receiptConfirmed, receiptUnknown, fileStarted, fileCompleted, revoked }
+    private static let queue = DispatchQueue(label: "dev.khor.device-qa")
+    private static let origin = DispatchTime.now().uptimeNanoseconds
+    nonisolated(unsafe) private static var rows: [[String: Any]] = []
+    static func record(_ event: Event) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let milliseconds = (now >= origin ? now - origin : 0) / 1_000_000
+        queue.async {
+            rows.append(["event": event.rawValue, "elapsed_ms": milliseconds])
+            if rows.count > 256 { rows.removeFirst(rows.count - 256) }
+            let document: [String: Any] = ["schema": 1, "actual_route": "unavailable",
+                "first_network_packet_ms": NSNull(), "events": rows]
+            guard let bytes = try? JSONSerialization.data(withJSONObject: document), bytes.count < 65536 else { return }
+            let root = URL.applicationSupportDirectory
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try? bytes.write(to: root.appendingPathComponent("device-qa.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+}
+#endif
+
 enum RemoteStatus: Equatable {
     case idle, opening, ready, verifying, unknown, unavailable, refused, inputRefused, revoked, outdated, exited
     var canRetry: Bool { self == .unknown || self == .unavailable || self == .refused || self == .inputRefused }
@@ -68,6 +93,9 @@ final class RemoteTransport: TerminalTransport {
     }
 
     func pathChanged() {
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.pathChanged)
+#endif
         guard let session, session.active else { return }
         if session.binding != nil {
             // A newly available route starts a fresh recovery budget.
@@ -82,7 +110,12 @@ final class RemoteTransport: TerminalTransport {
         else if status == .unavailable { retry() }
     }
 
-    func sceneInactive() { opening = UUID() }
+    func sceneInactive() {
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.inactive)
+#endif
+        opening = UUID()
+    }
 
     func retry() {
         guard status.canRetry else { return }
@@ -122,6 +155,9 @@ final class RemoteTransport: TerminalTransport {
     func readFile(offset: UInt64, for binding: TerminalBinding) async throws -> RemoteFile {
         guard !readingFile, session?.binding == binding, let session,
               case .ready = session.state else { throw TerminalError.staleBinding }
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.fileStarted)
+#endif
         readingFile = true
         defer { readingFile = false }
         let chunk: RemoteFile
@@ -131,12 +167,18 @@ final class RemoteTransport: TerminalTransport {
             throw error
         }
         guard session.binding == binding, case .ready = session.state else { throw TerminalError.staleBinding }
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.fileCompleted)
+#endif
         return chunk
     }
 
     private func retire(_ error: Error, _ session: TerminalSession, _ current: TerminalBinding) -> Bool {
         guard case TerminalError.rejected(let code) = error,
               code == KHOR_TRANSPORT_REVOKED || code == KHOR_TRANSPORT_STALE_TASK else { return false }
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.revoked)
+#endif
         session.revoke(current)
         status = code == KHOR_TRANSPORT_REVOKED ? .revoked : .outdated
         return true
@@ -157,6 +199,9 @@ final class RemoteTransport: TerminalTransport {
             }
             retryRequested = false
             let attempt = opening
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.opening)
+#endif
             status = .opening
             do {
                 let (handle, initialRoute, write) = try await client.open()
@@ -167,6 +212,9 @@ final class RemoteTransport: TerminalTransport {
                 route = initialRoute
                 desiredWrite = write
                 try session.attach(authority: handle, access: write ? .control : .observe)
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.attached)
+#endif
                 status = .ready
                 return handle
             } catch {
@@ -185,6 +233,9 @@ final class RemoteTransport: TerminalTransport {
     }
 
     private func verify(_ session: TerminalSession, _ current: TerminalBinding) async throws {
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.receiptChecking)
+#endif
         status = .verifying
         retryRequested = false
         for delay in [0, 80, 160, 320, 640] {
@@ -194,6 +245,9 @@ final class RemoteTransport: TerminalTransport {
                 let confirmed = try await client.checkReceipt()
                 guard session.binding == current else { return }
                 if confirmed {
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.receiptConfirmed)
+#endif
                     unresolved = false
                     if desiredWrite, session.state != .ready(.control) {
                         try session.setAccess(.control, for: current)
@@ -208,6 +262,9 @@ final class RemoteTransport: TerminalTransport {
         guard session.binding == current else { return }
         input.removeAll()
         if session.state == .ready(.control) { try session.setAccess(.observe, for: current) }
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.receiptUnknown)
+#endif
         status = .unknown
     }
 
@@ -233,6 +290,9 @@ final class RemoteTransport: TerminalTransport {
                         continue
                     }
                     retryRequested = false
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.reconnecting)
+#endif
                     let (newRoute, write) = try await client.reconnect()
                     guard session.binding == current else { continue }
                     route = newRoute
@@ -240,6 +300,9 @@ final class RemoteTransport: TerminalTransport {
                     // No write until both the original authority and, if
                     // necessary, the previous operation have been confirmed.
                     try session.finishReconnect(current, access: write && !unresolved ? .control : .observe)
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.recovered)
+#endif
                     retryCount = 0
                     delay = 40
                     if unresolved { try await verify(session, current) }
