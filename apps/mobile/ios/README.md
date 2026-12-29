@@ -405,3 +405,23 @@ cargo test --locked -p khor-mobile-transport --features native,device-qa device_
 For simulator journal controls, run `bash apps/mobile/ios/build.sh remote-device-qa-test`; these controls check fixed path decoding, 256-response
 64KiB capacity and the first-read marker after reconnect. This is separate from
 the ordinary device-qa GUI and does not constitute real-device network evidence.
+
+Diagnostic sampling is bounded independently of terminal polling. The first
+successful read after open/reconnect, a changed selected path and non-read
+operations are retained immediately. Identical subsequent reads are aggregated
+at a fixed five-second cadence; `aggregated_reads` counts suppressed samples.
+There is no timer or delayed read task: a later response emits the summary, so
+closing the view schedules no diagnostic work. Response rows occupy at most 128
+of the 256 journal slots, preserving space for lifecycle events. The MainActor
+handoff has one bounded 32-scalar mailbox and at most one queued drain; overflow
+keeps the earliest 31 pending samples and the latest sample instead of queuing
+unbounded tasks. Journal I/O retains its existing single-writer/dirty-snapshot
+coalescing. This is diagnostic sampling, not a lossless per-request trace.
+
+For File and unknown paths, Rust returns the original JSON allocation unchanged;
+known paths append only a small serialized scalar suffix, never reparse or
+serialize the business payload. Swift also skips metadata decoding for File and
+local operations. Near-limit replies still omit metadata rather than fail.
+The simulator controls cover the five-second boundary, changed path, first read,
+key operations, lifecycle reservation and mailbox bound. Normal builds compile
+out the sampler, mailbox, metadata decoder and writer.

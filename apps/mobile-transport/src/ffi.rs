@@ -17,29 +17,30 @@ use std::{
 use tokio::runtime::{Builder, Runtime};
 
 #[cfg(feature = "device-qa")]
-fn append_device_qa(original: Vec<u8>, path: &str, elapsed_ms: u64) -> Vec<u8> {
-    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&original) else {
+fn append_device_qa(mut original: Vec<u8>, path: &str, elapsed_ms: u64) -> Vec<u8> {
+    if !matches!(path, "ip" | "relay" | "peer")
+        || original.first() != Some(&b'{')
+        || original.last() != Some(&b'}')
+    {
         return original;
-    };
-    let Some(object) = value.as_object_mut() else {
-        return original;
-    };
-    let selected = match path {
-        "ip" | "relay" | "peer" => path,
-        _ => "unknown",
-    };
-    object.insert(
-        "_device_qa".into(),
-        serde_json::json!({
-            "selected_path_after_response": selected,
-            "successful_response_ms": elapsed_ms,
-            "first_network_packet_ms": null
-        }),
-    );
-    match serde_json::to_vec(&value) {
-        Ok(bytes) if bytes.len() <= MAX_REPLY => bytes,
-        _ => original,
     }
+    // The business serializer already produced an object. Append only a small
+    // fixed-vocabulary suffix; never parse/copy a File payload for diagnostics.
+    let Ok(metadata) = serde_json::to_vec(&serde_json::json!({
+        "selected_path_after_response": path, "successful_response_ms": elapsed_ms,
+        "first_network_packet_ms": null
+    })) else {
+        return original;
+    };
+    let prefix = b",\"_device_qa\":";
+    if original.len() + prefix.len() + metadata.len() > MAX_REPLY {
+        return original;
+    }
+    original.pop();
+    original.extend_from_slice(prefix);
+    original.extend_from_slice(&metadata);
+    original.push(b'}');
+    original
 }
 
 const MAX_CLIENTS: usize = 8;
@@ -516,16 +517,18 @@ mod tests {
     #[test]
     fn device_qa_is_allowlisted_and_cannot_overflow_business_reply() {
         let original = br#"{"kind":"suspended"}"#.to_vec();
-        let augmented = append_device_qa(original.clone(), "untrusted-address-or-id", 12);
+        let unchanged = append_device_qa(original.clone(), "untrusted-address-or-id", 12);
+        assert_eq!(unchanged, original);
+        let augmented = append_device_qa(original.clone(), "ip", 12);
         let parsed: serde_json::Value = serde_json::from_slice(&augmented).unwrap();
         assert_eq!(parsed["kind"], "suspended");
-        assert_eq!(
-            parsed["_device_qa"]["selected_path_after_response"],
-            "unknown"
-        );
+        assert_eq!(parsed["_device_qa"]["selected_path_after_response"], "ip");
         assert_eq!(parsed["_device_qa"]["successful_response_ms"], 12);
         assert!(parsed["_device_qa"]["first_network_packet_ms"].is_null());
-        assert!(!String::from_utf8(augmented).unwrap().contains("untrusted"));
+        let unknown = br#"{"value":"large file body"}"#.to_vec();
+        let pointer = unknown.as_ptr();
+        let untouched = append_device_qa(unknown, "unknown", 1);
+        assert_eq!(untouched.as_ptr(), pointer);
         let full =
             serde_json::to_vec(&serde_json::json!({"value":"x".repeat(MAX_REPLY - 12)})).unwrap();
         assert_eq!(full.len(), MAX_REPLY);

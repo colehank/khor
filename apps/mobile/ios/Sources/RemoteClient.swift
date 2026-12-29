@@ -108,6 +108,7 @@ protocol RemoteOperations: Actor {
 actor RemoteClient: RemoteOperations {
 #if KHOR_DEVICE_QA
     private var qaReadTracker = DeviceQA.ReadTracker()
+    private var qaReadSampler = DeviceQA.ReadSampler()
 #endif
     private var handle: UInt64 = 0
     private var route: UInt64 = 0
@@ -176,10 +177,14 @@ actor RemoteClient: RemoteOperations {
         }
 #if KHOR_DEVICE_QA
         struct QAEnvelope: Decodable { let _device_qa: DeviceQA.Evidence? }
-        let evidence = (try? JSONDecoder().decode(QAEnvelope.self, from: body))?._device_qa
+        let visible = ["read", "input", "receipt", "reconnect"].contains(command.op)
+        let evidence = visible ? (try? JSONDecoder().decode(QAEnvelope.self, from: body))?._device_qa : nil
         if let operation = DeviceQA.Operation(rawValue: command.op) {
             let firstRead = qaReadTracker.completed(operation)
-            Task { @MainActor in DeviceQA.recordResponse(operation, evidence: evidence, firstRead: firstRead) }
+            let now = DispatchTime.now().uptimeNanoseconds / 1_000_000
+            if let skipped = qaReadSampler.accept(operation, path: evidence?.selected_path_after_response.rawValue ?? "unknown", first: firstRead, now: now) {
+                DeviceQA.inbox.submit(DeviceQA.ResponseSample(operation: operation, evidence: evidence, firstRead: firstRead, skipped: skipped))
+            }
         }
 #endif
         return body
