@@ -539,14 +539,16 @@ mod platform {
         #[cfg(unix)]
         command.process_group(0);
         // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. No inherited console
-        // or client stdio, and no attempt to break out of a parent job.
+        // or client stdio by default, and no attempt to break out of a parent job.
+        // The opt-in QA trace build may inherit the owned Node stderr below.
         #[cfg(windows)]
         command.creation_flags(0x0800_0200);
-        let child = command
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+        khor_protocol::qa_input_trace_host_stderr!(command);
+        let child = command.spawn()?;
         reaper
             .send(child)
             .map_err(|_| "node child reaper unavailable")?;

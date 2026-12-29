@@ -101,8 +101,24 @@ impl Writer {
         let receipts = dir.join("receipts");
         while let Ok(mut job) = queue.recv() {
             let result = (|| -> Result<InputRecord> {
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    WriterScopeBegin,
+                );
                 self.check_scope(dir)?;
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    WriterScopeEnd,
+                );
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    HighwaterBegin,
+                );
                 save(&dir.join("input-highwater.json"), &job.sequence)?;
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    HighwaterEnd,
+                );
                 if disk.len() == RECEIPTS {
                     let oldest = disk.front().expect("receipt window nonempty");
                     match fs::remove_file(receipts.join(oldest)) {
@@ -114,12 +130,36 @@ impl Writer {
                 }
                 disk.push_back(job.request.clone());
                 let path = receipts.join(&job.request);
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    PendingBegin,
+                );
                 save(&path, &job.receipt)?;
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    PendingEnd,
+                );
                 self.admit_after_reservation(dir, job.proof.as_ref())?;
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    PtyBegin,
+                );
                 pty.write_all(&job.bytes)?;
                 pty.flush()?;
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    PtyEnd,
+                );
                 job.receipt.delivered();
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    DeliveredBegin,
+                );
                 save(&path, &job.receipt)?;
+                khor_protocol::qa_input_trace!(
+                    khor_protocol::input_trace::Operation::Input,
+                    DeliveredEnd,
+                );
                 Ok(job.receipt)
             })();
             {
