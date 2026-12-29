@@ -276,12 +276,15 @@ final class DevicePicker: UITableViewController {
     }
 
     private enum RouteMode {
-        case direct, relay, configured
+        case direct, relay, automatic, configured
+
+        var publicRelay: Bool { self == .relay || self == .automatic }
 
         var instructions: String {
             switch self {
             case .direct: "填写本机 IP:0 和执行设备 IP:端口"
             case .relay: "仅使用你指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
+            case .automatic: "自动尝试直连，必要时使用指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
             case .configured: "沿用已配置的网络策略。仅中继时两个地址均填 relay，直连时填写本机 IP:0 和执行设备 IP:端口。"
             }
         }
@@ -297,6 +300,9 @@ final class DevicePicker: UITableViewController {
         dialog.addAction(UIAlertAction(title: "直连", style: .default) { [weak self] _ in
             self?.routeFields(node, mode: .direct)
         })
+        dialog.addAction(UIAlertAction(title: "自动直连与中继", style: .default) { [weak self] _ in
+            self?.routeFields(node, mode: .automatic)
+        })
         dialog.addAction(UIAlertAction(title: "公共中继", style: .default) { [weak self] _ in
             self?.routeFields(node, mode: .relay)
         })
@@ -310,7 +316,7 @@ final class DevicePicker: UITableViewController {
             message: mode.instructions, preferredStyle: .alert)
         let saved = node.flatMap { routes[$0] }
         var fields: [(String, String?)] = [("执行设备 ID", node)]
-        if mode == .relay {
+        if mode.publicRelay {
             fields.append(("https:// 中继地址", saved?.publicRelay))
         } else {
             let prior = saved?.publicRelay == nil ? saved : nil
@@ -325,7 +331,7 @@ final class DevicePicker: UITableViewController {
                 text.isEnabled = label != "执行设备 ID" || node == nil
                 text.autocorrectionType = .no
                 text.autocapitalizationType = .none
-                text.keyboardType = mode == .relay && label != "执行设备 ID" ? .URL : .asciiCapable
+                text.keyboardType = mode.publicRelay && label != "执行设备 ID" ? .URL : .asciiCapable
             }
         }
         let submit: @MainActor (Bool) -> Void = { [weak self, weak dialog] review in
@@ -333,10 +339,10 @@ final class DevicePicker: UITableViewController {
             let values = text.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             let id = node ?? values[0]
             let route: DeviceRoute?
-            if mode == .relay {
-                route = DeviceRoute.publicRoute(node: id, origin: values[1])
+            if mode.publicRelay {
+                route = DeviceRoute.publicRoute(node: id, origin: values[1], automatic: mode == .automatic)
             } else if id.isEmpty || values[1].isEmpty || values[2].isEmpty ||
-                        (mode == .direct && values.dropFirst().contains("relay")) {
+                        (mode == .direct && values.dropFirst().contains(where: { ["relay", "native-auto"].contains($0) })) {
                 route = nil
             } else {
                 route = DeviceRoute(node: id, bind: values[1], hint: values[2])

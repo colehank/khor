@@ -1,17 +1,26 @@
 import Foundation
 
+enum PublicRelayMode: String {
+    case nativeAutoDirectRelay = "native_auto_direct_relay"
+}
+
 struct DeviceRoute: Codable, Equatable {
     let node, bind, hint: String
     var publicRelay: String?
+    // Local in-memory choice; decoding an invite or locator cannot enable it.
+    var publicRelayMode: PublicRelayMode?
+    private enum CodingKeys: String, CodingKey { case node, bind, hint, publicRelay }
 
     // Only the explicit public relay form can create an in-memory override.
     // The Rust host checks the effective policy again before every checkout.
-    static func publicRoute(node: String, origin: String) -> Self? {
+    static func publicRoute(node: String, origin: String, automatic: Bool = false) -> Self? {
         guard !node.isEmpty, origin.hasPrefix("https://"),
               let url = URLComponents(string: origin), let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/" else { return nil }
-        return Self(node: node, bind: "relay", hint: "relay", publicRelay: origin)
+        return Self(node: node, bind: automatic ? "native-auto" : "relay",
+                    hint: automatic ? "native-auto" : "relay", publicRelay: origin,
+                    publicRelayMode: automatic ? .nativeAutoDirectRelay : nil)
     }
 }
 
@@ -51,7 +60,7 @@ struct DeviceCatalog {
         return Selection(actor: actor, node: route.node, session: session.resource,
                          generation: session.generation, attachment: UUID().uuidString.lowercased(),
                          write: session.capability == "input", bind: route.bind, hint: route.hint,
-                         file: document, publicRelay: route.publicRelay)
+                         file: document, publicRelay: route.publicRelay, publicRelayMode: route.publicRelayMode)
     }
 }
 
@@ -76,6 +85,7 @@ actor DeviceDirectory {
         let store: String
         let action: Action
         let public_relay: String?
+        let public_relay_mode: String?
     }
     private struct Identity: Decodable { let actor: String? }
     private struct Peers: Decodable { let ids: [String]; let more: Bool }
@@ -87,10 +97,10 @@ actor DeviceDirectory {
         let next: Cursor?
     }
 
-    private func run<T: Decodable>(_ action: Action, relay: String? = nil) throws -> T {
+    private func run<T: Decodable>(_ action: Action, relay: String? = nil, relayMode: PublicRelayMode? = nil) throws -> T {
         try Task.checkCancellation()
         let store = base.appendingPathComponent("device", isDirectory: true)
-        let request = try packet(Envelope(store: store.path, action: action, public_relay: relay))
+        let request = try packet(Envelope(store: store.path, action: action, public_relay: relay, public_relay_mode: relayMode?.rawValue))
         return try decodePage(khor_transport_directory(request))
     }
 
@@ -115,7 +125,7 @@ actor DeviceDirectory {
 
     func preview(_ actor: String, route: DeviceRoute) throws -> PairProposal {
         try run(Action(op: "preview", actor: actor, node: route.node, bind: route.bind, hint: route.hint),
-                relay: route.publicRelay)
+                relay: route.publicRelay, relayMode: route.publicRelayMode)
     }
 
     func cancel(_ actor: String, node: String, proposal: UInt64) throws {
@@ -134,7 +144,7 @@ actor DeviceDirectory {
 
     func review(_ actor: String, route: DeviceRoute, query: ReviewQuery) throws -> ReviewPage {
         try run(Action(op: "review", actor: actor, node: route.node, bind: route.bind,
-                       hint: route.hint, query: query), relay: route.publicRelay)
+                       hint: route.hint, query: query), relay: route.publicRelay, relayMode: route.publicRelayMode)
     }
 
     func inspect(_ actor: String, route: DeviceRoute) throws -> DeviceCatalog {
@@ -144,7 +154,7 @@ actor DeviceDirectory {
         repeat {
             let page: Resources = try run(Action(op: "catalog", actor: actor, node: route.node,
                                                   bind: route.bind, hint: route.hint, cursor: cursor),
-                                          relay: route.publicRelay)
+                                          relay: route.publicRelay, relayMode: route.publicRelayMode)
             guard page.entries.count <= 8, entries.count + page.entries.count <= 4096,
                   sources == nil || sources == page.sourcesConfirmed,
                   page.sourcesConfirmed || page.entries.allSatisfy({ $0.kind == "session" })

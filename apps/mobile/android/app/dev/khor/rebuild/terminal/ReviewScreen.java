@@ -56,7 +56,7 @@ final class ReviewScreen {
                 // reconciled with Status only, including after process death.
                 require(screen.journal.edit().putBoolean(sent(action), true).putString(latest, id).commit());
             }
-            return client.directory(target.query("review").put("query", action), target.publicRelay);
+            return client.directory(target.query("review").put("query", action), target.publicRelay, target.publicRelayMode);
         }, result -> {
             if (ticket != version) return;
             String state = result.optString("state");

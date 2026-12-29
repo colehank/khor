@@ -18,11 +18,15 @@ use zeroize::Zeroizing;
 pub enum Address {
     Ip(SocketAddr),
     Relay,
+    /// Explicit opt-in: native interface binding and paired ID via one configured Relay.
+    NativeAuto,
 }
 impl FromStr for Address {
     type Err = Box<dyn std::error::Error + Send + Sync>;
     fn from_str(text: &str) -> Result<Self> {
-        if text == "relay" {
+        if text == "native-auto" {
+            Ok(Self::NativeAuto)
+        } else if text == "relay" {
             Ok(Self::Relay)
         } else {
             Ok(Self::Ip(text.parse()?))
@@ -38,10 +42,14 @@ impl From<SocketAddr> for Address {
 pub struct NetworkConfig {
     relay: Option<Arc<RelaySettings>>,
     observe_discovery: bool,
+    platform_network_changes: bool,
 }
 #[derive(PartialEq, Eq)]
 struct RelaySettings {
+    // Local provisioning and a public-origin choice never share a cached carrier.
+    public_origin: bool,
     automatic: bool,
+    native_auto: bool,
     url: iroh::RelayUrl,
     map: iroh::RelayMap,
     ca: Option<Vec<u8>>,
@@ -88,6 +96,49 @@ impl NetworkConfig {
     /// Explicit, credential-free HTTPS origin. The caller owns the choice of
     /// infrastructure and must not substitute it for a provisioned policy.
     pub fn public_relay_only(origin: &str) -> Result<Self> {
+        Self::public_relay(origin, false)
+    }
+
+    /// Explicit Direct/Relay choice with the same credential-free HTTPS origin
+    /// rules as relay-only. Both bind and peer hint still require explicit IPs.
+    /// No public discovery, default relay, auxiliary files or policy promotion.
+    pub fn public_auto_direct_relay(origin: &str) -> Result<Self> {
+        Self::public_relay(origin, true)
+    }
+
+    /// Explicit native IPv4/IPv6 binding and NodeID+Relay addressing. No lookup
+    /// service is added; only this origin may carry Relay traffic.
+    pub fn public_native_auto_direct_relay(origin: &str) -> Result<Self> {
+        Self::public_auto_direct_relay(origin)?.into_native_auto()
+    }
+
+    fn into_native_auto(mut self) -> Result<Self> {
+        let relay = self
+            .relay
+            .as_mut()
+            .and_then(Arc::get_mut)
+            .filter(|r| r.automatic)
+            .ok_or("native auto requires a new automatic policy")?;
+        relay.native_auto = true;
+        Ok(self)
+    }
+
+    // Local HTTP is a fixture capability only, never a public/native JSON mode.
+    #[cfg(all(test, unix))]
+    pub(super) fn native_auto_fixture(origin: &str) -> Result<Self> {
+        Self::from_config(
+            FileConfig::AutoDirectRelay {
+                relay_url: origin.into(),
+                token_file: None,
+                ca_file: None,
+                qad_port: None,
+            },
+            Some(Path::new("unused")),
+        )?
+        .into_native_auto()
+    }
+
+    fn public_relay(origin: &str, automatic: bool) -> Result<Self> {
         let authority = origin.strip_prefix("https://").unwrap_or_default();
         let authority = authority.strip_suffix('/').unwrap_or(authority);
         // Reject non-origin input before URL normalization removes it (e.g. /.).
@@ -100,14 +151,21 @@ impl NetworkConfig {
         {
             return error("expected a public HTTPS relay origin");
         }
-        Self::from_config(
+        let config = if automatic {
+            FileConfig::AutoDirectRelay {
+                relay_url: origin.to_owned(),
+                token_file: None,
+                ca_file: None,
+                qad_port: None,
+            }
+        } else {
             FileConfig::RelayOnly {
                 relay_url: origin.to_owned(),
                 token_file: None,
                 ca_file: None,
-            },
-            None,
-        )
+            }
+        };
+        Self::from_config(config, None)
     }
 
     fn from_config(config: FileConfig, parent: Option<&Path>) -> Result<Self> {
@@ -178,23 +236,31 @@ impl NetworkConfig {
         let map = iroh::RelayMap::from_iter([relay]);
         Ok(Self {
             relay: Some(Arc::new(RelaySettings {
+                public_origin: parent.is_none(),
                 automatic,
+                native_auto: false,
                 url,
                 map,
                 ca,
                 qad_port,
             })),
             observe_discovery: false,
+            platform_network_changes: false,
         })
     }
     pub fn mode(&self) -> &'static str {
-        if self.automatic() {
+        if self.native_automatic() {
+            "native_auto_direct_relay"
+        } else if self.automatic() {
             "auto_direct_relay"
         } else if self.relay.is_some() {
             "relay_only"
         } else {
             "direct_private"
         }
+    }
+    pub fn native_automatic(&self) -> bool {
+        self.relay.as_ref().is_some_and(|relay| relay.native_auto)
     }
     pub fn automatic(&self) -> bool {
         self.relay.as_ref().is_some_and(|relay| relay.automatic)
@@ -211,6 +277,14 @@ impl NetworkConfig {
         self.observe_discovery = enabled;
         self
     }
+    /// Opt in to metadata-free OS network hints. This changes no allowed route.
+    pub fn with_platform_network_changes(mut self) -> Self {
+        self.platform_network_changes = true;
+        self
+    }
+    pub(super) fn platform_network_changes(&self) -> bool {
+        self.platform_network_changes
+    }
     pub(super) fn observes_discovery(&self) -> bool {
         self.observe_discovery
     }
@@ -223,10 +297,12 @@ impl NetworkConfig {
             .and_then(|r| r.ca.as_ref())
             .map(|ca| iroh::tls::CaTlsConfig::custom_roots([ca.clone().into()]))
     }
-    /// Discard transports when the loaded policy or its auxiliary files change.
+    /// Discard transports when the policy, authorization source or auxiliary files change.
     /// This cannot substitute for same_instance when attaching an endpoint.
     pub fn same_configuration(&self, other: &Self) -> bool {
-        self.observe_discovery == other.observe_discovery && self.relay == other.relay
+        self.observe_discovery == other.observe_discovery
+            && self.platform_network_changes == other.platform_network_changes
+            && self.relay == other.relay
     }
     pub(super) fn same_instance(&self, other: &Self) -> bool {
         match (&self.relay, &other.relay) {
@@ -261,6 +337,13 @@ impl NetworkConfig {
         Ok(())
     }
     pub(super) fn check_address(&self, address: Address) -> Result<()> {
+        if self.native_automatic() {
+            return if address == Address::NativeAuto {
+                Ok(())
+            } else {
+                error("native_auto_direct_relay requires explicit native-auto addresses")
+            };
+        }
         match (self.relay.is_some(), self.automatic(), address) {
             (false, _, Address::Ip(_)) => Ok(()),
             (true, false, Address::Relay) => Ok(()),
@@ -347,6 +430,100 @@ mod qad_tests {
             "https://relay.example\n",
         ] {
             assert!(NetworkConfig::public_relay_only(invalid).is_err());
+            assert!(NetworkConfig::public_auto_direct_relay(invalid).is_err());
+            assert!(NetworkConfig::public_native_auto_direct_relay(invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_public_auto_preserves_origin_mode_and_source_boundaries() -> Result<()> {
+        let origin = "https://relay.example/";
+        let automatic = NetworkConfig::public_auto_direct_relay(origin)?;
+        let strict = NetworkConfig::public_relay_only(origin)?;
+        assert_eq!(automatic.mode(), "auto_direct_relay");
+        assert!(automatic.check_address("127.0.0.1:4000".parse()?).is_ok());
+        assert!(automatic.check_address(Address::Relay).is_err());
+        assert_eq!(automatic.qad_port(), None);
+        assert!(automatic.ca().is_none());
+        assert!(!automatic.observes_discovery());
+        assert!(!automatic.same_configuration(&strict));
+        assert!(automatic.same_configuration(&NetworkConfig::public_auto_direct_relay(origin)?));
+        assert!(
+            !automatic.same_configuration(&NetworkConfig::public_auto_direct_relay(
+                "https://other.example/",
+            )?)
+        );
+        assert!(automatic.same_instance(&automatic.clone()));
+        assert_eq!(NetworkConfig::default().mode(), "direct_private");
+        Ok(())
+    }
+
+    #[test]
+    fn native_auto_is_explicit_and_cannot_reinterpret_old_addresses_or_policy() -> Result<()> {
+        let origin = "https://relay.example/";
+        let native = NetworkConfig::public_native_auto_direct_relay(origin)?;
+        assert_eq!(native.mode(), "native_auto_direct_relay");
+        assert!(native.automatic() && native.native_automatic());
+        assert!(native.check_address("native-auto".parse()?).is_ok());
+        assert!(native.check_address(Address::Relay).is_err());
+        assert!(native.check_address("127.0.0.1:4000".parse()?).is_err());
+        assert!(!native.observes_discovery());
+        assert!(native.ca().is_none());
+        assert_eq!(native.qad_port(), None);
+        for legacy in [
+            NetworkConfig::default(),
+            NetworkConfig::public_relay_only(origin)?,
+            NetworkConfig::public_auto_direct_relay(origin)?,
+        ] {
+            assert!(!legacy.native_automatic());
+            assert!(legacy.check_address(Address::NativeAuto).is_err());
+            assert!(!legacy.same_configuration(&native));
+        }
+        assert!(
+            native.same_configuration(&NetworkConfig::public_native_auto_direct_relay(origin)?)
+        );
+        assert!(
+            !native.same_configuration(&NetworkConfig::public_native_auto_direct_relay(
+                "https://other.example/"
+            )?)
+        );
+        assert!(!native.same_configuration(&NetworkConfig::native_auto_fixture(origin)?));
+        assert!(
+            serde_json::from_value::<FileConfig>(serde_json::json!({
+                "mode":"native_auto_direct_relay", "relay_url":origin,
+            }))
+            .is_err(),
+            "an imported file silently opted in to native interfaces"
+        );
+        assert!("native_auto".parse::<Address>().is_err());
+        assert!("auto".parse::<Address>().is_err());
+        Ok(())
+    }
+
+    // Uses the pre-existing constructors too: on the old implementation this
+    // fails because identical public/imported settings shared cache identity.
+    #[test]
+    fn public_origin_cannot_reuse_identical_imported_configuration() -> Result<()> {
+        for mode in ["relay_only", "auto_direct_relay"] {
+            let load = |parent| -> Result<NetworkConfig> {
+                NetworkConfig::from_config(
+                    serde_json::from_value(serde_json::json!({
+                        "mode": mode, "relay_url": "https://relay.example/",
+                    }))?,
+                    parent,
+                )
+            };
+            let public = load(None)?;
+            let imported = load(Some(Path::new("unused")))?;
+            assert!(public.same_configuration(&load(None)?));
+            assert!(imported.same_configuration(&load(Some(Path::new("unused")))?));
+            assert!(public.same_instance(&public.clone()));
+            assert!(!public.same_instance(&imported));
+            assert!(
+                !public.same_configuration(&imported),
+                "public and imported policies shared an idle-carrier cache identity",
+            );
         }
         Ok(())
     }

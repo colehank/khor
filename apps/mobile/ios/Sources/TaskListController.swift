@@ -59,6 +59,10 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         monitor.pathUpdateHandler = { [weak self, weak monitor] path in
             Task { @MainActor in
                 guard let self, let monitor, self.pathMonitor === monitor, self.foreground else { return }
+                // Include the first foreground snapshot and same-interface family
+                // changes. iroh/netwatch coalesces and compares native state;
+                // this hint neither redials nor adds another business recovery.
+                khor_transport_network_changed()
                 if let previous = self.networkPath, previous != path {
                     khor_transport_task_reset()
                     self.clearChoices()

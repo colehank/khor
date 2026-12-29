@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.khor.rebuild.terminal">
+    <instrumentation android:name=".SystemImeAutomation"
+        android:targetPackage="dev.khor.rebuild.terminal" />
     <application android:allowBackup="false" android:testOnly="true"
         android:debuggable="true" android:extractNativeLibs="false"
         android:label="Khor Terminal Test"
@@ -11,6 +13,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".SystemImeActivity" android:exported="true"
+            android:launchMode="singleTask" android:windowSoftInputMode="stateAlwaysHidden"/>
         <activity android:name=".RecoveryActivity" android:exported="true"
             android:windowSoftInputMode="stateAlwaysHidden"/>
     </application>

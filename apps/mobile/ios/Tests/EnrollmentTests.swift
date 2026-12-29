@@ -106,6 +106,31 @@ func runEnrollmentTests(_ list: TaskListController) async {
               selectedRoute["bind"] as? String == "relay", selectedRoute["hint"] as? String == "relay",
               try JSONDecoder().decode(Selection.self, from: JSONEncoder().encode(choice)).publicRelay == nil
         else { throw TerminalError.staleBinding }
+        step = "explicit native auto envelope"
+        guard let native = DeviceRoute.publicRoute(node: route.node, origin: "https://relay.example", automatic: true),
+              native.bind == "native-auto", native.hint == "native-auto",
+              native.publicRelayMode == .nativeAutoDirectRelay, native != relay,
+              DeviceRoute.publicRoute(node: route.node, origin: "http://relay.example", automatic: true) == nil
+        else { throw TerminalError.staleBinding }
+        let nativeChoice = try DeviceCatalog(route: native, resources: catalog.resources, sourcesConfirmed: true)
+            .choose(actor: actor, session: writer, file: file)
+        guard let nativeLaunch = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Launch(nativeChoice))) as? [String: Any],
+              nativeLaunch["public_relay_mode"] as? String == "native_auto_direct_relay",
+              nativeLaunch["public_relay"] as? String == native.publicRelay,
+              launch["public_relay_mode"] == nil,
+              let nativeSelection = nativeLaunch["selection"] as? [String: Any],
+              nativeSelection["publicRelayMode"] == nil, nativeSelection["public_relay_mode"] == nil,
+              nativeSelection["bind"] as? String == "native-auto", nativeSelection["hint"] as? String == "native-auto"
+        else { throw TerminalError.staleBinding }
+        // A serialized invitation/locator must not carry the local network choice.
+        var imported = nativeSelection
+        imported["publicRelay"] = "https://relay.example"
+        imported["publicRelayMode"] = "native_auto_direct_relay"
+        imported["public_relay_mode"] = "native_auto_direct_relay"
+        let decoded = try JSONDecoder().decode(Selection.self, from: JSONSerialization.data(withJSONObject: imported))
+        guard decoded.publicRelay == nil, decoded.publicRelayMode == nil,
+              try JSONDecoder().decode(DeviceRoute.self, from: JSONEncoder().encode(native)).publicRelayMode == nil
+        else { throw TerminalError.staleBinding }
         picker.pick(observer)
         picker.pick(writer)
         picker.pick(file)

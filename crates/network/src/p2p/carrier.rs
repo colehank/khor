@@ -133,6 +133,7 @@ impl CarrierEndpoint {
             recovery: None,
             delivery_progress: std::sync::atomic::AtomicU64::new(0),
             transport: super::TransportInfo {
+                business_reply: None,
                 isolated: false,
                 local_addresses: Vec::new(),
                 mode: "peer_relay",

@@ -47,6 +47,9 @@ KhorTransportPage khor_transport_directory(KhorTransportRequest request);
  * selection, pairing or application state changes. These two calls do no I/O. */
 uint64_t khor_transport_task_epoch(void);
 void khor_transport_task_reset(void);
+/* OS event only, safe on the UI callback thread. No I/O, RPC or route change.
+   Existing opted-in transports receive a coalesced native network-change hint. */
+void khor_transport_network_changed(void);
 KhorTransportPage khor_transport_task(KhorTransportRequest request);
 KhorTransportReply khor_transport_open(KhorTransportRequest request);
 KhorTransportReply khor_transport_call(uint64_t handle, uint64_t route, KhorTransportRequest request);

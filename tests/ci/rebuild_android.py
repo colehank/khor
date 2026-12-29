@@ -81,6 +81,7 @@ adb() {
         self.assertEqual(re.findall(r"^ +runs-on: (.*)$", WORKFLOW, re.M), ["ubuntu-24.04"])
         self.assertIn("permissions:\n  contents: read\n\n", WORKFLOW)
         self.assertIn("persist-credentials: false", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("KHOR_SYSTEM_IME_QA: '1'"), 1)
         self.assertNotIn("pull_request_target", WORKFLOW)
         self.assertNotIn("secrets.", WORKFLOW)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", WORKFLOW)
