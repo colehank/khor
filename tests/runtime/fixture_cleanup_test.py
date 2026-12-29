@@ -60,7 +60,7 @@ class CleanupTests(unittest.TestCase):
             record.write_text(json.dumps([spec,session]));record.chmod(0o600)
             with self.assertRaises(RuntimeError):fixture._binding('original',spec)
 
-    def run_case(self,fixture,*,pending=False,refuse=False):
+    def run_case(self,fixture,*,pending=False,refuse=False,crashed=False,residual=False):
         calls=[];state={'live':True,'stopped':False,'reads':0,'queries':0}
         def invoke(action,timeout):
             self.assertGreater(timeout,0);calls.append(action)
@@ -78,10 +78,16 @@ class CleanupTests(unittest.TestCase):
             if 'Read' in action:return dict(exited=not state['live'],next=0)
             self.fail('unexpected API')
         fixture._invoke=invoke
-        fixture._stamp=lambda pid:'original' if state['live'] else None
+        fixture._stamp=lambda pid:'original' if (residual and pid==124) or (state['live'] and not crashed) else None
+        if crashed:
+            original=fixture._invoke
+            def crash_invoke(action,timeout):
+                if isinstance(action,dict) and ('Read' in action or 'End' in action):raise RuntimeError('Host gone')
+                return original(action,timeout)
+            fixture._invoke=crash_invoke
         process=Mock()
         with patch('fixture_cleanup.subprocess.Popen',return_value=process) as launch, patch('fixture_cleanup.sys.platform','linux'):
-            report=fixture.cleanup()
+            report=fixture.cleanup(timeout=.05 if residual else 12)
         return report,calls,launch
 
     def test_unacknowledged_create_uses_original_receipt_then_end(self):
@@ -94,6 +100,20 @@ class CleanupTests(unittest.TestCase):
             self.assertFalse(any(isinstance(action,dict) and ('Create' in action or 'Input' in action) for action in calls))
             self.assertEqual(launch.call_count,1)
             self.assertFalse(launch.return_value.terminate.called)
+
+    def test_crash_without_final_read_requires_both_processes_gone(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            report,_,_=self.run_case(fixture,crashed=True)
+            require_cleanup(report)
+            self.assertEqual(report['ended'],1)
+
+    def test_crashed_host_with_live_shell_is_failure(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            report,_,_=self.run_case(fixture,crashed=True,residual=True)
+            self.assertEqual(report['ended'],0)
+            with self.assertRaises(RuntimeError):require_cleanup(report)
 
     def test_end_refusal_is_explicit_not_success(self):
         with tempfile.TemporaryDirectory() as parent:

@@ -172,6 +172,9 @@ class FixtureCleanup:
                         original_host_gone=(self._stamp(session['host_pid'])!=stamps['host_pid'] or stamps['host_pid'] is None) if stamps else True
                         if not original_host_gone:raise
                     while output.get('exited') is not True:
+                        # A crashed Host cannot publish a final Read. Linux can
+                        # instead prove both recorded processes are gone.
+                        if stamps and all(self._stamp(session[key]) is None for key in stamps):break
                         cursor=output.get('next',cursor)
                         try:output=self._invoke({'Read':dict(target,cursor=cursor)},remaining())
                         except (OSError,RuntimeError,ValueError):output={}
