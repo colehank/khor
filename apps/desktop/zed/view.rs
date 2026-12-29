@@ -1,24 +1,24 @@
 //! The optional Khor editor window. Compiled in a private, pinned Zed build.
 //! Only selected UTF-8 content crosses the parent pipes. No repo or key paths.
-#![allow(dead_code)]
 extern crate self as khor_theme;
+#[allow(dead_code)]
 #[path = "colors.rs"]
 mod colors;
 pub use colors::{Color, Theme};
+#[allow(dead_code)]
 mod appearance;
 use appearance::{BODY, CONTROL, GAP_IN, GAP_ROW, HAIRLINE, PANE_HEAD, Palette, RADIUS_SM};
 use editor::{Editor, EditorEvent};
 use gpui::{
-    App, AppContext, Context, Entity, Focusable, KeyBinding, Render, TaskExt, TitlebarOptions,
-    Window, WindowOptions, actions, div, prelude::*, px,
+    AppContext, Context, Entity, Focusable, KeyBinding, Render, TaskExt, TitlebarOptions, Window,
+    WindowOptions, actions, div, prelude::*, px,
 };
 use language::Buffer;
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, Read, Write},
-    sync::mpsc,
-    time::Duration,
-};
+use std::io::{BufRead, Read, Write};
+#[cfg(feature = "qa-image")]
+use std::time::Duration;
+use theme::ActiveTheme;
 
 actions!(khor_editor, [SaveDocument, RefreshDocument, GitDiff]);
 
@@ -158,10 +158,10 @@ impl View {
 }
 
 impl Render for View {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "qa-image")]
         if std::mem::take(&mut self.capture) {
-            cx.on_next_frame(window, |view, window, cx| {
+            cx.on_next_frame(_window, |view, window, cx| {
                 assert_eq!(
                     view.editor.read(cx).text(cx),
                     "界面验收\nkhor-editor-sample\n"
@@ -184,7 +184,11 @@ impl Render for View {
                 .detach_and_log_err(cx);
             });
         }
-        let colors = Palette::system(window.appearance());
+        // Reuse the Khor palette matching the loaded editor theme.
+        let colors = Palette::system(match cx.theme().appearance() {
+            theme::Appearance::Light => gpui::WindowAppearance::Light,
+            theme::Appearance::Dark => gpui::WindowAppearance::Dark,
+        });
         let title = format!("{}{}", if self.dirty { "● " } else { "" }, self.title);
         let toolbar = div()
             .h(px(PANE_HEAD))
@@ -319,20 +323,16 @@ fn main() -> anyhow::Result<()> {
     );
     #[cfg(feature = "qa-image")]
     let exercise = initial["exercise"] == true && text == "khor-editor-sample\n";
-    let (tx, rx) = mpsc::sync_channel(1);
+    let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
         while let Ok(value) = read_reply(&mut input) {
-            if tx.send(value).is_err() {
+            if tx.send_blocking(value).is_err() {
                 break;
             }
         }
     });
     gpui_platform::application().run(move |cx| {
-        release_channel::init_test(
-            semver::Version::new(0, 0, 0),
-            release_channel::ReleaseChannel::Dev,
-            cx,
-        );
+        release_channel::init(semver::Version::new(0, 0, 0), cx);
         settings::init(cx);
         theme::init(theme::LoadThemes::JustBase, cx);
         editor::init(cx);
@@ -418,14 +418,7 @@ fn main() -> anyhow::Result<()> {
                     });
                     cx.spawn_in(window, async move |weak, cx| {
                         loop {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(80))
-                                .await;
-                            let reply = match rx.try_recv() {
-                                Ok(value) => Some(value),
-                                Err(mpsc::TryRecvError::Empty) => continue,
-                                Err(mpsc::TryRecvError::Disconnected) => None,
-                            };
+                            let reply = rx.recv().await.ok();
                             let close = reply.is_none();
                             if weak
                                 .update_in(cx, move |view, window, cx| {
