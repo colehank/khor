@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import errno
 from pathlib import Path
 import threading
 import time
@@ -33,7 +34,11 @@ class Trace:
 
     def drain(self):
         while True:
-            line = self.stream.readline(2049)
+            try:
+                line = self.stream.readline(2049)
+            except Exception:
+                self.incomplete = True
+                break
             if not line:
                 break
             if len(line) > 2048:
@@ -61,10 +66,47 @@ class Trace:
         return dict(events=self.rows, stages_us=stages, complete=not (self.incomplete or self.thread.is_alive() or len(self.rows)>=256 or any(v is None for v in stages.values())), saturation_possible=len(self.rows)>=256)
 
 
+def error_category(error):
+    if isinstance(error, TimeoutError): return 'timeout'
+    if isinstance(error, PermissionError): return 'permission'
+    if isinstance(error, ConnectionError): return 'connection'
+    if isinstance(error, OSError):
+        return {errno.ENOSPC:'storage_full', errno.EIO:'storage_io', errno.ESTALE:'storage_stale',
+                errno.ENOENT:'missing', errno.EMFILE:'descriptor_limit'}.get(error.errno, 'os_other')
+    if isinstance(error, AssertionError): return 'validation'
+    return 'unexpected'
+
+
+class Requests:
+    def __init__(self):
+        self.lock = threading.Lock(); self.counts = Counter(); self.errors = Counter()
+    def add(self, kind):
+        with self.lock: self.counts[kind] += 1
+    def failed(self, error):
+        with self.lock: self.errors[error_category(error)] += 1
+
+
+def accepted(row):
+    return (not row['red'] and row.get('trace', {}).get('complete') is True
+            and row.get('stopped') is True and row.get('effect_after_stop') is True
+            and not row.get('failures'))
+
+
+def summary(rows, planned):
+    return dict(planned=planned, recorded=len(rows), accepted=sum(accepted(r) for r in rows),
+                red=sum(bool(r['red']) for r in rows),
+                incomplete_trace=sum(r.get('trace',{}).get('complete') is not True for r in rows),
+                requests=dict(sum((Counter(r.get('requests',{})) for r in rows), Counter())),
+                passed=len(rows)==planned and all(accepted(r) for r in rows))
+
+
 def sample(root, node, host, group):
-    lab = Lab(root, node, host); trace = None
-    counts = Counter(); red = False; confirmed_ms = None; failure = None
+    lab = None; trace = None; shell = None; process = None
+    requests = Requests(); counts = requests.counts
+    red = False; confirmed_ms = None; failure = None; failures = []
+    stopped = False; effect_after_stop = False
     try:
+        lab = Lab(root, node, host)
         process = lab.start(); trace = Trace(process.stderr); lab.ready()
         shell = lab.create(program='/bin/sh', args=['-i']); ep = lab.endpoint()
         assert not wire(ep, {'Read':lab.target(shell,cursor=0)}, cookie='qa-invalid-cookie')['ok']
@@ -74,8 +116,12 @@ def sample(root, node, host, group):
         op = {'Input': dict(target, bytes=list(payload))}; query = {'Receipt':target}
         digest = hashlib.sha256(payload).hexdigest()
         def call(action, deadline):
-            counts[next(iter(action))] += 1
-            return wire(ep, action, deadline=deadline)
+            requests.add(next(iter(action)))
+            try:
+                return wire(ep, action, deadline=deadline)
+            except Exception as error:
+                requests.failed(error)
+                raise
         def delivered(reply):
             if not reply['ok']:
                 return False
@@ -100,8 +146,8 @@ def sample(root, node, host, group):
                     reply=call(query,end); q+=1; done=delivered(reply)
                 confirmed_ms=(time.monotonic()-started)*1000
                 if confirmed_ms>=8000: red=True
-            except (TimeoutError, OSError):
-                red=True
+            except (TimeoutError, OSError) as error:
+                red=True; failures.append(error_category(error))
             # Never resend Input. Late results classify the failed sample only.
             if confirmed_ms is None:
                 late_end=time.monotonic()+16
@@ -109,7 +155,8 @@ def sample(root, node, host, group):
                     try:
                         if delivered(call(query,late_end)):
                             confirmed_ms=(time.monotonic()-started)*1000; break
-                    except (TimeoutError, OSError): pass
+                    except (TimeoutError, OSError) as error:
+                        failures.append("late_"+error_category(error))
                     time.sleep(.1)
             read_results=[r.result() for r in reads]
             assert all(r['ok'] and r['value']['next']>=0 for r in read_results)
@@ -117,10 +164,29 @@ def sample(root, node, host, group):
         assert counts['Input']==1 and counts['Read']==8
         if confirmed_ms is None: red=True
     except Exception as error:
-        red=True; failure=type(error).__name__
+        red=True; failure=error_category(error); failures.append(failure)
     finally:
-        lab.cleanup()
-    return dict(group=group, red=red, failure=failure, confirmed_ms=confirmed_ms, requests=dict(counts), trace=trace.result() if trace else {'complete':False})
+        try:
+            if lab is not None: lab.cleanup()
+        except Exception as error:
+            red=True; failures.append('cleanup_'+error_category(error))
+        # Linux experiment: only test-owned PIDs. No installed processes inspected.
+        try:
+            pids = ([process.pid] if process else []) + ([shell['host_pid'], shell['shell_pid']] if shell else [])
+            if not pids: raise AssertionError()
+            wait_for(lambda: all(not Path('/proc',str(pid)).exists() for pid in pids), timeout=12)
+            stopped=True
+            effect_after_stop=(root/'effects').read_bytes()==b'one\n'
+            if not effect_after_stop: failures.append('effect_after_stop')
+        except Exception as error:
+            failures.append('stop_verification_'+error_category(error)); red=True
+    try:
+        trace_result=trace.result() if trace else {'complete':False}
+    except Exception as error:
+        failures.append('trace_'+error_category(error)); trace_result={'complete':False}
+    return dict(group=group, red=red, failure=failure, failures=failures, stopped=stopped,
+                effect_after_stop=effect_after_stop, confirmed_ms=confirmed_ms,
+                requests=dict(counts), request_errors=dict(requests.errors), trace=trace_result)
 
 
 def main():
@@ -133,9 +199,14 @@ def main():
     schedule=list('ABBA')*args.blocks
     hashes={name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in [('node',args.node),('host',args.host)]}
     (args.root/'plan.json').write_text(json.dumps(dict(schedule=schedule,node=str(args.node.resolve()),host=str(args.host.resolve()),deadline_ms=8000,sha256=hashes)))
+    rows=[]
     for index,group in enumerate(schedule):
         row=sample(args.root/('s%05d'%index),args.node,args.host,group)
+        rows.append(row)
         with (args.root/'results.jsonl').open('a') as output: output.write(json.dumps(dict(index=index,**row))+'\n')
+    totals=summary(rows,len(schedule))
+    (args.root/'summary.json').write_text(json.dumps(totals))
+    return 0 if totals['passed'] else 1
 
 
-if __name__=='__main__': main()
+if __name__=='__main__': raise SystemExit(main())

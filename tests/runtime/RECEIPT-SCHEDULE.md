@@ -47,3 +47,25 @@ and does not itself assert statistical causality or alter the 8s product gate.
 
 Synthetic checks (no processes/PTY/NFS required):
 `python3 -B -m unittest discover -s tests/runtime -p test_receipt_schedule.py`.
+
+## Verdict and retained failures
+
+Every planned sample is retained even if its owned cleanup fails. Cleanup errors
+are fixed category labels; exception messages and paths are never exported.
+Per-request transport failures have a locked `request_errors` counter, distinct
+from the locked attempted-request counts. Timeout, connection, permission,
+storage-full, storage-I/O, stale-storage and other fixed categories remain
+separate; late reconciliation errors remain in `failures`. Late success never
+clears an original red result. Counts include attempted measured/late Input,
+Receipt and eight Read calls; setup/create and two permission controls are outside
+those counters, identically in A and B.
+
+After cleanup, the Linux harness waits for all three explicit owned Node/Host/PTY
+PIDs to disappear and then rereads the effects file. Only exactly `one` plus one
+newline passes this final check. Missing processes at setup, cleanup exceptions,
+missing effects, trace gaps/saturation and unconfirmed stops fail acceptance.
+`summary.json` independently totals recorded/planned, accepted, red, incomplete
+trace and request counts. Exit is **1** for any unaccepted or missing sample;
+only a fully accepted batch exits 0. Raw results remain in results.jsonl for
+independent recomputation. Trace incompleteness is a failed evidence gate even
+when the business operation finished within 8 seconds.
