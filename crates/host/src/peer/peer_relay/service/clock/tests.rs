@@ -165,16 +165,8 @@ fn clean_restart_preserves_authority_but_reset_fences_late_observations() {
     let gateway = lab.restart_gateway();
     assert!(lab.grant().is_err());
     lab.admin().revoke_forward(&old).unwrap();
-    lab.admin().reset_forward_epoch().unwrap_or_else(|error| {
-        panic!(
-            "reset_forward_epoch failed in {}: {error}",
-            lab.path.display()
-        )
-    });
-    let fresh = lab
-        .grant()
-        .unwrap_or_else(|error| panic!("fresh grant failed in {}: {error}", lab.path.display()))
-        .grant;
+    lab.admin().reset_forward_epoch().unwrap();
+    let fresh = lab.grant().unwrap().grant;
     let fresh_target = lab.target_grant().unwrap().grant;
     let guard = &gateway.forwarding.as_ref().unwrap().clock;
     assert!(guard.check(&lab.snapshot()).is_ok());
@@ -222,16 +214,8 @@ fn missing_legacy_or_incomplete_evidence_never_resurrects_grants() {
         let _gateway = lab.restart_gateway();
         assert!(!lab.permits(&old), "{kind}");
         assert!(lab.grant().is_err(), "{kind}");
-        lab.admin().reset_forward_epoch().unwrap_or_else(|error| {
-            panic!(
-                "reset_forward_epoch failed in {}: {error}",
-                lab.path.display()
-            )
-        });
-        let fresh = lab
-            .grant()
-            .unwrap_or_else(|error| panic!("fresh grant failed in {}: {error}", lab.path.display()))
-            .grant;
+        lab.admin().reset_forward_epoch().unwrap();
+        let fresh = lab.grant().unwrap().grant;
         assert!(lab.permits(&fresh) && !lab.permits(&old));
         assert_eq!(lab.other_authority(), other);
     }
@@ -250,10 +234,7 @@ fn issuance_refuses_a_legacy_owner_or_invalid_evidence_and_preserves_revoke() {
     drop(legacy);
     let _gateway = lab.restart_gateway();
     admin.reset_forward_epoch().unwrap();
-    let fresh = lab
-        .grant()
-        .unwrap_or_else(|error| panic!("fresh grant failed in {}: {error}", lab.path.display()))
-        .grant;
+    let fresh = lab.grant().unwrap().grant;
     std::fs::write(lab.path.join("peer-relay-clock.json"), b"{}").unwrap();
     assert!(lab.grant().is_err());
     assert!(!lab.permits(&fresh));

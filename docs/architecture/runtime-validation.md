@@ -173,3 +173,7 @@ cargo test --locked --offline -p khor-network --features p2p logical_owner_relea
 ```
 
 修复应只在最终逻辑独占 owner 结束时显式解锁，不能在 Arc 克隆、仍在执行的磁盘任务或有意跨进程继承的 PTY/回执 owner 上提前解锁。立即拒绝第二写者、撤销检查及请求期限保持原契约。
+
+协调者随后在 Turing 对 d579eb496 的确定性单测复验：0/1 通过，失败信息为 inherited descriptor retained the released owner lock / WouldBlock。独立探针在 APFS 与 NFS 都得到只 close 被挡、显式 unlock 可接续的同方向结果。
+
+实现以不可克隆、无内部 FD 接口的 `RecordLock` 管理 PrivateStore 的 admin、session、sharing gateway、relay gateway、clock 与 slot。Unix 的最终 guard Drop 显式 unlock；Windows 沿用原 File 关闭行为。Relay GatewayOwner 仍由 Arc 留存到所有检查工作退出，slot 仍留存到载体清理完成。终端 runtime 的 Gateway 沿用已有 Arc 生命周期，在最终 Drop 解锁；没有修改通用 protocol::lock，因此有意跨进程继承的其他 owner 不受影响。同类 guard 与 terminal 回归还覆盖 Arc 非最终释放不能解锁。没有增加重试、期限或并发限制。一次性 Python 控制探针与输出私有目录的诊断已移除；terminal 失败仅保留数字索引、状态与错误类别。
