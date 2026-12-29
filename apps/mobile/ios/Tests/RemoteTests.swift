@@ -127,6 +127,9 @@ private actor DelayedReceipts: RemoteOperations {
 
 @MainActor
 private func runRecoveryControls() async throws {
+#if KHOR_DEVICE_QA
+    try DeviceQA.checkSchemaAndRotation()
+#endif
     let backend = DelayedReceipts()
     let link = RemoteTransport(client: backend)
     let session = try TerminalSession(transport: link)
@@ -163,8 +166,14 @@ private func runRecoveryControls() async throws {
     guard await backend.reconnects == 3, session.binding != nil,
           controller.canvas.viewport?.cells.map(\.text).joined().contains("history") == true
     else { throw TerminalError.disconnected }
+    let recovering = session.binding
+    link.pathChanged()
+    link.pathChanged()
+    guard session.binding == recovering else { throw TerminalError.staleBinding }
     await backend.restore()
-    link.retry()
+    // A Wi-Fi/cellular path change must recover an exhausted retry budget
+    // without asking the user to retry or sending either input again.
+    link.pathChanged()
     try await eventually { link.status == .ready }
     guard session.binding != original, await backend.writes == 2,
           (try? session.send(Data([67]), for: original)) == nil else { throw TerminalError.staleBinding }

@@ -341,3 +341,26 @@ also passed both cases. All six mobile transport library tests passed with
 installation or external network was involved in these checks. The
 simulator result covers UIKit controller actions. Physical input, lock and
 network changes still need independent verification.
+
+### Device QA evidence (development signing only)
+
+Compile the ordinary GUI app with `-D KHOR_DEVICE_QA` to enable a local
+`Library/Application Support/device-qa.json` journal. Do not enable it in release
+builds. Retrieve the file from the development app's data container using Xcode
+Devices and Simulators (Download Container), or `xcrun devicectl device copy from`
+with `--domain-type appDataContainer --domain-identifier <development bundle ID>`
+and `--source 'Library/Application Support/device-qa.json'`.
+
+The journal retains the latest 256 fixed-name events (under 64 KiB), overwrites
+atomically, and contains only monotonic elapsed milliseconds. It resets on app
+process launch and never records user text, file data, addresses, or identifiers.
+Pair and operate the app normally; the flag adds no test shortcuts. Match
+`reconnecting`/`recovered`, `fileStarted`/`fileCompleted`, and receipt events to
+manual scenario notes. These are application completion times, not packet times.
+`actual_route: unavailable` and `first_network_packet_ms: null` explicitly mean
+this ABI exposes neither actual transport path nor first network packet time.
+A successful recovery uses the existing client's suspended session proof; the
+journal itself does not establish remote process identity or prove non-replay.
+Use the remote transport regression suite for those invariants. Unpaired events
+may represent cancellation/failure. Remove the dev app container after exporting
+needed QA evidence. Normal builds compile out every journal call and writer.

@@ -91,6 +91,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             navigationController?.view.isHidden = false
             if let picker { picker.setActive(true) }
             else if let terminal {
+                link?.sceneActive()
                 terminal.session.setActive(true)
                 if link?.status == .unavailable { link?.retry() }
             } else { loadLocalProfiles() }
