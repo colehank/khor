@@ -14,7 +14,11 @@ SAMPLE = "khor-editor-sample\n"
 
 
 def run(root, name, node, generation):
+    if not __debug__:
+        raise RuntimeError("run without -O")
     os.umask(0o077)
+    assert name.isidentifier() and root.stat().st_uid == os.getuid()
+    assert root.stat().st_mode & 0o077 == 0
     lab = root / name
     lab.mkdir(mode=0o700)
     runtime = lab / "node"
@@ -43,7 +47,8 @@ def run(root, name, node, generation):
                                       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
         )
         try:
-            deadline = time.monotonic() + 36
+            started = time.monotonic()
+            deadline = started + 36
             cache = runtime / "editor-cache"
             capture = lab / "editor.png"
             latest = None
@@ -59,16 +64,20 @@ def run(root, name, node, generation):
                     data = path.read_bytes()
                     if not capture.exists() and data.endswith(b"IEND\xaeB\x60\x82"):
                         capture.write_bytes(data)
-                if latest and latest.get("result") == "编辑窗口已关闭":
+                if latest and latest.get("result") == "编辑窗口已关闭" and latest["image_ready"]:
                     break
                 time.sleep(0.1)
             assert latest and latest["task_count"] == 1 and latest["active_task"] is not None, latest
             assert latest.get("result") == "编辑窗口已关闭", latest.get("result")
+            assert latest["image_ready"] and latest["glyph_pixels"] > 0
+            for image in (capture, lab / "workbench.png"):
+                subprocess.run([desktop, "--verify-image", image], check=True, timeout=8)
             assert capture.stat().st_size > 1024
             assert not list(cache.iterdir()), "editor cache was not released"
             if node == "local":
                 assert (repo / "one.txt").read_text() == "界面验收\n" + SAMPLE
-            print(json.dumps({"task": latest["active_task"], "result": "closed",
+            elapsed = round((time.monotonic() - started) * 1000)
+            print(json.dumps({"task": latest["active_task"], "result": "closed", "window_ms":elapsed,
                               "source": "local" if node == "local" else "peer",
                               "captured": capture.stat().st_size, "clean": True}))
         finally:

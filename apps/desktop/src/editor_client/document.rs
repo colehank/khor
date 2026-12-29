@@ -230,3 +230,6 @@ impl Document {
         released
     }
 }
+
+#[cfg(test)]
+mod tests;
