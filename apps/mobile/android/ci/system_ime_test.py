@@ -259,6 +259,13 @@ class SystemImeControls(unittest.TestCase):
     def node(package='system.keyboard', label='a', enabled='true', clickable='true', bounds='[10,20][30,40]', cls='ordinary.Button'):
         return '<node class="' + cls + '" package="' + package + '" content-desc="' + label + '" enabled="' + enabled + '" clickable="' + clickable + '" bounds="' + bounds + '"/>'
 
+    def test_candidate_or_onboarding_button_is_not_a_real_latin_key(self):
+        # The same IME owns candidate/onboarding UI; package+clickable is
+        # insufficient evidence that this target is a physical keyboard key.
+        with self.assertRaises(EvidenceFailure):
+            key_node('<hierarchy>' + self.node(cls='android.widget.Button') + '</hierarchy>',
+                     'system.keyboard', 'a')
+
     def test_only_actual_interactive_keyboard_nodes_supply_coordinates(self):
         node = self.node()
         self.assertEqual(key_node('<hierarchy>' + node + '</hierarchy>', 'system.keyboard', 'a'), (20, 30))
