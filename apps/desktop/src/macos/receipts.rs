@@ -163,6 +163,9 @@ impl Pane {
                     cx.notify();
                 }
             }
+            Some("terminal_control" | "terminal_send" | "terminal_stop") => {
+                self.qa_terminal_action(command, window, cx);
+            }
             Some("activity") => self.toggle_activity(window, cx),
             Some("details") => self.toggle_ids(window, cx),
             Some("preview") => {
@@ -198,6 +201,10 @@ impl Pane {
             "task_phase":task.map(|t|t.context.progress.phase),
             "supports_context":task.is_some_and(|t|t.supported),
             "terminal_ready":view.terminal(now).is_some_and(|s|s.ready(now)),
+            "terminal_fixture_visible":view.terminal(now).and_then(|s|s.snapshot(now)).is_some_and(|grid| grid.rows.iter().any(|row| row.iter().map(|cell|cell.text.as_str()).collect::<String>().contains("KHOR_TASK_GUI_SYNTHETIC"))),
+            "terminal_delivered":view.terminal(now).is_some_and(|s|s.notice()=="已送达"),
+            "terminal_can_send":view.terminal(now).is_some_and(|s|s.can_send(now)),
+            "terminal_input_present":self.command.is_some(),
             "terminal_controller":view.terminal(now).is_some_and(|s|s.ready(now)&&s.controlling()),
             "has_current":task.is_some_and(|t|t.context.current().is_some()),
             "can_request_input":task.is_some_and(|t|t.context.current().is_some_and(|s|s.writable)),

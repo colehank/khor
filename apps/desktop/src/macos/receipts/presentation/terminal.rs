@@ -2,6 +2,53 @@ use super::*;
 use khor_workbench::durable::{SessionBinding, VisibleSession};
 
 impl Pane {
+    #[cfg(feature = "qa")]
+    pub(in crate::macos::receipts) fn qa_terminal_action(
+        &mut self,
+        command: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !window.is_visible() || !window.is_window_active() {
+            return;
+        }
+        if command["action"] == "terminal_stop" {
+            if let Ok(view) = &mut self.viewer {
+                view.stop_terminal();
+            }
+            self.command = None;
+            cx.notify();
+            return;
+        }
+        let Some(binding) = self
+            .viewer
+            .as_ref()
+            .ok()
+            .and_then(|view| view.task_view(Instant::now()))
+            .and_then(|task| task.context.current())
+            .map(|selected| selected.binding.clone())
+        else {
+            return;
+        };
+        if command["action"] == "terminal_control" {
+            self.select_terminal(&binding, self.input.read(cx).revision(), true, window, cx);
+        } else if command["action"] == "terminal_send" {
+            let Some(text) = command["text"].as_str().filter(|text| text.len() <= 1023) else {
+                return;
+            };
+            let Some((field, _)) = &self.command else {
+                return;
+            };
+            let field = field.clone();
+            let expected = field.entity_id();
+            if field.update(cx, |field, cx| {
+                field.replace_if_revision(field.revision(), text.into(), window, cx)
+            }) {
+                self.submit(&binding, expected, window, cx);
+            }
+        }
+    }
+
     fn select_terminal(
         &mut self,
         binding: &SessionBinding,
