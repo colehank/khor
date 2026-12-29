@@ -348,7 +348,7 @@ try:
             business_observation.update(candidate_ready_before_release=True,
                 outbound_udp_restored=case!='retired-ip-blocked-control',return_udp_restored=case not in ['ready-one-way-loss','retired-ip-blocked-control'],
                 configured_relay_restored=case=='ready-race')
-            race_times['carriers_restored']=time.monotonic()
+            race_times['old_carriers_kept_blocked' if case=='retired-ip-blocked-control' else 'carriers_restored']=time.monotonic()
             original_release.set();race_times['node_read_released']=time.monotonic()
             reply=receive(client);race_times['business_received']=time.monotonic();business_reply=reply;elapsed=(time.monotonic()-at)*1000
             assert reply['ok'] and elapsed<5000
@@ -533,7 +533,7 @@ finally:
         business_observation['fixture_prerequisites']=dict(input_confirmed=input_confirmed,original_read_buffered='node_read_buffered' in race_times,barrier_valid=not runtime_gate.errors,candidate_ready=business_observation['candidate_ready_before_release'])
         business_observation['preparation_reads']=preparation_reads
         business_observation['timing_ms']={name:round((at-race_started)*1000,3) for name,at in race_times.items()}
-        business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3)) for e in trace.events if e['offset']>=offset]
+        business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {})) for e in trace.events if e['offset']>=offset]
         business_observation['handoff_observed_before_business']=any(e['stage']=='handoff_decided' and e['at']<race_times.get('business_received',0) for e in trace.events if e['offset']>=offset)
         (root/'business-observation.json').write_text(json.dumps(business_observation,indent=2)+'\n')
     if case in ['native-return','native-unblock-observe']:
@@ -554,4 +554,7 @@ finally:
             try:p.wait(timeout=8)
             except subprocess.TimeoutExpired:p.kill();p.wait(timeout=3)
 
-    for path,trace in traces.items():path.write_bytes(trace.finish())
+    for path,trace in traces.items():
+        path.write_bytes(trace.finish())
+        if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
+            (root/'candidate-trace.json').write_text(json.dumps([dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {})) for e in trace.events],indent=2)+'\n')

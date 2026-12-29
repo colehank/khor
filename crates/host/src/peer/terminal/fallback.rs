@@ -32,6 +32,39 @@ pub struct FallbackTerminal {
 // A replacement Peer Relay can require a fresh authenticated carrier and a
 // target writer cleanup. Keep this bounded, while leaving enough room for the
 // new route to become usable before restoring the original view.
+fn trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1"))
+}
+fn trace_stage(stage: &'static str) {
+    if trace_enabled() {
+        eprintln!("{}", json!({"peer_candidate":{"stage":stage}}));
+    }
+}
+struct CandidateTrace {
+    report: Option<peer_relay::SetupDiagnostics>,
+    outcome: &'static str,
+}
+impl CandidateTrace {
+    fn begin() -> Self {
+        trace_stage("candidate_started");
+        Self {
+            report: trace_enabled().then(peer_relay::SetupDiagnostics::default),
+            outcome: "cancelled_primary_or_drop",
+        }
+    }
+}
+impl Drop for CandidateTrace {
+    fn drop(&mut self) {
+        if let Some(report) = &self.report {
+            eprintln!(
+                "{}",
+                json!({"peer_candidate":{"stage":self.outcome,"setup":report.snapshot()}})
+            );
+        }
+    }
+}
+
 const HANDOFF_GRACE: Duration = Duration::from_secs(5);
 const HANDOFF_OUTER_SLACK: Duration = Duration::from_millis(250);
 
@@ -246,6 +279,7 @@ impl FallbackTerminal {
                     .await
                     .map_err(|_| "fallback observation closed")?;
             }
+            let mut diagnostic = CandidateTrace::begin();
             let revision = signal.state().revision;
             let cancel_on_progress = async {
                 loop {
@@ -263,13 +297,22 @@ impl FallbackTerminal {
                 self.plan.hint.parse()?,
                 &self.plan.grant,
                 scope,
-                peer_relay::ConnectOptions::default(),
+                peer_relay::ConnectOptions {
+                    diagnostics: diagnostic.report.clone(),
+                    prefetch_initial: false,
+                },
             );
             tokio::pin!(candidate);
             tokio::select! {
                 biased;
-                _=cancel_on_progress => Ok(None),
-                flow=&mut candidate => flow.map(|flow| Some((flow, revision))),
+                _=cancel_on_progress => {
+                    diagnostic.outcome = "cancelled_progress";
+                    Ok(None)
+                },
+                flow=&mut candidate => {
+                    diagnostic.outcome = if flow.is_ok() { "setup_completed" } else { "setup_failed" };
+                    flow.map(|flow| Some((flow, revision)))
+                },
             }
         };
         tokio::pin!(prepare);
@@ -279,10 +322,11 @@ impl FallbackTerminal {
         tokio::pin!(operation);
         let ready = tokio::select! {
             biased;
-            result=&mut operation => return result,
+            result=&mut operation => { trace_stage("primary_priority_during_prepare"); return result; },
             candidate=&mut prepare => candidate,
         };
         let Ok(Some((mut candidate, revision))) = ready else {
+            trace_stage("primary_only_after_prepare");
             return operation.await;
         };
         // Keep the handoff observable without exposing identities, grants, or
@@ -304,9 +348,11 @@ impl FallbackTerminal {
         };
         let result = tokio::select! {
             biased;
-            result=&mut operation => result,
+            result=&mut operation => { trace_stage("primary_priority_after_ready"); result },
             _=cancel_candidate => {
+                trace_stage("ready_cancelled_progress");
                 drop(candidate);
+                trace_stage("primary_only_after_ready");
                 return operation.await;
             }
         };
@@ -321,6 +367,7 @@ impl FallbackTerminal {
         // authenticated candidate a bounded window to restore the original
         // view and complete the same request without replaying it.
         let handoff_deadline = Instant::now() + HANDOFF_GRACE;
+        trace_stage("binding_restore_started");
         let restored = candidate
             .client()
             .restore_bound_view(&binding, handoff_deadline)
@@ -329,10 +376,12 @@ impl FallbackTerminal {
             return Ok(restored);
         }
         eprintln!("{{\"peer_fallback\":{{\"stage\":\"restored_original_binding\"}}}}");
+        trace_stage("peer_business_started");
         let reply = candidate
             .client()
             .act_within(retry, handoff_deadline, false)
             .await?;
+        trace_stage("peer_business_completed");
         if let Some(digest) = input_digest
             && reply.ok
             && (reply.value["digest"] != digest

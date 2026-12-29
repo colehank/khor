@@ -173,3 +173,42 @@ cases passed. These two prerequisite failures remain failures and are preserved;
 the aggregate entry returned nonzero. No failed round was retried until green.
 The final no-op-notification revision is independently recorded in its frozen
 QA manifest and is subject to the same fixed cross-platform comparison.
+
+## Current four-case matrix and candidate diagnostics
+
+The current matrix is three hard business competitors plus the independent
+`retired-ip-blocked-control`. Every row must pass; the continuing blocked old
+A–B UDP path is not a substitute for the original dual-UDP restoration case.
+The negative control now records `old_carriers_kept_blocked`, never
+`carriers_restored`, because neither old carrier was restored.
+
+With exactly `KHOR_DIAG_TRACE=1`, the foreground fallback emits fixed local
+`peer_candidate` stages: candidate start, setup completion/failure, cancellation
+by progress or primary/drop, primary priority, the primary-only wait, binding
+restore start and Peer business start/completion. Candidate setup reuses the
+existing SetupDiagnostics scalar snapshots: local admission, carrier prepare,
+outer connect, upstream Ready, inner connect and their completed/in-flight counts
+and elapsed milliseconds. Incomplete phase identifies where setup failed or was
+cancelled; it does not expose a raw error. Upstream and inner setup can overlap,
+so their times must not be added as independent serial legs. A missing completion
+marker alone does not classify a transport failure. Logs contain no addresses,
+IDs, grants, relay names, payloads or original error strings.
+
+LocalTrace validates the stage vocabulary, preserves setup snapshots and writes
+`candidate-trace.json` after process cleanup even if a prerequisite failed.
+`business-observation.json` also includes stages observed before its snapshot.
+Use these with the existing input-preparation and barrier errors to distinguish
+no candidate start, pending setup phase, progress cancellation and primary wins.
+No business, observation or 1.8-second barrier deadline was increased.
+
+Source review confirms two existing primary-only branches: if preparation is
+cancelled by progress (or setup fails), it returns `operation.await`; after Ready,
+progress cancellation drops the candidate and also returns `operation.await`.
+Neither branch re-enters preparation within that operation if the primary stalls
+again. The outer request deadline still bounds the wait, and a later foreground
+operation gets a fresh observation. This is a potential remaining within-request
+coverage gap, not evidence that it caused the current missing-Ready samples.
+The new `cancelled_progress` / `primary_only_after_prepare` and
+`ready_cancelled_progress` / `primary_only_after_ready` events allow those samples
+to establish whether that branch was actually entered. This patch changes only
+diagnostics; candidate policy and limits remain unchanged pending that evidence.

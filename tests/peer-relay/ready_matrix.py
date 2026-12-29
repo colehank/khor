@@ -1,4 +1,4 @@
-"""The existing ready-race entry runs all three hard business competitors."""
+"""The existing ready-race entry runs all three hard business competitors and the blocked-native control."""
 import json
 from pathlib import Path
 import subprocess
