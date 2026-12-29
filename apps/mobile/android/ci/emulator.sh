@@ -90,6 +90,7 @@ page=$(adb shell getconf PAGE_SIZE | tr -d '\r')
 echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 [[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
 adb shell cat /proc/meminfo | awk '/^MemTotal:/ && $2 ~ /^[0-9]+$/ { print "AVD RAM target=3072 MiB, guest KiB=" $2 }'
+python3 "$android/ci/boot_guard_test.py"
 source apps/mobile/android/ci/probe.sh
 timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"
 timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk"

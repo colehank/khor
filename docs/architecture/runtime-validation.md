@@ -159,3 +159,21 @@ Turing Linux x86_64、NFS 家目录、debug 构建，同一 SessionHost 二进�
 现在沿用单槽写入线程，接收线程先预留序号和未决回执。落盘顺序仍然是高水位、待决回执、写 PTY、最终回执。确认两项预留落盘后，原 Host 复核私有路径、会话身份和控制权。释放或到期发生在此检查前，写入就不会进入 PTY。此后不持锁等待 PTY，已接纳的输入仍可能完成。远端 Gateway 对已接纳输入的边界沿用[远端终端契约](remote-terminal.md)。回执窗口仍为 1024，待决时相同令牌只返回原结果，新输入不会排队。预留或最终发布失败均不把未确认输入标为已完成。
 
 复用上方输入回执发布回归命令。除原三例外，receipt_publication.py 在同一隔离 Host 夹具中新增七个用例，覆盖高水位和待决回执两处冻结、两处 I/O 错误、释放控制权、切换会话代次、Host 崩溃与随后 Node 重启。可加 `--case highwater-pause` 或 `--case reserve-pause` 单独复核。前两例在持续冻结到读取结束时分别用 2.83ms、3.65ms 完成了读取。它们只证明同一 Host 的同步磁盘写入不再挡住读取。Node 本身的元数据读取和远端网关核权仍可能受慢盘影响。
+
+## QA.1 派生进程延后锁释放的诊断
+
+2026-12-29，协调者提供的 Turing Linux 私有 NFS 满并发 host 单测追踪显示，两次独立 admin.lock 获取成功后，另一线程在 85.380371 发起 `CLONE_VM|CLONE_VFORK|SIGCHLD`，没有 `CLONE_FILES`，调用持续 2.336750 秒。原线程在 85.517557 与 85.549956 关闭锁描述符成功；87.023500 与 87.023531 的后续获取仍得到 EAGAIN。子进程 87.768584 才读取动态加载器缓存。这支持 fork 到 exec 之间继承的打开文件描述仍保留 flock，而不是 clock 测试主动启动了同目录后台事务。
+
+独立 Python 控制探针在同一 NFS 上观察到：子进程仍活着时，父 owner 只 close 后新获取被拒绝；父 owner 先显式 unlock 再 close 后立即可获取。CLOEXEC 只保证 exec 时关闭，不消除 exec 前的继承窗口。该实验不证明所有 NFS 阻塞均源于继承，也不能替代完整 host 回归。
+
+确定性单测 `logical_owner_release_does_not_wait_for_an_inherited_description` 用 `File::try_clone` 共享同一打开文件描述，覆盖原 owner 活着时拒绝第二 owner、释放逻辑 owner 后不等待副本关闭即可接续，以及旧副本关闭不释放新 owner 的锁。它不派生进程、不依赖时间与重试。在原裸 File 关闭实现上，预期在 owner 释放后立即接续的断言失败。
+
+```sh
+cargo test --locked --offline -p khor-network --features p2p logical_owner_release_does_not_wait_for_an_inherited_description
+```
+
+修复应只在最终逻辑独占 owner 结束时显式解锁，不能在 Arc 克隆、仍在执行的磁盘任务或有意跨进程继承的 PTY/回执 owner 上提前解锁。立即拒绝第二写者、撤销检查及请求期限保持原契约。
+
+协调者随后在 Turing 对 d579eb496 的确定性单测复验：0/1 通过，失败信息为 inherited descriptor retained the released owner lock / WouldBlock。独立探针在 APFS 与 NFS 都得到只 close 被挡、显式 unlock 可接续的同方向结果。
+
+实现以不可克隆、无内部 FD 接口的 `RecordLock` 管理 PrivateStore 的 admin、session、sharing gateway、relay gateway、clock 与 slot。Unix 的最终 guard Drop 显式 unlock；Windows 沿用原 File 关闭行为。Relay GatewayOwner 仍由 Arc 留存到所有检查工作退出，slot 仍留存到载体清理完成。终端 runtime 的 Gateway 沿用已有 Arc 生命周期，在最终 Drop 解锁；没有修改通用 protocol::lock，因此有意跨进程继承的其他 owner 不受影响。同类 guard 与 terminal 回归还覆盖 Arc 非最终释放不能解锁。没有增加重试、期限或并发限制。一次性 Python 控制探针与输出私有目录的诊断已移除；terminal 失败仅保留数字索引、状态与错误类别。

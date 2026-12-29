@@ -4,7 +4,7 @@ import json,os,plistlib,signal,socket,struct,subprocess,sys,time
 from pathlib import Path
 if not __debug__:raise RuntimeError('run without Python -O')
 bins,root=map(lambda value:Path(value).resolve(),sys.argv[1:3]);root.mkdir(mode=0o700);os.umask(0o077)
-(root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;session=None;windows=[];serial=0;original=None;extra_images=[];proxy=None
+(root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;session=None;windows=[];serial=0;original=None;proxy_binding=None;proxy_binding_bytes=None;proxy_binding_identity=None;extra_images=[];proxy=None
 minimal={'HOME':str(root/'home'),'TMPDIR':str(root/'tmp'),'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8'}
 def exact(stream,count):
     data=b''
@@ -43,8 +43,10 @@ def stop_pid(pid,marker):
         ps=subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=','-o','command='],capture_output=True,text=True,timeout=5)
         if ps.returncode==1 and not ps.stdout.strip():return
         ps.check_returncode();fields=ps.stdout.strip().split(None,1)
-        if not fields or fields[0].startswith('Z'):return
+        if fields and fields[0].startswith('Z'):return
         if len(fields)!=2 or marker not in fields[1]:
+            if len(fields)==2 and not (fields[1].startswith('(') and fields[1].endswith(')')):
+                raise RuntimeError('refusing to signal unrelated process')
             # A process can exit between ps's state and argv reads. Wait for
             # positive exit evidence; never signal an unmatched command line.
             exit_deadline=time.monotonic()+1
@@ -52,7 +54,10 @@ def stop_pid(pid,marker):
                 again=subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=','-o','command='],capture_output=True,text=True,timeout=3)
                 if again.returncode==1 and not again.stdout.strip():return
                 again.check_returncode()
-                if again.stdout.strip().startswith('Z'):return
+                observed=again.stdout.strip().split(None,1)
+                if observed and observed[0].startswith('Z'):return
+                if len(observed)==2 and not (observed[1].startswith('(') and observed[1].endswith(')')):
+                    raise RuntimeError('refusing to signal unrelated process')
                 time.sleep(.02)
             raise RuntimeError('refusing to signal unrelated process')
         if not signalled:
@@ -105,13 +110,21 @@ try:
     fixture=root/'controlled.rs';fixture.write_text('fn main() {\n    println!("中文 组合 é");\n}\n')
     created=node_call({'Create':{'request':'one-real-grid-shell','cwd':str(root),'program':'/bin/sh','args':['-i']}});assert created['ok'];session=created['value']
     record=runtime/'sessions'/session['id']/'session.json';original=record.read_bytes()
-    owned=json.loads(original);proxy=ControlledChannel(owned['endpoint']);owned['endpoint']['port']=proxy.listener.getsockname()[1];record.write_text(json.dumps(owned));record.chmod(0o600)
+    # The desktop proxy changes transport only; session.json remains Host authority.
+    proxy=ControlledChannel(json.loads(original)['endpoint'])
+    binding_path=runtime/'qa-proxy-origin.json'
+    proxy_binding_bytes=json.dumps({'authority':json.loads(original)['endpoint'],'port':proxy.listener.getsockname()[1]}).encode()
+    with binding_path.open('xb') as binding:
+        proxy_binding=binding_path
+        created_binding=os.fstat(binding.fileno());proxy_binding_identity=(created_binding.st_dev,created_binding.st_ino)
+        binding.write(proxy_binding_bytes)
+    assert record.read_bytes()==original
     offer=act('WriteOffer')['value']['offer']
-    reply=act('InputOffered',request=str(offer['sequence']),offer=offer['nonce'],intent='launch-controlled-real-vim',bytes=list(b"/usr/bin/vi -u NONE -i NONE -n -c 'set number' -c 'syntax on' controlled.rs\n"));assert reply['ok']
+    reply=act('InputOffered',request=str(offer['sequence']),offer=offer['nonce'],intent='launch-controlled-real-vim',bytes=list(b"/usr/bin/vi -u NONE -i NONE -n -c 'set number' -c 'syntax on' controlled.rs\n"));assert reply['ok'],'owned input request rejected'
     wait(lambda:act('ReceiptOffered',request=str(offer['sequence']),intent='launch-controlled-real-vim')['value']['receipt']['state']=='delivered')
     for name,size in [('wide','820x600'),('narrow','400x500')]:
         window={'report':root/f'{name}.json','commands':root/f'{name}-commands.json','image':root/f'{name}-grid.png'};windows.append(window)
-        subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(runtime),'--open-text',str(fixture),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
+        subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}','--env',f'KHOR_QA_SESSION_PROXY_PORT={proxy.listener.getsockname()[1]}','--env',f'KHOR_QA_SESSION_PROXY_GENERATION={session["generation"]}','--env',f'KHOR_QA_SESSION_PROXY_RUNTIME={runtime}',str(bundle),'--args','--node-data',str(runtime),'--open-text',str(fixture),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
         wait(lambda:state(window)['stream_confirmed'] and state(window)['output_bytes']>100)
         command(window,grid=True)
         wait(lambda:state(window)['grid_open'] and state(window)['grid']['alternate'] and state(window)['grid']['nonblank']>20 and state(window)['grid']['wide']>0)
@@ -201,7 +214,8 @@ try:
     assert (root/'raw-effects.txt').read_bytes()==b'RAWHOLDUNKNOWNDRAFTNEXTAFTER'
 
     assert state(wide)['host_pid']==session['host_pid'] and state(narrow)['shell_pid']==session['shell_pid']
-    observations={'real_raw_input':True,'unicode_vim_burst_events':len(burst),'burst_seconds':round(elapsed,3),'actual_effects':'RAWHOLDUNKNOWNDRAFTNEXTAFTER','inactive_claim_expires_and_cannot_write':True,'early_release_preserves_original_receipt':True,'resource_withdrawal_clears_protected_input':True,'dropped_business_replies':proxy.dropped,'capacity_recovers_without_replay':True,'single_existing_host':True,'observer_cannot_write_or_claim':True,'multiline_text_rejected':True}
+    assert record.read_bytes()==original
+    observations={'host_authority_unchanged':True,'real_raw_input':True,'unicode_vim_burst_events':len(burst),'burst_seconds':round(elapsed,3),'actual_effects':'RAWHOLDUNKNOWNDRAFTNEXTAFTER','inactive_claim_expires_and_cannot_write':True,'early_release_preserves_original_receipt':True,'resource_withdrawal_clears_protected_input':True,'dropped_business_replies':proxy.dropped,'capacity_recovers_without_replay':True,'single_existing_host':True,'observer_cannot_write_or_claim':True,'multiline_text_rejected':True}
 
 finally:
     errors=[]
@@ -218,6 +232,14 @@ finally:
                 stop_pid(owned['host_pid'],str(runtime/'sessions'/session['id']))
             except Exception as error:errors.append(error)
     finally:
+        if proxy_binding is not None and proxy_binding_bytes is not None:
+            try:
+                current_binding=proxy_binding.lstat()
+                if proxy_binding.is_symlink() or (current_binding.st_dev,current_binding.st_ino)!=proxy_binding_identity or proxy_binding.read_bytes()!=proxy_binding_bytes:
+                    raise RuntimeError('owned proxy binding changed; refusing cleanup')
+                proxy_binding.unlink()
+            except FileNotFoundError:pass
+            except Exception as error:errors.append(error)
         if proxy:proxy.close()
         if node:
             if node.poll() is None:node.terminate()

@@ -3,6 +3,8 @@ mod admission;
 #[cfg(unix)]
 mod native_create;
 #[cfg(any(unix, windows))]
+mod receipt;
+#[cfg(any(unix, windows))]
 mod platform {
     use crate::admission::{Admission, EXECUTION};
     use khor_protocol::*;
@@ -385,14 +387,11 @@ mod platform {
             if session.endpoint.version != VERSION {
                 return fail("incompatible endpoint; original process retained");
             }
-            let mut owner = lock(&dir.join("host.lock")).ok();
-            if owner.is_none() {
-                if let Ok(reply) = call(&session.endpoint, op.clone()) {
-                    return Ok(reply);
-                }
-                // The listener may have closed while we connected. Recheck ownership.
-                owner = lock(&dir.join("host.lock")).ok();
-            }
+            let owner = match crate::receipt::source(&dir, || call(&session.endpoint, op.clone()))?
+            {
+                crate::receipt::Source::Live(reply) => return Ok(reply),
+                crate::receipt::Source::Retained(owner) => owner,
+            };
             let path = dir.join("receipts").join(request);
             let mut receipt: InputRecord = load(&path)?;
             if receipt.legacy.generation != session.generation {

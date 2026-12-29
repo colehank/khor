@@ -29,6 +29,22 @@ fn lock_contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bo
         .is_some_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
 }
 
+/// Exclusive owner of one private-store lock. Moving the guard transfers
+/// ownership; sharing it requires retaining the whole guard (for example Arc).
+/// The underlying descriptor is deliberately not exposed or clonable.
+pub struct RecordLock {
+    _owner: File,
+}
+
+#[cfg(unix)]
+impl Drop for RecordLock {
+    fn drop(&mut self) {
+        // CLOEXEC does not close a fork child's descriptor until exec. End the
+        // logical ownership now, even if that child still holds the description.
+        let _ = self._owner.unlock();
+    }
+}
+
 #[derive(Clone)]
 pub struct PrivateStore {
     root: PathBuf,
@@ -150,12 +166,12 @@ impl PrivateStore {
         Ok(())
     }
 
-    fn lock(&self) -> Result<File> {
+    fn lock(&self) -> Result<RecordLock> {
         self.record_lock("admin.lock")
     }
 
     #[cfg(unix)]
-    fn record_lock(&self, name: &str) -> Result<File> {
+    fn record_lock(&self, name: &str) -> Result<RecordLock> {
         let file = Self::options()
             .read(true)
             .write(true)
@@ -165,21 +181,50 @@ impl PrivateStore {
             .open(self.path(name)?)?;
         Self::checked(&file)?;
         file.try_lock()?;
-        Ok(file)
+        Ok(RecordLock { _owner: file })
     }
 
     /// One sharing gateway per peer data directory, independent of Runtime path.
-    pub fn sharing_gateway_lock(&self) -> Result<File> {
+    pub fn sharing_gateway_lock(&self) -> Result<RecordLock> {
         self.record_lock("sharing-gateway.lock")
     }
 
-    pub fn peer_relay_gateway_lock(&self) -> Result<File> {
+    pub fn peer_relay_gateway_lock(&self) -> Result<RecordLock> {
         self.record_lock("peer-relay-gateway.lock")
+    }
+
+    /// Separate from the gateway lock so administration can distinguish
+    /// a running legacy service from one that checks clock continuity.
+    pub fn peer_relay_clock_lock(&self) -> Result<RecordLock> {
+        self.record_lock("peer-relay-clock.lock")
+    }
+
+    /// Clock evidence belongs to this private peer store, outside peers.json.
+    pub fn read_relay_clock<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        self.read_bytes("peer-relay-clock.json")?
+            .map(|bytes| Ok(serde_json::from_slice(&bytes)?))
+            .transpose()
+    }
+
+    /// Change epoch under the same admin lock as grants. Retire previous grants
+    /// in the legacy-readable record *first*. A crash before the second rename
+    /// leaves a new, empty epoch with no matching evidence.
+    pub fn update_relay_epoch<T: Serialize + DeserializeOwned + Default, C: Serialize>(
+        &self,
+        edit: impl FnOnce(&mut T) -> Result<Option<C>>,
+    ) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut record = self.read_record()?.unwrap_or_default();
+        let Some(evidence) = edit(&mut record)? else {
+            return Ok(());
+        };
+        self.write_bytes("peers.json", &serde_json::to_vec(&record)?)?;
+        self.write_bytes("peer-relay-clock.json", &serde_json::to_vec(&evidence)?)
     }
 
     /// Eight fixed per-device slots shared by sessions and processes using this
     /// data directory. No remote identifier becomes a lock filename.
-    pub fn peer_relay_slot(&self) -> Result<File> {
+    pub fn peer_relay_slot(&self) -> Result<RecordLock> {
         for slot in 0..8 {
             match self.record_lock(&format!("peer-relay-slot-{slot}.lock")) {
                 Ok(file) => return Ok(file),
@@ -194,7 +239,7 @@ impl PrivateStore {
     }
 
     /// A fixed session-lock namespace, never an arbitrary record filename.
-    pub fn session_lock(&self, session: &str) -> Result<File> {
+    pub fn session_lock(&self, session: &str) -> Result<RecordLock> {
         if session.is_empty()
             || session.len() > 128
             || !session
@@ -207,8 +252,9 @@ impl PrivateStore {
     }
 
     #[cfg(windows)]
-    fn record_lock(&self, name: &str) -> Result<File> {
+    fn record_lock(&self, name: &str) -> Result<RecordLock> {
         super::windows_io::lock(&self.path(name)?, MAX_RECORD)
+            .map(|file| RecordLock { _owner: file })
     }
 
     #[cfg(windows)]
@@ -293,6 +339,17 @@ impl PrivateStore {
         self.write_bytes("sharing.json", &serde_json::to_vec(&record)?)
     }
 
+    /// Check an existing record under the same cross-process lock as an update.
+    /// The callback has no write access. Missing state cannot be synthesized.
+    pub fn check_record_locked<T: DeserializeOwned>(
+        &self,
+        check: impl FnOnce(&T) -> Result<()>,
+    ) -> Result<()> {
+        let _lock = self.lock()?;
+        let record = self.read_record()?.ok_or("missing pairing record")?;
+        check(&record)
+    }
+
     /// Serializes local administrator updates across processes. Reads see an atomic snapshot.
     pub fn update_record<T: Serialize + DeserializeOwned + Default>(
         &self,
@@ -340,19 +397,91 @@ impl Identity {
 mod tests {
     use super::*;
 
+    fn private_fixture() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+        // TempDir's default mode follows umask. Request private permissions at
+        // mkdir time, rather than creating a public directory then chmodding it.
+        let root = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        assert_eq!(
+            root.path().metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        root
+    }
+
     #[derive(Default, Serialize, serde::Deserialize)]
     struct Record {
         value: u32,
     }
 
     #[test]
+    fn logical_owner_release_does_not_wait_for_an_inherited_description() {
+        let root = private_fixture();
+        let store = PrivateStore::initialize(root.path()).unwrap();
+        // try_clone shares the same open file description as a descriptor
+        // inherited by fork, without needing timing or an actual child process.
+        let owner = std::sync::Arc::new(store.lock().unwrap());
+        let retained = owner.clone();
+        let inherited = owner._owner.try_clone().unwrap();
+        let error = store.lock().err().expect("second owner admitted");
+        assert!(lock_contended(error.as_ref()));
+        drop(owner);
+        let error = store.lock().err().expect("Arc clone released live owner");
+        assert!(lock_contended(error.as_ref()));
+        drop(retained);
+        let successor = store.lock().unwrap_or_else(|error| {
+            panic!("inherited descriptor retained the released owner lock: {error}")
+        });
+        drop(inherited);
+        let error = store
+            .lock()
+            .err()
+            .expect("old descriptor released successor");
+        assert!(lock_contended(error.as_ref()));
+        drop(successor);
+        assert!(store.lock().is_ok());
+    }
+
+    #[test]
+    fn store_owner_guards_release_inherited_descriptions() {
+        let root = private_fixture();
+        let store = PrivateStore::initialize(root.path()).unwrap();
+        for (name, owner) in [
+            (
+                "sharing-gateway.lock",
+                store.sharing_gateway_lock().unwrap(),
+            ),
+            (
+                "peer-relay-gateway.lock",
+                store.peer_relay_gateway_lock().unwrap(),
+            ),
+            (
+                "peer-relay-clock.lock",
+                store.peer_relay_clock_lock().unwrap(),
+            ),
+            ("peer-relay-slot-0.lock", store.peer_relay_slot().unwrap()),
+            (
+                "terminal-fixture.lock",
+                store.session_lock("fixture").unwrap(),
+            ),
+        ] {
+            let inherited = owner._owner.try_clone().unwrap();
+            assert!(store.record_lock(name).is_err());
+            drop(owner);
+            let successor = store.record_lock(name).unwrap();
+            drop(inherited);
+            assert!(store.record_lock(name).is_err());
+            drop(successor);
+            assert!(store.record_lock(name).is_ok());
+        }
+    }
+
+    #[test]
     fn update_record_retry_waits_for_transient_admin_lock_contention() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(
-            root.path(),
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .unwrap();
+        let root = private_fixture();
         let store = PrivateStore::initialize(root.path()).unwrap();
         let held = store.lock().unwrap();
         let writer = store.clone();

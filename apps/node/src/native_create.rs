@@ -131,13 +131,10 @@ pub(super) fn retained(dir: &Path, session: &Session, op: &Op) -> Result<Option<
     {
         return fail("native binding no longer matches");
     }
-    let mut owner = lock(&dir.join("host.lock")).ok();
-    if owner.is_none() {
-        if let Ok(reply) = call(&session.endpoint, op.clone()) {
-            return Ok(Some(reply));
-        }
-        owner = lock(&dir.join("host.lock")).ok();
-    }
+    let owner = match crate::receipt::source(dir, || call(&session.endpoint, op.clone()))? {
+        crate::receipt::Source::Live(reply) => return Ok(Some(reply)),
+        crate::receipt::Source::Retained(owner) => owner,
+    };
     if let Some(request) = request {
         let Op::NativeReceipt { intent, .. } = op else {
             unreachable!()

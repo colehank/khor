@@ -62,6 +62,7 @@ pub trait TerminalEngine {
     fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>>;
     fn application_cursor(&self) -> bool;
     fn snapshot(&self) -> GridSnapshot;
+    /// Positive lines visit older history; negative lines return toward live output.
     fn scroll(&mut self, lines: i32);
     fn scroll_to_bottom(&mut self);
     fn resize(&mut self, columns: usize, lines: usize) -> bool;

@@ -52,8 +52,9 @@ impl Fixture {
     }
     async fn start_mode(mode: &str) -> Result<(Self, OpenedConnection)> {
         use std::os::unix::fs::PermissionsExt;
-        let directory = tempfile::tempdir()?;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()?;
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}/", listener.local_addr()?);
         let mut relay = RelayConfig::from_http_listener(listener)?;

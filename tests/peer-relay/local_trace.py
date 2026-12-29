@@ -1,0 +1,103 @@
+"""Bounded local stderr observation; filesystem writes happen after the process exits."""
+import json
+import os
+import threading
+import time
+
+if not __debug__:
+    raise RuntimeError('run acceptance without -O')
+
+
+class LocalTrace:
+    def __init__(self, stream, limit=128*1024):
+        self.stream=stream;self.limit=limit;self.data=bytearray();self.closed=False;self.error=None
+        self.events=[];self.pending=b'';self.offset=0
+        self.changed=threading.Condition()
+        self.reader=threading.Thread(target=self._read,daemon=True);self.reader.start()
+
+    def _read(self):
+        try:
+            while True:
+                chunk=os.read(self.stream.fileno(),8192)
+                if not chunk:break
+                with self.changed:
+                    if len(self.data)+len(chunk)>self.limit:
+                        raise RuntimeError('scenario_not_reached: stderr observation exceeded its bound')
+                    self.data.extend(chunk);self.pending+=chunk
+                    while b'\n' in self.pending:
+                        line,self.pending=self.pending.split(b'\n',1)
+                        try:value=json.loads(line)
+                        except (ValueError,UnicodeDecodeError):
+                            if any(key in line for key in (b'peer_fallback',b'business_handoff',b'business_recovery')):
+                                raise ValueError('malformed local diagnostic event')
+                            value={}
+                        stage=value.get('peer_fallback',{}).get('stage') if isinstance(value,dict) else None
+                        if isinstance(value,dict) and 'business_handoff' in value:stage='handoff_decided'
+                        if isinstance(value,dict) and value.get('business_recovery',{}).get('path_report')=='accepted':stage='ip_retired'
+                        if stage in ('candidate_ready','restored_original_binding','handoff_decided','ip_retired'):
+                            self.events.append(dict(offset=self.offset,stage=stage,at=time.monotonic()))
+                        self.offset+=len(line)+1
+                    self.changed.notify_all()
+        except Exception as error:
+            with self.changed:self.error=error
+        finally:
+            with self.changed:self.closed=True;self.changed.notify_all()
+
+    def snapshot(self):
+        with self.changed:
+            if self.error:raise self.error
+            return bytes(self.data)
+
+    def wait(self, marker, within, after=0):
+        deadline=time.monotonic()+within
+        with self.changed:
+            while marker not in self.data[after:]:
+                if self.error:raise self.error
+                if self.closed:raise AssertionError('scenario_not_reached: stderr closed before required marker')
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise TimeoutError('scenario_not_reached: required marker was not observed')
+                self.changed.wait(remaining)
+            if time.monotonic()>=deadline:raise TimeoutError('scenario_not_reached: late marker')
+            return bytes(self.data[after:])
+
+    def finish(self):
+        self.reader.join(timeout=3)
+        if self.reader.is_alive():raise RuntimeError('scenario_not_reached: stderr observer did not stop')
+        return self.snapshot()
+
+
+def controls():
+    # Real local pipes: the marker must be visible while the writer remains open.
+    read,write=os.pipe();stream=os.fdopen(read,'rb',buffering=0);trace=LocalTrace(stream)
+    try:
+        os.write(write,b'candidate_');os.write(write,b'ready\n')
+        trace.wait(b'candidate_ready',1)
+        assert not trace.closed and trace.snapshot()==b'candidate_ready\n'
+        offset=len(trace.snapshot())
+        try:trace.wait(b'candidate_ready',0,after=offset)
+        except TimeoutError:pass
+        else:raise AssertionError('stale marker passed')
+        os.write(write,b'candidate_ready\n');trace.wait(b'candidate_ready',1,after=offset)
+        try:trace.wait(b'missing',0)
+        except TimeoutError:pass
+        else:raise AssertionError('missing marker passed')
+    finally:os.close(write);trace.finish();stream.close()
+    read,write=os.pipe();stream=os.fdopen(read,'rb',buffering=0);trace=LocalTrace(stream)
+    os.close(write)
+    try:
+        try:trace.wait(b'absent',1)
+        except AssertionError:pass
+        else:raise AssertionError('closed pipe passed')
+    finally:trace.finish();stream.close()
+    read,write=os.pipe();stream=os.fdopen(read,'rb',buffering=0);trace=LocalTrace(stream,limit=4)
+    os.write(write,b'overflow');os.close(write)
+    try:
+        try:trace.wait(b'overflow',1)
+        except RuntimeError:pass
+        else:raise AssertionError('overflow passed')
+    finally:
+        trace.reader.join(timeout=1);stream.close()
+
+
+controls()
+if __name__=='__main__':print('local trace controls passed')

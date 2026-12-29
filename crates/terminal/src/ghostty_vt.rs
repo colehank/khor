@@ -25,7 +25,6 @@ pub struct GhosttyEngine {
     lines: usize,
     authority: Option<u64>,
     tainted: bool,
-    pending_cpr: Vec<u8>,
 }
 
 impl GhosttyEngine {
@@ -46,41 +45,7 @@ impl GhosttyEngine {
             lines,
             authority: None,
             tainted: false,
-            pending_cpr: Vec::new(),
         })
-    }
-
-    fn strip_cpr_queries(&mut self, bytes: &[u8]) -> (Vec<u8>, usize) {
-        let mut input = std::mem::take(&mut self.pending_cpr);
-        input.extend_from_slice(bytes);
-
-        let mut filtered = Vec::with_capacity(input.len());
-        let mut queries = 0;
-        let mut index = 0;
-        while index < input.len() {
-            if input[index] == 0x1b {
-                let remaining = input.len() - index;
-                if remaining < 4 {
-                    self.pending_cpr.extend_from_slice(&input[index..]);
-                    break;
-                }
-                if input[index..index + 4] == *b"\x1b[6n" {
-                    queries += 1;
-                    index += 4;
-                    continue;
-                }
-            }
-            filtered.push(input[index]);
-            index += 1;
-        }
-        (filtered, queries)
-    }
-
-    fn cursor_position_reply(&self) -> Option<Vec<u8>> {
-        let terminal = self.terminal.borrow();
-        let row = usize::from(terminal.cursor_y().ok()?) + 1;
-        let column = usize::from(terminal.cursor_x().ok()?) + 1;
-        Some(format!("\x1b[{row};{column}R").into_bytes())
     }
 
     fn drain_replies(terminal: &mut Terminal) -> Vec<Vec<u8>> {
@@ -101,45 +66,30 @@ impl GhosttyEngine {
 }
 
 impl TerminalEngine for GhosttyEngine {
-    fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>> {
+    fn feed_in_epoch(&mut self, mut bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>> {
         let authority = authority.filter(|epoch| *epoch > 0);
-        let (filtered, cpr_queries) = self.strip_cpr_queries(bytes);
-        let mut bytes = filtered.as_slice();
         if authority != self.authority {
-            self.tainted |= !bytes.is_empty();
+            let mut terminal = self.terminal.borrow_mut();
+            self.tainted |= !terminal.is_vt_ground().unwrap_or(false);
+            // Queued effects, including resize reports, belong to the old owner.
+            let _ = Self::drain_replies(&mut terminal);
             self.authority = authority;
         }
-
-        while self.tainted && !bytes.is_empty() {
+        if self.tainted && !bytes.is_empty() {
             let mut terminal = self.terminal.borrow_mut();
-            let consumed = terminal.vt_write_until_ground(&bytes[..1]).ok().flatten();
+            let boundary = terminal.vt_write_until_ground(bytes);
             let _ = Self::drain_replies(&mut terminal);
-            drop(terminal);
-            match consumed {
-                Some(0) => self.tainted = false,
-                Some(_) => {
-                    bytes = &bytes[1..];
+            match boundary {
+                Ok(Some(consumed)) => {
+                    bytes = &bytes[consumed..];
                     self.tainted = false;
                 }
-                None => {
-                    bytes = &bytes[1..];
-                    self.tainted = true;
-                }
+                // The upstream parser retains the unfinished sequence. Its
+                // replies remain suppressed until the old sequence reaches ground.
+                Ok(None) | Err(_) => return Vec::new(),
             }
         }
-
-        let mut replies = self.feed_bytes(bytes);
-        if authority.is_some() && cpr_queries > 0 {
-            let existing_cpr = replies
-                .iter()
-                .filter(|reply| reply.last() == Some(&b'R'))
-                .count();
-            for _ in existing_cpr..cpr_queries {
-                if let Some(reply) = self.cursor_position_reply() {
-                    replies.push(reply);
-                }
-            }
-        }
+        let replies = self.feed_bytes(bytes);
         if authority.is_some() {
             replies
         } else {
@@ -164,12 +114,22 @@ impl TerminalEngine for GhosttyEngine {
             return empty_snapshot(self.columns, self.lines);
         };
 
-        let cursor = terminal
-            .cursor_x()
+        let cursor = snapshot
+            .cursor()
             .ok()
-            .zip(terminal.cursor_y().ok())
-            .zip(terminal.mode(Mode::CURSOR_VISIBLE).ok())
-            .and_then(|((x, y), visible)| visible.then_some((usize::from(x), usize::from(y))));
+            .filter(|cursor| cursor.visible)
+            .and_then(|cursor| cursor.viewport)
+            .map(|point| (usize::from(point.x), usize::from(point.y)));
+        let Ok(scrollbar) = terminal.scrollbar() else {
+            return empty_snapshot(self.columns, self.lines);
+        };
+        let display_offset = usize::try_from(
+            scrollbar
+                .total
+                .saturating_sub(scrollbar.len)
+                .saturating_sub(scrollbar.offset),
+        )
+        .unwrap_or(usize::MAX);
         let mut rows: Vec<Vec<GridCell>> = vec![Vec::new(); self.lines];
         if let Ok(mut row_iter) = rows_iter.update(&snapshot) {
             while let Some(row) = row_iter.next() {
@@ -240,7 +200,7 @@ impl TerminalEngine for GhosttyEngine {
         GridSnapshot {
             rows,
             columns: self.columns,
-            display_offset: 0,
+            display_offset,
             alternate_screen: terminal
                 .active_screen()
                 .is_ok_and(|screen| screen == ghostty_vt::screen::Screen::Alternate),
@@ -252,7 +212,7 @@ impl TerminalEngine for GhosttyEngine {
     fn scroll(&mut self, lines: i32) {
         self.terminal
             .borrow_mut()
-            .scroll_viewport(ScrollViewport::Delta(lines as isize));
+            .scroll_viewport(ScrollViewport::Delta(lines.saturating_neg() as isize));
     }
 
     fn scroll_to_bottom(&mut self) {
@@ -318,16 +278,188 @@ mod tests {
     }
 
     #[test]
-    fn cpr_query_is_synthesized_without_mutating_the_grid() {
+    fn a_query_started_without_authority_cannot_reply_under_a_new_owner() {
         let mut engine = GhosttyEngine::new(80, 24).unwrap();
         engine.feed_in_epoch(b"prompt", Some(1));
         let before = engine.snapshot();
         assert!(engine.feed_in_epoch(b"\x1b[6", None).is_empty());
+        assert!(engine.feed_in_epoch(b"n", Some(1)).is_empty());
         assert_eq!(
-            engine.feed_in_epoch(b"n", Some(1)),
-            vec![b"\x1b[1;7R".to_vec()]
+            engine.feed_in_epoch(b"\x1b[6n", Some(1)).concat(),
+            b"\x1b[1;7R"
         );
         let after = engine.snapshot();
         assert_eq!(before.rows[0][0].text, after.rows[0][0].text);
+    }
+
+    #[test]
+    fn upstream_parser_answers_cpr_at_each_query_position() {
+        let mut terminal = Terminal::new(TerminalOptions {
+            cols: 24,
+            rows: 4,
+            ..TerminalOptions::default()
+        })
+        .unwrap();
+        terminal.vt_write(b"a\x1b[6nb\x1b[2;4H\x1b[6nc\x1b[6n");
+        assert_eq!(
+            GhosttyEngine::drain_replies(&mut terminal).concat(),
+            b"\x1b[1;2R\x1b[2;4R\x1b[2;5R"
+        );
+    }
+
+    #[test]
+    fn one_chunk_preserves_each_query_position_before_trailing_text() {
+        let mut engine = GhosttyEngine::new(24, 4).unwrap();
+        assert_eq!(
+            engine
+                .feed_in_epoch(b"a\x1b[6nb\x1b[2;4H\x1b[6nc\x1b[6nTAIL", Some(1))
+                .concat(),
+            b"\x1b[1;2R\x1b[2;4R\x1b[2;5R"
+        );
+    }
+
+    #[test]
+    fn cpr_fragments_never_cross_authority_generations() {
+        for (old, new) in [
+            (None, Some(2)),
+            (Some(1), Some(2)),
+            (Some(1), None),
+            (Some(0), Some(2)),
+        ] {
+            for split in 1..4 {
+                let mut engine = GhosttyEngine::new(24, 4).unwrap();
+                assert!(engine.feed_in_epoch(&b"\x1b[6n"[..split], old).is_empty());
+                assert!(
+                    engine.feed_in_epoch(&b"\x1b[6n"[split..], new).is_empty(),
+                    "split {split}: {old:?} -> {new:?}"
+                );
+                let reply = engine.feed_in_epoch(b"\x1b[6n", new).concat();
+                assert_eq!(
+                    reply,
+                    if new.is_some() {
+                        b"\x1b[1;1R".to_vec()
+                    } else {
+                        Vec::new()
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn finishing_a_tainted_query_does_not_hide_fresh_text_or_queries() {
+        let mut engine = GhosttyEngine::new(24, 4).unwrap();
+        engine.feed_in_epoch(b"\x1b[6", Some(1));
+        assert_eq!(
+            engine.feed_in_epoch(b"nABC\x1b[6nZ", Some(2)).concat(),
+            b"\x1b[1;4R"
+        );
+        assert_eq!(
+            engine.feed_in_epoch(b"\x1b[6n", None),
+            Vec::<Vec<u8>>::new()
+        );
+        assert_eq!(
+            engine.feed_in_epoch(b"\x1b[6n", Some(2)).concat(),
+            b"\x1b[1;5R"
+        );
+    }
+
+    fn text(snapshot: &GridSnapshot) -> Vec<String> {
+        snapshot
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| {
+                        if cell.text.is_empty() {
+                            " "
+                        } else {
+                            &cell.text
+                        }
+                    })
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn positive_scroll_visits_history_with_the_actual_viewport_cursor_and_offset() {
+        let mut engine = GhosttyEngine::new(24, 4).unwrap();
+        for i in 0..12 {
+            engine.feed_in_epoch(format!("row-{i}\r\n").as_bytes(), Some(1));
+        }
+        assert_eq!(text(&engine.snapshot()), ["row-9", "row-10", "row-11", ""]);
+        engine.scroll(3);
+        let older = engine.snapshot();
+        assert_eq!(text(&older), ["row-6", "row-7", "row-8", "row-9"]);
+        assert_eq!(older.display_offset, 3);
+        assert!(!older.rows.iter().flatten().any(|cell| cell.cursor));
+        engine.scroll(-1);
+        assert_eq!(engine.snapshot().display_offset, 2);
+        assert_eq!(
+            text(&engine.snapshot()),
+            ["row-7", "row-8", "row-9", "row-10"]
+        );
+        engine.scroll_to_bottom();
+        assert_eq!(engine.snapshot().display_offset, 0);
+        assert!(
+            engine
+                .snapshot()
+                .rows
+                .iter()
+                .flatten()
+                .any(|cell| cell.cursor)
+        );
+        engine.scroll(i32::MAX);
+        assert!(engine.snapshot().display_offset >= 3);
+        engine.scroll(i32::MIN);
+        assert_eq!(engine.snapshot().display_offset, 0);
+    }
+
+    #[test]
+    fn viewport_cursor_maps_the_visible_active_row_while_cpr_uses_active_coordinates() {
+        let mut engine = GhosttyEngine::new(24, 4).unwrap();
+        for i in 0..12 {
+            engine.feed_in_epoch(format!("row-{i}\r\n").as_bytes(), Some(1));
+        }
+        engine.feed_in_epoch(b"\x1b[1;2H", Some(1));
+        engine.scroll(3);
+        let snapshot = engine.snapshot();
+        let cursors: Vec<_> = snapshot
+            .rows
+            .iter()
+            .enumerate()
+            .flat_map(|(y, row)| {
+                row.iter()
+                    .enumerate()
+                    .filter_map(move |(x, cell)| cell.cursor.then_some((x, y)))
+            })
+            .collect();
+        assert_eq!(cursors, [(1, 3)]);
+        assert_eq!(
+            engine.feed_in_epoch(b"\x1b[6n", Some(1)).concat(),
+            b"\x1b[1;2R"
+        );
+        assert_eq!(engine.snapshot().display_offset, 3);
+    }
+
+    #[test]
+    fn utf8_and_cancelled_control_prefixes_keep_text_without_reviving_old_replies() {
+        let mut engine = GhosttyEngine::new(24, 4).unwrap();
+        let chinese = "中".as_bytes();
+        engine.feed_in_epoch(&chinese[..1], None);
+        assert_eq!(
+            engine
+                .feed_in_epoch(&[&chinese[1..], b"\x1b[6n"].concat(), Some(1))
+                .concat(),
+            b"\x1b[1;3R"
+        );
+        engine.feed_in_epoch(b"\x1b[6", Some(1));
+        assert_eq!(
+            engine.feed_in_epoch(b"\x18X\x1b[6n", Some(2)).concat(),
+            b"\x1b[1;4R"
+        );
     }
 }

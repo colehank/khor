@@ -82,7 +82,7 @@ adb shell "$start" >/dev/null
 # CONFIG_ASSETS_PATHS. Wait for the API 36 SystemUI palette transaction
 # against android, then drain its notifications to apps before binding.
 await_assets() {
-    local generation phase enabled palette samples=0 prior="" current assets
+    local generation phase enabled palette samples=0 prior="" current assets overlay_status overlay_rows overlay_output previous_generation=none previous_assets=none observed_generation=none observed_assets=none system_boot system_setup system_provisioned overlay_invalid required_samples
     for _ in $(seq 1 60); do
         phase=$(adb shell run-as "$package" cat files/phase 2>/dev/null | tr -d '\r' || true)
         if [[ "$phase" == FAIL-* ]]; then
@@ -90,12 +90,34 @@ await_assets() {
             die "Probe failed before terminal binding"
         fi
         generation=$(adb shell run-as "$package" cat files/ready 2>/dev/null | tr -d '\r' || true)
-        enabled=$(adb shell cmd overlay list --user 0 android | tr -d '\r' |
-            awk '$1 == "[x]" {print $2}' | sort)
+        overlay_status=0
+        overlay_output=$(adb shell cmd overlay list --user 0 android 2>/dev/null) || overlay_status=$?
+        enabled=$(tr -d '\r' <<<"$overlay_output" | awk '$1 == "[x]" {print $2}' | sort -u)
+        overlay_rows=$(awk '$1 == "[x]" || $1 == "[ ]" || $1 == "---" || ($1 == "[" && $2 == "]") {n++} END {print n+0}' <<<"$overlay_output")
         palette=$(awk '/^com.android.systemui:(accent|neutral|dynamic)$/ {n++} END { print n+0 }' <<<"$enabled")
+        overlay_invalid=$(tr -d '\r' <<<"$overlay_output" | awk '
+            NF == 0 || $0 == "android" {next}
+            /^\[(x| )\] [a-zA-Z0-9_.:]+$/ || /^--- [a-zA-Z0-9_.:]+$/ {next}
+            {n++} END {print n+0}')
+        system_boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+        system_setup=$(adb shell settings --user 0 get secure user_setup_complete 2>/dev/null | tr -d '\r' || true)
+        system_provisioned=$(adb shell settings get global device_provisioned 2>/dev/null | tr -d '\r' || true)
+        required_samples=2
+        # Some clean API 36 images have no enabled fabricated palette. Require
+        # a completed setup, a parseable nonempty overlay inventory and a longer
+        # unchanged observation across the same broadcast barrier in that case.
+        if [[ "$palette" == 0 ]]; then required_samples=4; fi
         assets=$(adb shell run-as "$package" cat files/assets 2>/dev/null | tr -d '\r' || true)
-        current="$generation|$assets|$enabled"
-        if [[ "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && "$palette" == 3 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+        if [[ "$generation" =~ ^[0-9]{1,10}$ && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+            if [[ "$generation|$assets" != "$observed_generation|$observed_assets" ]]; then
+                previous_generation=$observed_generation
+                previous_assets=$observed_assets
+                observed_generation=$generation
+                observed_assets=$assets
+            fi
+        fi
+        current="$generation|$assets|$overlay_output|$system_boot|$system_setup|$system_provisioned"
+        if [[ "$overlay_status" == 0 && "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && ( "$palette" == 3 || "$palette" == 0 ) && "$overlay_rows" -gt 0 && "$overlay_invalid" == 0 && "$system_boot$system_setup$system_provisioned" == 111 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
             if [[ "$current" == "$prior" ]]; then
                 (( samples += 1 ))
             else
@@ -103,7 +125,7 @@ await_assets() {
                 timeout 60 adb shell am wait-for-broadcast-barrier --flush-broadcast-loopers \
                     --flush-application-threads >/dev/null || die "AVD broadcast barrier failed"
             fi
-            if (( samples >= 2 )); then
+            if (( samples >= required_samples )); then
                 echo "Terminal ready: stable palette=$palette activity_generation=$generation assets_sequence=$assets"
                 # run-as is only used with the network-free test APK. The
                 # generation is a counter, never an activity or process ID.
@@ -117,7 +139,28 @@ await_assets() {
         fi
         sleep 1
     done
-    echo "AVD startup palette count=$palette"
+    echo "AVD startup palette count=$palette overlay_status=$overlay_status overlay_rows=$overlay_rows"
+    # Output only constrained counters/states. Never dump global device logs,
+    # overlay names, configuration text or app contents.
+    if [[ "$generation" =~ ^[0-9]{1,10}$ && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+        echo "AVD startup observed generation=$generation assets=$assets stable_samples=$samples"
+    fi
+    case "$phase" in waiting|create|binding|ime|render|swipe) echo "AVD startup probe_phase=$phase";; esac
+    echo "AVD startup previous_generation=$previous_generation previous_assets=$previous_assets current_generation=$observed_generation current_assets=$observed_assets"
+    for overlay in accent neutral dynamic; do
+        if grep -Fxq "com.android.systemui:$overlay" <<<"$enabled"; then
+            echo "AVD startup systemui_$overlay=enabled"
+        else
+            echo "AVD startup systemui_$overlay=not-enabled"
+        fi
+    done
+    system_boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+    system_setup=$(adb shell settings --user 0 get secure user_setup_complete 2>/dev/null | tr -d '\r' || true)
+    system_provisioned=$(adb shell settings get global device_provisioned 2>/dev/null | tr -d '\r' || true)
+    [[ "$system_boot" =~ ^[01]$ ]] || system_boot=unknown
+    [[ "$system_setup" =~ ^[01]$ ]] || system_setup=unknown
+    [[ "$system_provisioned" =~ ^[01]$ ]] || system_provisioned=unknown
+    echo "AVD startup boot_complete=$system_boot user_setup=$system_setup provisioned=$system_provisioned"
     probe_summary
     die "First-boot assets or probe window did not stabilize"
 }

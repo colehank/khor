@@ -43,6 +43,7 @@ class AndroidPolicy(unittest.TestCase):
     def test_first_boot_must_stabilize_before_one_bind(self):
         # Exercise the real gate with synthetic SDK replies only. The first
         # activity is replaced and the asset sequence advances once more.
+        # The device setup replies are part of the real gate protocol too.
         source = (ROOT / "apps/mobile/android/ci/probe.sh").read_text()
         gate = source[source.index("await_assets() {"):source.index("await_phase swipe")]
         shell = r"""
@@ -56,6 +57,7 @@ timeout() { [[ "$*" == *wait-for-broadcast-barrier* ]]; }
 adb() {
     case "$*" in
         *files/phase) echo waiting ;;
+        *"getprop sys.boot_completed"|*"settings --user 0 get secure user_setup_complete"|*"settings get global device_provisioned") echo 1 ;;
         *files/ready) if (( tick < 3 )); then echo 1;else echo 2;fi ;;
         *files/assets) if (( tick < 4 ));then echo 4;else echo 5;fi ;;
         *"cmd overlay list"*)

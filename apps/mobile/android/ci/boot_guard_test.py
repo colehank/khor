@@ -1,0 +1,60 @@
+"""Synthetic execution of the real boot guard; no device or third party packages."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+source = Path(__file__).with_name("probe.sh").read_text()
+guard = source[source.index("await_assets() {"):source.index("\nawait_assets\n")]
+harness = r'''
+set -euo pipefail
+package=synthetic
+probe_summary() { echo synthetic-summary; }
+die() { echo "$*"; exit 7; }
+seq() { printf '%s\n' 1 2 3 4 5 6 7 8 9; }
+sleep() { :; }
+timeout() { shift; "$@"; }
+adb() {
+ case "$*" in
+  *files/phase*) n=$(cat "$counter"); echo $((n+1)) > "$counter"; echo waiting;;
+  *files/ready*|*files/assets*) echo 1;;
+  *'cmd overlay list'*)
+   n=$(cat "$counter")
+   if [[ "$scenario" == missing || ( "$scenario" == recover && "$n" -le 2 ) ]]; then return 0; fi
+   if [[ "$scenario" == zero || ( "$scenario" == late && "$n" -le 3 ) ]]; then printf 'android\n[x] com.android.fixed\n'; return 0; fi
+   if [[ "$scenario" == malformed ]]; then echo invalid; return 0; fi
+   if [[ "$scenario" == partial ]]; then echo '[x] com.android.systemui:accent'; return 0; fi
+   printf '[x] com.android.systemui:accent\n[x] com.android.systemui:neutral\n[x] com.android.systemui:dynamic\n'
+   if [[ "$scenario" == failed || ( "$scenario" == recover && "$n" -le 4 ) ]]; then return 1; fi;;
+  *wait-for-broadcast-barrier*) echo barrier >> "$trace";;
+  *files/arm.tmp*) echo armed >> "$trace";;
+  *getprop*|*settings*)
+   if [[ "$scenario" == unready ]]; then echo 0; elif [[ "$scenario" == missing || "$scenario" == failed ]]; then return 1; else echo 1; fi;;
+  *) return 1;;
+ esac
+}
+'''
+with tempfile.TemporaryDirectory(prefix="khor-boot-guard-") as directory:
+    root = Path(directory)
+    for scenario in ("missing", "failed", "recover", "zero", "late", "malformed", "partial", "unready"):
+        counter, trace = root / "counter", root / "trace"
+        counter.write_text("0")
+        trace.write_text("")
+        script = (harness + guard + '\nawait_assets\n')
+        result = subprocess.run(["bash", "-c", script], env={"PATH": "/usr/bin:/bin", "counter": str(counter),
+                                "trace": str(trace), "scenario": scenario}, text=True, capture_output=True)
+        events = trace.read_text().splitlines()
+        if scenario in {"recover", "zero", "late"}:
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert events[-1] == "armed" and events.count("armed") == 1, events
+            assert all(event == "barrier" for event in events[:-1]), events
+            assert int(counter.read_text()) >= (7 if scenario == "recover" else 5)
+            if scenario == "late":
+                assert events.count("barrier") == 2, events
+                assert int(counter.read_text()) >= 6
+        else:
+            assert result.returncode == 7, result.stdout + result.stderr
+            assert "armed" not in events, events
+            if scenario in {"missing", "failed"}:
+                assert "boot_complete=unknown user_setup=unknown provisioned=unknown" in result.stdout
+            assert "synthetic-summary" in result.stdout
+print("boot guard: zero palette, late update, partial/malformed/failed query, incomplete setup and recovery passed")

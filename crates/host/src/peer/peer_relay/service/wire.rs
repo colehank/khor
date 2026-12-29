@@ -73,7 +73,7 @@ async fn write_header<T: Serialize>(send: &mut SendStream, value: &T) -> Result<
 struct OwnedCarrier {
     endpoint: Arc<CarrierEndpoint>,
     attachment: Option<Attachment>,
-    slot: Option<File>,
+    slot: Option<khor_network::p2p::RecordLock>,
 }
 impl OwnedCarrier {
     fn retire(&mut self) -> tokio::sync::oneshot::Receiver<()> {
@@ -172,8 +172,7 @@ impl PeerHost {
                 }
                 let record: PairRecord = store.read_record()?.ok_or("pairing record missing")?;
                 record.validate(node)?;
-                let now = millis()?;
-                let clock = Gateway::clock(&clock, &record, now)?;
+                let now = clock.check(&record)?;
                 let grant = record
                     .forwarding
                     .as_ref()
@@ -182,7 +181,11 @@ impl PeerHost {
                     .ok_or("forwarding not authorized")?
                     .clone();
                 let deadline = Instant::now() + Duration::from_millis(grant.until - now);
-                Ok((grant, clock.epoch, deadline))
+                Ok((
+                    grant,
+                    record.forwarding.ok_or("forwarding disabled")?.epoch,
+                    deadline,
+                ))
             })
             .await
     }
@@ -225,7 +228,7 @@ impl PeerHost {
             }
         }
     }
-    async fn forwarding_slot(&self) -> Result<File> {
+    async fn forwarding_slot(&self) -> Result<khor_network::p2p::RecordLock> {
         let store = self.store.clone();
         self.record_io(move || store.peer_relay_slot()).await
     }

@@ -1,51 +1,33 @@
 use super::*;
 use std::{
-    fs::File,
     sync::atomic::{AtomicBool, Ordering},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod check_io;
+mod clock;
 
-pub(in crate::peer) struct Gateway {
-    _owner: Arc<File>,
-    pub(in crate::peer) checks: check_io::CheckIo,
-    clock: Arc<std::sync::Mutex<Clock>>,
-    pub(in crate::peer) dialer: std::sync::Mutex<Option<khor_network::p2p::PeerRelayDialer>>,
+// A draining admission worker must retain both locks. Otherwise the admin
+// process could mistake orderly shutdown for a legacy gateway.
+struct GatewayOwner {
+    _instance: khor_network::p2p::RecordLock,
+    _clock: khor_network::p2p::RecordLock,
 }
-#[derive(Clone)]
-struct Clock {
-    epoch: String,
-    wall: u64,
-    started: Instant,
-}
-impl Gateway {
-    fn clock(clock: &std::sync::Mutex<Clock>, record: &PairRecord, now: u64) -> Result<Clock> {
-        let epoch = &record
-            .forwarding
-            .as_ref()
-            .ok_or("forwarding disabled")?
-            .epoch;
-        let mut clock = clock.lock().map_err(|_| "forwarding clock poisoned")?;
-        // Only local administration can replace an epoch. Its transaction clears
-        // every old grant; existing proofs keep their original epoch.
-        if clock.epoch != *epoch {
-            *clock = Clock {
-                epoch: epoch.clone(),
-                wall: now,
-                started: Instant::now(),
-            };
-        }
-        let expected = clock
-            .wall
-            .saturating_add(clock.started.elapsed().as_millis().try_into()?);
-        if now.abs_diff(expected) > 2000 {
-            return error("forwarding clock changed; reset forwarding epoch locally");
-        }
-        Ok(clock.clone())
+
+impl GatewayOwner {
+    fn acquire(store: &PrivateStore) -> Result<Self> {
+        Ok(Self {
+            _instance: store.peer_relay_gateway_lock()?,
+            _clock: store.peer_relay_clock_lock()?,
+        })
     }
 }
 
+pub(in crate::peer) struct Gateway {
+    pub(in crate::peer) checks: check_io::CheckIo,
+    clock: Arc<clock::Guard>,
+    pub(in crate::peer) dialer: std::sync::Mutex<Option<khor_network::p2p::PeerRelayDialer>>,
+}
 pub(in crate::peer) struct ClientAdmission(BTreeMap<String, String>);
 impl ClientAdmission {
     pub(in crate::peer) fn check(&self, record: &PairRecord) -> Result<()> {
@@ -70,9 +52,7 @@ pub(in crate::peer) struct Proof {
 #[derive(Clone)]
 pub(in crate::peer) struct Enforcement {
     proof: Arc<Proof>,
-    epoch: String,
-    wall: u64,
-    started: Instant,
+    clock: Arc<clock::Guard>,
 }
 impl Enforcement {
     pub(in crate::peer) fn check(
@@ -81,15 +61,7 @@ impl Enforcement {
         peer: DeviceId,
         scope: &terminal::Scope,
     ) -> Result<()> {
-        let now = millis()?;
-        if now.abs_diff(
-            self.wall
-                .saturating_add(self.started.elapsed().as_millis().try_into()?),
-        ) > 2000
-            || self.epoch != self.proof.epoch
-        {
-            return error("forwarding clock or gateway changed");
-        }
+        let now = self.clock.check(record)?;
         self.proof.check(record, peer, scope, now)
     }
     pub(in crate::peer) fn check_terminal(&self, id: &str) -> Result<()> {
@@ -176,64 +148,12 @@ impl PeerHost {
         if self.sharing.is_some() || self.routing_endpoint.is_some() {
             return error("use the explicit terminal or forwarding-only entry");
         }
-        let owner = Arc::new(self.store.peer_relay_gateway_lock()?);
-        // Starting the service after a process restart must not revoke every
-        // still-valid forwarding grant. The explicit `forward-reset` command
-        // remains the owner-controlled fencing operation for suspend, clock
-        // correction, or an intentional trust reset.
-        let (epoch, now) = match self.store.read_record::<PairRecord>()? {
-            Some(record) => match record.forwarding {
-                Some(ref forwarding) => {
-                    record.validate(self.id)?;
-                    let epoch = forwarding.epoch.clone();
-                    let now = millis()?;
-                    self.edit_forwarding(|record| {
-                        record
-                            .forwarding
-                            .as_mut()
-                            .ok_or("forwarding service missing")?
-                            .clock = now;
-                        Ok(())
-                    })?;
-                    (epoch, now)
-                }
-                None => {
-                    let epoch = khor_protocol::token()?;
-                    let now = millis()?;
-                    self.edit_forwarding(|record| {
-                        record.forwarding = Some(Record {
-                            epoch: epoch.clone(),
-                            clock: now,
-                            grants: Vec::new(),
-                        });
-                        Ok(())
-                    })?;
-                    (epoch, now)
-                }
-            },
-            None => {
-                let epoch = khor_protocol::token()?;
-                let now = millis()?;
-                self.edit_forwarding(|record| {
-                    record.forwarding = Some(Record {
-                        epoch: epoch.clone(),
-                        clock: now,
-                        grants: Vec::new(),
-                    });
-                    Ok(())
-                })?;
-                (epoch, now)
-            }
-        };
+        let owner = Arc::new(GatewayOwner::acquire(&self.store)?);
+        let clock = Arc::new(clock::Guard::start(&self, owner.clone())?);
         self.forwarding = Some(Arc::new(Gateway {
-            checks: check_io::CheckIo::new(owner.clone())?,
-            _owner: owner,
+            checks: check_io::CheckIo::new(owner)?,
             dialer: std::sync::Mutex::new(None),
-            clock: Arc::new(std::sync::Mutex::new(Clock {
-                epoch,
-                wall: now,
-                started: Instant::now(),
-            })),
+            clock,
         }));
         Ok(self)
     }
@@ -283,7 +203,7 @@ impl PeerHost {
             return error("grant this exact terminal separately first");
         }
         let _session = terminal::admin_session_lock(&self.store, &scope.session)?;
-        self.edit_forwarding(|record| {
+        self.issue_forwarding(|record, issued| {
             let terminal_grant = record
                 .terminals
                 .iter()
@@ -297,6 +217,7 @@ impl PeerHost {
                 .clone();
             self.insert_forwarding(
                 record,
+                issued,
                 scope,
                 middle,
                 Role::Target { terminal_grant },
@@ -314,9 +235,10 @@ impl PeerHost {
             session: config.session,
             generation: config.generation,
         };
-        self.edit_forwarding(|record| {
+        self.issue_forwarding(|record, issued| {
             self.insert_forwarding(
                 record,
+                issued,
                 scope,
                 self.id.to_string(),
                 Role::Middle {
@@ -328,9 +250,20 @@ impl PeerHost {
         })
     }
 
+    fn issue_forwarding(
+        &self,
+        issue: impl FnOnce(&mut PairRecord, u64) -> Result<GrantInfo>,
+    ) -> Result<GrantInfo> {
+        self.edit_forwarding(|record| match clock::issue(&self.store, record)? {
+            Ok(now) => issue(record, now).map(Ok),
+            Err(error) => Ok(Err(error)),
+        })?
+    }
+
     fn insert_forwarding(
         &self,
         record: &mut PairRecord,
+        issued: u64,
         scope: Scope,
         middle: String,
         role: Role,
@@ -339,7 +272,6 @@ impl PeerHost {
         if ttl_ms == 0 || ttl_ms > MAX_TTL {
             return error("forwarding TTL must be 1..300000 ms");
         }
-        let issued = millis()?;
         let grant = Grant {
             id: khor_protocol::token()?,
             admissions: admissions(record, self.id, &scope, &middle)?,
@@ -402,16 +334,8 @@ impl PeerHost {
     /// forwarding grants end, without changing pairing or terminal grants.
     pub fn reset_forward_epoch(&self) -> Result<()> {
         self.forwarding_service_active()?;
-        let now = millis()?;
-        let epoch = khor_protocol::token()?;
-        self.edit_forwarding(|record| {
-            record.forwarding = Some(Record {
-                epoch,
-                clock: now,
-                grants: Vec::new(),
-            });
-            Ok(())
-        })
+        clock::epoch(self, true)?;
+        Ok(())
     }
     pub(in crate::peer) fn forward_deadline(&self) -> Option<Instant> {
         self.forward_context.as_ref().map(|p| p.deadline)
@@ -424,16 +348,9 @@ impl PeerHost {
             .forwarding
             .as_ref()
             .ok_or("forwarding gateway missing")?;
-        let clock = gateway
-            .clock
-            .lock()
-            .map_err(|_| "forwarding clock poisoned")?
-            .clone();
         Ok(Some(Enforcement {
             proof: proof.clone(),
-            epoch: clock.epoch,
-            wall: clock.wall,
-            started: clock.started,
+            clock: gateway.clock.clone(),
         }))
     }
     pub(in crate::peer) fn check_forward_scope(
@@ -499,14 +416,14 @@ mod tests {
         let gateway = host.forwarding.as_ref().unwrap();
         let mut record: PairRecord = host.store.read_record().unwrap().unwrap();
         let old = record.forwarding.as_ref().unwrap().epoch.clone();
-        assert!(Gateway::clock(&gateway.clock, &record, millis().unwrap()).is_ok());
-        gateway.clock.lock().unwrap().wall -= 3001;
-        assert!(Gateway::clock(&gateway.clock, &record, millis().unwrap()).is_err());
+        assert!(gateway.clock.check(&record).is_ok());
+        gateway.clock.simulate_jump();
+        assert!(gateway.clock.check(&record).is_err());
         host.reset_forward_epoch().unwrap();
         record = host.store.read_record().unwrap().unwrap();
         assert!(record.forwarding.as_ref().unwrap().grants.is_empty());
         assert_ne!(record.forwarding.as_ref().unwrap().epoch, old);
-        assert!(Gateway::clock(&gateway.clock, &record, millis().unwrap()).is_ok());
+        assert!(gateway.clock.check(&record).is_ok());
         assert!(
             host.store.peer_relay_gateway_lock().is_err(),
             "reset released the unique service owner"
