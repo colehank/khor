@@ -87,6 +87,14 @@ impl View {
             window.remove_window();
             return;
         };
+        // Keep compares future edits against the reviewed owner version.
+        // The original open text can itself be an unsaved edit now.
+        if state == "keep"
+            && self.conflict
+            && let Some(reviewed) = self.panel.take()
+        {
+            self.base = reviewed;
+        }
         self.conflict = reply["conflict"].is_string();
         self.panel = reply["conflict"]
             .as_str()

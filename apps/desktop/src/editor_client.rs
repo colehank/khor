@@ -81,7 +81,7 @@ fn companion(executable: &Path) -> Result<PathBuf> {
         if info.uid() != binary.uid()
             || info.mode() & 0o022 != 0
             || if path == file {
-                !info.is_file() || info.mode() & 0o100 == 0
+                !info.is_file() || info.nlink() != 1 || info.mode() & 0o100 == 0
             } else {
                 !info.is_dir()
             }
@@ -169,7 +169,7 @@ async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<(
     {
         initial["exercise"] = json!(config.exercise);
     }
-    let mut child = Command::new(binary)
+    let child = Command::new(binary)
         .env_clear()
         .env("HOME", &root)
         .env("TMPDIR", &root)
@@ -178,8 +178,11 @@ async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| "编辑器组件无法启动")?;
+        .spawn();
+    let Ok(mut child) = child else {
+        document.close().await;
+        return Err("编辑器组件无法启动");
+    };
     let mut input = child.stdin.take().ok_or("编辑器输入不可用")?;
     let mut output = child.stdout.take().ok_or("编辑器输出不可用")?;
     let result = serve(&mut document, &mut input, &mut output, initial, &mut done).await;
@@ -209,4 +212,36 @@ async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<(
         return Err("编辑器已关闭，尚未确认远端释放");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn companion_requires_a_trusted_private_or_system_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = root.path().join("khor-desktop");
+        let view = root.path().join("khor-zed");
+        fs::write(&desktop, []).unwrap();
+        assert!(companion(&desktop).is_err());
+        symlink(&desktop, &view).unwrap();
+        assert!(companion(&desktop).is_err());
+        fs::remove_file(&view).unwrap();
+        fs::hard_link(&desktop, &view).unwrap();
+        fs::set_permissions(&desktop, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(companion(&desktop).is_err());
+        fs::remove_file(&view).unwrap();
+        fs::write(&view, []).unwrap();
+        fs::set_permissions(&view, fs::Permissions::from_mode(0o750)).unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(companion(&desktop).unwrap(), view);
+        fs::set_permissions(&view, fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(companion(&desktop).is_err());
+        fs::set_permissions(&view, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(companion(&desktop).is_err());
+    }
 }
