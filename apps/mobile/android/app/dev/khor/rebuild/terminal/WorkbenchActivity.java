@@ -31,6 +31,8 @@ public final class WorkbenchActivity extends MobileScreen {
     private String actor;
     private Endpoint endpoint;
     private MobileTask tasks;
+    private MobileTask shownStore;
+    private MobileTask.State shownTask;
     private ShellScreen shell;
     private ReviewScreen inbox;
 
@@ -163,7 +165,6 @@ public final class WorkbenchActivity extends MobileScreen {
         } else if (next != null) {
             returnTo.run();
         } else {
-            page("任务", this::devices);
             status("网络暂时不可用，恢复后会重新核实");
         }
     }
@@ -186,9 +187,6 @@ public final class WorkbenchActivity extends MobileScreen {
         perform(message, request, show, failure -> {
             if (failure == MobileClient.REVOKED || failure == MobileClient.STALE_TASK
                     || failure == MobileClient.REFUSED) {
-                page("任务", this::devices);
-                action("返回执行设备", this::devices);
-                returnTo = this::devices;
                 status("授权或任务版本已变化，请重新核实");
             } else {
                 status("暂时无法核实，已保留当前页面");
@@ -375,6 +373,7 @@ public final class WorkbenchActivity extends MobileScreen {
             Endpoint target = endpoint;
             target.showAddress(this);
             action("终端和文件", () -> catalog(target));
+            action("原任务进度", () -> deliveries(target));
             action("查看审批", () -> {
                 inbox = new ReviewScreen(this, target, () -> connection(node));
                 inbox.first();
@@ -396,6 +395,24 @@ public final class WorkbenchActivity extends MobileScreen {
                     tasks = new MobileTask(journal, selection, target.publicRelay, target.publicRelayMode);
                     taskList();
                 }));
+    }
+
+    private void deliveries(Endpoint target) {
+        returnTo = () -> deliveries(target);
+        page("原任务进度", () -> connection(target.node));
+        note("只查询本机原请求", "不恢复终端权限，不重发执行。");
+        perform("正在读取本机记录", (client, epoch) -> MobileTask.deliveries(journal, target.actor, target.node), rows -> {
+            if (rows.isEmpty()) note("此设备没有原任务记录", "");
+            for (JSONObject row : rows) action(row.optString("label"), () -> {
+                JSONObject selection = fields("actor", target.actor, "node", target.node,
+                        "session", row.optString("session"), "generation", row.optString("generation"),
+                        "attachment", java.util.UUID.randomUUID().toString(), "write", false,
+                        "bind", target.bind, "hint", target.hint);
+                MobileClient.invalidate();
+                tasks = new MobileTask(journal, selection, target.publicRelay, target.publicRelayMode);
+                inspect(row);
+            });
+        });
     }
 
     private void taskList() {
@@ -428,8 +445,11 @@ public final class WorkbenchActivity extends MobileScreen {
     private void inspect(JSONObject row) {
         MobileTask store = tasks;
         returnTo = () -> inspect(row);
-        page("任务", this::taskList);
-        action("刷新任务", returnTo);
+        if (shownStore != store || shownTask == null
+                || !shownTask.locator.optString("request").equals(row.optString("request"))) {
+            page("任务", this::taskList);
+            action("刷新任务", returnTo);
+        }
         perform("正在核实任务", (client, epoch) -> store.inspect(client, epoch, row), this::showTask);
     }
 
@@ -473,6 +493,8 @@ public final class WorkbenchActivity extends MobileScreen {
     }
 
     private void showTask(MobileTask.State task) {
+        shownStore = tasks;
+        shownTask = task;
         returnTo = () -> inspect(task.locator);
         page("任务", this::taskList);
         note("版本 " + task.revision + " · " + MobileTask.phase(task.response), task.locator.optString("label"));
@@ -497,6 +519,19 @@ public final class WorkbenchActivity extends MobileScreen {
             });
         });
         MobileTask store = tasks;
+        if (task.receipt != null) {
+            note("原执行记录", task.receipt.optString("id"));
+            note("原操作 " + task.receipt.optString("operation"), "版本 " + task.receipt.optLong("revision")
+                    + " · " + task.receipt.optString("phase") + " · 成果 " + task.receipt.optInt("artifacts"));
+        } else if (!task.locator.isNull("attempt")) {
+            note("原执行结果待核实", "刷新只查询原请求，不会重发执行。");
+        }
+        if (store.canContinueArtifacts(task)) action("查看原任务成果", () -> showArtifacts(store, task));
+        if (store.canExecute(task)) action("选择执行出口", () -> chooseExecution(store, task));
+        if (!task.locator.isNull("attempt")) {
+            status("按原请求查询执行；不会重新绑定或打开终端");
+            return;
+        }
         if (task.denied) status("当前任务仍可查看，终端权限已失效");
         else if (task.binding != null) action("打开终端", () -> {
             shell = new ShellScreen(this, store, task, () -> {
@@ -508,7 +543,61 @@ public final class WorkbenchActivity extends MobileScreen {
         else if (store.selected.optBoolean("write")) action("绑定当前终端", () ->
                 confirm("绑定终端到当前版本？", store.selected.optString("session"), "绑定", () ->
                         perform("正在绑定终端", (client, epoch) -> store.bind(client, epoch, task),
-                                this::showTask, code -> inspect(task.locator))));
+                                this::showTask, code -> status("绑定结果待核实，请刷新原任务"))));
         else status("绑定终端需要控制权限");
     }
+    private void chooseExecution(MobileTask store, MobileTask.State task) {
+        long preview = MobileClient.epoch();
+        perform("正在读取执行出口", (client, epoch) -> store.routes(client, epoch, task), routes -> {
+            if (tasks != store || MobileClient.epoch() != preview) return;
+            page("选择执行出口", () -> showTask(task));
+            if (routes.isEmpty()) note("当前没有授权的出口", "刷新原任务后重新选择");
+            for (JSONObject route : routes) action(route.optString("resource") + " → "
+                    + route.optJSONObject("exit").optString("resource"), () -> {
+                if (tasks != store || MobileClient.epoch() != preview) return;
+                prompt("由执行设备继续任务", "执行设备 " + store.selected.optString("node")
+                        + "。将创建新版本并发起一次 GET；离开手机后仍由执行设备继续。",
+                        new String[]{"HTTP 路径"}, new String[]{"/"}, input -> {
+                            if (tasks != store || MobileClient.epoch() != preview) {
+                                status("连接已变化，请重新选择执行出口"); return;
+                            }
+                            if (!MobileTask.validPath(input[0])) {
+                                status("请输入合法的单斜线 HTTP 路径"); return;
+                            }
+                            confirm("确认创建版本并执行？", route.optString("resource") + "\n" + input[0],
+                                    "创建版本并执行", () -> {
+                                        if (tasks != store || MobileClient.epoch() != preview) return;
+                                        returnTo = () -> inspect(task.locator);
+                                        perform("正在交给执行设备", (client, epoch) -> {
+                                            require(epoch == preview);
+                                            return store.execute(client, epoch, task, route, input[0]);
+                                        }, this::showTask, code -> {
+                                            showTask(task);
+                                            status("执行结果待核实，刷新只查询原请求，不会重发。");
+                                        });
+                                    });
+                        });
+            });
+        });
+    }
+
+    private void showArtifacts(MobileTask store, MobileTask.State task) {
+        // Read failures keep the current Task and Session. Only a confirmed
+        // response for this original page can create the metadata view.
+        perform("正在核实原任务成果", (client, epoch) -> store.artifacts(client, epoch, task), artifacts -> {
+            if (tasks != store) return;
+            returnTo = () -> showArtifacts(store, task);
+            page("原任务成果", () -> showTask(task));
+            note(task.locator.optString("label"), "原执行 " + task.receipt.optString("id"));
+            action("刷新原成果", returnTo);
+            for (JSONObject artifact : artifacts) {
+                JSONObject ref = artifact.optJSONObject("reference");
+                note("http_response".equals(artifact.optString("kind")) ? "HTTP 响应" : "文本报告",
+                        "版本 " + artifact.optLong("task_revision") + " · " + artifact.optLong("byte_len")
+                                + " 字节\n" + ref.optString("artifact") + "\n" + ref.optString("version"));
+            }
+            note("尚无可准备的目标", "当前版本没有可发现的生产发布目标；不会借用执行出口或授予新权限。");
+        });
+    }
+
 }

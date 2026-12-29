@@ -253,3 +253,28 @@ checks both real original artifacts, and invalidates an in-flight refresh while
 retaining the parent and prior metadata. `detached-blocked-test` keeps its
 original reconciliation condition and never exposes completed-artifact actions.
 Simulator compilation and execution remain acceptance-host work.
+
+
+## Android original creator continuation
+
+The normal workbench now creates and journals its own Task, offers only actual
+ABI-provided GET routes after the original binding, and requires a path form
+plus an explicit “创建版本并执行” confirmation. The stable revision-2 Run request
+is stored before Start. Neither the path nor the chosen route is persisted;
+unknown Start results are read by that original request only. Repeated old
+confirmation/draft pages cannot bypass the journal's existing attempt.
+
+The paired device page's “原任务进度” reads this installation's locators using a
+read-only historical session selection. It requires no still-visible terminal
+resource, restores no control and issues no new Task or Run. Completed originals
+show bounded artifact metadata through the shared creator ABI. Other phases keep
+the real Run phase and receipt, including needs-reconciliation. No production
+publication target is inferred or fabricated. Authoritative refusals and stale
+results retain the current page; native lifecycle/page tickets fence callbacks
+before they can replace a newer Task or Shell. Every new access still reaches
+the existing live authorization checks.
+
+Android APK compilation and real emulator/phone acceptance are required on the
+acceptance host; this source-only change does not claim a physical Android
+continuity verdict. Existing ordinary workbench/reference-copy gates must still
+pass without changes to CI steps or their time limits.
