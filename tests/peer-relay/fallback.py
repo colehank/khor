@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from create_receipt import create_session
+from local_trace import LocalTrace
 import threading
 from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recovery'))
@@ -24,18 +25,33 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
+matrix_child=sys.argv[8:]==['--ready-matrix-child'] and case=='ready-race'
 legacy_preflight=sys.argv[8:]==['--legacy-read-preflight']
-if sys.argv[8:] and not (legacy_preflight and case=='preflight-then-input'):
+if sys.argv[8:] and not (matrix_child or (legacy_preflight and case=='preflight-then-input')):
     raise ValueError('unknown fallback fixture option')
-if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','retired-ip-dual-udp','ready-one-way-loss','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
     raise ValueError('unknown fallback fixture')
+if case=='ready-race' and not matrix_child:
+    from ready_matrix import run
+    sys.exit(run(Path(__file__),[peer,node,host,relay_binary,interposer],root))
 created_sessions=[]
+race_started=time.monotonic();race_times={};preparation_reads=0;preparation_observations=[]
+traces={};business_observation=None;business_reply=None;original_entered=None
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
-def launch(argv,env=None):
-    with (root/f'process-{len(children)}.stderr').open('wb') as log:
-        p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,env=env)
+def launch(argv,env=None,capture=False):
+    path=root/f'process-{len(children)}.stderr'
+    if capture:
+        p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
+        traces[path]=LocalTrace(p.stderr)
+    else:
+        with path.open('wb') as log:
+            p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,env=env)
     children.append(p);buffers[p.pid]=b'';return p
+
+
+def stderr_bytes(path):
+    return traces[path].snapshot() if path in traces else path.read_bytes()
 
 def receive(p,within=9):
     until=time.monotonic()+within
@@ -110,14 +126,41 @@ try:
     # leave the later stale-carrier step exercising the cold-candidate branch.
     initial_udp_fault = case == 'active-recovery'
     path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',
-        (4|(int(baddr.rsplit(':',1)[1])<<16)) if case=='relay-return' else 0,
+        (4|(int(baddr.rsplit(':',1)[1])<<16)) if case in ['relay-return','ready-race','retired-ip-dual-udp'] else 0,
         0,0))
     with path.open('r+b') as file:mapping=mmap.mmap(file.fileno(),24)
-    client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path)))
+    client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path),**({'KHOR_DIAG_TRACE':'1'} if case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss'] else {})),capture=True)
     attached=receive(client);assert attached['ok']
-    assert any(p['selected'] and p['kind']==('relay' if case=='relay-return' else 'ip') for p in attached['_network']['after']['paths'])
+    assert any(p['selected'] and p['kind']==('relay' if case in ['relay-return','ready-race','retired-ip-dual-udp'] else 'ip') for p in attached['_network']['after']['paths'])
     original_metadata=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
     caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
+    if case in ['ready-race','retired-ip-dual-udp']:
+        # Establish the actual Relay carrier before breaking it. A fast local
+        # attach over IP alone need not have a validated Relay alternative.
+        mapping[:8]=struct.pack('Q',0)
+        race_times['relay_business_attached']=time.monotonic()
+        prepared_until=time.monotonic()+8
+        for preparation_reads in range(1,65):
+            remaining=prepared_until-time.monotonic()
+            assert remaining>0, 'native IP business path did not become ready after Relay attach'
+            warmed,_=act(client,{'op':'read','cursor':0},within=remaining)
+            assert warmed['ok'] and warmed['_network']['after']['mode']=='auto_direct_relay'
+            paths=warmed['_network']['after']['paths']
+            before={p['id']:p for p in warmed['_network']['before']['paths']}
+            deltas=[dict(kind=p['kind'],selected=p['selected'],
+                tx=p['stream_frames_tx']-before.get(p['id'],{}).get('stream_frames_tx',0),
+                rx=p['stream_frames_rx']-before.get(p['id'],{}).get('stream_frames_rx',0)) for p in paths]
+            assert all(p['tx']>=0 and p['rx']>=0 for p in deltas), 'native connection counters restarted during preparation'
+            ip_tx=sum(p['tx'] for p in deltas if p['kind']=='ip' and p['selected'])
+            ip_rx=sum(p['rx'] for p in deltas if p['kind']=='ip')
+            relay_rx=sum(p['rx'] for p in deltas if p['kind']=='relay')
+            carriage=('no_ip_transmit' if not ip_tx else 'ip_and_relay_return' if ip_rx and relay_rx else 'bidirectional_ip' if ip_rx else 'ip_out_relay_in' if relay_rx else 'unproven')
+            preparation_observations.append(dict(read=preparation_reads,observed_ms=round((time.monotonic()-race_started)*1000,3),paths=deltas,carriage=carriage))
+            if ip_tx>0 and ip_rx+relay_rx>0 and any(p['kind']=='relay' and p['stream_frames_rx']>0 for p in paths):
+                race_times['ip_business_ready']=time.monotonic()
+                break
+            time.sleep(.1)  # bounded observation cadence, never a readiness claim
+        else:raise AssertionError('native IP business preparation exceeded 64 read observations')
     if initial_udp_fault:
         # Let attach establish the native path. The first business operation
         # must then be the deterministic handoff trigger. Disable the public
@@ -130,7 +173,7 @@ try:
         # The first request must have installed the explicit fallback carrier.
         # Keep this assertion close to setup so a future fixture change cannot
         # silently turn the active-carrier regression into a cold-start test.
-        initial_log=(root/f'process-{children.index(client)}.stderr').read_bytes()
+        initial_log=stderr_bytes(root/f'process-{children.index(client)}.stderr')
         assert b'restored_original_binding' in initial_log, initial_log
         assert reply['_network']['after']['mode']=='peer_relay', reply
     if not initial_udp_fault:
@@ -145,7 +188,7 @@ try:
         if scope['session']==session['id'] and scope.get('cursor')==0:
             log=root/f'process-{children.index(client)}.stderr'
             read_arrivals.append({'before_fault':fault_at is None,'after_fault_ms':(time.monotonic()-fault_at)*1000 if fault_at is not None else None,
-                'before_restore_marker':b'restored_original_binding' not in log.read_bytes()})
+                'before_restore_marker':b'restored_original_binding' not in stderr_bytes(log)})
     if case in ['native-return','native-unblock-observe']:runtime_gate.on_read=observe_read
     if case=='unknown-input':
         runtime_gate.pause=('Input','1')
@@ -188,7 +231,7 @@ try:
             fault()
             client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
             log=root/f'process-{children.index(client)}.stderr'
-            wait(lambda:b'restored_original_binding' in log.read_bytes(),within=4)
+            wait(lambda:b'restored_original_binding' in stderr_bytes(log),within=4)
             wait(entered.is_set)
             client.send_signal(signal.SIGINT);assert client.wait(timeout=6)==0
             release.set();wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
@@ -227,7 +270,7 @@ try:
                 assert queried[0]['digest']==hashlib.sha256(bytes(command['bytes'])).hexdigest()
                 assert queried[0]['digest']!=hashlib.sha256(bytes(next_command['bytes'])).hexdigest()
                 fixed_rejection=b'input receipt does not match this input and generation'
-                assert fixed_rejection in (root/f'process-{children.index(client)}.stderr').read_bytes()
+                assert fixed_rejection in stderr_bytes(root/f'process-{children.index(client)}.stderr')
                 assert effect.read_bytes()==b'X'
                 assert sum(kind=='Input' for kind,_ in runtime_gate.calls)==2
                 wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
@@ -271,16 +314,64 @@ try:
             reply=receive(client);elapsed=(time.monotonic()-at)*1000
             assert reply['ok'] and elapsed<5000 and reply['_network']['after']['mode']=='auto_direct_relay'
             assert not prepare_release.is_set() and not runtime_gate.errors
-            assert b'candidate_ready' not in (root/f'process-{children.index(client)}.stderr').read_bytes()
+            assert b'candidate_ready' not in stderr_bytes(root/f'process-{children.index(client)}.stderr')
             prepare_release.set()
-        elif case in ['ready-race','relay-return','deadline-handoff']:
+        elif case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss']:
+            log=root/f'process-{children.index(client)}.stderr';trace=traces[log]
+            offset=len(trace.snapshot())
+            original_entered,original_release=runtime_gate.pause_operation('Read',cursor=0)
+            business_observation=dict(case=case,passed=False,candidate_ready_before_release=False,
+                outbound_udp_restored=False,return_udp_restored=False,configured_relay_restored=False)
+            race_times['original_read_sent']=time.monotonic()
+            client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
+            wait(original_entered.is_set)
+            race_times['node_read_buffered']=time.monotonic()
+            assert original_entered.reply['ok'] and original_entered.reply['value']['bytes']
+            fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
+            at=time.monotonic();race_times['fault_installed']=at
+            trace.wait(b'candidate_ready',within=4,after=offset)
+            if case=='retired-ip-dual-udp':
+                trace.wait(b'"path_report":"accepted"',within=max(0,at+4-time.monotonic()),after=offset)
+            assert not runtime_gate.errors, 'typed original Read barrier failed before candidate Ready'
+            # Restore the surviving original carrier in the same-name positive.
+            # The retired-IP and one-way controls leave its Relay broken.
+            mapping[:8]=struct.pack('Q',0)
+            if case!='ready-one-way-loss':server_mapping[:8]=struct.pack('Q',0)
+            if case=='ready-race':gate.wedged=False
+            business_observation.update(candidate_ready_before_release=True,
+                outbound_udp_restored=True,return_udp_restored=case!='ready-one-way-loss',
+                configured_relay_restored=case=='ready-race')
+            race_times['carriers_restored']=time.monotonic()
+            original_release.set();race_times['node_read_released']=time.monotonic()
+            reply=receive(client);race_times['business_received']=time.monotonic();business_reply=reply;elapsed=(time.monotonic()-at)*1000
+            assert reply['ok'] and elapsed<5000
+            business_observation['original_snapshot_matches']=reply['value']==original_entered.reply['value']
+            if case in ['ready-one-way-loss','retired-ip-dual-udp']:
+                events=[json.loads(line)['business_handoff'] for line in trace.snapshot()[offset:].splitlines() if b'"business_handoff"' in line]
+                assert len(events)==1, 'actual native handoff observation missing or ambiguous'
+                observation=events[0]
+                assert observation['progress_invalidated'] is False, 'native progress invalidated the handoff'
+                if case=='retired-ip-dual-udp':
+                    assert observation==dict(original_path_present=False,path_count=1,relay_only=True,progress_invalidated=False), 'retired-IP handoff prerequisite not met'
+                else:
+                    assert type(observation['path_count']) is int and observation['path_count']>0, 'one-way loss did not retain a native carrier'
+                business_observation['handoff_prerequisite']=observation
+                assert original_entered.hits==2, 'handoff did not complete the one safe replacement Read'
+                assert gate.wedged and struct.unpack('QQQ',mapping)[0]==0
+                assert (struct.unpack('QQQ',server_mapping)[0]!=0)==(case=='ready-one-way-loss')
+                assert reply['_network']['after']['mode']=='peer_relay'
+            else:
+                assert original_entered.hits==1, 'the original Read was replaced by a Peer Read'
+                assert business_observation['original_snapshot_matches'], 'the original Node snapshot did not return'
+                assert reply['_network']['after']['mode']=='auto_direct_relay'
+        elif case in ['relay-return','deadline-handoff']:
             runtime_gate.pause=('Read',None);runtime_gate.pause_cursor=0
             client.stdin.write((json.dumps({'op':'read','cursor':0})+'\n').encode());client.stdin.flush()
             wait(lambda:runtime_gate.entered.is_set())
             fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
             def release_at_ready():
                 log=root/f'process-{children.index(client)}.stderr'
-                wait(lambda:b'candidate_ready' in log.read_bytes(),within=4)
+                wait(lambda:b'candidate_ready' in stderr_bytes(log),within=4)
                 if case=='relay-return':gate.wedged=False
                 elif case=='deadline-handoff':pass
                 else:mapping[:8]=struct.pack('Q',0);server_mapping[:8]=struct.pack('Q',0)
@@ -328,8 +419,8 @@ try:
             wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
             assert effect.read_bytes()==b'X'
             print(json.dumps({'case':case,'passed':True,'fallback_disabled_or_ungranted':True}));sys.exit(0)
-        if case not in ['native-return','ready-race','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
-        if case in ['native-unblock-observe','relay-return','relay-unblock-observe','healthy-slow','ready-race']:timer.join(timeout=1)
+        if case not in ['native-return','ready-race','retired-ip-dual-udp','ready-one-way-loss','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
+        if case in ['native-unblock-observe','relay-return','relay-unblock-observe','healthy-slow']:timer.join(timeout=1)
         assert reply['ok'] and elapsed<5000, reply
     if case=='active-recovery':
         # The first fault has already installed the explicit Peer Relay
@@ -341,7 +432,7 @@ try:
         # arbitrary UDP destination from the client process.
         assert reply['_network']['after']['mode']=='peer_relay', reply
         log=root/f'process-{children.index(client)}.stderr'
-        before_recovery_log=log.read_bytes()
+        before_recovery_log=stderr_bytes(log)
         read_cursor=reply['value']['next']
         entered,release=runtime_gate.pause_operation('Read',cursor=read_cursor)
         # Keep both the direct middle path and the public Relay fallback
@@ -367,23 +458,23 @@ try:
         except subprocess.TimeoutExpired:
             middle.kill(); middle.wait(timeout=3)
         try:
-            wait(lambda:b'active_path_failed' in log.read_bytes(),within=4)
+            wait(lambda:b'active_path_failed' in stderr_bytes(log),within=4)
         except TimeoutError as error:
-            raise AssertionError(f'active carrier failure was not classified: {log.read_bytes()!r}') from error
+            raise AssertionError(f'active carrier failure was not classified: {stderr_bytes(log)!r}') from error
         replacement_middle=launch([peer,'serve-peer-relay',m,middle_bind])
         replacement_address=receive(replacement_middle)['addresses'][0]
         assert replacement_address.rsplit(':',1)[1]==middle_bind.rsplit(':',1)[1]
         # Candidate setup still runs under the original five-second business
         # budget. Allow a little scheduler slack while waiting for its marker,
         # then let the response assertion enforce that hard budget.
-        wait(lambda:b'replacement_ready' in log.read_bytes(),within=8)
+        wait(lambda:b'replacement_ready' in stderr_bytes(log),within=8)
         release.set()
         worker.join(timeout=6)
         if worker.is_alive(): raise TimeoutError('active recovery response missing')
         if 'error' in outcome: raise outcome['error']
         replacement, replacement_elapsed=outcome['value']
         assert replacement['ok'] and replacement_elapsed<5000
-        recovery_log=log.read_bytes()
+        recovery_log=stderr_bytes(log)
         assert b'active_path_failed' not in before_recovery_log
         assert b'active_path_failed' in recovery_log
         assert b'replacement_ready' in recovery_log
@@ -410,16 +501,29 @@ try:
     assert json.loads((runtime/'sessions'/session['id']/'session.json').read_text())==original_metadata
     health,_=act(healthy,{'op':'write_ready'});assert health['ok'] and health['value']['writable'] is True
     health,_=act(healthy,{'op':'read','cursor':0});assert health['ok']
-    if case in ['ready-race','relay-return','deadline-handoff']:
-        observed=(root/f'process-{children.index(client)}.stderr').read_bytes()
+    if case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss','relay-return','deadline-handoff']:
+        observed=stderr_bytes(root/f'process-{children.index(client)}.stderr')
         assert b'candidate_ready' in observed
-        if case=='deadline-handoff':assert b'restored_original_binding' in observed
+        if case in ['deadline-handoff','ready-one-way-loss','retired-ip-dual-udp']:assert b'restored_original_binding' in observed
         else:assert b'restored_original_binding' not in observed
     client.stdin.close();assert client.wait(timeout=7)==0
     healthy.stdin.close();assert healthy.wait(timeout=7)==0
     wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
+    if business_observation is not None:business_observation['passed']=True
     print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'native_recovery':actual_mode=='auto_direct_relay'}))
 finally:
+    if case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss']:
+        (root/'preparation-observations.json').write_text(json.dumps(dict(reads=preparation_reads,ip_business_ready='ip_business_ready' in race_times,observations=preparation_observations),indent=2)+'\n')
+    if business_observation is not None:
+        actual=business_reply.get('_network',{}).get('after',{}).get('mode') if business_reply is not None else None
+        business_observation.update(actual_mode=actual if actual in ('auto_direct_relay','peer_relay') else None,
+            original_read_dispatches=original_entered.hits,runtime_gate_errors=list(runtime_gate.errors),
+            input_dispatches=sum(kind=='Input' for kind,_ in runtime_gate.calls))
+        business_observation['preparation_reads']=preparation_reads
+        business_observation['timing_ms']={name:round((at-race_started)*1000,3) for name,at in race_times.items()}
+        business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3)) for e in trace.events if e['offset']>=offset]
+        business_observation['handoff_observed_before_business']=any(e['stage']=='handoff_decided' and e['at']<race_times.get('business_received',0) for e in trace.events if e['offset']>=offset)
+        (root/'business-observation.json').write_text(json.dumps(business_observation,indent=2)+'\n')
     if case in ['native-return','native-unblock-observe']:
         observed_mode=reply.get('_network',{}).get('after',{}).get('mode') if 'reply' in globals() else None
         if observed_mode not in ['auto_direct_relay','peer_relay']:observed_mode=None
@@ -437,3 +541,5 @@ finally:
             p.send_signal(signal.SIGINT)
             try:p.wait(timeout=8)
             except subprocess.TimeoutExpired:p.kill();p.wait(timeout=3)
+
+    for path,trace in traces.items():path.write_bytes(trace.finish())

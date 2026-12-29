@@ -41,6 +41,7 @@ def verify(gate, backend, scope):
                 assert not unrelated.is_set()
             unlock.set()
             assert gate.read(client) == reply
+            assert entered.hits==1 and entered.reply==reply
     writable = dict(ok=True, value=dict(input_ready=False, offer=None))
     alive = dict(ok=True, value=dict(input_ready=False, exited=False))
     offered, release = gate.pause_write_ready()
@@ -54,6 +55,25 @@ def verify(gate, backend, scope):
     old, allow = gate.pause_write_ready(legacy_read=True)
     roundtrip(legacy, old, allow, alive)
     assert not gate.errors
+    # A healthy sibling cannot satisfy the selected session's Ready barrier.
+    sibling=dict(id='sibling',generation='sibling-active')
+    record=gate.runtime/'sessions'/sibling['id']/'session.json'
+    record.parent.mkdir(parents=True);record.write_text(json.dumps(sibling))
+    gate.add_session(sibling)
+    for invalid_session in ('unbound',''):
+        try:gate.pause_operation('WriteOffer',session=invalid_session)
+        except AssertionError:pass
+        else:raise AssertionError('unbound barrier session accepted')
+    selected,_=gate.pause_operation('WriteOffer')
+    sibling_offer={'WriteOffer':dict(session=sibling['id'],generation=sibling['generation'])}
+    with socket.create_connection(address,2) as client:
+        send(client,sibling_offer)
+        connection,_=backend.accept()
+        with connection:
+            assert gate.read(connection)==dict(version=1,cookie='node',op=sibling_offer)
+            gate.write(connection,writable)
+        assert gate.read(client)==writable
+    assert not selected.is_set() and selected.hits==0 and selected.reply is None
     for op, change in [
         ({'WriteOffer': dict(scope, session='unbound')}, {}),
         ({'WriteOffer': dict(scope, generation='stale')}, {}),
@@ -74,7 +94,7 @@ def verify(gate, backend, scope):
         assert gate.errors == ['ValueError'], gate.errors
         gate.errors.clear()
         assert not select.select([backend], [], [], 0)[0]
-    assert gate.calls == [(kind, None) for kind in ('WriteOffer', 'Read', 'Read', 'WriteOffer', 'Read')]
+    assert gate.calls == [(kind, None) for kind in ('WriteOffer', 'Read', 'Read', 'WriteOffer', 'Read', 'WriteOffer')]
     assert not gate.receipts
 
 

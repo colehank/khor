@@ -1,0 +1,175 @@
+# Candidate Ready and the original business response
+
+This correction is based on `0b62ea8a1`. The preserved failing comparison and
+its diagnosis below explain the change; they are not claims that UDP was a
+working original carrier. The current three-case contract is:
+
+- `ready-race`: restore the surviving original QUIC Relay path as well as both
+  UDP gates after candidate Ready, then require the original Read exactly once,
+  native result, and release of the unused candidate.
+- `retired-ip-dual-udp`: restore both UDP gates while the surviving Relay remains
+  broken. Require the actual handoff observation to prove the former IP absent,
+  only one Relay path remaining and no progress invalidating the handoff; then
+  require Peer result, exactly two safe Reads and exactly one Input.
+- `ready-one-way-loss`: retain the independent return-UDP loss and blocked Relay;
+  require no progress invalidating handoff and a hard Peer business result. Its
+  original IP may remain present: losing its return direction alone is enough
+  to prevent that carrier delivering the original business response.
+
+The positive and retired-IP cases first establish the same QUIC connection over
+the real Relay, then open UDP and observe a real Read on that same original
+connection. Only the selected IP's STREAM transmit increment and that Read's
+return STREAM increments between its own before/after snapshots count. The
+return may use IP, Relay, or both; these directions are recorded separately.
+The established Relay remains present. No other request is issued by that
+client while these snapshots are taken. This
+preparation is bounded by eight seconds and 64 safe Read observations. It does
+not spend or extend the later five-second fault budget or 1.8-second Node gate.
+The retired-IP case keeps both losses active until the current operation
+actually reports its original IP removal before restoring UDP.
+
+The existing `fallback.py ... ready-race` entry runs all three sequentially and
+returns failure if any assertion or prerequisite fails. It writes per-case logs
+and `ready-matrix.json`; the internal `--ready-matrix-child` selects only the
+positive child. Existing workflow permissions and scheduling are unchanged.
+
+The scalar handoff observation is enabled only for these owned test clients via
+`KHOR_DIAG_TRACE`. It samples after the competitive select has decided, and never
+changes routing, permissions, deadlines or inputs. If revalidation or real
+primary progress changes the negative premise on another platform, that case
+fails explicitly instead of accepting an arbitrary winner.
+
+## Preserved comparison before the correction
+
+At comparison commit `3af32ad21`, the original `ready-race` remained a positive
+case: after the current operation's
+`candidate_ready`, restore **both** client and server UDP gates, release the real
+Node Read, and require `auto_direct_relay`. Its original five-second result and
+four-second marker windows remain. The original test did not restore just one
+UDP direction. The configured Relay remains blocked in that original scenario.
+
+Two separately named controls use the same held Node Read and current Ready
+boundary:
+
+- `ready-one-way-loss` opens only outbound UDP. Return UDP and configured Relay
+  stay broken; an authenticated Peer must return actual terminal data.
+- `ready-race-all-carriers` also restores the configured Relay. The original
+  business response must win after the candidate is already Ready.
+
+A positive result must return the actual held Node snapshot, dispatch that
+original Read exactly once, retain the native mode, and never restore the Peer
+binding. Snapshot equality alone is insufficient: a Peer Read could observe the
+same terminal bytes. Both controls retain the original Input receipt, exactly
+one Input effect, unchanged Session metadata, a healthy sibling and slot cleanup.
+
+Stderr is observed through a bounded local pipe; only after process shutdown is
+it persisted at the existing paths. Marker observations are scoped to the current
+operation. Typed Node barriers are session-scoped, have the unchanged 1.8-second
+budget, and retain their actual first reply and dispatch count. An expired
+barrier is a fixture failure, never a successful Peer handoff.
+
+`business-observation.json` records scalar evidence on success or failure. Its
+`passed` field is set only after all business, authority, identity and cleanup
+assertions pass. Opening UDP gates does not by itself prove the original QUIC
+stream returned business data. A failure in that original positive remained a
+failure; none of the comparisons accepted either executor as success.
+
+## Fixed four-case comparison, 2026-12-29
+
+Frozen Node/Host/relay/UDP fixtures came from the coordinator's `resume01` set;
+the Peer was the coordinator's `0b62ea8a1` build with `peer-relay` and `tasks`.
+The independent run directory was
+`$HOME/khor-netlab/qa2-ready-race-20261229-1/round1` on Turing. Each case ran once;
+there was no retry-until-green. Its manifest records exact binary/source hashes.
+
+| Case | Result | Actual business executor | Original Read dispatches |
+| --- | --- | --- | --- |
+| Unmodified `323dca679` ready-race | failed original native assertion | Peer | not instrumented |
+| Preserved ready-race | failed original-once assertion | Peer | 2 |
+| ready-one-way-loss | passed | Peer | 2 |
+| ready-race-all-carriers | passed | native | 1 |
+
+Both changed positives reached candidate Ready before releasing the held Read.
+The failed positive had no RuntimeGate errors, one Input dispatch, and an equal
+snapshot: the second Read demonstrates why equality alone cannot prove native
+return. These results narrow the difference to carrier recovery but do not yet
+establish whether native UDP had completed path revalidation or whether a native
+business reply reached the client before handoff. That original positive remained
+red until the investigation below established its retired-carrier premise.
+
+## Why opening both UDP gates did not return the original Read
+
+A fixed three-case diagnostic comparison used the retained `02d01a7fc` Peer
+plus observation-only markers (`c8080113611c4dedf9ea1ed9c0955ce2aeabf75745569c590eaf65c30bc316d0`).
+This is a diagnostic comparison, not exact-source acceptance of the new Host:
+Host authorization changed after that baseline. The network recovery controller,
+fallback controller and native remote-state implementation are byte-identical
+between `02d01a7fc` and `0b62ea8a1`. Its outcomes match the uninstrumented comparison.
+All child stderr streams were drained through local pipes, with scalar markers
+timestamped in the receiving process; no live diagnostic log writes hit NFS.
+
+Times below are milliseconds from releasing the actual held Node reply:
+
+| Observation | Both UDP, Relay still blocked | All carriers restored |
+| --- | ---: | ---: |
+| Node reply write finished | 0.22 | 0.32 |
+| Host final frame finished | 5.24 | 5.71 |
+| Client first original STREAM chunk | absent before handoff | 8.50 |
+| Client decision | handoff at 206.58 | native reply at 8.60 |
+| Client original permission completed | no original reply | 10.93 |
+| Second Read reached reply write | 310.99 | no second current Read |
+
+At handoff the original path was absent, the only remaining path was Relay, and
+no original STREAM chunk or EOF had reached the client. The single-direction
+negative likewise handed off without an original STREAM response. When all
+carriers were restored, actual STREAM progress cancelled the candidate and the
+original response passed current permission checks before returning.
+
+This follows the existing native lifecycle: `report_unresponsive_path` closes
+and removes the failed IP path, keeps the established alternative, and schedules
+the first original-address recovery probe for one second later. The accepted
+path report preceded Ready in all three cases. Opening the UDP gates at Ready
+does not undo that path retirement. The surviving Relay was still dropping real
+data in the original scenario; its control Pong did not establish business
+recovery. The Node and Host had completed their work, but that did not make the
+original response readable on the client connection.
+
+There is therefore no observed case here of an already received original
+business response losing to the candidate. Changing the native recovery probe
+schedule or handoff eligibility would change product policy and requires its own
+justification and controls. That preceding comparison left the original dual-UDP assertion unchanged
+and red. The current contract above keeps all three hard competitors, with the
+original-name positive restoring the genuinely surviving carrier and the
+retired-IP scenario separately requiring a proven handoff premise. Private timestamp evidence and the observation-only
+patch are in the coordinator evidence directory `ready-race-coverage`, separate
+from this test branch.
+
+
+## Ready window and no-op notification controls
+
+`4f277201a` anchors the existing observation window to the current revision's
+first actual Ready handoff request. The original request deadline still bounds
+the entire exchange. Real progress clears that Ready, and repeats cannot renew
+its timestamp. `7e803313c` additionally uses `send_if_modified`: a Ready without
+an eligible stall, an old revision, a repeated Ready, or a cancelled Ready sends
+no watch notification. Thus the biased change branch cannot be fed by no-op
+Ready requests while its timer is due. No payload is replayed.
+
+The paused-Tokio test of late Ready ran against the old wait implementation and
+failed one actual test (`late Ready consumed the old window`); the corrected
+observer controls passed. The watch-notification test likewise failed against
+`4f277201a`, then passed after the no-op fix, including 1024 repeats. The eight
+controls cover permission denial, a total deadline shorter than the window,
+progress cancellation and a new revision's fresh window. `test-util` is enabled
+only in the existing development dependency; no wire or persistence format
+changes.
+
+The first fixed package was run for three predetermined repetitions of all
+three competitors, plus the existing real `revoke` and `deadline-handoff` cases.
+WSL local disk passed 11/11. Turing NFS passed 9/11: both failures were in the
+first repetition, where the unchanged 1.8-second typed Node barrier expired
+before candidate Ready. The remaining two repetitions and both additional
+cases passed. These two prerequisite failures remain failures and are preserved;
+the aggregate entry returned nonzero. No failed round was retried until green.
+The final no-op-notification revision is independently recorded in its frozen
+QA manifest and is subject to the same fixed cross-platform comparison.

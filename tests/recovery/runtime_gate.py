@@ -27,9 +27,12 @@ class RuntimeGate:
         self.slots=threading.BoundedSemaphore(4);self.calls=[];self.receipts=[];self.events=[];self.errors=[];self.on_read=None
         self.thread=threading.Thread(target=self.accept,daemon=True);self.thread.start()
 
-    def pause_operation(self, kind, request=None, cursor=None):
+    def pause_operation(self, kind, request=None, cursor=None, *, session=None):
+        session=self.session['id'] if session is None else session
+        assert session in self.sessions
         entered,release=threading.Event(),threading.Event()
-        self.barriers[(kind,request,cursor)]=(entered,release)
+        entered.reply=None;entered.hits=0
+        self.barriers[(session,kind,request,cursor)]=(entered,release)
         return entered,release
 
     def pause_write_ready(self, *, legacy_read=False):
@@ -100,8 +103,10 @@ class RuntimeGate:
                 observe('node_reply_received',reply)
             if kind=='Receipt':
                 self.receipts.append(dict(request=scope['request'],ok=reply.get('ok'),**{key:reply.get('value',{}).get(key) for key in ['state','digest','generation']}))
-            barrier=self.barriers.get((kind,scope.get('request'),scope.get('cursor')))
+            barrier=self.barriers.get((scope['session'],kind,scope.get('request'),scope.get('cursor')))
             if barrier is not None:
+                if barrier[0].hits==0:barrier[0].reply=reply
+                barrier[0].hits+=1
                 deadline=time.monotonic()+1.8
                 barrier[0].set()
                 if not barrier[1].wait(max(0,deadline-time.monotonic())):raise BarrierTimeout('fixture typed operation barrier not released')

@@ -37,7 +37,7 @@ pub(super) fn admin_session_lock(store: &PrivateStore, session: &str) -> Result<
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
     pub subject: String,
@@ -1141,7 +1141,7 @@ impl PeerHost {
                 return error("identity changed");
             }
             let snapshot_started = Instant::now();
-            let mut record: PairRecord = store.read_record()?.ok_or("not paired")?;
+            let record: PairRecord = store.read_record()?.ok_or("not paired")?;
             record.validate(node)?;
             #[cfg(feature = "peer-relay")]
             if let Some(check) = &forwarding { check.check(&record, peer, &request.scope)?; }
@@ -1173,7 +1173,6 @@ impl PeerHost {
                     return error("recovery epoch requires the original writer");
                 }
                 let mut write_epoch = None;
-                let mut inherited_until=None;
                 if write && !grant.writable {
                     return error("read-only grant");
                 }
@@ -1185,15 +1184,25 @@ impl PeerHost {
                     {
                         return error("writer owned by another attachment");
                     }
-                    {
+                    let view = View::new(&request.scope, &grant.id, peer, true);
+                    let verify_epoch = |active: &Registry| -> Result<Option<Instant>> {
+                        let Some(value) = request.resume_epoch.as_ref() else { return Ok(None); };
+                        if request.grant.as_ref() != Some(&grant.id)
+                            || grant.attachment.as_ref() != Some(&request.scope.attachment)
+                        {
+                            return error("writer recovery binding changed");
+                        }
+                        let epoch = active.write_epochs.get(&grant.id)
+                            .filter(|e| &e.value == value && e.view == view && e.until > Instant::now())
+                            .ok_or("writer recovery epoch changed or expired")?;
+                        Ok(Some(epoch.until))
+                    };
+                    let inherited_until = {
                         let active = gateway
                             .active
                             .lock()
                             .map_err(|_| "writer registry poisoned")?;
-                        if let Some(value)=request.resume_epoch.as_ref() {
-                            let epoch=active.write_epochs.get(&grant.id).filter(|e|&e.value==value&&e.until>Instant::now()).ok_or("writer recovery epoch changed or expired")?;
-                            inherited_until=Some(epoch.until);
-                        }
+                        let until = verify_epoch(&active)?;
                         if active
                             .writers
                             .get(&request.scope.session)
@@ -1202,35 +1211,45 @@ impl PeerHost {
                         {
                             return error("writer connected; resume must be explicit");
                         }
-                    }
+                        until
+                    };
                     if Instant::now() >= deadline
                         || !live.load(std::sync::atomic::Ordering::Acquire)
                     {
                         return error("attachment cancelled");
                     }
                     let next_epoch = local::token()?;
-                    record.terminals[index].attachment = Some(request.scope.attachment.clone());
-                    store.update_record::<PairRecord>(|latest| {
+                    let check = |latest: &PairRecord| -> Result<usize> {
                         latest.validate(node)?;
                         #[cfg(feature = "peer-relay")]
-                        if let Some(check) = &forwarding { check.check(latest, peer, &request.scope)?; }
-                        let latest_grant = latest
-                            .terminals
-                            .iter_mut()
-                            .find(|g| g.id == grant.id)
-                            .ok_or("grant changed")?;
-                        latest_grant.attachment = Some(request.scope.attachment.clone());
-                        Ok(())
-                    })?;
+                        if let Some(enforcement) = &forwarding {
+                            enforcement.check(latest, peer, &request.scope)?;
+                        }
+                        latest.terminals.iter().position(|g| g == &grant)
+                            .ok_or_else(|| "grant changed".into())
+                    };
+                    if inherited_until.is_some() {
+                        // This epoch was issued only after the bound view was committed.
+                        // Revalidate the exact durable binding under both locks. Rotating
+                        // the in-memory writer epoch changes no fields on disk.
+                        store.check_record_locked(|latest| check(latest).map(|_| ()))?;
+                    } else {
+                        store.update_record::<PairRecord>(|latest| {
+                            let position = check(latest)?;
+                            latest.terminals[position].attachment = Some(request.scope.attachment.clone());
+                            Ok(())
+                        })?;
+                    }
                     let mut active = gateway
                         .active
                         .lock()
                         .map_err(|_| "writer registry poisoned")?;
-                    if !live.load(std::sync::atomic::Ordering::Acquire) {
+                    if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
                         return error("attachment cancelled");
                     }
-                    let view = View::new(&request.scope, &grant.id, peer, true);
-                    if inherited_until.is_some_and(|until|Instant::now()>=until) {return error("writer recovery lease expired");}
+                    if verify_epoch(&active)? != inherited_until {
+                        return error("writer recovery lease changed");
+                    }
                     active.add_view(connection, view.clone(), false)?;
                     if let Some(until)=inherited_until {
                         *active.connections.get_mut(&connection).and_then(|c|c.views.get_mut(&view)).ok_or("recovery view missing")?=until;
@@ -2682,6 +2701,12 @@ mod tests {
         );
         assert!(first.attach(scope("alpha"), true, false).await.unwrap().ok);
         let binding = first.recovery_binding().unwrap();
+        use std::os::unix::fs::MetadataExt;
+        let path = lab._directory.path().join("owner/peers.json");
+        // Keep this inode alive through the handoff so a replacement cannot
+        // accidentally reuse its number.
+        let pinned = File::open(&path).unwrap();
+        let before = pinned.metadata().unwrap();
         let mut candidate = lab.client().await;
         assert!(
             candidate
@@ -2690,6 +2715,13 @@ mod tests {
                 .unwrap()
                 .ok
         );
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!(
+            (after.dev(), after.ino()),
+            (before.dev(), before.ino()),
+            "same bound writer republished an unchanged pairing record"
+        );
+        drop(pinned);
         assert!(candidate.write_view && candidate.writable);
         assert_eq!(candidate.grant.as_ref(), Some(&binding.grant));
         assert_ne!(candidate.write_epoch, binding.write_epoch);
@@ -2736,6 +2768,48 @@ mod tests {
         candidate.close();
         late.close();
         explicit.close();
+        lab.connections(0).await;
+        lab.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bound_restore_does_not_republish_a_cleared_attachment() {
+        let lab = Lab::new().await;
+        let mut first = lab.client().await;
+        assert!(first.attach(scope("alpha"), true, false).await.unwrap().ok);
+        let binding = first.recovery_binding().unwrap();
+        let writer = lab.writer("alpha");
+        lab.owner
+            .store
+            .update_record::<PairRecord>(|record| {
+                let grant = record
+                    .terminals
+                    .iter_mut()
+                    .find(|g| g.id == binding.grant)
+                    .unwrap();
+                assert_eq!(
+                    grant.attachment.take().as_ref(),
+                    Some(&binding.scope.attachment)
+                );
+                Ok(())
+            })
+            .unwrap();
+        let mut candidate = lab.client().await;
+        let result = candidate
+            .restore_bound_view(&binding, Instant::now() + REQUEST)
+            .await
+            .unwrap();
+        assert!(!result.ok);
+        assert_eq!(lab.writer("alpha"), writer);
+        let record: PairRecord = lab.owner.store.read_record().unwrap().unwrap();
+        assert!(
+            record
+                .terminals
+                .iter()
+                .any(|g| g.id == binding.grant && g.attachment.is_none())
+        );
+        candidate.close();
+        first.close();
         lab.connections(0).await;
         lab.finish().await;
     }

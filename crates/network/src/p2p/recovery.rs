@@ -88,6 +88,7 @@ pub struct DeliveryState {
     pub revision: u64,
     pub stalled: bool,
     handoff: bool,
+    handoff_at: Option<tokio::time::Instant>,
 }
 impl Default for RecoveryObserver {
     fn default() -> Self {
@@ -102,17 +103,57 @@ impl RecoveryObserver {
         *self.0.borrow()
     }
     pub fn request_handoff(&self, revision: u64) {
-        self.0.send_modify(|state| {
-            if state.stalled && state.revision == revision {
+        self.0.send_if_modified(|state| {
+            if state.stalled && state.revision == revision && !state.handoff {
                 state.handoff = true;
+                state.handoff_at = Some(tokio::time::Instant::now());
+                true
+            } else {
+                false
             }
         });
     }
+    async fn wait_handoff<F, Fut>(&self, window: Duration, permission: &F) -> Result<()>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let mut changes = self.subscribe();
+        loop {
+            let state = *changes.borrow_and_update();
+            if state.stalled
+                && state.handoff
+                && let Some(ready) = state.handoff_at
+            {
+                // One existing window starts at this revision's first real
+                // Ready. Repeated Ready cannot renew it; delivery cancels it.
+                tokio::select! {
+                    biased;
+                    changed = changes.changed() => {
+                        changed.map_err(|_| "recovery observer closed")?;
+                        continue;
+                    }
+                    _ = tokio::time::sleep_until(ready + window) => {}
+                }
+                permission().await?;
+                let current = self.state();
+                if current.stalled && current.handoff && current.revision == state.revision {
+                    return Ok(());
+                }
+            }
+            changes
+                .changed()
+                .await
+                .map_err(|_| "recovery observer closed")?;
+        }
+    }
+
     fn progress(&self) {
         self.0.send_modify(|state| {
             state.revision = state.revision.wrapping_add(1);
             state.stalled = false;
             state.handoff = false;
+            state.handoff_at = None;
         });
     }
     fn stalled(&self) {
@@ -492,27 +533,29 @@ impl OpenedConnection {
                     // Native restoration gets its original observation window.
                     // Any bytes/ACK invalidate the candidate's revision. No
                     // request is replayed and no connection is closed here.
-                    let mut changes = observer.subscribe();
                     let handoff = async {
-                        tokio::time::sleep(window).await;
-                        loop {
-                            let state = *changes.borrow_and_update();
-                            if state.stalled && state.handoff {
-                                permission().await?;
-                                let current = observer.state();
-                                if current.stalled && current.handoff && current.revision == state.revision {
-                                    return Result::Ok(Exchange::Unresponsive);
-                                }
-                            }
-                            changes.changed().await.map_err(|_| "recovery observer closed")?;
-                        }
+                        observer.wait_handoff(window, &permission).await?;
+                        Result::Ok(Exchange::Unresponsive)
                     };
                     tokio::pin!(handoff);
-                    break tokio::select! {
+                    let decision = tokio::select! {
                         biased;
                         reply=&mut operation=>Ok(Exchange::Reply(reply?)),
                         ready=&mut handoff=>ready,
                     };
+                    // Observe only after the competitive decision has finished.
+                    // These local scalars never grant authority or select a path.
+                    static DIAGNOSTIC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                    if matches!(&decision, Ok(Exchange::Unresponsive))
+                        && *DIAGNOSTIC.get_or_init(|| std::env::var_os("KHOR_DIAG_TRACE").is_some())
+                    {
+                        let paths = self.connection.paths();
+                        let original_present = paths.iter().any(|p| Some(p.id()) == native_path.map(|(id, _)| id));
+                        let relay_only = !paths.is_empty() && paths.iter().all(|p| super::transport_kind(p.remote_addr()) == "relay");
+                        let state = observer.state();
+                        eprintln!("{{\"business_handoff\":{{\"original_path_present\":{original_present},\"path_count\":{},\"relay_only\":{relay_only},\"progress_invalidated\":{}}}}}", paths.len(), !state.stalled || !state.handoff);
+                    }
+                    break decision;
                 }
                 break Ok(Exchange::Reply(operation.await?));
             }
@@ -1017,6 +1060,151 @@ pub(super) fn classify_error_for_test(error: &(dyn std::error::Error + 'static))
 #[cfg(test)]
 mod observer_tests {
     use super::*;
+
+    async fn poll_once<F: Future>(mut future: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
+        std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn late_ready_keeps_the_existing_observation_window() {
+        let observer = RecoveryObserver::default();
+        observer.stalled();
+        let window = Duration::from_millis(250);
+        let allow = || async { Ok(()) };
+        let handoff = observer.wait_handoff(window, &allow);
+        tokio::pin!(handoff);
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        // Native recovery was observed long before this candidate became Ready.
+        tokio::time::advance(Duration::from_secs(2)).await;
+        observer.request_handoff(observer.state().revision);
+        assert!(
+            poll_once(handoff.as_mut()).await.is_pending(),
+            "late Ready consumed the old window"
+        );
+        tokio::time::advance(window - Duration::from_millis(1)).await;
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(matches!(
+            poll_once(handoff.as_mut()).await,
+            std::task::Poll::Ready(Ok(()))
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_ready_cannot_renew_the_observation_window() {
+        let observer = RecoveryObserver::default();
+        observer.stalled();
+        let revision = observer.state().revision;
+        observer.request_handoff(revision);
+        let allow = || async { Ok(()) };
+        let handoff = observer.wait_handoff(Duration::from_millis(250), &allow);
+        tokio::pin!(handoff);
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(200)).await;
+        observer.request_handoff(revision);
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(50)).await;
+        assert!(matches!(
+            poll_once(handoff.as_mut()).await,
+            std::task::Poll::Ready(Ok(()))
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_cancels_ready_and_a_new_revision_needs_its_own_window() {
+        let observer = RecoveryObserver::default();
+        observer.stalled();
+        let old = observer.state().revision;
+        observer.request_handoff(old);
+        let permissions = AtomicU8::new(0);
+        let allow = || async {
+            permissions.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        let handoff = observer.wait_handoff(Duration::from_millis(250), &allow);
+        tokio::pin!(handoff);
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        observer.progress();
+        observer.stalled();
+        observer.request_handoff(old);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        assert_eq!(permissions.load(Ordering::SeqCst), 0);
+        observer.request_handoff(observer.state().revision);
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(250)).await;
+        assert!(matches!(
+            poll_once(handoff.as_mut()).await,
+            std::task::Poll::Ready(Ok(()))
+        ));
+        assert_eq!(permissions.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handoff_preserves_permission_denial_and_the_original_total_deadline() {
+        let observer = RecoveryObserver::default();
+        observer.stalled();
+        observer.request_handoff(observer.state().revision);
+        let permissions = AtomicU8::new(0);
+        let deny = || async {
+            permissions.fetch_add(1, Ordering::SeqCst);
+            error("test permission denied")
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(100);
+        let bounded = tokio::time::timeout_at(
+            deadline,
+            observer.wait_handoff(Duration::from_millis(250), &deny),
+        );
+        tokio::pin!(bounded);
+        assert!(poll_once(bounded.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(matches!(
+            poll_once(bounded.as_mut()).await,
+            std::task::Poll::Ready(Err(_))
+        ));
+        assert_eq!(
+            permissions.load(Ordering::SeqCst),
+            0,
+            "grace extended the original budget"
+        );
+        let handoff = observer.wait_handoff(Duration::from_millis(250), &deny);
+        tokio::pin!(handoff);
+        assert!(poll_once(handoff.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_millis(150)).await;
+        let std::task::Poll::Ready(Err(error)) = poll_once(handoff.as_mut()).await else {
+            panic!("eligible handoff bypassed current permission denial");
+        };
+        assert_eq!(error.to_string(), "test permission denied");
+        assert_eq!(permissions.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ineffective_ready_does_not_notify_watchers() {
+        let observer = RecoveryObserver::default();
+        let mut changes = observer.subscribe();
+        observer.request_handoff(0);
+        assert!(
+            !changes.has_changed().unwrap(),
+            "Ready without a stall notified"
+        );
+        observer.stalled();
+        changes.borrow_and_update();
+        let revision = observer.state().revision;
+        observer.request_handoff(revision.wrapping_add(1));
+        assert!(!changes.has_changed().unwrap(), "stale Ready notified");
+        observer.request_handoff(revision);
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        for _ in 0..1024 {
+            observer.request_handoff(revision);
+            assert!(!changes.has_changed().unwrap(), "duplicate Ready notified");
+        }
+        observer.progress();
+        changes.borrow_and_update();
+        observer.request_handoff(revision);
+        assert!(!changes.has_changed().unwrap(), "cancelled Ready notified");
+    }
 
     #[test]
     fn progress_and_new_operations_invalidate_every_old_handoff() {
