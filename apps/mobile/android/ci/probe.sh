@@ -2,7 +2,11 @@
 set -euo pipefail
 package=dev.khor.rebuild.terminal
 probe_summary() {
-    local report prior
+    local report prior launch
+    launch=$(adb shell run-as "$package" cat files/launch 2>/dev/null | tr -d '\r' || true)
+    if [[ "$launch" =~ ^event=(create|intent|rotate|cold)[[:space:]]flags=[0-9a-f]{1,8}[[:space:]]saved=[01][[:space:]]changed=[01][[:space:]]exit=-?[0-9]+[[:space:]]orientation=[0-9]+$ ]]; then
+        echo "Terminal launch: $launch"
+    fi
     prior=$(adb shell run-as "$package" cat files/destroy 2>/dev/null | tr -d '\r' || true)
     if [[ "$prior" =~ ^configuration=[01][[:space:]]mask=[0-9a-f]{1,8}[[:space:]]started=[01][[:space:]]prebind=[0-9]+$ ]]; then
         echo "Prior terminal activity: $prior"
@@ -49,30 +53,31 @@ adb install --no-incremental -t "$apk"
 # device configuration. Require the same focused HOME and global config
 # across three samples. Never print raw window/configuration data.
 adb shell input keyevent KEYCODE_HOME
-stable=0
-prior=""
-for _ in $(seq 1 30); do
-    window=$(adb shell dumpsys window | awk '/mCurrentFocus=Window/{print}')
-    if [[ -z "$window" ]]; then
-        window=$(adb shell dumpsys activity activities | awk '/[Rr]esumedActivity.*ActivityRecord/{print}')
-    fi
-    config=$(adb shell am get-config | sed -n '1p')
-    if [[ -n "$window" && -n "$config" && "$window|$config" == "$prior" ]]; then
-        (( stable += 1 ))
-        if (( stable >= 2 )); then break; fi
-    else
-        stable=0
-    fi
-    prior="$window|$config"
-    sleep 1
-done
-(( stable >= 2 )) || die "AVD window/configuration did not stabilize"
-unset prior config window
-launch_probe() {
-    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-        -n "$package/.ProbeActivity" >/dev/null
+await_launcher() {
+    local stable prior window config
+    stable=0
+    prior=""
+    for _ in $(seq 1 30); do
+        window=$(adb shell dumpsys window | awk '/mCurrentFocus=Window/{print}')
+        if [[ -z "$window" ]]; then
+            window=$(adb shell dumpsys activity activities | awk '/[Rr]esumedActivity.*ActivityRecord/{print}')
+        fi
+        config=$(adb shell am get-config | sed -n '1p')
+        if [[ -n "$window" && -n "$config" && "$window|$config" == "$prior" ]]; then
+            (( stable += 1 ))
+            if (( stable >= 2 )); then break; fi
+        else
+            stable=0
+        fi
+        prior="$window|$config"
+        sleep 1
+    done
+    (( stable >= 2 )) || die "AVD window/configuration did not stabilize"
 }
-launch_probe
+await_launcher
+# Launch like the launcher for both cold and warm entry. Never clear the task.
+start="am start -W -f 0x10200000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $package/.ProbeActivity"
+adb shell "$start" >/dev/null
 await_phase swipe
 geometry=$(adb shell run-as "$package" cat files/gesture | tr -d '\r')
 [[ "$geometry" =~ ^[0-9]{1,5}[[:space:]][0-9]{1,5}[[:space:]][0-9]{1,5}$ ]] || die "Missing terminal viewport"
@@ -81,11 +86,32 @@ read -r x from to <<<"$geometry"
 echo "Terminal gesture: x=$x y=$from..$to"
 adb shell input touchscreen swipe "$x" "$from" "$x" "$to" 550
 await_phase scrolled
-adb shell input keyevent KEYCODE_HOME
-# onPause runs before HOME finishes bringing the launcher forward. Resume
-# only after the original Activity has verified suspension and reached onStop.
-await_phase stopped
-launch_probe
+# Send HOME once. Wait on-device for the exact original Activity to verify
+# onPause/onStop. Avoid multiple CI round trips while Android may evict
+# cached processes. A process change or Activity recreation is still fatal.
+if ! timeout 30 adb shell "
+    input keyevent KEYCODE_HOME || exit 1
+    for attempt in \$(seq 1 100); do
+        case \$(run-as $package cat files/phase) in
+            stopped) $start >/dev/null; exit \$? ;;
+            FAIL-*) exit 1 ;;
+        esac
+        sleep 0.05
+    done
+    exit 1
+"; then
+    probe_summary
+    die "HOME did not verify suspension and return"
+fi
 await_phase passed
+# These are separate requirements. Neither can satisfy the warm-resume gate.
+adb shell am start -W -n "$package/.RecoveryActivity" >/dev/null
+await_phase rotated
+adb shell am force-stop "$package"
+timeout 10 adb shell "while pidof $package >/dev/null; do sleep 0.1; done" ||
+    die "Previous process still active"
+await_launcher
+adb shell am start -W -n "$package/.RecoveryActivity" --ez cold true >/dev/null
+await_phase cold
 adb uninstall "$package"
-echo "Verified native frame, composed input, scrollback, pause, revalidation and revocation."
+echo "Verified native frame, composed input, scrollback, same-instance revalidation, rotation and cold revocation."

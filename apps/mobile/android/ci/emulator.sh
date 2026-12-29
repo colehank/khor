@@ -72,7 +72,7 @@ export ANDROID_SERIAL=emulator-5554
 adb start-server
 [[ -z $(adb devices | tail -n +2 | tr -d '[:space:]') ]] || die "Unexpected attached device"
 "$emulator_bin" -avd KhorIsolated -port 5554 -accel on -no-window -no-snapshot \
-    -gpu swiftshader -no-audio -no-boot-anim -no-metrics -cores 2 >"$work/boot.log" 2>&1 &
+    -memory 3072 -gpu swiftshader -no-audio -no-boot-anim -no-metrics -cores 2 >"$work/boot.log" 2>&1 &
 pid=$!
 cleanup() {
     if (( $? != 0 )); then
@@ -89,6 +89,7 @@ abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
 page=$(adb shell getconf PAGE_SIZE | tr -d '\r')
 echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 [[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
+adb shell cat /proc/meminfo | awk '/^MemTotal:/ && $2 ~ /^[0-9]+$/ { print "AVD RAM target=3072 MiB, guest KiB=" $2 }'
 source apps/mobile/android/ci/probe.sh
 timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"
 timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk"

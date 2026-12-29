@@ -45,7 +45,20 @@ synthetic input to Android's InputConnection, checks that a composing edit
 commits exactly once, draws a frame, and checks that an ADB swipe changes
 the rendered viewport. The harness sends Home, returns to the same activity,
 rejects stale callbacks, explicitly restores read-only access and revokes it.
-Only fixed stage names leave the app.
+The API 36 Pixel 6 AVD requests 3072 MiB RAM to keep guest memory
+reproducible during first boot, launcher startup and native frame capture.
+The runner prints the actual guest total. This does not reserve the app
+process. Warm entry uses Android's launcher flags (NEW_TASK and
+RESET_TASK_IF_NEEDED) after the original window reports onStop. Any new
+Activity or process in this step fails. A separate Activity then forces a
+real orientation change and rejects stale input after destruction and
+recreation. Finally the runner force-stops the process while it has control
+and a pending composition, confirms it exited, and checks a new process
+starts without authority. Only a fresh synthetic read grant may render.
+Diagnostics use allowlisted stages, frame and gesture counts, launch flags,
+configuration and process-change indicators, and the last Android exit
+reason code when available. A process change alone does not identify
+memory pressure as its cause.
 
 These checks do not establish behavior with a particular installed IME,
 real hardware, API 24 devices, a locked screen, a network transition, or a

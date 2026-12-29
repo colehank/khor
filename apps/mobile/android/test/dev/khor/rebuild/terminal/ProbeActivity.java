@@ -1,6 +1,7 @@
 package dev.khor.rebuild.terminal;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -10,8 +11,6 @@ import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -49,11 +48,12 @@ public final class ProbeActivity extends Activity {
     }
 
     private void write(String file, String name) {
-        try (FileOutputStream stream = openFileOutput(file, MODE_PRIVATE)) {
-            stream.write(name.getBytes(StandardCharsets.US_ASCII));
-        } catch (IOException failure) {
-            throw new IllegalStateException("cannot write test stage");
-        }
+        ProbeLaunch.write(this, file, name);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        ProbeLaunch.record(this, intent, "intent", false);
     }
 
     private void check(boolean condition, String stage) {
@@ -78,6 +78,7 @@ public final class ProbeActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ProbeLaunch.record(this, getIntent(), "create", state != null);
         // The first boot of a new AVD can relaunch its initial window while
         // configuration settles. Accept only the framework's retained token
         // from before any terminal or input assertion. Once begin() runs the
@@ -248,7 +249,7 @@ public final class ProbeActivity extends Activity {
     }
 
     private void verifyResumption() {
-        check(pauseVerified && stopped, "incomplete-pause");
+        check(pauseVerified && stopped && resumes >= 2, "incomplete-pause");
         phase("verify");
         check(terminal.onCreateInputConnection(new EditorInfo()) == null, "no-autowrite");
         check(terminal.resume(owner, true) == null, "stale-grant");
