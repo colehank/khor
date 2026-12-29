@@ -9,6 +9,17 @@ use khor_protocol as local;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs::File, path::PathBuf, sync::Mutex, time::Instant};
 
+// Only the opt-in protocol macro evaluates this classifier.
+#[allow(dead_code)]
+fn trace_operation(action: &Action) -> local::input_trace::Operation {
+    match action {
+        Action::WriteReady => local::input_trace::Operation::WriteReady,
+        Action::Input { .. } => local::input_trace::Operation::Input,
+        Action::Receipt { .. } => local::input_trace::Operation::Receipt,
+        _ => local::input_trace::Operation::Other,
+    }
+}
+
 const FRAME: usize = 8192;
 const REPLY: usize = 128 * 1024;
 const INPUT: usize = 1024;
@@ -632,6 +643,8 @@ impl PeerHost {
                     return error("unsupported terminal version");
                 }
                 request.scope.validate()?;
+                local::qa_input_trace!(trace_operation(&request.action), ServerReceived);
+                local::qa_input_trace_scope!(server_trace_kind, trace_operation(&request.action));
                 #[cfg(feature = "peer-relay")]
                 self.check_forward_scope(peer, &request.scope)?;
                 let detach = matches!(request.action, Action::Detach);
@@ -710,6 +723,7 @@ impl PeerHost {
                     deadline.into(),
                     progress_while(&mut send, framed, async {
                         if let Some(check) = &check {
+                            local::qa_input_trace!(server_trace_kind, ResponseBegin);
                             self.terminal_response_allowed(
                                 peer,
                                 connection.stable_id(),
@@ -718,6 +732,7 @@ impl PeerHost {
                                 &live,
                             )
                             .await?;
+                            local::qa_input_trace!(server_trace_kind, ResponseEnd);
                         }
                         let value = self
                             .terminal_dispatch(
@@ -730,6 +745,7 @@ impl PeerHost {
                             .await;
                         // No late protected data after revocation or writer takeover.
                         if let Some(check) = &check {
+                            local::qa_input_trace!(server_trace_kind, ResponseBegin);
                             self.terminal_response_allowed(
                                 peer,
                                 connection.stable_id(),
@@ -738,6 +754,7 @@ impl PeerHost {
                                 &live,
                             )
                             .await?;
+                            local::qa_input_trace!(server_trace_kind, ResponseEnd);
                         }
                         value
                     }),
@@ -1134,9 +1151,11 @@ impl PeerHost {
         let gateway = self.terminal.clone().ok_or("terminal service disabled")?;
         let store = self.store.clone();
         let node = self.id;
+        local::qa_input_trace!(trace_operation(&request.action), ServerLockBegin);
         let session_lock = self
             .terminal_lock(peer, &request.scope, deadline, &live)
             .await?;
+        local::qa_input_trace!(trace_operation(&request.action), ServerLockEnd);
         let recheck = matches!(request.action, Action::WriteReady)
             .then(|| (request.scope.clone(), request.grant.clone(), live.clone()));
         let permit = self.io.clone().acquire_owned().await?;
@@ -1148,6 +1167,7 @@ impl PeerHost {
             if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
                 return error("request expired before execution");
             }
+            local::qa_input_trace!(trace_operation(&request.action), ServerAuthorizeBegin);
             if store.identity()?.id() != node {
                 return error("identity changed");
             }
@@ -1361,8 +1381,10 @@ impl PeerHost {
                 }
                 return Ok(json!({"detached":true}));
             }
+            local::qa_input_trace!(trace_operation(&request.action), ServerAuthorizeEnd);
             let scope = &request.scope;
             let preflight = matches!(request.action, Action::WriteReady);
+            local::qa_input_trace_scope!(trace_kind, trace_operation(&request.action));
             let op = match request.action {
                 Action::WriteReady => local::Op::Read {
                     session: scope.session.clone(),
@@ -1392,6 +1414,7 @@ impl PeerHost {
                 },
                 _ => return error("unsupported terminal action"),
             };
+            local::qa_input_trace!(trace_kind, LocalBegin);
             let endpoint: local::Endpoint = local::load(&gateway.runtime.join("node.json"))?;
             if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
                 return error("request expired before local dispatch");
@@ -1415,11 +1438,13 @@ impl PeerHost {
                 })
                 && answer.ok
             {
+                local::qa_input_trace!(trace_kind, LocalEnd);
                 let offer: local::WriteOffer = serde_json::from_value(answer.value)?;
                 return Ok(json!({"writable": true, "input_ready": offer.input_ready,
                     "next_request": offer.offer.map(|value| value.sequence)}));
             }
             let reply = local::call(&endpoint, op)?;
+            local::qa_input_trace!(trace_kind, LocalEnd);
             if !reply.ok {
                 return error("local Runtime rejected request");
             }
@@ -1454,8 +1479,16 @@ impl PeerHost {
         })
         .await??;
         if let Some((scope, grant, live)) = recheck {
+            local::qa_input_trace!(
+                local::input_trace::Operation::WriteReady,
+                PreflightRecheckBegin,
+            );
             self.recheck_preflight(peer, connection, scope, grant, deadline, live)
                 .await?;
+            local::qa_input_trace!(
+                local::input_trace::Operation::WriteReady,
+                PreflightRecheckEnd
+            );
         }
         Ok(value)
     }
@@ -1950,7 +1983,9 @@ impl TerminalClient {
         tokio::time::timeout_at(deadline.into(), async {
             self.connection.check_policy()?;
             let peer = self.connection.remote_id();
+            local::qa_input_trace!(trace_operation(&request.action), ClientAuthorizeBegin);
             self.host.authorize(peer).await?;
+            local::qa_input_trace!(trace_operation(&request.action), ClientAuthorizeEnd);
             if let Ok(mut lease) = self.lease.lock()
                 && let Some(lease) = lease.as_mut()
             {
@@ -1972,6 +2007,7 @@ impl TerminalClient {
             }
             let monitor = self.recovery_version
                 && !matches!(request.action, Action::Attach { .. } | Action::Detach);
+            local::qa_input_trace!(trace_operation(&request.action), ClientSend);
             let bytes = match self
                 .connection
                 .exchange_until_observed(
@@ -1980,7 +2016,14 @@ impl TerminalClient {
                     deadline.into(),
                     monitor,
                     request.progress,
-                    || self.host.authorize(peer),
+                    || {
+                        local::qa_input_trace_future!(
+                            trace_operation(&request.action),
+                            ClientAuthorizeBegin,
+                            ClientAuthorizeEnd,
+                            self.host.authorize(peer)
+                        )
+                    },
                     observer,
                     handoff_on_stall,
                 )
@@ -1991,6 +2034,7 @@ impl TerminalClient {
                     return Err(Box::new(Unresponsive) as _);
                 }
             };
+            local::qa_input_trace!(trace_operation(&request.action), ClientReply);
             let mut reply: Reply = serde_json::from_slice(&bytes)?;
             if reply.version != VERSION
                 || reply.node != peer.to_string()
