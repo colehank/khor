@@ -321,3 +321,40 @@ Host's private Task admin endpoint. Initializing a store after `khor-route serve
 starts cannot upgrade the running Host; its unknown admin result is a failure.
 Only `creator-test` opts into the Task-backed exit. Existing route-only detached
 and headless fixtures retain their previous startup path and strict checks.
+
+
+## Independent ordinary Android creator UI gate
+
+Inside the existing authorized disposable GitHub-hosted API36/16KiB AVD, use the
+same frozen CLI binaries and ordinary smoke APK. Select an absent evidence root:
+
+```sh
+timeout 4m python3 -BS apps/mobile/android/ci/creator.py \
+  --bins "$QA_BINS" --apk "$APP_SMOKE_APK" --root "$NEW_EVIDENCE/android-creator-01"
+```
+
+This standalone command neither creates/reconfigures an AVD nor changes any CI
+step. Its original UI helpers keep their existing observation bounds and never
+retry a business tap or a failed hierarchy dump. A separate 180-second budget
+includes setup and owned cleanup; no existing gate or authorization lifetime is
+extended. It refuses physical targets, non-hosted contexts, pre-existing smoke
+packages and an existing root. Cleanup removes only its installed smoke package
+and fixture-owned processes/resources; success evidence is written afterwards.
+
+The **normal app UI** creates its own independent identity and Task, binds the
+original terminal, selects a real authorized GET route, supplies its path and
+confirms Start once. The app is force-stopped after the actual GET enters; the
+independent granted reader must observe the same working Run and exact HTTP
+payload while the app is absent. Terminal authority is withdrawn. The same app
+then reconnects with an explicit dial hint, uses “原任务进度” without a terminal
+grant, recovers the same Task/Run/operation and displays the exact original
+artifact/version. One GET and the original shell PID must remain. No app storage,
+identity key or journal is read or fabricated by the driver. Production-target
+absence must remain visible; this gate does not claim preparation, approval,
+publication or physical-phone continuity on Android.
+
+Pure verdict controls:
+
+```sh
+python3 -BS apps/mobile/android/ci/creator_test.py
+```
