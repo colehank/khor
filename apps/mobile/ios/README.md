@@ -364,3 +364,64 @@ journal itself does not establish remote process identity or prove non-replay.
 Use the remote transport regression suite for those invariants. Unpaired events
 may represent cancellation/failure. Remove the dev app container after exporting
 needed QA evidence. Normal builds compile out every journal call and writer.
+
+Use `bash apps/mobile/ios/build.sh device-qa` for an independent unsigned
+ordinary GUI artifact at `target/khor-ios/device-qa/KhorTerminal.app`. Development
+sign/install it through the existing device workflow. This entry enables Swift
+`KHOR_DEVICE_QA` and Rust `native,device-qa`; `device` remains unchanged. It adds
+no simulator commands, pairing shortcuts, upload or network probes.
+
+In this opt-in build, successful existing request JSON may carry `_device_qa`.
+The C structs/version/page layouts remain unchanged. Each `response` journal row
+names only a fixed operation, selected path **after that response** (`ip`, `relay`,
+`peer`, `unknown`), local successful request completion milliseconds, and whether
+it is the first successful read after open or reconnect. Reads after recovery
+reset this marker. Failed calls do not claim successful response timing.
+The sample reads the existing terminal connection's selected iroh path; it is
+not inferred from network configuration, preferred relay or TCP/QUIC RTT. It does
+not establish which path carried every byte while paths changed during a call.
+Input timing includes its existing preflight and receipt work. It is application
+completion elapsed time, never first packet latency. `first_network_packet_ms`
+remains null; top-level legacy `actual_route: unavailable` remains unchanged.
+Attach has no response body and remains unobserved. File uses a separate routing
+connection, so its selected path is explicitly unknown in this first instrument.
+No terminal path is attributed to File. Unknown also covers a missing snapshot
+or omitted diagnostic. Select/pair/authorize/routing behavior is unchanged.
+
+Metadata is best effort: if adding it would exceed the existing reply limit,
+the original successful business JSON is returned intact. QA captures scalar
+snapshots only, retains no connection and adds no requests. Ordinary builds
+compile out response capture, timing, JSON augmentation and journal consumption.
+The host selected-terminal wrapper only forwards the existing identity-free
+route evidence. No address, relay URL, identity, authorization, packet or text is
+passed into this journal. Export remains manual from the app container.
+
+Remote verification (not run in the source-only checkout):
+
+```sh
+cargo test --locked -p khor-mobile-transport --features native,device-qa device_qa_is_allowlisted_and_cannot_overflow_business_reply
+```
+
+For simulator journal controls, run `bash apps/mobile/ios/build.sh remote-device-qa-test`; these controls check fixed path decoding, 256-response
+64KiB capacity and the first-read marker after reconnect. This is separate from
+the ordinary device-qa GUI and does not constitute real-device network evidence.
+
+Diagnostic sampling is bounded independently of terminal polling. The first
+successful read after open/reconnect, a changed selected path and non-read
+operations are retained immediately. Identical subsequent reads are aggregated
+at a fixed five-second cadence; `aggregated_reads` counts suppressed samples.
+There is no timer or delayed read task: a later response emits the summary, so
+closing the view schedules no diagnostic work. Response rows occupy at most 128
+of the 256 journal slots, preserving space for lifecycle events. The MainActor
+handoff has one bounded 32-scalar mailbox and at most one queued drain; overflow
+keeps the earliest 31 pending samples and the latest sample instead of queuing
+unbounded tasks. Journal I/O retains its existing single-writer/dirty-snapshot
+coalescing. This is diagnostic sampling, not a lossless per-request trace.
+
+For File and unknown paths, Rust returns the original JSON allocation unchanged;
+known paths append only a small serialized scalar suffix, never reparse or
+serialize the business payload. Swift also skips metadata decoding for File and
+local operations. Near-limit replies still omit metadata rather than fail.
+The simulator controls cover the five-second boundary, changed path, first read,
+key operations, lifecycle reservation and mailbox bound. Normal builds compile
+out the sampler, mailbox, metadata decoder and writer.

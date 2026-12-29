@@ -75,6 +75,11 @@ def main(sim, binary, evidence):
                                   same_pid=True, one_input_effect=True, file_preview=True,
                                   revoked="cleared", file_after_restart=phase["expired_file"])))
         finally:
+            if (docs / "task-failure-kind").exists():
+                evidence.mkdir(parents=True, exist_ok=True)
+                kind = (docs / "task-failure-kind").read_text().strip()
+                if kind in {"decode", "encode", "cancelled", "terminal", "fixture"}:
+                    (evidence / "task-failure-kind").write_text(kind)
             if (docs / "task-phase.json").exists():
                 evidence.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(docs / "task-phase.json", evidence / "task-phase.json")

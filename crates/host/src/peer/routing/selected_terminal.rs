@@ -54,6 +54,11 @@ impl SelectedTerminal {
         })
     }
 
+    /// Identity-free selected-path snapshot; no additional network operation.
+    pub fn route_evidence(&self) -> khor_network::p2p::RouteEvidence {
+        self.client.route_evidence()
+    }
+
     pub fn supports_renewal(&self) -> bool {
         self.client.supports_renewal()
     }

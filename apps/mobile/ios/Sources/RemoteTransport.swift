@@ -2,13 +2,100 @@ import Foundation
 import Network
 
 #if KHOR_DEVICE_QA
+// One bounded mailbox and at most one scheduled MainActor drain. It owns only
+// scalar samples, never a RemoteClient, connection or response Data.
+final class DeviceQAInbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [DeviceQA.ResponseSample] = []
+    private var scheduled = false
+    func submit(_ sample: DeviceQA.ResponseSample) {
+        let start = lock.withLock {
+            Self.append(sample, to: &pending)
+            if scheduled { return false }
+            scheduled = true
+            return true
+        }
+        if start {
+            Task { @MainActor in
+                for item in self.take() {
+                    DeviceQA.recordResponse(item.operation, evidence: item.evidence, firstRead: item.firstRead, skipped: item.skipped)
+                }
+            }
+        }
+    }
+    static func append(_ sample: DeviceQA.ResponseSample, to buffer: inout [DeviceQA.ResponseSample]) {
+        if buffer.count == 32 { buffer.removeLast() }
+        buffer.append(sample)
+    }
+    private func take() -> [DeviceQA.ResponseSample] {
+        lock.withLock {
+            let batch = pending
+            pending.removeAll(keepingCapacity: true)
+            scheduled = false
+            return batch
+        }
+    }
+}
 /// Development builds only. Fixed vocabulary; never accepts payloads or identifiers.
 @MainActor
 enum DeviceQA {
     enum Event: String, Codable, Sendable { case pathChanged, inactive, foreground, opening, attached,
         reconnecting, recovered, inputDispatch, receiptChecking, receiptConfirmed, receiptUnknown,
-        fileStarted, fileCompleted, revoked }
-    struct Row: Codable, Sendable { let event: Event; let elapsed_ms: UInt64 }
+        fileStarted, fileCompleted, revoked, response }
+    enum Operation: String, Codable, Sendable { case read, input, receipt, file, reconnect, suspend, detach }
+    struct ReadTracker: Sendable {
+        private var waiting = true
+        mutating func completed(_ operation: Operation) -> Bool {
+            let first = operation == .read && waiting
+            if operation == .reconnect { waiting = true }
+            if operation == .read { waiting = false }
+            return first
+        }
+    }
+    struct ReadSampler: Sendable {
+        private var path: String? = nil
+        private var last: UInt64 = 0
+        private var skipped: UInt64 = 0
+        mutating func accept(_ operation: Operation, path current: String, first: Bool, now: UInt64) -> UInt64? {
+            if operation == .read && !first && path == current && now >= last && now - last < 5000 {
+                skipped = min(skipped, UInt64.max - 1) + 1
+                return nil
+            }
+            let count = skipped
+            skipped = 0
+            path = current
+            last = now
+            return count
+        }
+    }
+    struct ResponseSample: Sendable {
+        let operation: Operation
+        let evidence: Evidence?
+        let firstRead: Bool
+        let skipped: UInt64
+    }
+    nonisolated static let inbox = DeviceQAInbox()
+    struct Evidence: Decodable, Sendable {
+        enum Path: String, Decodable, Sendable { case ip, relay, peer, unknown }
+        let selected_path_after_response: Path
+        let successful_response_ms: UInt64
+    }
+    struct Row: Codable, Sendable {
+        let event: Event; let elapsed_ms: UInt64
+        var operation: Operation? = nil
+        var selected_path_after_response: String? = nil
+        var successful_response_ms: UInt64? = nil
+        var first_read: Bool? = nil
+        var aggregated_reads: UInt64? = nil
+    }
+    static func recordResponse(_ operation: Operation, evidence: Evidence?, firstRead: Bool, skipped: UInt64) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        append(Row(event: .response, elapsed_ms: (now >= origin ? now - origin : 0) / 1_000_000,
+                   operation: operation, selected_path_after_response: evidence?.selected_path_after_response.rawValue ?? "unknown",
+                   successful_response_ms: evidence?.successful_response_ms, first_read: firstRead, aggregated_reads: skipped), to: &rows)
+        dirty = true
+        flush()
+    }
     struct Document: Encodable, Sendable {
         let schema = 1
         let actual_route = "unavailable"
@@ -50,12 +137,41 @@ enum DeviceQA {
     }
 #if KHOR_REMOTE_TEST && targetEnvironment(simulator)
     static func checkSchemaAndRotation() throws {
+        var sampler = ReadSampler()
+        guard sampler.accept(.read, path: "ip", first: true, now: 0) == 0,
+              sampler.accept(.read, path: "ip", first: false, now: 4999) == nil,
+              sampler.accept(.read, path: "ip", first: false, now: 5000) == 1,
+              sampler.accept(.read, path: "relay", first: false, now: 5001) == 0,
+              sampler.accept(.read, path: "relay", first: true, now: 5002) == 0,
+              sampler.accept(.input, path: "relay", first: false, now: 5003) == 0
+        else { throw TerminalError.invalidFrame }
+        var protected: [Row] = [Row(event: .recovered, elapsed_ms: 0)]
+        var mailbox: [ResponseSample] = []
+        for _ in 0..<10000 {
+            append(Row(event: .response, elapsed_ms: 1), to: &protected)
+            DeviceQAInbox.append(ResponseSample(operation: .read, evidence: nil, firstRead: false, skipped: 0), to: &mailbox)
+        }
+        guard protected.count == 129, protected.first?.event == .recovered, mailbox.count == 32
+        else { throw TerminalError.invalidFrame }
+        var tracker = ReadTracker()
+        guard !tracker.completed(.receipt), tracker.completed(.read), !tracker.completed(.read),
+              !tracker.completed(.reconnect), !tracker.completed(.file), tracker.completed(.read)
+        else { throw TerminalError.invalidFrame }
         var sample: [Row] = []
         for index in 0..<300 {
             append(Row(event: index == 299 ? .recovered : .opening, elapsed_ms: UInt64(index)), to: &sample)
         }
         guard sample.count == 256, sample.first?.elapsed_ms == 44,
               sample.last?.event == .recovered else { throw TerminalError.invalidFrame }
+        let responseRows = (0..<256).map { index in
+            Row(event: .response, elapsed_ms: UInt64.max, operation: .reconnect,
+                selected_path_after_response: "unknown", successful_response_ms: UInt64.max, first_read: index == 255)
+        }
+        guard try JSONEncoder().encode(Document(events: responseRows)).count < 65536 else { throw TerminalError.invalidFrame }
+        let known = Data("{\"selected_path_after_response\":\"ip\",\"successful_response_ms\":12}".utf8)
+        guard try JSONDecoder().decode(Evidence.self, from: known).selected_path_after_response == .ip else { throw TerminalError.invalidFrame }
+        let forbidden = Data("{\"selected_path_after_response\":\"address\",\"successful_response_ms\":12}".utf8)
+        if let _ = try? JSONDecoder().decode(Evidence.self, from: forbidden) { throw TerminalError.invalidFrame }
         let data = try JSONEncoder().encode(Document(events: sample))
         let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard decoded?["actual_route"] as? String == "unavailable",
@@ -65,6 +181,8 @@ enum DeviceQA {
     }
 #endif
     private static func append(_ row: Row, to buffer: inout [Row]) {
+        if row.event == .response, buffer.filter({ $0.event == .response }).count >= 128,
+           let oldest = buffer.firstIndex(where: { $0.event == .response }) { buffer.remove(at: oldest) }
         buffer.append(row)
         if buffer.count > 256 { buffer.removeFirst(buffer.count - 256) }
     }
