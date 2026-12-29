@@ -104,7 +104,8 @@ pub enum TaskAction {
     },
 }
 impl TaskAction {
-    /// Only client-side Task binding operations are enabled on Windows.
+    /// Windows action files are restricted to client-side Task binding.
+    /// The read-only result command never accepts an action file.
     #[cfg(windows)]
     pub fn terminal_file(path: &Path, target: &str) -> Result<Self> {
         use khor_protocol::private_records;

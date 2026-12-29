@@ -162,6 +162,9 @@ def verify(route_bin, task_bin, interposer, parent):
             assert rpc({'op':'revise','task':task,'revision':1,'request':request,
                         'definition':change}, caller=d)['state'] == 'denied'
         check_read_only('progress-only')
+        restricted = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'], '0')
+        assert restricted['run']['state'] == 'confirmed'
+        assert restricted['body']['state'] == 'denied' and restricted['body']['value'] is None
         visibility = {'op':'body_check','reference':reference}
         assert rpc(visibility, caller=d)['state'] == 'denied'
         confirmed({'op':'body_grant','reference':reference,'device':did,'ttl_seconds':30}, True)
