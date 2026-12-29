@@ -69,7 +69,22 @@ impl Lab {
     }
 
     fn gateway(&self) -> PeerHost {
-        self.admin().with_peer_relay().unwrap()
+        // CheckIo shuts down in the background, retaining both owner locks until
+        // even idle pool threads have exited. Drop is not a completion barrier.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            match self.admin().with_peer_relay() {
+                Ok(gateway) => return gateway,
+                Err(error) if terminal::contended(error.as_ref()) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "gateway owner did not drain: {error}"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("gateway restart failed: {error}"),
+            }
+        }
     }
 
     fn grant(&self) -> Result<GrantInfo> {
