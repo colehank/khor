@@ -76,6 +76,7 @@ struct Launch {
     version: u32,
     store: PathBuf,
     network: bool,
+    public_relay: Option<String>,
     selection: Open,
     epoch: Option<u64>,
 }
@@ -143,17 +144,37 @@ fn reserve() -> Result<u64, i32> {
 fn configuration(
     version: u32,
     store: &std::path::Path,
-    use_network: bool,
+    route: Option<(&str, &str)>,
+    expected_file: Option<bool>,
+    public_relay: Option<&str>,
 ) -> Result<NetworkConfig, i32> {
     if version != 1 || !store.is_absolute() || tokio::runtime::Handle::try_current().is_ok() {
         return Err(MALFORMED);
     }
-    let network = if use_network {
-        NetworkConfig::load(&store.join("network.json")).map_err(|_| REJECTED)?
-    } else {
-        NetworkConfig::default()
+    let Some(addresses) = route else {
+        // Removing a pairing locally remains possible with invalid infrastructure.
+        return public_relay
+            .is_none()
+            .then(NetworkConfig::default)
+            .ok_or(REJECTED);
     };
-    Ok(network)
+    let path = store.join("network.json");
+    let installed = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        _ => return Err(REJECTED),
+    };
+    if expected_file.is_some_and(|expected| installed != expected) {
+        return Err(REJECTED);
+    }
+    match (installed, public_relay) {
+        (true, None) => NetworkConfig::load(&path).map_err(|_| REJECTED),
+        (false, None) => Ok(NetworkConfig::default()),
+        (false, Some(origin)) if addresses == ("relay", "relay") => {
+            NetworkConfig::public_relay_only(origin).map_err(|_| REJECTED)
+        }
+        _ => Err(REJECTED),
+    }
 }
 
 fn worker() -> Result<Runtime, i32> {
@@ -225,6 +246,7 @@ fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
 struct DirectoryRequest {
     version: u32,
     store: PathBuf,
+    public_relay: Option<String>,
     action: super::directory::Action,
 }
 
@@ -232,15 +254,17 @@ fn directory(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
     let DirectoryRequest {
         version,
         store,
+        public_relay,
         action,
     } = request.parse()?;
-    let with_network = action.network()
-        && store
-            .join("network.json")
-            .try_exists()
-            .map_err(|_| REJECTED)?;
     let _slot = Slot::take()?;
-    let network = configuration(version, &store, with_network)?;
+    let network = configuration(
+        version,
+        &store,
+        action.route(),
+        None,
+        public_relay.as_deref(),
+    )?;
     let runtime = worker()?;
     let id = reserve()?;
     let result = runtime
@@ -446,6 +470,59 @@ pub extern "C" fn khor_transport_close(handle: u64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fresh_install_never_substitutes_a_public_relay_for_private_policy() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        fs::set_permissions(store, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = store.join("network.json");
+        let origin = Some("https://relay.example");
+        let relay = Some(("relay", "relay"));
+        let direct = Some(("127.0.0.1:0", "127.0.0.1:2222"));
+        let setup = |route, file, url| configuration(1, store, route, file, url);
+        let reject = |result| assert!(matches!(result, Err(REJECTED)));
+        let first = setup(relay, None, origin).unwrap();
+        assert_eq!(first.mode(), "relay_only");
+        assert!(first.same_configuration(&setup(relay, Some(false), origin).unwrap()));
+        let changed = setup(relay, Some(false), Some("https://other.example")).unwrap();
+        assert!(!first.same_configuration(&changed));
+        assert_eq!(setup(direct, None, None).unwrap().mode(), "direct_private");
+        reject(setup(direct, None, origin));
+        reject(setup(None, None, origin));
+        reject(setup(relay, Some(true), None));
+        reject(setup(
+            relay,
+            Some(false),
+            Some("https://relay.example/?key=secret"),
+        ));
+
+        fs::write(
+            &path,
+            br#"{"mode":"relay_only","relay_url":"https://private.example/"}"#,
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let private = setup(relay, None, None).unwrap();
+        assert!(!private.same_configuration(&first));
+        assert!(private.same_configuration(&setup(relay, Some(true), None).unwrap()));
+        for file in [None, Some(true), Some(false)] {
+            reject(setup(relay, file, origin));
+        }
+        reject(setup(direct, Some(false), None));
+        fs::write(&path, br#"{"mode":"disabled"}"#).unwrap();
+        reject(setup(relay, None, origin));
+        reject(setup(direct, None, None));
+        assert!(setup(None, None, None).is_ok());
+        fs::remove_file(&path).unwrap();
+        symlink(store.join("absent"), &path).unwrap();
+        reject(setup(relay, None, origin));
+        reject(setup(direct, Some(false), None));
+    }
+
     #[test]
     fn admission_is_bounded_and_released_on_drop() {
         let slots: Vec<_> = (0..MAX_CLIENTS).map(|_| Slot::take().unwrap()).collect();

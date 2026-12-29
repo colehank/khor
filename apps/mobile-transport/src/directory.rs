@@ -57,11 +57,13 @@ pub(super) enum Action {
 }
 
 impl Action {
-    pub(super) fn network(&self) -> bool {
-        matches!(
-            self,
-            Self::Preview { .. } | Self::Catalog { .. } | Self::Review { .. }
-        )
+    pub(super) fn route(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Preview { bind, hint, .. }
+            | Self::Catalog { bind, hint, .. }
+            | Self::Review { bind, hint, .. } => Some((bind, hint)),
+            _ => None,
+        }
     }
 }
 

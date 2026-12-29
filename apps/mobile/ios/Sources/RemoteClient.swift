@@ -8,6 +8,12 @@ struct Selection: Codable, Equatable {
     let bind, hint: String
     let file: FileTarget?
     var task: TaskBinding?
+    // Never import a public service from stored selection files. A fresh
+    // explicit choice goes on the outer launch envelope only.
+    var publicRelay: String?
+    private enum CodingKeys: String, CodingKey {
+        case actor, node, session, generation, attachment, write, bind, hint, file, task
+    }
     struct FileTarget: Codable, Equatable { let resource, generation: String }
 }
 
@@ -15,6 +21,7 @@ struct Launch: Encodable {
     let version = Int(KHOR_TRANSPORT_VERSION)
     let store: String
     let network: Bool
+    let public_relay: String?
     let selection: Selection
     let epoch: UInt64?
 
@@ -23,6 +30,7 @@ struct Launch: Encodable {
         let device = URL.applicationSupportDirectory.appendingPathComponent("device", isDirectory: true)
         store = device.path
         network = FileManager.default.fileExists(atPath: device.appendingPathComponent("network.json").path)
+        public_relay = selection.publicRelay
         self.selection = selection
     }
 }
