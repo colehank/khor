@@ -163,6 +163,10 @@ private func runRecoveryControls() async throws {
     guard await backend.reconnects == 3, session.binding != nil,
           controller.canvas.viewport?.cells.map(\.text).joined().contains("history") == true
     else { throw TerminalError.disconnected }
+    let recovering = session.binding
+    link.pathChanged()
+    link.pathChanged()
+    guard session.binding == recovering else { throw TerminalError.staleBinding }
     await backend.restore()
     // A Wi-Fi/cellular path change must recover an exhausted retry budget
     // without asking the user to retry or sending either input again.

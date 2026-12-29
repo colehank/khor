@@ -74,7 +74,9 @@ final class RemoteTransport: TerminalTransport {
             // Preserve the binding and any unresolved input receipt.
             retryCount = 0
             retryRequested = true
-            session.revalidate()
+            // An in-flight recovery already owns the suspended proof. Do not
+            // retire its binding or request a second Suspend.
+            if session.state != .reconnecting { session.revalidate() }
             pause?.cancel()
         }
         else if status == .unavailable { retry() }
