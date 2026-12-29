@@ -96,8 +96,46 @@ def key_node(xml, keyboard, label):
 
 
 def require_ime_owner(method, keyboard):
-    if not re.search(r'\bmCurMethodId=' + re.escape(keyboard) + r'(?:\s|$)', method):
+    # Android 16 dumps per-user BindingController state. Selected is settings,
+    # mCurId is the actual bound IME; never substitute one for the other or
+    # match a history/client/other-user field elsewhere in the large dump.
+    lines = [line.rstrip() for line in method.splitlines()]
+    users = [match.group(1) for line in lines
+             if (match := re.fullmatch(r'  mCurrentImeUserId=([0-9]+)', line))]
+    if len(users) != 1: fail('ime-user-unconfirmed')
+    headers = [(index, match.group(1)) for index, line in enumerate(lines)
+               if (match := re.fullmatch(r'  UserId=([0-9]+)', line))]
+    matches = [(start, headers[index + 1][0] if index + 1 < len(headers) else len(lines))
+               for index, (start, user) in enumerate(headers) if user == users[0]]
+    if len(matches) != 1: fail('ime-user-unconfirmed')
+    start, end = matches[0]
+    section = lines[start + 1:end]
+    controllers = [index for index, line in enumerate(section) if line == '    mBindingController:']
+    if len(controllers) != 1: fail('ime-binding-unconfirmed')
+    fields = {}
+    for line in section[controllers[0] + 1:]:
+        if not line.startswith('      '): break
+        match = re.fullmatch(r'      (mSelectedMethodId|mCurId|mHasMainConnection|mCurMethod)=(\S+)', line)
+        if match:
+            key, value = match.groups()
+            if key in fields: fail('ime-binding-ambiguous')
+            fields[key] = value
+    if set(fields) != {'mSelectedMethodId', 'mCurId', 'mHasMainConnection', 'mCurMethod'}:
+        fail('ime-binding-unconfirmed')
+    if fields['mHasMainConnection'] != 'true' or fields['mCurMethod'] == 'null' or fields['mCurId'] == 'null':
+        fail('ime-binding-unconfirmed')
+    if fields['mSelectedMethodId'] != keyboard or fields['mCurId'] != keyboard:
         fail('ime-ownership')
+
+
+def tap_ime_key(adb, focused, live, snapshot, xml, keyboard, label):
+    x, y = key_node(xml, keyboard.split('/')[0], label)
+    # Window enumeration can take time. Recheck the actual host/connection and
+    # bound IME after selecting a hit box and immediately before its real tap.
+    focused()
+    if not live(snapshot()): fail('ime-connection-changed')
+    require_ime_owner(adb('shell', 'dumpsys', 'input_method'), keyboard)
+    adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
 
 
 def main():
@@ -202,8 +240,7 @@ def main():
             method = adb('shell', 'dumpsys', 'input_method')
             require_ime_owner(method, keyboard)
             if key == 'space': before_separator = snapshot()['bytes']
-            x, y = key_node(hierarchy(), keyboard_package, key)
-            adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
+            tap_ime_key(adb, focused, live, snapshot, hierarchy(), keyboard, key)
         mark('exact-submission')
         committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
         mark('home-stop')

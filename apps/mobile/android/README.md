@@ -414,6 +414,21 @@ reviewed v2 reference-only run has its own six-minute budget, including fixed
 weaken that reference-copy control, the original four-minute workbench gate or
 its waits.
 
+The #167 API 36 run reached `tap-a` and failed `ime-ownership` before its first
+key tap. The old matcher expected `mCurMethodId`. Android 16's
+[BindingController dump](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/inputmethod/InputMethodBindingController.java)
+instead distinguishes selected configuration (`mSelectedMethodId`) from the
+currently bound IME (`mCurId`). The gate now checks the unique current IME user's
+bounded `mBindingController` section, requiring both IDs to match the previously
+verified system IME, a main connection and a non-null invoker. Selected-only,
+other-user, history, null, missing and ambiguous evidence fail closed. No legacy
+field fallback is used. Fixed labels distinguish user/binding evidence missing,
+binding ambiguity and actual ownership mismatch, without printing components.
+After selecting a real key hit box, host focus, live connection and binding are
+checked again before touching it. A change prevents the touch. Fourteen synthetic
+controls pass without ADB; actual image layout and keyboard accessibility still
+require the hosted run. The existing two-minute IME budget is unchanged.
+
 
 ### Native system-network hints
 

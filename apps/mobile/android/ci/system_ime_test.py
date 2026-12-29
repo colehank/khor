@@ -4,7 +4,7 @@ sys.dont_write_bytecode = True
 import unittest
 import subprocess
 from pathlib import Path
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe, require_ime_owner
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe, require_ime_owner, tap_ime_key
 
 
 class SystemImeControls(unittest.TestCase):
@@ -29,6 +29,79 @@ class SystemImeControls(unittest.TestCase):
         state = self.ime_state(current='other.keyboard/.IME') + '  mCurMethodId=system.keyboard/.LatinIME\n'
         with self.assertRaises(EvidenceFailure):
             require_ime_owner(state, 'system.keyboard/.LatinIME')
+
+    def test_selected_setting_without_actual_binding_never_proves_ownership(self):
+        state = self.ime_state()
+        for changed in (state.replace('      mCurId=system.keyboard/.LatinIME\n', ''),
+                        state.replace('mCurId=system.keyboard/.LatinIME', 'mCurId=null'),
+                        state.replace('mHasMainConnection=true', 'mHasMainConnection=false'),
+                        state.replace('mCurMethod=synthetic-bound-invoker', 'mCurMethod=null'),
+                        state.replace('    mBindingController:', '    unsupported:'),
+                        '  mCurMethodId=system.keyboard/.LatinIME\n'):
+            with self.subTest(state=changed), self.assertRaises(EvidenceFailure) as caught:
+                require_ime_owner(changed, 'system.keyboard/.LatinIME')
+            self.assertIn(caught.exception.label, {'ime-user-unconfirmed', 'ime-binding-unconfirmed'})
+
+    def test_only_current_user_and_unique_controller_can_supply_the_binding(self):
+        state = self.ime_state()
+        for changed in (self.ime_state(user='10'),
+                        state + '  mCurrentImeUserId=10\n',
+                        state + '  UserId=0\n    mBindingController:\n',
+                        state.replace('      mCurId=', '      mCurId=system.keyboard/.LatinIME\n      mCurId='),
+                        state.replace('    mCurClient=', '    mBindingController:\n    mCurClient=')):
+            with self.subTest(state=changed), self.assertRaises(EvidenceFailure):
+                require_ime_owner(changed, 'system.keyboard/.LatinIME')
+        # The actual current user may be nonzero. Other user state cannot
+        # override the uniquely selected user's bounded controller section.
+        other = self.ime_state(current='other.keyboard/.IME', selected='other.keyboard/.IME', user='10')
+        other = other.split('  UserId=')[1]
+        require_ime_owner(state + '  UserId=' + other, 'system.keyboard/.LatinIME')
+        require_ime_owner(self.ime_state(user='10').replace('mCurrentImeUserId=0', 'mCurrentImeUserId=10'),
+                          'system.keyboard/.LatinIME')
+
+    def test_last_moment_focus_connection_or_bound_ime_change_prevents_touch(self):
+        xml = '<hierarchy>' + self.node() + '</hierarchy>'
+        for changed in ('none', 'focus', 'connection', 'binding'):
+            calls = []
+            def adb(*args):
+                calls.append(args)
+                if args == ('shell', 'dumpsys', 'input_method'):
+                    return self.ime_state(current='other.keyboard/.IME' if changed == 'binding' else 'system.keyboard/.LatinIME')
+                return ''
+            def focus():
+                calls.append(('focus',))
+                if changed == 'focus': raise EvidenceFailure('activity-focus')
+            def snapshot():
+                calls.append(('connection',))
+                return changed != 'connection'
+            try:
+                tap_ime_key(adb, focus, bool, snapshot, xml, 'system.keyboard/.LatinIME', 'a')
+            except EvidenceFailure:
+                self.assertNotEqual(changed, 'none')
+            else:
+                self.assertEqual(changed, 'none')
+            taps = [call for call in calls if call[:4] == ('shell', 'input', 'touchscreen', 'tap')]
+            self.assertEqual(len(taps), 1 if changed == 'none' else 0)
+            if taps:
+                self.assertEqual(calls, [('focus',), ('connection',), ('shell', 'dumpsys', 'input_method'),
+                                         ('shell', 'input', 'touchscreen', 'tap', '20', '30')])
+
+    def test_history_and_outside_fields_cannot_supply_missing_controller_data(self):
+        state = self.ime_state().replace('      mCurId=system.keyboard/.LatinIME\n', '')
+        for suffix in ('      mCurId=system.keyboard/.LatinIME\n',
+                       '  mStartInputHistory:\n      mCurId=system.keyboard/.LatinIME\n',
+                       '    mCurMethodId=system.keyboard/.LatinIME\n'):
+            with self.subTest(suffix=suffix), self.assertRaises(EvidenceFailure):
+                require_ime_owner(state + suffix, 'system.keyboard/.LatinIME')
+
+    def test_ownership_failure_taxonomy_never_contains_component_or_raw_dump(self):
+        for state, expected in (('', 'ime-user-unconfirmed'),
+                                (self.ime_state().replace('mCurId=system.keyboard/.LatinIME', 'mCurId=null'), 'ime-binding-unconfirmed'),
+                                (self.ime_state(current='other.keyboard/.IME'), 'ime-ownership'),
+                                (self.ime_state().replace('      mCurId=', '      mCurId=system.keyboard/.LatinIME\n      mCurId='), 'ime-binding-ambiguous')):
+            with self.subTest(expected=expected), self.assertRaises(EvidenceFailure) as caught:
+                require_ime_owner(state, 'system.keyboard/.LatinIME')
+            self.assertEqual(caught.exception.label, expected)
 
     def test_physical_and_implicit_targets_are_rejected(self):
         emulator_only('emulator-5554')
