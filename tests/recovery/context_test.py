@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 from suite import failure_context
 if not __debug__:raise RuntimeError('run without -O')
 os.umask(0o077)
@@ -34,4 +35,7 @@ value.update(phase='DO_NOT_PUBLISH',error='DO_NOT_PUBLISH',control_pongs=True,ud
 summary=failure_context(root)
 assert all(key not in summary for key in ['phase','error','control_pongs','udp_drops','initial_input_ok','initial_input_state','initial_receipt_queries','initial_confirmation_ms','startup_input_submissions'])
 assert 'DO_NOT_PUBLISH' not in json.dumps(summary)
+# Run the bootstrap evidence regressions through this existing CI entry point.
+# A separate process keeps unittest discovery isolated and propagates failure.
+subprocess.run([sys.executable, '-B', '-S', str(Path(__file__).with_name('case_runner_test.py'))], check=True)
 print(json.dumps({'failure_context':True,'private_and_untrusted_fields_removed':True,'original_checks_unchanged':True}))
