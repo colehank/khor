@@ -100,8 +100,8 @@ struct Workspace {
     grants: BTreeMap<String, Grant>,
 }
 
-#[derive(Clone)]
 struct Lease {
+    _slot: tokio::sync::OwnedSemaphorePermit,
     peer: String,
     workspace: String,
     resource: String,
@@ -159,6 +159,10 @@ fn document_target(node: &str, resource: &str, generation: &str) -> Result<Docum
 }
 
 impl ZedRegistry {
+    pub(in crate::peer) fn lease_capacity() -> Arc<Semaphore> {
+        Arc::new(Semaphore::new(MAX_LEASES))
+    }
+
     fn restore(
         &mut self,
         publication: crate::peer::catalog::sources::WorkspacePublication,
@@ -251,10 +255,19 @@ impl ZedRegistry {
         Ok((&workspace.source, grant))
     }
 
-    fn open(&mut self, peer: DeviceId, request: &ZedWorkspaceOpen) -> Result<ZedWorkspaceDocument> {
+    fn open(
+        &mut self,
+        slots: &Arc<Semaphore>,
+        peer: DeviceId,
+        request: &ZedWorkspaceOpen,
+    ) -> Result<ZedWorkspaceDocument> {
         check_version(request.version)?;
         let (workspace_id, path) = parse_resource(&request.resource)?;
         let (source, grant) = self.authorization(peer, workspace_id, &request.generation)?;
+        let slot = slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "Zed workspace lease capacity")?;
         let git =
             GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}"))?;
         let target = document_target(&request.node, path, &request.generation)?;
@@ -267,13 +280,11 @@ impl ZedRegistry {
         if grant.until <= SystemTime::now() {
             return invalid("Zed workspace grant expired");
         }
-        if self.leases.len() >= MAX_LEASES {
-            return invalid("Zed workspace lease capacity");
-        }
         let lease = khor_protocol::token()?;
         self.leases.insert(
             lease.clone(),
             Lease {
+                _slot: slot,
                 peer: peer.to_string(),
                 workspace: workspace_id.to_owned(),
                 resource: request.resource.clone(),
@@ -451,7 +462,8 @@ impl PeerHost {
         request: ZedWorkspaceOpen,
     ) -> Result<ZedWorkspaceDocument> {
         check_node(&request.node, self.id)?;
-        self.zed_registry(true)?.open(peer, &request)
+        self.zed_registry(true)?
+            .open(&self.zed_slots, peer, &request)
     }
 
     pub(super) fn zed_save(
@@ -550,6 +562,7 @@ mod durable_tests {
             .lock()
             .unwrap()
             .open(
+                &restarted.zed_slots,
                 visitor.id(),
                 &ZedWorkspaceOpen {
                     version: ZED_WORKSPACE_VERSION,
@@ -561,17 +574,20 @@ mod durable_tests {
             )
             .unwrap();
         assert_eq!(opened.content, "persisted\n");
+        assert_eq!(restarted.zed_slots.available_permits(), MAX_LEASES - 1);
         drop(service);
 
         restarted
             .revoke_zed_workspace("persisted", Some(visitor.id()))
             .unwrap();
+        assert_eq!(restarted.zed_slots.available_permits(), MAX_LEASES);
         assert!(
             restarted
                 .zed_workspaces
                 .lock()
                 .unwrap()
                 .open(
+                    &restarted.zed_slots,
                     visitor.id(),
                     &ZedWorkspaceOpen {
                         version: ZED_WORKSPACE_VERSION,

@@ -361,6 +361,10 @@ impl PeerHost {
             return error("routing is not enabled");
         }
         self.authorize(peer).await?;
+        // Each authenticated connection owns its document leases. The global
+        // admission limit remains shared across all peers and connections.
+        let mut session = self.clone();
+        session.zed_workspaces = Arc::default();
         let mut jobs = tokio::task::JoinSet::new();
         for _ in 0..128 {
             let (send, recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
@@ -368,7 +372,7 @@ impl PeerHost {
                 continue;
             };
             self.network.check_connection(connection)?;
-            let host = self.clone();
+            let host = session.clone();
             jobs.spawn(async move {
                 let _permit = permit;
                 host.routing_http_io(peer, QuicIo { recv, send }).await;
@@ -497,9 +501,8 @@ impl RoutingClient {
         }
         Ok(reply)
     }
-    /// Release the server-side lease. Dropping the RoutingClient does not
-    /// implicitly release independent document leases, so callers can make
-    /// cleanup explicit and observable.
+    /// Await explicit owner confirmation of lease release. The server also
+    /// drops outstanding leases when the authenticated connection ends.
     pub async fn zed_release(&self, request: ZedWorkspaceRelease) -> Result<()> {
         if request.version != ZED_WORKSPACE_VERSION
             || request.node != self.connection.remote_id().to_string()

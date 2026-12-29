@@ -149,3 +149,79 @@ async fn pairing_again_does_not_restore_workspace_authority() {
     client.zed_open(request).await.unwrap();
     lab.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_opening_connection_can_use_a_lease() {
+    let (lab, first, request) = setup(false).await;
+    let doc = first.zed_open(request.clone()).await.unwrap();
+    let second = connect(&lab).await;
+    let diff = ZedWorkspaceDiff {
+        version: doc.version,
+        node: doc.node,
+        resource: doc.resource,
+        generation: doc.generation,
+        lease: doc.lease,
+    };
+    assert!(second.zed_diff(diff.clone()).await.is_err());
+    first.zed_diff(diff.clone()).await.unwrap();
+    drop(first);
+    assert!(second.zed_diff(diff).await.is_err());
+    second.zed_open(request).await.unwrap();
+    lab.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_adapter_preserves_drafts_and_diffs_only_the_executor_file() {
+    use khor_host::peer::routing::RoutingZedWorkspace;
+    use khor_workbench::{
+        editor::{BufferState, DocumentTarget, RemoteUpdate},
+        zed::AsyncZedAdapter,
+    };
+    let (lab, client, request) = setup(false).await;
+    let repository = lab._root.path().join("repository");
+    let file = repository.join("one");
+    assert!(
+        Command::new("git")
+            .args(["add", "one"])
+            .current_dir(&repository)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let target = DocumentTarget::new(request.node, request.resource, request.generation).unwrap();
+    let mut view = AsyncZedAdapter::open(RoutingZedWorkspace::new(client), target, true)
+        .await
+        .unwrap();
+    view.edit("draft\n".into()).unwrap();
+    fs::write(&file, "changed elsewhere").unwrap();
+    assert!(view.save().await.is_err());
+    assert_eq!(view.refresh().await.unwrap(), RemoteUpdate::Conflict);
+    assert_eq!(view.buffer().content(), "draft\n");
+    assert_eq!(
+        view.buffer().conflict().unwrap().content,
+        "changed elsewhere"
+    );
+    view.keep_local().unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "changed elsewhere");
+    fs::write(&file, "second edit").unwrap();
+    assert!(view.save().await.is_err());
+    assert_eq!(view.refresh().await.unwrap(), RemoteUpdate::Conflict);
+    view.accept_remote().unwrap();
+    assert_eq!(view.buffer().content(), "second edit");
+    view.edit("confirmed\n".into()).unwrap();
+    view.save().await.unwrap();
+    assert_eq!(view.buffer().state(), BufferState::Clean);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "confirmed\n");
+    let diff = Command::new("git")
+        .args(["diff", "--", "one"])
+        .current_dir(&repository)
+        .output()
+        .unwrap();
+    assert!(diff.status.success());
+    assert_eq!(view.diff().await.unwrap().as_bytes(), diff.stdout);
+    view.close().await.unwrap();
+    view.close().await.unwrap();
+    assert_eq!(view.buffer().state(), BufferState::Closed);
+    assert!(view.diff().await.is_err());
+    lab.close().await;
+}
