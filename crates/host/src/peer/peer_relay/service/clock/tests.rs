@@ -244,7 +244,9 @@ fn issuance_refuses_a_legacy_owner_or_invalid_evidence_and_preserves_revoke() {
 #[test]
 fn restart_waits_for_both_owner_locks_without_admitting_a_second_instance() {
     let lab = Lab::new();
-    let mut owner = Some(Arc::new(super::super::GatewayOwner::acquire(&lab.admin().store).unwrap()));
+    let mut owner = Some(Arc::new(
+        super::super::GatewayOwner::acquire(&lab.admin().store).unwrap(),
+    ));
     let error = match lab.admin().with_peer_relay() {
         Ok(_) => panic!("second gateway acquired a live owner"),
         Err(error) => error,
@@ -260,7 +262,9 @@ fn restart_waits_for_both_owner_locks_without_admitting_a_second_instance() {
     assert_eq!(attempts, 1);
     assert!(lab.admin().store.peer_relay_gateway_lock().is_err());
     assert!(lab.admin().store.peer_relay_clock_lock().is_err());
-    assert!(!terminal::contended(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
+    assert!(!terminal::contended(&std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied
+    )));
     drop(gateway);
     let _restarted = lab.restart_gateway();
 }
