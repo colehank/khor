@@ -347,6 +347,27 @@ public final class WorkbenchActivity extends MobileScreen {
         perform("正在核实任务", (client, epoch) -> store.inspect(client, epoch, row), this::showTask);
     }
 
+    /** One process-wide cleanup; no Activity or Task is retained. */
+    static final class ReferenceClipboard {
+        private static final Handler timer = new Handler(android.os.Looper.getMainLooper());
+        private static Runnable pending;
+        static boolean matches(long expected, long current, String expectedText, CharSequence currentText) {
+            return expected >= 0 && expected == current && currentText != null && expectedText.contentEquals(currentText);
+        }
+        static void expire(android.content.ClipboardManager clipboard, String text, long stamp) {
+            if (pending != null) timer.removeCallbacks(pending);
+            pending = () -> {
+                pending = null;
+                android.content.ClipDescription description = clipboard.getPrimaryClipDescription();
+                android.content.ClipData data = clipboard.getPrimaryClip();
+                if (description != null && data != null && data.getItemCount() == 1
+                        && matches(stamp, description.getTimestamp(), text, data.getItemAt(0).getText()))
+                    clipboard.clearPrimaryClip();
+            };
+            timer.postDelayed(pending, 60_000);
+        }
+    }
+
     private void showTask(MobileTask.State task) {
         returnTo = () -> inspect(task.locator);
         page("任务", this::taskList);
@@ -372,13 +393,7 @@ public final class WorkbenchActivity extends MobileScreen {
                 clipboard.setPrimaryClip(clip);
                 android.content.ClipDescription written = clipboard.getPrimaryClipDescription();
                 long stamp = written == null ? -1 : written.getTimestamp();
-                new Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                    android.content.ClipDescription currentClip = clipboard.getPrimaryClipDescription();
-                    android.content.ClipData currentData = clipboard.getPrimaryClip();
-                    if (stamp >= 0 && currentClip != null && currentClip.getTimestamp() == stamp
-                            && currentData != null && currentData.getItemCount() == 1
-                            && text.contentEquals(currentData.getItemAt(0).getText())) clipboard.clearPrimaryClip();
-                }, 60_000);
+                ReferenceClipboard.expire(clipboard, text, stamp);
             });
         });
         MobileTask store = tasks;
