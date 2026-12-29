@@ -176,6 +176,19 @@ def automation_target(row, request, *, emit=True):
     return ((key[0] + key[2]) // 2, (key[1] + key[3]) // 2)
 
 
+def prepare_editor(query, request, deadline, *, clock=time.monotonic, pause=time.sleep):
+    """Wait for the observer's editor tree using the existing absolute budget."""
+    while clock() < deadline:
+        row = query()
+        if clock() >= deadline: break
+        if (isinstance(row, dict) and row.get('request') == request and
+                row.get('status') in ('editor-window-missing', 'editor-node-missing', 'observer-tree-busy')):
+            pause(min(.15, max(0, deadline - clock())))
+            continue
+        return automation_target(row, request)
+    fail('editor-readiness-timeout')
+
+
 def geometry_proof(row):
     mode = row.get('geometry_mode', 'public-text-entry')
     if mode == 'public-text-entry':
@@ -612,7 +625,7 @@ def main():
             fail('activity-focus')
     def tap_editor(request='editor'):
         focused()
-        x, y = automation_target(observer(request), request)
+        x, y = prepare_editor(lambda: (focused(), observer(request))[1], request, deadline)
         focused()
         adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
     mark('install-owned-probe')
