@@ -408,11 +408,15 @@ mod tests {
         let store = PrivateStore::initialize(root.path()).unwrap();
         // try_clone shares the same open file description as a descriptor
         // inherited by fork, without needing timing or an actual child process.
-        let owner = store.lock().unwrap();
+        let owner = std::sync::Arc::new(store.lock().unwrap());
+        let retained = owner.clone();
         let inherited = owner.0.try_clone().unwrap();
         let error = store.lock().err().expect("second owner admitted");
         assert!(lock_contended(error.as_ref()));
         drop(owner);
+        let error = store.lock().err().expect("Arc clone released live owner");
+        assert!(lock_contended(error.as_ref()));
+        drop(retained);
         let successor = store.lock().unwrap_or_else(|error| {
             panic!("inherited descriptor retained the released owner lock: {error}")
         });
@@ -424,6 +428,40 @@ mod tests {
         assert!(lock_contended(error.as_ref()));
         drop(successor);
         assert!(store.lock().is_ok());
+    }
+
+    #[test]
+    fn store_owner_guards_release_inherited_descriptions() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PrivateStore::initialize(root.path()).unwrap();
+        for (name, owner) in [
+            (
+                "sharing-gateway.lock",
+                store.sharing_gateway_lock().unwrap(),
+            ),
+            (
+                "peer-relay-gateway.lock",
+                store.peer_relay_gateway_lock().unwrap(),
+            ),
+            (
+                "peer-relay-clock.lock",
+                store.peer_relay_clock_lock().unwrap(),
+            ),
+            ("peer-relay-slot-0.lock", store.peer_relay_slot().unwrap()),
+            (
+                "terminal-fixture.lock",
+                store.session_lock("fixture").unwrap(),
+            ),
+        ] {
+            let inherited = owner.0.try_clone().unwrap();
+            assert!(store.record_lock(name).is_err());
+            drop(owner);
+            let successor = store.record_lock(name).unwrap();
+            drop(inherited);
+            assert!(store.record_lock(name).is_err());
+            drop(successor);
+            assert!(store.record_lock(name).is_ok());
+        }
     }
 
     #[test]

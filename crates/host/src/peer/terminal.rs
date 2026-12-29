@@ -2025,6 +2025,28 @@ mod tests {
     use super::*;
     use tokio::sync::oneshot;
 
+    #[test]
+    fn final_terminal_gateway_owner_releases_an_inherited_description() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("remote-terminal.lock");
+        let owner = Arc::new(Gateway {
+            runtime: root.path().to_owned(),
+            _owner: local::lock(&path).unwrap(),
+            active: Mutex::new(Registry::default()),
+        });
+        let inherited = owner._owner.try_clone().unwrap();
+        let retained = owner.clone();
+        assert!(local::lock(&path).is_err());
+        drop(owner);
+        assert!(local::lock(&path).is_err());
+        drop(retained);
+        let successor = local::lock(&path).unwrap();
+        drop(inherited);
+        assert!(local::lock(&path).is_err());
+        drop(successor);
+        assert!(local::lock(&path).is_ok());
+    }
+
     struct Lab {
         _directory: tempfile::TempDir,
         runtime: PathBuf,
