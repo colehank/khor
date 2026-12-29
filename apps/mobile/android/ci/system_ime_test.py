@@ -2,6 +2,7 @@
 import sys
 sys.dont_write_bytecode = True
 import unittest
+import system_ime as ime
 import subprocess
 import contextlib
 import io
@@ -535,6 +536,90 @@ class SystemImeControls(unittest.TestCase):
             self.assertEqual(caught.exception.label, 'virtual-tree-late' if late else 'keyboard-geometry-changed')
             self.assertEqual(len(reads), 1 if late else 2)
             self.assertTrue(all(call.args[:3] == ('shell', 'dumpsys', 'input_method') for call in adb.call_args_list))
+
+    @staticmethod
+    def served_connection(identity='abc123'):
+        return ('  mServedInputConnection=RemoteInputConnectionImpl{connection=dev.khor.rebuild.terminal.TerminalInput@'
+                + identity + ' mDeactivateRequested=false mServedView=dev.khor.rebuild.terminal.TerminalView{synthetic}}\n')
+
+    def test_initial_binding_transition_discards_tree_then_requires_two_new_consistent_trees(self):
+        keyboard = 'system.keyboard/.LatinIME'
+        connected = self.ime_state() + self.served_connection()
+        pending = connected.replace('mCurId=' + keyboard, 'mCurId=null').replace('mCurMethod=synthetic-bound-invoker', 'mCurMethod=null')
+        guard = InputConnectionGuard()
+        guard.check(connected)
+        states = iter((self.activity_state(), self.activity_state(ime_visible=False),
+                       self.activity_state(), self.activity_state()))
+        adb = Mock(side_effect=(connected, pending, connected, connected))
+        observe = Mock(side_effect=[self.tree()] * 4)
+        now = [0.0]
+        def query(_):
+            return ime.initial_keyboard_observation(adb, Mock(), lambda: next(states), observe, keyboard, guard)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = prepare_keyboard(query, 1, clock=lambda: now[0], pause=lambda dt: now.__setitem__(0, now[0] + dt))
+        self.assertEqual(result, tree_signature(self.tree()))
+        self.assertEqual(observe.call_count, 4)
+        report = json.loads(output.getvalue().splitlines()[-1])
+        self.assertEqual(report['state']['ime_preparing'], 1)
+        self.assertTrue(report['state']['stable'])
+        self.assertEqual(guard.original, 'abc123')
+        self.assertTrue(all(call.args == ('keyboard',) for call in observe.call_args_list))
+        self.assertTrue(all(call.args == ('shell', 'dumpsys', 'input_method') for call in adb.call_args_list))
+
+    def test_initial_pending_never_hides_changed_connection_owner_or_lifecycle(self):
+        keyboard = 'system.keyboard/.LatinIME'
+        connected = self.ime_state() + self.served_connection()
+        bad = (connected.replace('@abc123', '@def456'),
+               connected.replace('mCurId=' + keyboard, 'mCurId=other.keyboard/.IME'),
+               connected.replace('      mCurId=' + keyboard + '\n', ''),
+               connected.replace('mHasMainConnection=true', 'mHasMainConnection=unknown'),
+               connected.replace(self.served_connection(), ''))
+        for method in bad:
+            guard = InputConnectionGuard(); guard.check(connected)
+            observe = Mock(return_value=self.tree())
+            with self.subTest(kind='method'), self.assertRaises(EvidenceFailure):
+                ime.initial_keyboard_observation(Mock(return_value=method), Mock(),
+                    lambda: self.activity_state(ime_visible=False), observe, keyboard, guard)
+            self.assertEqual(observe.call_count, 1)
+        for change in (dict(bytes=1), dict(events=1), dict(pause=1), dict(resume=2), dict(stop=1),
+                       dict(readonly=True), dict(focused=False), dict(accepting=False), dict(ime_visible='unknown')):
+            guard = InputConnectionGuard(); guard.check(connected)
+            with self.subTest(change=change), self.assertRaises(EvidenceFailure):
+                ime.initial_keyboard_observation(Mock(return_value=connected), Mock(),
+                    lambda: self.activity_state(**change), Mock(return_value=self.tree()), keyboard, guard)
+
+    def test_initial_pending_does_not_mask_unsafe_tree_or_repin_absent_original(self):
+        connected = self.ime_state() + self.served_connection()
+        method = connected.replace('mCurMethod=synthetic-bound-invoker', 'mCurMethod=null')
+        for status in ('key-ambiguous', 'key-occluded', 'qwerty-key-covered', 'observer-not-enabled'):
+            guard = InputConnectionGuard(); guard.check(connected)
+            row = self.tree(status=status)
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = ime.initial_keyboard_observation(Mock(return_value=method), Mock(),
+                    lambda: self.activity_state(ime_visible=False), Mock(return_value=row),
+                    'system.keyboard/.LatinIME', guard)
+            self.assertEqual(result['status'], status)
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure):
+                prepare_keyboard(lambda _: result, 1, clock=lambda: 0,
+                    pause=lambda _: self.fail('unsafe initial tree retried'))
+        guard = InputConnectionGuard()
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure):
+            ime.initial_keyboard_observation(Mock(return_value=connected), Mock(), self.activity_state,
+                Mock(return_value=self.tree()), 'system.keyboard/.LatinIME', guard)
+        self.assertIsNone(guard.original)
+
+    def test_initial_pending_cannot_be_selected_after_deadline_or_during_a_key(self):
+        row = self.tree(status='observer-ime-preparing')
+        now = [0.0]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+            prepare_keyboard(lambda _: row, .1, clock=lambda: now[0], pause=lambda dt: now.__setitem__(0, now[0] + dt))
+        self.assertEqual(caught.exception.label, 'initial-ime-ready-timeout')
+        self.assertGreaterEqual(now[0], .1)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+            prepare_keyboard(lambda _: row, 1, clock=lambda: 0,
+                             pause=lambda _: self.fail('per-key IME loss was retried'), phase='a')
+        self.assertEqual(caught.exception.label, 'observer-protocol')
 
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]

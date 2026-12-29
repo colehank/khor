@@ -797,3 +797,47 @@ owner/connection changes, ambiguity/occlusion, unconfirmed idle/cache, and a
 newly changed full geometry. These synthetic controls are not a claim that the
 hosted Gboard race has been diagnosed or resolved; the real system-IME exact
 three-byte and HOME/return gates still decide acceptance.
+
+
+### Initial system-IME observation alignment
+
+A retained #170 failure reached `keyboard-tree-ready` with zero typed bytes and
+zero events, one resume and no pause/stop. The first full-tree observation then
+found the still-focused editor's IME window hidden and binding unconfirmed;
+there had not yet been a key tap or two consistent initial trees. This is
+preparation evidence, not a failed letter or a successful input run. Removing a
+redundant report-file `ls` reduces sampling latency but does not itself establish
+why the system binding changed. The original failure remains evidence.
+
+Only before the first key, the original 15-second `focus_until` now coordinates
+fresh whole trees with the originally pinned `TerminalInput` connection, the
+focused Activity, zero bytes/events and unchanged lifecycle. A completely parsed
+selected original IME with a temporarily null/unbound method or hidden IME window
+is pending, never accepted. Missing, changed or unconfirmed input-connection
+identity, a different IME, malformed/ambiguous binding, Activity/lifecycle/input
+changes, covered/ambiguous keys and unsafe trees still fail. No connection is
+replaced. Pending clears the consistency candidate; two subsequent fresh complete
+and visible/bound trees are required before initial geometry is retained.
+
+The original 120-second outer gate, 15-second focus budget, dynamic complete tree
+and occlusion checks, final per-key ownership/connection checks, single a/b/space
+touches and real callback/payload evidence are unchanged. No extra delay, IME
+restart, settings change, post-key retry or CI step is introduced. Fixed pending
+and rejection diagnostics retain only bounded state and counts. If the system
+really loses or replaces the served connection, this gate must still fail.
+
+Source-only controls:
+
+```sh
+python3 -BS apps/mobile/android/ci/system_ime_test.py
+python3 -BS apps/mobile/android/ci/hierarchy_observation_test.py
+```
+
+Real API36 acceptance uses the existing isolated AVD command and original bounds:
+
+```sh
+python3 -BS apps/mobile/android/ci/system_ime.py --serial "$ANDROID_SERIAL" --apk "$TEST_APK"
+```
+
+The script still refuses physical devices, pre-existing packages, non-hosted
+contexts and AVD homes outside the dedicated disposable runner directory.

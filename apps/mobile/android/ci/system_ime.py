@@ -73,7 +73,7 @@ def owned_probe(adb, apk):
         if not clean and not failing: fail('owned-package-cleanup')
 
 
-def require_ime_owner(method, keyboard):
+def require_ime_owner(method, keyboard, *, preparing=False):
     # Android 16 dumps per-user BindingController state. Selected is settings,
     # mCurId is the actual bound IME; never substitute one for the other or
     # match a history/client/other-user field elsewhere in the large dump.
@@ -101,9 +101,16 @@ def require_ime_owner(method, keyboard):
     if set(fields) != {'mSelectedMethodId', 'mCurId', 'mHasMainConnection', 'mCurMethod'}:
         fail('ime-binding-unconfirmed')
     if fields['mHasMainConnection'] != 'true' or fields['mCurMethod'] == 'null' or fields['mCurId'] == 'null':
+        # Only a completely parsed, selected original IME may still be binding
+        # before the first key. Missing/duplicate/unknown fields are not pending.
+        if (preparing and fields['mSelectedMethodId'] == keyboard
+                and fields['mCurId'] in (keyboard, 'null')
+                and fields['mHasMainConnection'] in ('true', 'false')):
+            return False
         fail('ime-binding-unconfirmed')
     if fields['mSelectedMethodId'] != keyboard or fields['mCurId'] != keyboard:
         fail('ime-ownership')
+    return True
 
 
 class InputConnectionGuard:
@@ -302,9 +309,9 @@ def gboard_diagnostics(row):
 def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, pause=time.sleep, phase='initial'):
     if phase not in ('initial', 'a', 'b', 'space'): fail('observer-protocol')
     counts = dict(observations=0, missing_window=0, missing_keys=0, unsupported_description=0,
-                  incomplete_qwerty=0, busy=0, stable=False, failure_kind='none')
+                  incomplete_qwerty=0, busy=0, ime_preparing=0, stable=False, failure_kind='none')
     try:
-        return _prepare_keyboard(query, deadline, family=family, clock=clock, pause=pause, counts=counts)
+        return _prepare_keyboard(query, deadline, family=family, clock=clock, pause=pause, counts=counts, initial=phase == 'initial')
     except EvidenceFailure as error:
         if error.label in {'ime-ownership', 'input-connection-changed', 'input-connection-unconfirmed', 'ime-connection-changed', 'activity-focus',
                            'ime-user-unconfirmed', 'ime-binding-unconfirmed', 'ime-binding-ambiguous'}:
@@ -315,7 +322,7 @@ def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, paus
             counts['failure_kind'] = 'covered'
         elif error.label in {'virtual-tree-late', 'virtual-tree-window-timeout', 'virtual-tree-keys-timeout',
                              'virtual-tree-description-timeout', 'qwerty-layout-timeout', 'virtual-tree-busy-timeout',
-                             'virtual-tree-unstable', 'observer-deadline'}:
+                             'virtual-tree-unstable', 'observer-deadline', 'initial-ime-ready-timeout'}:
             counts['failure_kind'] = 'deadline'
         else: counts['failure_kind'] = 'rejected'
         raise
@@ -324,7 +331,7 @@ def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, paus
                               state=counts)), flush=True)
 
 
-def _prepare_keyboard(query, deadline, *, family, clock, pause, counts):
+def _prepare_keyboard(query, deadline, *, family, clock, pause, counts, initial):
     """Observe two fresh whole-keyboard trees; never type or reset a deadline."""
     previous, last_metrics, last_status, reports = None, None, None, 0
     pending = {'window-missing': 'virtual-tree-window-timeout',
@@ -332,6 +339,7 @@ def _prepare_keyboard(query, deadline, *, family, clock, pause, counts):
                'key-description-unsupported': 'virtual-tree-description-timeout',
                'qwerty-incomplete': 'qwerty-layout-timeout',
                'observer-tree-busy': 'virtual-tree-busy-timeout'}
+    if initial: pending['observer-ime-preparing'] = 'initial-ime-ready-timeout'
     while clock() < deadline:
         if counts['observations'] >= 512: fail('observer-protocol')
         counts['observations'] += 1
@@ -345,7 +353,7 @@ def _prepare_keyboard(query, deadline, *, family, clock, pause, counts):
         if not isinstance(status, str) or status not in known: fail('observer-protocol')
         counter = {'window-missing': 'missing_window', 'virtual-keys-missing': 'missing_keys',
                    'key-description-unsupported': 'unsupported_description', 'qwerty-incomplete': 'incomplete_qwerty',
-                   'observer-tree-busy': 'busy'}.get(status)
+                   'observer-tree-busy': 'busy', 'observer-ime-preparing': 'ime_preparing'}.get(status)
         if counter is not None: counts[counter] += 1
         metrics = dict(status=status)
         if family is not None and row.get('ime_family') != family: fail('ime-family-changed')
@@ -448,6 +456,53 @@ def continuous_automation(adb, serial, keyboard, deadline):
                 process.wait()
 
 
+def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection):
+    """Before any key only: align the real tree with the already pinned connection.
+
+    Pending samples never count as stable trees. No tap, editor restart, new
+    connection, retry after input, or deadline exists in this read-only barrier.
+    """
+    tree = observer('keyboard')
+    row, focus_verified, pending = None, False, False
+    ownership = dict(verified=False, status='unobserved')
+    rejected = True
+    try:
+        focused()
+        focus_verified = True
+        row = snapshot()
+        if (row.get('stage') != 'tap-editor'
+                or any(row.get(key) is not True for key in ('focused', 'ime_active', 'accepting'))
+                or row.get('readonly') is not False or type(row.get('ime_visible')) is not bool
+                or any(type(row.get(key)) is not int or row[key] != expected
+                       for key, expected in (('bytes', 0), ('events', 0), ('resume', 1), ('pause', 0), ('stop', 0)))):
+            fail('ime-connection-changed')
+        method = adb('shell', 'dumpsys', 'input_method')
+        # Never let an unbound IME conceal a replaced/missing served connection.
+        if connection is None or connection.original is None: fail('input-connection-unconfirmed')
+        connection.check(method)
+        owner_ready = require_ime_owner(method, keyboard, preparing=True)
+        ownership = dict(verified=owner_ready, status='confirmed' if owner_ready else 'ime-binding-unconfirmed')
+        pending = not owner_ready or not row['ime_visible']
+        if pending:
+            if not isinstance(tree, dict): fail('observer-protocol')
+            # Unsafe/ambiguous/covered trees retain their exact fatal status.
+            if tree.get('status') in ('tree-ready', 'window-missing', 'virtual-keys-missing',
+                    'key-description-unsupported', 'qwerty-incomplete', 'observer-tree-busy'):
+                tree = dict(tree, status='observer-ime-preparing')
+        rejected = False
+        return tree
+    except EvidenceFailure as error:
+        if error.label in ('ime-user-unconfirmed', 'ime-binding-unconfirmed', 'ime-binding-ambiguous',
+                           'ime-ownership', 'input-connection-unconfirmed', 'input-connection-changed'):
+            ownership = dict(verified=False, status=error.label)
+        raise
+    finally:
+        if pending or rejected:
+            report_evidence('initial-ime-rejected' if rejected else 'initial-ime-preparing', row,
+                            focus_verified=focus_verified, ownership=ownership)
+
+
+
 def check_key_connection(adb, focused, live, snapshot, keyboard, label, connection, *, emit):
     focus_error, owner_error, row = None, None, None
     focus_verified = False
@@ -527,7 +582,8 @@ def evidence_summary(row):
 
 
 def report_evidence(point, row, *, focus_verified=None, ownership=None):
-    allowed = {'after-a', 'after-b', 'after-space', 'exact-timeout', 'activity-failed'}
+    allowed = {'after-a', 'after-b', 'after-space', 'exact-timeout', 'activity-failed',
+               'initial-ime-preparing', 'initial-ime-rejected'}
     allowed |= {prefix + key for prefix in ('before-windows-', 'pre-touch-') for key in ('a', 'b', 'space')}
     report = dict(scope='system-latin-input-only', evidence=point if point in allowed else 'unknown',
                   state=evidence_summary(row))
@@ -653,9 +709,8 @@ def main():
             connection.check(method)
             mark('keyboard-tree-ready')
             def initial_tree(request):
-                row = observer(request)
-                check_key_connection(adb, focused, live, snapshot, keyboard, 'a', connection, emit=False)
-                return row
+                if request != 'keyboard': fail('observer-protocol')
+                return initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection)
             prepared = prepare_keyboard(initial_tree, focus_until, family=family)
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):
