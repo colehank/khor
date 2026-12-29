@@ -69,7 +69,14 @@ final class RemoteTransport: TerminalTransport {
 
     func pathChanged() {
         guard let session, session.active else { return }
-        if session.binding != nil { session.revalidate() }
+        if session.binding != nil {
+            // A newly available route starts a fresh recovery budget.
+            // Preserve the binding and any unresolved input receipt.
+            retryCount = 0
+            retryRequested = true
+            session.revalidate()
+            pause?.cancel()
+        }
         else if status == .unavailable { retry() }
     }
 
