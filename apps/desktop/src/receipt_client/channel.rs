@@ -1,0 +1,184 @@
+use super::*;
+
+impl Settings {
+    async fn read(&self, query: Query, channel: &mut Option<Channel>) -> Response {
+        let host = self.check()?;
+        if query.locator.task.node != self.target() {
+            return Err(Failure::Invalid);
+        }
+        if let Some(old) = channel.take_if(|c| !c.client.task_channel_open(self.target)) {
+            old.close().await;
+        }
+        if channel.is_none() {
+            let endpoint = host
+                .bind_address(self.bind)
+                .await
+                .map_err(|_| Failure::Unavailable)?;
+            let client = host
+                .routing_connect_address(&endpoint, self.target, self.hint)
+                .await
+                .map_err(|_| Failure::Unavailable)?;
+            *channel = Some(Channel { endpoint, client });
+        }
+        let client = &channel.as_ref().ok_or(Failure::Unavailable)?.client;
+        self.check()?;
+        let locator = &query.locator;
+        if let Some(Body::Check(artifact)) = &query.body {
+            return self.validate_visible(client, locator, artifact, None).await;
+        }
+        let mut status = self.progress(client, locator).await?;
+        if let Some(Body::Open(artifact)) = &query.body {
+            if !status.run.artifacts.contains(artifact) {
+                return Err(Failure::Invalid);
+            }
+            // Fetch at most once after explicit selection. Changing a grant,
+            // target or locator while waiting cannot select a different body.
+            let result = self.open(client, artifact).await;
+            self.check()?;
+            status.display = Some(match result {
+                Ok((text, true)) => {
+                    return self
+                        .validate_visible(client, locator, artifact, Some(text))
+                        .await;
+                }
+                Ok((text, false)) => Ok(Display::Opened {
+                    text,
+                    visible_until: None,
+                }),
+                Err(error) => Err(error),
+            });
+        }
+        Ok(status)
+    }
+
+    async fn progress(&self, client: &RoutingClient, locator: &Locator) -> Response {
+        let progress_until = Instant::now() + BUDGET;
+        let reply = client
+            .task(&TaskAction::Run {
+                task: locator.task.clone(),
+                run: locator.run.clone(),
+            })
+            .await;
+        self.check()?;
+        confirmed(&reply)?;
+        let run: Run = serde_json::from_value(reply.value.ok_or(Failure::Invalid)?)
+            .map_err(|_| Failure::Invalid)?;
+        if !run.matches(&locator.task, &locator.run) {
+            return Err(Failure::Invalid);
+        }
+        Ok(Readout {
+            run,
+            progress_until,
+            display: None,
+        })
+    }
+
+    // The click has a five-second total budget, including connection setup.
+    // These two inert reads share that budget, but each display deadline is
+    // anchored just before *its own* request, never at reply arrival.
+    async fn validate_visible(
+        &self,
+        client: &RoutingClient,
+        locator: &Locator,
+        artifact: &Artifact,
+        text: Option<String>,
+    ) -> Response {
+        let check = async {
+            let sent = Instant::now();
+            let reply = client
+                .task(&TaskAction::BodyCheck {
+                    reference: artifact.reference.clone(),
+                })
+                .await;
+            Ok::<_, Failure>(duration(reply, artifact).map(|ttl| sent + ttl))
+        };
+        let (mut status, until) = tokio::try_join!(self.progress(client, locator), check)?;
+        self.check()?;
+        if !status.run.artifacts.contains(artifact) {
+            return Err(Failure::Invalid);
+        }
+        status.display = Some(until.map(|deadline| match text {
+            Some(text) => Display::Opened {
+                text,
+                visible_until: Some(deadline),
+            },
+            None => Display::Continued(deadline),
+        }));
+        Ok(status)
+    }
+
+    async fn open(
+        &self,
+        client: &RoutingClient,
+        artifact: &Artifact,
+    ) -> Result<(String, bool), Failure> {
+        // Keep the existing Body wire shape intact. Never send a new
+        // operation to an authority without explicit support in Info.
+        let current = supports_checks(
+            client.task(&TaskAction::Info).await,
+            &artifact.reference.task,
+        )?;
+        self.check()?;
+        let response = client
+            .task(&TaskAction::Body {
+                reference: artifact.reference.clone(),
+            })
+            .await;
+        confirmed(&response)?;
+        self.check()?;
+        let bytes = response
+            .verified_artifact(artifact)
+            .ok_or(Failure::Invalid)?;
+        Ok((preview_text(&bytes), current))
+    }
+
+    pub(super) async fn serve(self, mut queue: mpsc::Receiver<Request>) {
+        let mut channel = None;
+        loop {
+            let request = if channel.is_some() {
+                match timeout(Duration::from_secs(7), queue.recv()).await {
+                    Ok(request) => request,
+                    Err(_) => {
+                        if let Some(route) = channel.take() {
+                            Channel::close(route).await;
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                queue.recv().await
+            };
+            let Some(Request {
+                query,
+                mut response,
+            }) = request
+            else {
+                break;
+            };
+            let operation = tokio::select! {
+                biased;
+                _ = response.closed() => None,
+                result = timeout(BUDGET, self.read(query, &mut channel)) =>
+                    Some(result.unwrap_or(Err(Failure::Unavailable))),
+            };
+            // Denying a body while confirming progress does not indicate a
+            // broken transport. The next request still checks every grant.
+            let retire = !matches!(
+                operation,
+                Some(Ok(Readout {
+                    display: None | Some(Ok(_) | Err(Failure::Denied)),
+                    ..
+                }))
+            );
+            if let Some(result) = operation {
+                let _ = response.send(result);
+            }
+            if retire && let Some(route) = channel.take() {
+                route.close().await;
+            }
+        }
+        if let Some(route) = channel {
+            route.close().await;
+        }
+    }
+}

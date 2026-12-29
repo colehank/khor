@@ -59,6 +59,7 @@ impl Lab {
                 .response
                 .send(Ok(Readout {
                     run: self.run.clone(),
+                    progress_until: self.now + BUDGET,
                     display
                 }))
                 .is_ok()
@@ -81,7 +82,7 @@ impl Lab {
             query,
             Some(Ok(Display::Opened {
                 text: "view".into(),
-                visible: duration,
+                visible_until: duration.map(|ttl| self.now + ttl),
             })),
         );
         assert!(self.ui.tick(1, self.now));
@@ -136,9 +137,67 @@ fn progress_does_not_extend_old_host_preview_or_restore_after_expiry() {
     let check = current.next();
     assert!(matches!(check.query.body, Some(Body::Check(_))));
     current.now += Duration::from_secs(1);
-    current.answer(check, Some(Ok(Display::Continued(BUDGET))));
+    current.answer(check, Some(Ok(Display::Continued(current.now + BUDGET))));
     current.ui.tick(1, current.now);
     assert!(current.ui.preview.is_none());
+}
+
+#[test]
+fn slow_open_uses_the_final_checks_and_cannot_outlive_them() {
+    let mut lab = Lab::new();
+    lab.read();
+    let selected = lab.run.artifacts[0].clone();
+    let click = lab.now;
+    lab.ui.open_preview(&selected, 1, click);
+    let open = lab.rx.try_recv().unwrap();
+    // The final metadata requests are sent four seconds after the click.
+    // Authenticated data first paints at +4439 ms. At +5021 ms we must
+    // still see this result, but never past +9000 without fresh checks.
+    let issued = click + Duration::from_secs(4);
+    lab.now = issued;
+    lab.answer(
+        open,
+        Some(Ok(Display::Opened {
+            text: "view".into(),
+            visible_until: Some(issued + BUDGET),
+        })),
+    );
+    lab.now = click + Duration::from_millis(4439);
+    assert!(lab.ui.tick(1, lab.now));
+    lab.now = click + Duration::from_millis(5021);
+    lab.ui.tick(1, lab.now);
+    assert_eq!(lab.ui.preview(&selected, lab.now), Some("view"));
+    let renewal = lab.rx.try_recv().unwrap();
+    assert!(matches!(renewal.query.body, Some(Body::Check(_))));
+    let next = lab.now + BUDGET;
+    lab.answer(renewal, Some(Ok(Display::Continued(next))));
+    lab.now = issued + BUDGET;
+    lab.ui.tick(1, lab.now);
+    assert_eq!(lab.ui.progress(lab.now), Some(&lab.run));
+    assert!(lab.ui.preview(&selected, lab.now).is_none());
+    assert!(lab.ui.notice().contains("到期"));
+}
+
+#[test]
+fn late_open_cannot_reset_the_click_or_grant_deadline() {
+    for (received, validity) in [(5, 6), (2, 1)] {
+        let mut lab = Lab::new();
+        lab.read();
+        let selected = lab.run.artifacts[0].clone();
+        lab.ui.open_preview(&selected, 1, lab.now);
+        let open = lab.rx.try_recv().unwrap();
+        lab.answer(
+            open,
+            Some(Ok(Display::Opened {
+                text: "view".into(),
+                visible_until: Some(lab.now + Duration::from_secs(validity)),
+            })),
+        );
+        lab.now += Duration::from_secs(received);
+        lab.ui.tick(1, lab.now);
+        assert!(lab.ui.preview(&selected, lab.now).is_none());
+        assert!(!lab.ui.notice().is_empty());
+    }
 }
 
 #[test]
@@ -150,7 +209,7 @@ fn refresh_checks_only_and_revocation_hides_only_denied_material() {
         let query = lab.next();
         assert!(matches!(query.query.body, Some(Body::Check(_))));
         assert!(!lab.ui.reading());
-        lab.answer(query, Some(Ok(Display::Continued(BUDGET))));
+        lab.answer(query, Some(Ok(Display::Continued(lab.now + BUDGET))));
         assert!(!lab.ui.tick(1, lab.now), "stable refresh must not redraw");
         assert!(lab.ui.preview.as_ref().unwrap().until > previous);
     }

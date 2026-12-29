@@ -34,9 +34,10 @@ after seven seconds.
 
 ## Limits and mixed versions
 
-- Only a user action starts a foreground observation. One request at a time
-  checks the original Run every 2.5 seconds for up to 90 seconds. A successful
-  progress read lasts at most five seconds from request start. Transient
+- Only a user action starts a foreground observation. One operation at a time
+  checks the original Run every 2.5 seconds for up to 90 seconds. The entire
+  operation including connection setup has a five-second budget. Progress
+  lasts at most five seconds from the corresponding Run request. Transient
   errors leave the editable field and other tasks in place. Loss of window
   activation or visibility, navigation, editing and explicit denial discard
   affected data and cancel pending display updates. A late reply cannot
@@ -52,6 +53,12 @@ after seven seconds.
   check. A progress reply alone never extends a preview. A denial clears
   the preview while progress can remain visible. Revocation is observed
   at the next response or display deadline. There is no push channel.
+  After an explicit body read the viewer checks the exact Run and body
+  visibility on separate streams of the authenticated connection. Each uses
+  its own local issue time, never the receipt time. Continuing a preview
+  uses only those two metadata reads. An expired preview cannot be renewed
+  by an in-flight check. A body denial with confirmed progress retains the
+  healthy transport. Neither check supplies authority for another read.
   An older authority without this capability supports the same explicit
   body request, limited to four seconds per click. Older clients continue
   using the unchanged body response.

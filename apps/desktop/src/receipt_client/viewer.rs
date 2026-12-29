@@ -1,5 +1,4 @@
 use super::*;
-use std::time::Instant;
 
 const REFRESH: Duration = Duration::from_millis(2500);
 const FOLLOW: Duration = Duration::from_secs(90);
@@ -192,7 +191,7 @@ impl Viewer {
         self.edited(revision);
         if self.preview.as_ref().is_some_and(|p| now >= p.until) {
             self.preview = None;
-            self.body_notice = "正文已收起，可再次打开";
+            self.body_notice = "正文核验已到期，内容已收起，请再次打开";
             changed = true;
         }
         if self
@@ -257,7 +256,11 @@ impl Viewer {
                     _ => "无法核对原任务与运行编号，请检查引用",
                 };
             }
-            Ok(Readout { run, display }) => {
+            Ok(Readout {
+                run,
+                progress_until,
+                display,
+            }) => {
                 if self
                     .progress
                     .as_ref()
@@ -266,26 +269,30 @@ impl Viewer {
                     self.preview = None;
                 }
                 self.notice = "";
-                self.progress = Some((run, pending.started + BUDGET));
+                self.progress = Some((run, progress_until));
                 if let Some(body) = pending.body {
                     match (body, display) {
-                        (Body::Open(artifact), Some(Ok(Display::Opened { text, visible })))
-                            if now < pending.started + visible.unwrap_or(PREVIEW) =>
-                        {
+                        (
+                            Body::Open(artifact),
+                            Some(Ok(Display::Opened {
+                                text,
+                                visible_until,
+                            })),
+                        ) if now < visible_until.unwrap_or(pending.started + PREVIEW) => {
                             self.preview = Some(Preview {
                                 artifact,
                                 text,
-                                until: pending.started + visible.unwrap_or(PREVIEW),
-                                renewable: visible.is_some(),
+                                until: visible_until.unwrap_or(pending.started + PREVIEW),
+                                renewable: visible_until.is_some(),
                             });
-                            self.body_notice = if visible.is_some() {
+                            self.body_notice = if visible_until.is_some() {
                                 ""
                             } else {
                                 "执行设备不支持持续核验，正文最多展示 4 秒"
                             };
                         }
-                        (Body::Check(artifact), Some(Ok(Display::Continued(duration))))
-                            if now < pending.started + duration =>
+                        (Body::Check(artifact), Some(Ok(Display::Continued(until))))
+                            if now < until =>
                         {
                             // Never recreate a body that expired or was hidden while checking.
                             if let Some(visible) = &mut self.preview
@@ -293,7 +300,7 @@ impl Viewer {
                                 && visible.renewable
                                 && visible.until > now
                             {
-                                visible.until = pending.started + duration;
+                                visible.until = until;
                                 self.body_notice = "";
                             }
                         }
@@ -305,6 +312,7 @@ impl Viewer {
                             self.body_notice = match error {
                                 Some(Err(Failure::Denied)) => "正文需要单独授权，请联系任务所有者",
                                 Some(Err(Failure::Invalid)) => "无法核对正文版本，内容已收起",
+                                Some(Ok(_)) => "正文核验已到期，内容已收起，请再次打开",
                                 _ => "正文授权尚未核实或已到期，可再次打开",
                             };
                         }

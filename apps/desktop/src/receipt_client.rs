@@ -1,4 +1,5 @@
 //! Read-only receipt viewer. No task creation, reconciliation, execution or grants.
+mod channel;
 mod viewer;
 use durable::{Artifact, Run, TaskRef};
 use khor_host::peer::{
@@ -13,7 +14,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -147,20 +148,12 @@ enum Body {
     Open(Artifact),
     Check(Artifact),
 }
-impl Body {
-    fn version(&self) -> &Artifact {
-        match self {
-            Self::Open(a) | Self::Check(a) => a,
-        }
-    }
-}
-
 enum Display {
     Opened {
         text: String,
-        visible: Option<Duration>,
+        visible_until: Option<Instant>,
     },
-    Continued(Duration),
+    Continued(Instant),
 }
 struct Query {
     locator: Locator,
@@ -168,6 +161,7 @@ struct Query {
 }
 struct Readout {
     run: Run,
+    progress_until: Instant,
     display: Option<Result<Display, Failure>>,
 }
 type Response = Result<Readout, Failure>;
@@ -247,137 +241,6 @@ impl Settings {
             return Err(Failure::Changed);
         }
         Ok(host.with_network(self.network.clone()))
-    }
-
-    async fn read(&self, query: Query, channel: &mut Option<Channel>) -> Response {
-        let host = self.check()?;
-        if query.locator.task.node != self.target() {
-            return Err(Failure::Invalid);
-        }
-        if let Some(old) = channel.take_if(|c| !c.client.task_channel_open(self.target)) {
-            old.close().await;
-        }
-        if channel.is_none() {
-            let endpoint = host
-                .bind_address(self.bind)
-                .await
-                .map_err(|_| Failure::Unavailable)?;
-            let client = host
-                .routing_connect_address(&endpoint, self.target, self.hint)
-                .await
-                .map_err(|_| Failure::Unavailable)?;
-            *channel = Some(Channel { endpoint, client });
-        }
-        let client = &channel.as_ref().ok_or(Failure::Unavailable)?.client;
-        let locator = query.locator;
-        self.check()?;
-        let reply = client
-            .task(&TaskAction::Run {
-                task: locator.task.clone(),
-                run: locator.run.clone(),
-            })
-            .await;
-        self.check()?;
-        confirmed(&reply)?;
-        let run: Run = serde_json::from_value(reply.value.ok_or(Failure::Invalid)?)
-            .map_err(|_| Failure::Invalid)?;
-        if !run.matches(&locator.task, &locator.run) {
-            return Err(Failure::Invalid);
-        }
-        let display = if let Some(body) = query.body {
-            if !run.artifacts.contains(body.version()) {
-                return Err(Failure::Invalid);
-            }
-            let result = self.display(client, body).await;
-            self.check()?;
-            Some(result)
-        } else {
-            None
-        };
-        Ok(Readout { run, display })
-    }
-
-    async fn display(&self, client: &RoutingClient, body: Body) -> Result<Display, Failure> {
-        let artifact = body.version();
-        let reference = artifact.reference.clone();
-        let check = || async {
-            let reply = client
-                .task(&TaskAction::BodyCheck {
-                    reference: reference.clone(),
-                })
-                .await;
-            duration(reply, artifact)
-        };
-        if matches!(body, Body::Check(_)) {
-            return Ok(Display::Continued(check().await?));
-        }
-        // Keep the existing Body wire shape intact. Never send a new
-        // operation to an authority without explicit support in Info.
-        let current = supports_checks(client.task(&TaskAction::Info).await, &reference.task)?;
-        self.check()?;
-        let response = client
-            .task(&TaskAction::Body {
-                reference: reference.clone(),
-            })
-            .await;
-        confirmed(&response)?;
-        self.check()?;
-        let bytes = response
-            .verified_artifact(artifact)
-            .ok_or(Failure::Invalid)?;
-        let visible = if current { Some(check().await?) } else { None };
-        Ok(Display::Opened {
-            text: preview_text(&bytes),
-            visible,
-        })
-    }
-
-    async fn serve(self, mut queue: mpsc::Receiver<Request>) {
-        let mut channel = None;
-        loop {
-            let request = if channel.is_some() {
-                match timeout(Duration::from_secs(7), queue.recv()).await {
-                    Ok(request) => request,
-                    Err(_) => {
-                        if let Some(route) = channel.take() {
-                            Channel::close(route).await;
-                        }
-                        continue;
-                    }
-                }
-            } else {
-                queue.recv().await
-            };
-            let Some(Request {
-                query,
-                mut response,
-            }) = request
-            else {
-                break;
-            };
-            let operation = tokio::select! {
-                biased;
-                _ = response.closed() => None,
-                result = timeout(BUDGET, self.read(query, &mut channel)) =>
-                    Some(result.unwrap_or(Err(Failure::Unavailable))),
-            };
-            let retire = !matches!(
-                operation,
-                Some(Ok(Readout {
-                    display: None | Some(Ok(_)),
-                    ..
-                }))
-            );
-            if let Some(result) = operation {
-                let _ = response.send(result);
-            }
-            if retire && let Some(route) = channel.take() {
-                route.close().await;
-            }
-        }
-        if let Some(route) = channel {
-            route.close().await;
-        }
     }
 }
 
