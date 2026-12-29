@@ -4,7 +4,6 @@ import android.app.AlertDialog;
 import android.os.SystemClock;
 import android.view.WindowManager;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -18,7 +17,7 @@ final class ShellScreen {
     private final MobileTask store;
     private final MobileTask.State task;
     private final Executor worker = WorkbenchActivity.WORKER;
-    private final ArrayBlockingQueue<byte[]> writes = new ArrayBlockingQueue<>(16);
+    private final InputFlow writes = new InputFlow();
     private volatile long generation;
     // Main thread only.
     private TerminalView.Binding owner;
@@ -100,7 +99,7 @@ final class ShellScreen {
 
     private boolean enqueue(TerminalView.Binding binding, byte[] data) {
         if (binding != owner || !ready || !showing) return false;
-        if (!writes.offer(data)) {
+        if (!writes.offer(binding, generation, data)) {
             long ticket = generation;
             screen.main.post(() -> failed(ticket, MobileClient.BUSY));
             return false;
@@ -133,10 +132,9 @@ final class ShellScreen {
         worker.execute(() -> {
             if (ticket != generation) return;
             try {
-                byte[] next;
-                while (ticket == generation && (next = writes.poll()) != null) {
+                writes.writeTurn(binding, ticket, () -> ticket == generation, next -> {
                     if (!client.input(next)) reconcile(ticket);
-                }
+                });
                 if (ticket != generation) return;
                 JSONObject output = client.read(from);
                 byte[] bytes = decode(output);
