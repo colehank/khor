@@ -209,7 +209,7 @@ impl GitWorkspace {
     pub fn save_if(
         &self,
         request: &SaveRequest,
-        admitted: impl FnOnce() -> bool,
+        admitted: impl FnMut() -> bool,
     ) -> Result<RemoteVersion, GitError> {
         if request.content.len() > DOCUMENT_LIMIT {
             return Err(GitError::InvalidOutput);
@@ -220,6 +220,7 @@ impl GitWorkspace {
         publication::save(self, &relative, request, admitted)?;
         #[cfg(not(unix))]
         {
+            let mut admitted = admitted;
             // The authenticated workspace service is currently Unix-only.
             let path = self.root.join(&relative);
             let current = read_document(&fs::File::open(&path).map_err(GitError::Io)?)?;
@@ -614,6 +615,72 @@ mod tests {
             Err(GitError::StaleRevision)
         ));
         assert!(workspace.status().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_expiry_at_publication_and_cleans_its_unpublished_draft() {
+        use std::{cell::Cell, os::unix::fs::MetadataExt};
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("must stay private".to_owned()).unwrap();
+        let checks = Cell::new(0usize);
+        let result = workspace.save_if(&doc.save_request().unwrap(), || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 1 {
+                return true;
+            }
+            let private = fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".khor-edit-")
+                })
+                .unwrap();
+            assert!(private.file_type().unwrap().is_dir());
+            assert_eq!(private.metadata().unwrap().mode() & 0o077, 0);
+            false
+        });
+        assert_eq!(checks.get(), 2);
+        assert!(matches!(result, Err(GitError::Save(SaveError::Revoked))));
+        assert_eq!(fs::read_to_string(path).unwrap(), "base\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_failed_rename_never_retries_or_leaves_an_exposed_draft() {
+        use std::cell::Cell;
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("must stay private".to_owned()).unwrap();
+        let checks = Cell::new(0usize);
+        let displaced = dir.path().join("external");
+        let result = workspace.save_if(&doc.save_request().unwrap(), || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                fs::rename(&path, &displaced).unwrap();
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("other"), "someone else").unwrap();
+            }
+            true
+        });
+        assert!(matches!(result, Err(GitError::Io(_))));
+        assert_eq!(checks.get(), 2);
+        assert_eq!(fs::read_to_string(displaced).unwrap(), "base\n");
+        assert_eq!(
+            fs::read_to_string(path.join("other")).unwrap(),
+            "someone else"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[cfg(target_os = "macos")]
