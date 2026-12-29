@@ -88,7 +88,13 @@ pub(super) fn checkout(
     } else {
         None
     };
-    let network = configuration(launch.version, &launch.store, launch.network);
+    let network = configuration(
+        launch.version,
+        &launch.store,
+        Some((&launch.selection.bind, &launch.selection.hint)),
+        Some(launch.network),
+        launch.public_relay.as_deref(),
+    );
     if let Some(parked) = cached {
         if Some(parked.epoch) == epoch
             && let Ok(network) = &network

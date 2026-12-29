@@ -15,6 +15,8 @@ struct TaskBinding: Codable, Equatable {
 struct TaskEntry: Codable, Equatable {
     let actor, node, session, generation, label, store, request: String
     var reference: TaskRef?
+    var createdHere: Bool?
+    var attempt: RunAttempt?
 
     func matches(_ target: Selection) -> Bool {
         actor == target.actor && node == target.node && session == target.session
@@ -62,6 +64,7 @@ struct TaskView: Equatable {
     let terminalDenied: Bool
     let revision: UInt64
     let binding: TaskBinding?
+    var receipt: TaskReceipt?
 }
 
 private struct Action: Encodable {
@@ -71,6 +74,7 @@ private struct Action: Encodable {
     var goal: String?
     var task: TaskRef?
     var revision: UInt64?
+    var command: ExecutionCommand?
 }
 
 private struct Envelope: Encodable {
@@ -86,6 +90,7 @@ private struct ResultEnvelope: Decodable {
     let task: TaskRef?
     let revision: UInt64?
     let binding: TaskBinding?
+    let detached: ExecutionPage?
 }
 
 actor TaskDirectory {
@@ -121,6 +126,22 @@ actor TaskDirectory {
 
     func entries(for target: Selection) throws -> [TaskEntry] {
         try entries().filter { $0.matches(target) }
+    }
+
+    func deliveries(actor: String, route: DeviceRoute) throws -> [TaskEntry] {
+        try entries().filter { $0.actor == actor && $0.node == route.node
+            && $0.attempt != nil && $0.reference?.node == route.node }
+    }
+
+    /// A historical session locator cannot open a terminal or confer control.
+    /// Only a read-only RunLookup and Inspect are issued here.
+    func recovery(actor: String, route: DeviceRoute, entry: TaskEntry) throws -> TaskView {
+        guard actor != route.node, try deliveries(actor: actor, route: route).contains(entry)
+        else { throw TerminalError.staleBinding }
+        let target = Selection(actor: actor, node: route.node, session: entry.session,
+            generation: entry.generation, attachment: UUID().uuidString.lowercased(),
+            write: false, bind: route.bind, hint: route.hint, file: nil, publicRelay: route.publicRelay)
+        return try inspectPersisted(target, entry: entry)
     }
 
     private func save(_ entry: TaskEntry) throws {
@@ -167,14 +188,24 @@ actor TaskDirectory {
         try Task.checkCancellation()
         let entry = TaskEntry(actor: target.actor, node: target.node, session: target.session,
                               generation: target.generation, label: title, store: store,
-                              request: UUID().uuidString.lowercased())
+                              request: UUID().uuidString.lowercased(), createdHere: true)
         try save(entry)
         let action = Action(op: "submit", store: store, request: entry.request, goal: title)
         return try update(target, entry, run(target, action, epoch: epoch))
     }
 
     func inspect(_ target: Selection, entry: TaskEntry) throws -> TaskView {
-        guard entry.matches(target) else { throw TerminalError.staleBinding }
+        guard entry.matches(target),
+              let entry = try entries(for: target).first(where: { $0.request == entry.request })
+        else { throw TerminalError.staleBinding }
+        return try inspectPersisted(target, entry: entry)
+    }
+
+    private func inspectPersisted(_ target: Selection, entry: TaskEntry) throws -> TaskView {
+        if let attempt = entry.attempt, let ref = entry.reference {
+            let command = ExecutionCommand(kind: "receipt", attempt: attempt, task: ref)
+            return try delivery(target, entry, run(target, Action(op: "detached", command: command)))
+        }
         // Recovery is a read. There is deliberately no fallback to Submit.
         let action: Action
         if let ref = entry.reference { action = Action(op: "inspect", task: ref) }
@@ -190,18 +221,92 @@ actor TaskDirectory {
         let entry = TaskEntry(actor: target.actor, node: target.node, session: target.session,
                               generation: target.generation, label: id, store: store,
                               request: UUID().uuidString.lowercased(), reference: ref)
-        let view = try inspect(target, entry: entry)
+        let view = try inspectPersisted(target, entry: entry)
         try save(view.entry)
         return view
     }
 
     func bind(_ target: Selection, view: TaskView) throws -> TaskView {
         guard target.write, view.entry.matches(target), view.binding == nil, !view.terminalDenied,
+              view.entry.attempt == nil, view.phase == .draft,
               let ref = view.entry.reference else { throw TerminalError.staleBinding }
         let action = Action(op: "bind", task: ref, revision: view.revision)
         let confirmed = try update(target, view.entry, run(target, action))
         guard confirmed.revision == view.revision, confirmed.binding != nil
         else { throw TerminalError.staleBinding }
         return confirmed
+    }
+
+    private func draft(_ target: Selection, _ view: TaskView) throws -> ExecutionCommand.Draft {
+        guard view.canPrepare(on: target), let ref = view.entry.reference,
+              try entries(for: target).contains(view.entry)
+        else { throw TerminalError.staleBinding }
+        return ExecutionCommand.Draft(task: ref, revision: view.revision, origin: view.entry.request)
+    }
+
+    func routes(_ target: Selection, view: TaskView) throws -> [TaskRoute] {
+        let epoch = khor_transport_task_epoch()
+        let source = try draft(target, view)
+        var result = [TaskRoute]()
+        while true {
+            let command = ExecutionCommand(kind: "choices", draft: source, offset: result.count)
+            let page = try run(target, Action(op: "detached", command: command), epoch: epoch)
+            guard let choices = page.detached,
+                  try update(target, view.entry, page) == view,
+                  choices.choices.allSatisfy({ $0.node == target.node })
+            else { throw TerminalError.staleBinding }
+            result.append(contentsOf: choices.choices)
+            guard Set(result.map { $0.resource }).count == result.count, result.count <= 16
+            else { throw TerminalError.staleBinding }
+            guard let next = choices.next else { return result }
+            guard !choices.choices.isEmpty, next == result.count, next < 16 else {
+                throw TerminalError.invalidFrame
+            }
+        }
+    }
+
+    func execute(_ target: Selection, view: TaskView, route: TaskRoute, path: String,
+                 epoch: UInt64) throws -> TaskView {
+        guard epoch == khor_transport_task_epoch() else { throw TerminalError.staleBinding }
+        let source = try draft(target, view)
+        guard route.node == target.node, Self.validPath(path) else { throw TerminalError.invalidFrame }
+        let previous = try entries().filter { $0.actor == target.actor && $0.node == target.node }
+            .compactMap { $0.attempt?.operation }.max() ?? 0
+        guard previous < UInt64.max else { throw TerminalError.invalidFrame }
+        let millis = Date().timeIntervalSince1970 * 1000
+        guard let clock = UInt64(exactly: millis.rounded(.down)) else { throw TerminalError.invalidFrame }
+        let operation = max(previous + 1, clock)
+        let attempt = RunAttempt(request: UUID().uuidString.lowercased(), revision: view.revision + 1,
+                                 operation: operation)
+        let command = ExecutionCommand(kind: "start", draft: source, attempt: attempt,
+                                       goal: view.entry.label, route: route, path: path)
+        let action = Action(op: "detached", command: command)
+        let body = try packet(Envelope(launch: Launch(target, epoch: epoch), action: action))
+        var entry = view.entry
+        entry.attempt = attempt
+        try Task.checkCancellation()
+        // Persist before crossing the ABI. A lost edit or Start reply can only
+        // lead to a read by the original request ID. No path can be replayed.
+        try save(entry)
+        try Task.checkCancellation()
+        return try delivery(target, entry, decodePage(khor_transport_task(body)))
+    }
+
+    nonisolated static func validPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.hasPrefix("//") && path.utf8.count <= 1024 &&
+            path.utf8.allSatisfy { (33...126).contains($0) && $0 != 35 && $0 != 92 }
+    }
+
+    private func delivery(_ target: Selection, _ entry: TaskEntry, _ result: ResultEnvelope) throws -> TaskView {
+        guard let page = result.detached, let attempt = entry.attempt, result.binding == nil
+        else { throw TerminalError.staleBinding }
+        var view = try update(target, entry, result)
+        if let receipt = page.receipt {
+            guard receipt.operation == String(attempt.operation), receipt.revision == attempt.revision,
+                  receipt.revision <= view.revision, !receipt.id.isEmpty, (0...8).contains(receipt.artifacts)
+            else { throw TerminalError.staleBinding }
+            view.receipt = receipt
+        }
+        return view
     }
 }

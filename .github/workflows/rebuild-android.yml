@@ -1,0 +1,65 @@
+name: Rebuild Android emulator
+
+on:
+  push:
+    branches: [rebuild]
+    paths:
+      - 'apps/mobile/android/**'
+      - 'apps/mobile/src/**'
+      - 'apps/mobile/Cargo.toml'
+      - 'apps/mobile-ffi/**'
+      - 'apps/mobile-transport/**'
+      - 'crates/terminal/**'
+      - 'crates/theme/**'
+      - 'tests/mobile/**'
+      - 'tests/tasks/approval.py'
+      - 'tests/ci/rebuild_android.py'
+      - '.github/workflows/rebuild-android.yml'
+  pull_request:
+    branches: [rebuild]
+    paths:
+      - 'apps/mobile/android/**'
+      - 'apps/mobile/src/**'
+      - 'apps/mobile/Cargo.toml'
+      - 'apps/mobile-ffi/**'
+      - 'apps/mobile-transport/**'
+      - 'crates/terminal/**'
+      - 'crates/theme/**'
+      - 'tests/mobile/**'
+      - 'tests/tasks/approval.py'
+      - 'tests/ci/rebuild_android.py'
+      - '.github/workflows/rebuild-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: khor-p45-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    if: >-
+      github.repository == 'colehank/khor' &&
+      (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/rebuild') ||
+       (github.event_name == 'pull_request' && github.base_ref == 'rebuild' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.repo.fork == false))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Android runner policy
+        run: python3 -I tests/ci/rebuild_android.py
+      - name: Load workspace Zig version
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+      - name: Verify API 36 and boot an isolated 16 KiB emulator
+        env:
+          KHOR_HOSTED_ENV: ${{ runner.environment }}
+        run: bash apps/mobile/android/ci/emulator.sh

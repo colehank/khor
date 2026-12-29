@@ -1,5 +1,6 @@
 //! Explicit, device-pinned Task operations for native clients.
 //! Only the routing Host decides whether a binding or file grant is visible.
+mod detached;
 use super::{Open, session::Refused};
 use khor_host::peer::{
     Address, DeviceId, DirectEndpoint, NetworkConfig, PeerHost, Result,
@@ -20,6 +21,9 @@ use std::path::{Path, PathBuf};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Intent {
     Info,
+    Detached {
+        command: Box<detached::Command>,
+    },
     Submit {
         store: String,
         request: String,
@@ -47,6 +51,8 @@ pub(crate) struct Status {
     terminal_denied: bool,
     phase: Option<TaskPhase>,
     latest_run: Option<RunPhase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detached: Option<detached::Page>,
 }
 
 impl Status {
@@ -70,6 +76,7 @@ impl Status {
                 .map(|run| run.phase),
             binding,
             terminal_denied,
+            detached: None,
         }
     }
 }
@@ -253,9 +260,9 @@ impl Route {
         })
     }
 
-    pub(crate) async fn execute(&self, action: Intent) -> Result<Status> {
+    pub(crate) async fn execute(&self, action: Intent, epoch: Option<u64>) -> Result<Status> {
         self.check()?;
-        let status = run_connected(&self.client, &self.selected, action).await?;
+        let status = run_connected(self, action, epoch).await?;
         if self.host.task_admission(self.target)? != self.admission {
             return Err(Refused.into());
         }
@@ -268,8 +275,10 @@ impl Route {
     }
 }
 
-async fn run_connected(client: &RoutingClient, selected: &Open, action: Intent) -> Result<Status> {
+async fn run_connected(route: &Route, action: Intent, epoch: Option<u64>) -> Result<Status> {
+    let (client, selected) = (&route.client, &route.selected);
     let (store, expected, operation) = match action {
+        Intent::Detached { command } => return route.detached(*command, epoch).await,
         Intent::Info => {
             let info = confirmed(client.task(&TaskAction::Info).await, false)?;
             let identity = &info["identity"];
@@ -288,6 +297,7 @@ async fn run_connected(client: &RoutingClient, selected: &Open, action: Intent) 
                 terminal_denied: false,
                 phase: None,
                 latest_run: None,
+                detached: None,
             });
         }
         Intent::Submit {
