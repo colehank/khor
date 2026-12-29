@@ -302,6 +302,28 @@ class SystemImeControls(unittest.TestCase):
         value.update(changes)
         return value
 
+    @classmethod
+    def gboard_tree(cls, **changes):
+        # Entirely synthetic observed rectangles, never a fallback tap template.
+        layout = [None] * 27
+        for letters, left, top in (('qwertyuiop', 10, 100), ('asdfghjkl', 60, 200), ('zxcvbnm', 160, 300)):
+            for index, letter in enumerate(letters):
+                x = left + index * 100
+                layout[ord(letter) - ord('a')] = [x, top, x + 80, top + 80]
+        layout[26] = [260, 400, 760, 480]
+        return cls.tree(window=[0, 0, 1080, 600], virtual_keys=0, text_entry_keys=0,
+                        geometry_mode='gboard-observed-qwerty', ime_family='gboard-package',
+                        layout=layout, row_matches=[10, 9, 7], row_layouts=[1, 1, 1],
+                        layout_count=1, space_kind='space-token', letter_case='lower',
+                        keys=[layout[0], layout[1], layout[26]], **changes)
+
+    def test_gboard_complete_observed_layout_does_not_require_missing_text_entry_role(self):
+        row = self.gboard_tree()
+        # This does not accept a clickable toolbar: the observer must attest
+        # the exact current system Gboard, all 27 observed bounds, and layout.
+        prepared = tree_signature(row)
+        self.assertEqual(prepared[3], tuple(tuple(key) for key in row['keys']))
+
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]
         rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0, text_entry_keys=0),
