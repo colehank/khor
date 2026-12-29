@@ -1990,7 +1990,7 @@ impl TerminalClient {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use tokio::sync::oneshot;

@@ -7,6 +7,7 @@
 | 约束 | 可运行的证据 |
 |---|---|
 | 新模块须明确依赖范围，领域由 Host 组装 | [声明检查](../../tools/architecture/tests/dependencies.rs) 检查工作区成员、过期规则、本地路径和依赖方向，覆盖改名、可选、平台、开发和构建依赖 |
+| Network 不依赖会话或 IPC | Windows 的 `p2p` 仅可从[专用适配器](../../crates/network/src/p2p/windows_io.rs)导入 Protocol 私有文件接口。[声明检查](../../tools/architecture/tests/dependencies.rs)拒绝其他平台、默认激活、开发或构建依赖以及反向依赖 |
 | 轻量模块不能间接引入指定重型库 | [传递依赖检查](../../tools/architecture/tests/footprint.rs) 按真实包名遍历全特性解析图，报告越界路径。新增成员缺少策略会失败 |
 | 发现能力不启动插件，使用时复用，释放注册表时销毁 | [Runtime 测试](../../crates/runtime/src/lib.rs) 记录初始化与释放次数，覆盖未使用的插件 |
 | 授权限定主体、设备、资源、操作与期限 | [Trust 测试](../../crates/trust/src/lib.rs) 和 [CLI 集成测试](../../apps/cli/tests/task.rs) 验证越权、撤销后重用旧快照及设备离线时不得转投其他目标 |
@@ -46,3 +47,11 @@
 [Rebuild quality](../../.github/workflows/rebuild-quality.yml) 对目标为 `rebuild` 的 PR 和该分支的 push 运行。GitHub Ruleset 单独要求 `Rebuild quality gate` 通过，检查来源为 GitHub Actions，并要求分支跟上基线。该工作流不执行发布。
 
 修改检查名时先让新旧检查同时运行，更新仓库规则并核对生效后再移除旧名。可用 `gh api repos/colehank/khor/rules/branches/rebuild` 核对远端实际规则。规则和测试代码本身的改动仍需审阅。
+
+### macOS 检查的调度与验收
+
+为减少两次 macOS 排队，仓库所有者触发的本仓 `rebuild` push 或所有者发起的本仓非 fork PR 可在一台受管 Mac 上顺序执行 [ACP Runtime](../../tests/ci/native-runtime.sh) 和 [桌面](../../tests/ci/macos-desktop.sh) 检查。其他来源保留 GitHub 托管的两项 Mac 检查。两条路径共用脚本，Ubuntu ACP 和 Windows 等原门禁都要通过。
+
+签发作业只检出固定提交 `9b5fccad4e4e8a206f4c52f2c6a02a02d3b8a175` 的 `scripts/build_bridge.py`。沿用现有证书和工单，由受信 bridge 复核来源，绑定产品提交（PR 使用 head SHA）、执行仓库 main 提交和本轮请求号。执行仓库先验签，再按 `probe/runtime/desktop/all` 分流。应先在 `khor-build` 部署支持此组合的 fleet，签发后若调度失败、走到普通 probe 或缺少任一实测步骤，质量门禁必须失败。
+
+运行 `python3 tests/ci/rebuild_route.py` 可离线检查来源、命令路径、回执和跳过规则。该测试使用模拟回执。真实验收还需在签发作业的摘要中打开执行链接，核对 `admit` 与唯一的 `Rebuild macOS` 作业，确认源码 SHA、请求号、机器标签和两项原生检查均匹配。不得把测试脚本或文档变更作为运行证明。

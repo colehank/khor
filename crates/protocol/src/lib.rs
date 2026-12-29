@@ -1,5 +1,11 @@
 //! Versioned local transport. Credentials never appear in diagnostic formatting.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
+#[cfg(windows)]
+mod windows;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+pub use windows::*;
 pub mod native;
 pub use native::*;
 pub mod observation;
@@ -9,7 +15,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufReader, BufWriter, Read, Write},
     net::{SocketAddr, TcpStream},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
     time::Duration,
 };
@@ -539,6 +544,7 @@ pub fn token() -> Result<String> {
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
+#[cfg(unix)]
 pub fn private_dir(path: &Path) -> Result<()> {
     match fs::DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {}
@@ -548,6 +554,7 @@ pub fn private_dir(path: &Path) -> Result<()> {
     check_private_dir(path)
 }
 /// Validate a private directory without creating or changing it.
+#[cfg(unix)]
 pub fn check_private_dir(path: &Path) -> Result<()> {
     let m = fs::symlink_metadata(path)?;
     if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
@@ -555,6 +562,40 @@ pub fn check_private_dir(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Probe an existing owner lock without creating it, following a symlink, or
+/// truncating its contents. NFS exclusive flock requires a writable descriptor.
+#[cfg(unix)]
+pub fn private_lock_held(path: &Path) -> Result<bool> {
+    use rustix::fs::{Mode, OFlags, open};
+    let safe = |m: &fs::Metadata| {
+        m.is_file() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0
+    };
+    let before = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+        Ok(m) if safe(&m) => m,
+        Ok(_) => return fail("unsafe owner lock"),
+    };
+    let file = File::from(open(
+        path,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    let same = |m: &fs::Metadata| safe(m) && m.dev() == before.dev() && m.ino() == before.ino();
+    if !same(&file.metadata()?) {
+        return fail("owner lock changed on open");
+    }
+    let held = match file.try_lock() {
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(error) => return Err(error.into()),
+    };
+    if !same(&fs::symlink_metadata(path)?) {
+        return fail("owner lock changed during probe");
+    }
+    Ok(held)
+}
+#[cfg(unix)]
 pub fn lock(path: &Path) -> Result<File> {
     if path
         .symlink_metadata()
@@ -576,6 +617,7 @@ pub fn lock(path: &Path) -> Result<File> {
     f.try_lock()?;
     Ok(f)
 }
+#[cfg(unix)]
 pub fn save(path: &Path, value: &impl Serialize) -> Result<()> {
     let tmp = path.with_extension(format!("{}.new", token()?));
     let result = (|| -> Result<()> {
@@ -603,6 +645,7 @@ pub fn save(path: &Path, value: &impl Serialize) -> Result<()> {
     }
     result
 }
+#[cfg(unix)]
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let m = fs::symlink_metadata(path)?;
     if !m.is_file()
@@ -613,6 +656,12 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
         return fail("unsafe or oversized record");
     }
     Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
+}
+#[cfg(unix)]
+pub fn sync_record(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    File::open(path.parent().ok_or("missing parent")?)?.sync_all()?;
+    Ok(())
 }
 pub fn send(stream: &mut TcpStream, value: &impl Serialize) -> Result<()> {
     stream.set_nodelay(true)?;

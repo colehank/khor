@@ -401,6 +401,9 @@ impl PeerHost {
         endpoint: &DirectEndpoint,
         shutdown: impl Future<Output = ()>,
     ) -> Result<()> {
+        if cfg!(windows) {
+            return error("Windows peer is client-only");
+        }
         if endpoint.id() != self.id || !endpoint.policy_matches(&self.network) {
             return error("endpoint identity or network policy mismatch");
         }
@@ -419,7 +422,7 @@ impl PeerHost {
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
         let routed = guests.clone();
         let mut tasks = JoinSet::new();
-        #[cfg(feature = "tasks")]
+        #[cfg(all(feature = "tasks", unix))]
         self.start_task_admin(&mut tasks)?;
         tokio::pin!(shutdown);
         loop {

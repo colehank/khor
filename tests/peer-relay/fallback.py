@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import time
+from create_receipt import create_session
 import threading
 from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recovery'))
@@ -23,8 +24,12 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
+legacy_preflight=sys.argv[8:]==['--legacy-read-preflight']
+if sys.argv[8:] and not (legacy_preflight and case=='preflight-then-input'):
+    raise ValueError('unknown fallback fixture option')
 if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
     raise ValueError('unknown fallback fixture')
+created_sessions=[]
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
 def launch(argv,env=None):
@@ -66,7 +71,7 @@ def slots(data):
     for i in range(8):
         path=data/f'peer-relay-slot-{i}.lock'
         if not path.exists():continue
-        with path.open('rb') as file:
+        with path.open('r+b') as file:
             try:fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:used+=1
     return used
@@ -78,14 +83,12 @@ try:
     profile=config('auto.json',dict(mode='auto_direct_relay',relay_url=gate.url,token_file='relay.token'))
     runtime=root/'runtime';runtime.mkdir(mode=0o700)
     serving_node=launch([node,'serve',runtime,host]);wait(lambda:(runtime/'node.json').exists())
-    session=call(node,'request',runtime,json.dumps({'Create':{'request':'fallback','cwd':str(root),'program':'/bin/sh','args':['-i']}}))[0]
-    assert session['ok'];session=session['value']
+    session=create_session(node, runtime, {'request':'fallback','cwd':str(root),'program':'/bin/sh','args':['-i']}, created_sessions.append)
     a,m,b=[root/x for x in ['source','middle','target']]
     aid,mid,bid=[call(peer,'init',d)[0]['id'] for d in [a,m,b]]
     for data,identities in [(a,[mid,bid]),(m,[aid,bid]),(b,[aid,mid])]:
         for identity in identities:call(peer,'pair',data,identity)
-    sibling=call(node,'request',runtime,json.dumps({'Create':{'request':'fallback-sibling','cwd':str(root),'program':'/bin/sh','args':['-i']}}))[0]
-    assert sibling['ok'];sibling=sibling['value']
+    sibling=create_session(node, runtime, {'request':'fallback-sibling','cwd':str(root),'program':'/bin/sh','args':['-i']}, created_sessions.append)
     runtime_gate=RuntimeGate(root/'gateway-runtime',runtime,session)
     runtime_gate.add_session(sibling)
     gateway_runtime=runtime_gate.root
@@ -230,7 +233,7 @@ try:
                 wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
                 print(json.dumps({'case':case,'passed':True,'original_receipt_observed':True,'rejection':'input_receipt_binding_mismatch'}));sys.exit(0)
             else:
-                ready_entered,ready_release=runtime_gate.pause_operation('Read',cursor=2**64-1)
+                ready_entered,ready_release=runtime_gate.pause_write_ready(legacy_read=legacy_preflight)
                 input_entered,input_release=runtime_gate.pause_operation('Input','2')
                 at=time.monotonic()
                 client.stdin.write((json.dumps(next_command)+'\n').encode());client.stdin.flush()
@@ -421,7 +424,7 @@ finally:
         observed_mode=reply.get('_network',{}).get('after',{}).get('mode') if 'reply' in globals() else None
         if observed_mode not in ['auto_direct_relay','peer_relay']:observed_mode=None
         (root/'return-observations.json').write_text(json.dumps({'case':case,'actual_mode':observed_mode,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'input_dispatches':sum(kind=='Input' for kind,_ in runtime_gate.calls) if runtime_gate is not None else None},indent=2)+'\n')
-    for current in [session,sibling]:
+    for current in created_sessions:
         if current is not None:
             try:call(node,'request',runtime,json.dumps({'End':{'session':current['id'],'generation':current['generation']}}))
             except Exception:pass

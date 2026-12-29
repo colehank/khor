@@ -64,7 +64,8 @@ impl Drop for CheckIo {
     }
 }
 
-#[cfg(test)]
+// Unix gateway fixtures initialize their private directories from mode bits.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::sync::{

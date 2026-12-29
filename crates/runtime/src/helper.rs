@@ -11,7 +11,7 @@
 
 use crate::{
     PLUGIN_API_VERSION,
-    catalog::PackageManifest,
+    catalog::{self, PackageManifest},
     sandbox::{self, SandboxAvailability, SandboxError, SandboxRequirement},
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,12 @@ pub const HELPER_PROTOCOL_VERSION: u16 = 1;
 pub(crate) const MANIFEST: &str = "helper.json";
 /// Marker written by local administration to revoke a helper immediately.
 pub(crate) const REVOKED: &str = "helper.revoked";
+/// Per-install token persisted in the package directory. The catalog combines
+/// it with the package id to create an external revocation marker, so an
+/// uninstall can stop a running helper even after its package directory is
+/// removed. A fresh install receives a new token and is not blocked by an old
+/// marker.
+pub(crate) const REVOCATION_TOKEN: &str = ".helper-revocation-token";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -69,7 +75,7 @@ impl HelperManifest {
         if self.api_version != PLUGIN_API_VERSION || self.api_version != HELPER_PROTOCOL_VERSION {
             return Err(HelperError::IncompatibleApi);
         }
-        validate_id(&self.package_id)?;
+        catalog::validate_id(&self.package_id).map_err(|_| HelperError::InvalidManifest)?;
         if parse_version(&self.package_version).is_none() {
             return Err(HelperError::InvalidManifest);
         }
@@ -148,8 +154,8 @@ impl HelperPolicy {
 
     /// Require an OS-enforced sandbox before spawning this helper.
     ///
-    /// The current build has no backend, so this mode returns
-    /// [`HelperError::SandboxUnavailable`] before touching the executable.
+    /// Without a usable backend, [`HelperError::SandboxUnavailable`] is
+    /// returned before touching the executable.
     pub fn with_sandbox(mut self, requirement: SandboxRequirement) -> Self {
         self.sandbox = requirement;
         self
@@ -214,36 +220,57 @@ impl From<io::Error> for HelperError {
 pub struct HelperRunner {
     package_root: PathBuf,
     policy: HelperPolicy,
-    revoked_marker: PathBuf,
+    external_marker: PathBuf,
+    generation: String,
 }
 
 impl HelperRunner {
-    pub(crate) fn new(package_root: PathBuf, policy: HelperPolicy) -> Self {
-        let revoked_marker = package_root.join(REVOKED);
+    pub(crate) fn new(
+        package_root: PathBuf,
+        policy: HelperPolicy,
+        external_marker: PathBuf,
+        generation: String,
+    ) -> Self {
         Self {
             package_root,
             policy,
-            revoked_marker,
+            external_marker,
+            generation,
         }
     }
 
-    pub fn invoke(
+    pub(crate) fn check_generation(&self) -> Result<(), HelperError> {
+        let absent = |path: &Path| {
+            fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        if !absent(&self.package_root.join(REVOKED))
+            || !absent(&self.external_marker)
+            || !catalog::generation(&self.package_root).is_ok_and(|token| token == self.generation)
+        {
+            return Err(HelperError::Revoked);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn invoke(
         &self,
         package: &PackageManifest,
         manifest: &HelperManifest,
         request: serde_json::Value,
+        admission: fs::File,
     ) -> Result<HelperOutput, HelperError> {
         manifest.validate_for(package)?;
-        if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
-            return Err(HelperError::SandboxUnavailable(availability));
-        }
-        if self.revoked_marker.exists() {
-            return Err(HelperError::Revoked);
-        }
+        self.check_generation()?;
         for permission in &manifest.permissions {
-            if !self.policy.allowed_permissions.contains(permission) {
+            // The current sandbox profile has no optional host grants.
+            if self.policy.sandbox == SandboxRequirement::Required
+                || !self.policy.allowed_permissions.contains(permission)
+            {
                 return Err(HelperError::PermissionDenied(permission.clone()));
             }
+        }
+        if let Err(SandboxError::Unavailable(availability)) = sandbox::ensure(self.policy.sandbox) {
+            return Err(HelperError::SandboxUnavailable(availability));
         }
         let request = HelperRequest {
             protocol_version: HELPER_PROTOCOL_VERSION,
@@ -256,7 +283,11 @@ impl HelperRunner {
             return Err(HelperError::RequestTooLarge);
         }
 
-        let program = self.package_root.join(&manifest.program);
+        // Command resolves relative executables against its own working
+        // directory on some targets. Resolve against the caller first.
+        let program = std::env::current_dir()?
+            .join(&self.package_root)
+            .join(&manifest.program);
         let metadata = fs::symlink_metadata(&program).map_err(HelperError::Io)?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(HelperError::InvalidManifest);
@@ -271,6 +302,24 @@ impl HelperRunner {
             return Err(HelperError::InvalidManifest);
         }
 
+        #[cfg(all(
+            feature = "linux-sandbox",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        let (mut command, _pin) = if self.policy.sandbox == SandboxRequirement::Required {
+            let pin = sandbox::linux::ProgramPin::new(&program)?;
+            (pin.command(memory_limit), Some(pin))
+        } else {
+            (Command::new(&program), None)
+        };
+        #[cfg(not(all(
+            feature = "linux-sandbox",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
         let mut command = Command::new(&program);
         command
             .args(&manifest.args)
@@ -280,6 +329,7 @@ impl HelperRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().map_err(HelperError::Io)?;
+        drop(admission);
         let stdout = child.stdout.take().ok_or(HelperError::Io(io::Error::other(
             "helper stdout was not piped",
         )))?;
@@ -299,7 +349,7 @@ impl HelperRunner {
 
         let started = Instant::now();
         let status = loop {
-            if self.revoked_marker.exists() {
+            if self.check_generation().is_err() {
                 stop_child(&mut child);
                 let _ = writer.join();
                 let _ = stdout_reader.join();
@@ -458,27 +508,21 @@ fn process_memory_bytes(pid: u32) -> Option<u64> {
 }
 
 fn validate_program(program: &str) -> Result<(), HelperError> {
-    let path = Path::new(program);
-    if program.is_empty()
-        || path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
-        return Err(HelperError::InvalidManifest);
-    }
-    Ok(())
-}
-
-fn validate_id(id: &str) -> Result<(), HelperError> {
-    if id.is_empty()
-        || id.len() > 128
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    // Only a package-local leaf can be checked without following intermediate
+    // symlinks. Keep catalog control files and staging names out of the slot.
+    if !matches!(Path::new(program).components().next(), Some(Component::Normal(name)) if name == program)
+        || program.starts_with('.')
+        || program.ends_with(['.', ' '])
+        || program.contains([':', '\\'])
+        || [
+            "manifest.json",
+            MANIFEST,
+            REVOKED,
+            "manifest.json.tmp",
+            "helper.json.tmp",
+        ]
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(program))
     {
         return Err(HelperError::InvalidManifest);
     }

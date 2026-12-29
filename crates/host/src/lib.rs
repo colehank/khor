@@ -18,6 +18,7 @@ pub use khor_resource_graph::Scope;
 pub mod package {
     pub use khor_runtime::catalog::Catalog;
     pub use khor_runtime::helper::{HelperOutput, HelperPolicy};
+    pub use khor_runtime::sandbox::SandboxRequirement;
 }
 
 /// Local administration of an execution node. Only a Client is given to the Workbench.
@@ -129,5 +130,5 @@ impl Executor for Client<'_> {
     }
 }
 
-#[cfg(all(feature = "p2p", unix))]
+#[cfg(all(feature = "p2p", any(unix, windows)))]
 pub mod peer;

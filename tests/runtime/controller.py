@@ -34,7 +34,7 @@ def node_call(op):return call(json.loads((runtime/'node.json').read_text()),op)
 def scope():return {'session':session['id'],'generation':session['generation']}
 def act(name,**args):return node_call({name:{**scope(),**args}})
 def info():
-    reply=act('TerminalInfo');assert reply['ok'];return reply['value']
+    reply=act('TerminalInfo');assert reply['ok'],reply;return reply['value']
 def delivered(request,intent):
     return wait(lambda:(reply:=act('ReceiptOffered',request=str(request),intent=intent))['ok'] and reply['value']['receipt']['state']=='delivered')
 def send(proof,request,intent,text):return act('InputControlled',proof=proof,request=str(request),intent=intent,bytes=list(text.encode()))
@@ -111,6 +111,27 @@ try:
     other_proof={'epoch':other_lease['epoch'],'token':'other-session'}
     assert node_call({'ResizeTerminal':{**other_scope,'proof':other_proof,'columns':77,'rows':31}})['ok']
     assert info()['geometry']=={'columns':100,'rows':40} and not info()['held']
+    # Probing must never create/truncate the gateway file or mistake an unsafe
+    # record for an absent or released gateway.
+    gateway_file=runtime/'remote-terminal.lock'
+    assert not gateway_file.exists()
+    marker=runtime/'private-marker'
+    marker.write_bytes(b'preserve')
+    def unsafe_gateway():
+        assert not act('TerminalInfo')['ok']
+        assert not act('AcquireController',epoch=second_proof['epoch']+1,controller='unsafe')['ok']
+    gateway_file.symlink_to(marker.name)
+    unsafe_gateway()
+    gateway_file.unlink()
+    gateway_file.mkdir(mode=0o700)
+    unsafe_gateway()
+    gateway_file.rmdir()
+    gateway_file.write_bytes(b'unmodified')
+    gateway_file.chmod(0o640)
+    unsafe_gateway()
+    gateway_file.chmod(0o600)
+    assert info()['can_claim']
+    assert gateway_file.read_bytes()==b'unmodified' and marker.read_bytes()==b'preserve'
     # A crashed legacy gateway leaves an unlocked file. A live gateway cannot
     # evict an already acquired local controller; new claims remain conservative.
     gateway=subprocess.Popen([sys.executable,'-c',"import fcntl,sys,time; f=open(sys.argv[1],'a+b'); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); time.sleep(60)",str(runtime/'remote-terminal.lock')],stdout=subprocess.PIPE,text=True,env=minimal)
@@ -129,6 +150,7 @@ try:
         current=info();assert not current['held'] and not current['can_claim']
         assert not act('AcquireController',epoch=current['controller_epoch'],controller='cannot-steal-gateway')['ok']
     finally:fcntl.flock(lock,fcntl.LOCK_UN);lock.close()
+    assert gateway_file.read_bytes()==b'unmodified'
     expiry_offer=act('WriteOffer')['value']['offer']
     current=info();assert current['can_claim'];last=act('AcquireController',epoch=current['controller_epoch'],controller='last-window');assert last['ok']
     expired_proof={'epoch':last['value']['epoch'],'token':'last-window'}

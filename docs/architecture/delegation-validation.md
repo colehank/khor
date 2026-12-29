@@ -6,7 +6,7 @@ P5.2 的事务、认证执行与测试发布使用原 Task HTTP/QUIC 入口。�
 
 ## Linux 自动实测
 
-在独占的私有工作目录设置 `TMPDIR` 与 `CARGO_TARGET_DIR`，使用固定工具链。不要使用系统 `/tmp`、真实身份或现有服务目录。以下步骤加入 required Linux quality job；Windows required job 继续检验同一可移植存储层和真实旧库兼容，尚不声明原生 Windows Host。
+在独占的私有工作目录设置 `TMPDIR` 与 `CARGO_TARGET_DIR`，使用固定工具链。不要使用系统 `/tmp`、真实身份或现有服务目录。以下步骤加入 required Linux quality job；Windows required job 同时检查可移植存储、真实旧库兼容、本机 ConPTY 和[终端任务客户端](../decisions/0018-windows-task-client.md)。委派执行端尚未在 Windows 上验收。
 
 ```sh
 cargo test --locked --features tasks -p khor-host fixture_configuration_requires_a_native_owner_and_an_explicit_build_feature
@@ -20,7 +20,7 @@ python3 tests/tasks/delegation_relay.py --relay "$CARGO_TARGET_DIR/debug/example
 
 第一个脚本使用三个独立身份/Host 进程，真实 GET 产生 32768 字节全 255 的成果，SQLite HTTP 夹具保存实际发布正文与原操作回执，分别计数收到的 POST 和实际效果。覆盖无 C 授权、原号重复、首个发布答复丢失、原生管理首答丢失、执行中撤销与真实到期、B/C 杀进程重启、原只读回执授权及换配对拒绝。接单后客户端退出不影响 owner job。在途回执查询撤权再重授时，旧查询不能借用新 grant 释放结果；允许私有保存已经发生的事实。
 
-第二个脚本只给自己创建的 Linux Host 子进程加载现有 `commit_gate.c`，初始化时清除注入环境，不进入 Shell 或生产实现。在 B 接单提交前/后杀掉调用者，以及 C 接单提交前/后超过原五秒答复截止，仍有工作者负责，操作均只产生一次 POST。C 未领取时撤销 B 清单得到确定的 denied、零 POST。首包、业务写入和 POST 都不自动重发。夹具的原号幂等不代替请求计数断言。
+第二个脚本只给自己创建的 Linux Host 子进程加载现有 `commit_gate.c`，初始化时清除注入环境，不进入 Shell 或生产实现。在 B 接单期间第一次文件同步前后分别杀掉 task CLI，以及在 C 接单期间第一次同步前后分别超过原五秒答复截止，仍有工作者负责，操作均只产生一次 POST。C 未领取时撤销 B 清单得到确定的 denied、零 POST。首包、业务写入和 POST 都不自动重发。夹具的原号幂等不代替请求计数断言。
 
 第三个脚本复用现有原生私有 Relay V3 夹具，明确禁用 IP 传输，运行完整流程及同一个三机分角色驱动的本机烟测。
 
@@ -191,3 +191,21 @@ Linux 私有 tmpfs 的真实 Noq 样本：立即可用的 Full 正文，对端�
 普通 `p2p` 构建与 `task-fixture` 全特性构建分开验收：Rust 1.95 和 1.100 均执行 `cargo build --locked --features p2p -p khor-cli --bin khor-peer --bin khor-route`。全特性通过不能替代普通组合。HTTP service 只将业务调用擦除为 `dyn Future + Send`，避免 Hyper 的具体 CONNECT future 层层展开；不调整全局编译限制、不新增任务或分配。原来的单次 Box、调度、取消、授权与截止保持不变。MSRV required job 显式保留上述普通构建，当前工具链的 Linux 和 controller required job 继续执行相同入口。
 
 [移动审批收件箱](approval-inbox.md) 介绍通过正常客户端查询和答复独立限时审批请求。
+
+### 分开观察提交与扩容
+
+默认取消测试保持覆盖目标库第一次同步，包括扩容。下面的单独诊断锁定了 Linux x86_64 上的 redb 5.0.1、归档校验和及文件头写入。更换版本、写入格式或运行环境后，无法观察预期的系统调用即失败。先按上文构建并编译同步门，随后在私有实验目录运行。
+
+~~~sh
+bin="$CARGO_TARGET_DIR/debug"
+cargo build --locked -p khor-node -p khor-session-host
+python3 tests/tasks/delegation_boundaries.py --route "$bin/khor-route" --task "$bin/khor-task" \
+  --gate "$LAB/commit-gate.so" --root "$LAB" --probe-held
+python3 tests/tasks/database_growth.py --route "$bin/khor-route" --task "$bin/khor-task" \
+  --gate "$LAB/commit-gate.so" --root "$LAB" --node "$bin/khor-node" --host "$bin/khor-session-host"
+~~~
+
+- 提交诊断仅选择目标库同一线程完成 320 字节文件头写入后的同步。门内查原号一次，要求明确返回 not_ready 且零次发布。放行后必须查到原号完成，恰好发布一次。错误文件、错误偏移、短写、布防前写入和扩容同步均不能冒充该提交。
+- 扩容诊断只提交一笔带 16 KiB 合成输入的任务。同步门核对目标库的长度确实增加。原号查询仍在等待时，要求同机独立终端能够写入、确认输入回执并读到命令输出。约一秒后放开同步，核对任务与初次提交对应。查询可能读到提交前的空快照，只有再查原号才能确认。两个诊断对 unknown 和超时都直接失败，不放宽五秒业务期限。
+
+2026-12-29 的 Linux 控制实验中，未区分同步位置时，一次原号查询等待 5.19 秒后返回 unknown。采样时写线程在 grow → sync_file，读取线程在 begin_read → latest_committed_snapshot 等待状态锁。另一次系统调用记录显示文件增长到 561152 字节并完成 fdatasync，查询超时放行后才写入新文件头。此时不能断言任务已经丢失。分开判断后，两轮独立扩容分别增加 262144 字节，任务查回耗时 1221 和 1169 毫秒，对应终端输入及读取为 947 和 660 毫秒。此处仅断言独立 Shell 在受控阻塞期间仍有进展，未验证无限期磁盘故障或低延迟服务保证。

@@ -3,11 +3,14 @@ use super::*;
 use serde::Deserialize;
 use std::{
     fmt,
-    fs::OpenOptions,
     io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path},
     str::FromStr,
+};
+#[cfg(unix)]
+use std::{
+    fs::OpenOptions,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
 use zeroize::Zeroizing;
 
@@ -276,22 +279,30 @@ fn sibling(parent: &Path, name: &str) -> Result<std::path::PathBuf> {
     Ok(parent.join(name))
 }
 fn read_private(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .map_err(|_| std::io::Error::other("network configuration file cannot be opened"))?;
-    let m = file.metadata()?;
-    if !m.is_file()
-        || m.uid() != rustix::process::geteuid().as_raw()
-        || m.nlink() != 1
-        || m.mode() & 0o077 != 0
-        || m.len() > limit
-    {
-        return error(
-            "network configuration files must be private regular files within size limits",
-        );
-    }
+    #[cfg(windows)]
+    let mut file = super::windows_io::open(path, limit)?;
+    #[cfg(unix)]
+    let mut file = {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+            )
+            .open(path)
+            .map_err(|_| std::io::Error::other("network configuration file cannot be opened"))?;
+        let m = file.metadata()?;
+        if !m.is_file()
+            || m.uid() != rustix::process::geteuid().as_raw()
+            || m.nlink() != 1
+            || m.mode() & 0o077 != 0
+            || m.len() > limit
+        {
+            return error(
+                "network configuration files must be private regular files within size limits",
+            );
+        }
+        file
+    };
     let mut data = Zeroizing::new(Vec::new());
     Read::take(&mut file, limit + 1).read_to_end(&mut data)?;
     if data.len() as u64 > limit {
@@ -300,7 +311,7 @@ fn read_private(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
     Ok(data)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod qad_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

@@ -14,9 +14,10 @@ mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
 mod browser;
+#[cfg(unix)]
+pub use browser::{BrowserAdmin, BrowserChoice, BrowserChoices, BrowserLease, BrowserOpen};
 pub use browser::{
-    BrowserAdmin, BrowserBinding, BrowserChoice, BrowserChoices, BrowserLease, BrowserOpen,
-    BrowserProxy, BrowserStream, ProxyCredentials, ProxyEvent, ProxyState,
+    BrowserBinding, BrowserProxy, BrowserStream, ProxyCredentials, ProxyEvent, ProxyState,
 };
 mod journal;
 mod selected_terminal;

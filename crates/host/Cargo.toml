@@ -16,6 +16,7 @@ khor-resource-graph.workspace = true
 khor-workbench.workspace = true
 
 [features]
+linux-sandbox = ["khor-runtime/linux-sandbox"]
 peer-relay = ["p2p", "khor-network/peer-relay"]
 task-fixture = ["tasks"]
 tasks = ["p2p", "dep:khor-task-store"]
