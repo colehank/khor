@@ -1,4 +1,4 @@
-import {lazy,Suspense,useEffect,useImperativeHandle,useRef,useState} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import {referenceLabel,type ComposerReference} from '@/lib/composer-references';
 import type {PendingFile} from '@/lib/composer-files';
 import {cn} from '@/lib/utils';
@@ -14,6 +14,23 @@ export function ComposerInput(props:ComposerInputProps){
   const native=useRef<HTMLTextAreaElement>(null);
   const rich=useRef<ComposerInputHandle|null>(null);
   const restore=useRef<{start:number;end:number}|null>(null);
+  // React detaches the textarea ref before removing the focused node. Transfer
+  // focus only if the user is still editing, never back from a different control.
+  const resumeFocus=useRef(false);
+  const bindNative=useCallback((node:HTMLTextAreaElement|null)=>{
+    const previous=native.current;
+    if(previous){
+      resumeFocus.current=previous===previous.ownerDocument.activeElement;
+      restore.current??={start:previous.selectionStart,end:previous.selectionEnd};
+    }
+    native.current=node;
+    if(node){
+      const pending=restore.current;
+      if(pending)node.setSelectionRange(pending.start,pending.end);
+      restore.current=null;
+      if(resumeFocus.current)node.focus({preventScroll:true});
+    }
+  },[]);
   const [richMode,setRichMode]=useState(()=>referencesOf(props.files,props.value).length>0);
   useEffect(()=>{
     if(!richMode&&referencesOf(props.files,props.value).length)setRichMode(true);
@@ -55,12 +72,17 @@ export function ComposerInput(props:ComposerInputProps){
     appendFiles(files){if(rich.current)rich.current.appendFiles(files);else appendFiles(files);},
   }),[]);
   const {ref:_,files:__,onReferencesChange:___,onPreview:____,onChange,onSelect,onFocus,onBlur,onKeyDown,onPaste,value,className,...nativeProps}=props;
-  const nativeElement=<textarea {...nativeProps} ref={native} value={value} className={cn('w-full caret-current',className)}
+  const nativeElement=<textarea {...nativeProps} ref={bindNative} value={value} className={cn('w-full caret-current',className)}
     onChange={event=>onChange({value:event.currentTarget.value,selectionStart:event.currentTarget.selectionStart,selectionEnd:event.currentTarget.selectionEnd})}
     onSelect={event=>onSelect({value:event.currentTarget.value,selectionStart:event.currentTarget.selectionStart,selectionEnd:event.currentTarget.selectionEnd})}
     onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown} onPaste={onPaste}/>;
   if(!richMode)return nativeElement;
   return <Suspense fallback={nativeElement}>
-    <RichComposerInput {...props} ref={rich} onReady={()=>{const pending=restore.current;if(!pending)return;restore.current=null;rich.current?.setSelectionRange(pending.start,pending.end);}}/>
+    <RichComposerInput {...props} ref={rich} onReady={()=>{
+      const pending=restore.current;
+      restore.current=null;
+      if(pending)rich.current?.setSelectionRange(pending.start,pending.end);
+      if(resumeFocus.current)rich.current?.focus({preventScroll:true});
+    }}/>
   </Suspense>;
 }

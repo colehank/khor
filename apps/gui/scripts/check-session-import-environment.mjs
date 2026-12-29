@@ -226,7 +226,11 @@ async function checkProfile(browser, usage, profile) {
   const apply = async () => review().locator('[data-import-mode="GUI"]:enabled').click();
   const relocate = async cwd => {
     await review().locator('[data-import-relocate]:enabled').click();
-    await page.locator('input[data-dir-picker-path],[data-dir-picker-path] input').fill(cwd);
+    const path=page.locator('input[data-dir-picker-path],[data-dir-picker-path] input');
+    // Let the directory field acquire focus before replacing its asynchronous home default.
+    await path.click();
+    await path.fill(cwd);
+    assert.equal(await path.inputValue(),cwd,'the picked directory replaces the home prefix');
     const take=page.locator('[data-dir-picker-take]');
     const bounds=await take.boundingBox();
     const {width,height}=page.viewportSize();

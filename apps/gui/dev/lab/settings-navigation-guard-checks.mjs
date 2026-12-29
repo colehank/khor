@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertCreationTab} from './navigation-checks.mjs';
 
 /** Exercise App's public navigation roads against the real inline editor.
  * Custom events below are the existing composer/native-resume entry points;
@@ -44,6 +45,12 @@ export async function checkSettingsNavigationGuards(page,{mobile,width}) {
   await page.waitForFunction(()=>{const place=JSON.parse(localStorage.getItem('khor.place'));return place.more==='session'&&place.screen==='detail';});
  };
  const event=(name,detail)=>page.evaluate(({name,detail})=>window.dispatchEvent(detail===undefined?new Event(name):new CustomEvent(name,{detail})),{name,detail});
+ const creationLanded=async pane=>{
+  const tab=page.locator('[data-session-creation-tab]:visible');
+  await tab.locator(pane).waitFor();
+  assert.equal(await tab.count(),1,'New and Import share a single creation tab');
+  assert.equal(await tab.locator('[data-new-session-page]:visible, [data-import-page]:visible').count(),1);
+ };
  const cases=[
   ...(!mobile?[{
    name:'primary-tab',act:()=>page.getByRole('tab',{name:'会话',exact:true}).click(),
@@ -57,10 +64,10 @@ export async function checkSettingsNavigationGuards(page,{mobile,width}) {
   }]:[]),
   {
    name:'new-session-event',act:()=>event('khor:new-session',{machine:'',dir:''}),
-   landed:async()=>{await page.locator('[data-new-session-sidebar]:visible').waitFor();assert.equal(await page.locator('[data-new-session-sidebar]:visible').count(),1);},
+   landed:()=>creationLanded('[data-new-session-page]:visible'),
   },{
    name:'import-session-event',act:()=>event('khor:import-sessions'),
-   landed:async()=>{await page.locator('[data-import-sidebar]:visible').waitFor();assert.equal(await page.locator('[data-import-sidebar]:visible').count(),1);},
+   landed:()=>creationLanded('[data-import-page]:visible'),
   },{
    name:'open-session-event',act:()=>event('khor:open-session',{id:target}),
    landed:()=>page.waitForFunction(target=>{const place=JSON.parse(localStorage.getItem('khor.place')),tabs=JSON.parse(localStorage.getItem('khor.sessions.tabs'));return place.landing==='sessions'&&place.more===null&&place.screen==='detail'&&tabs.active===target;},target),
@@ -107,6 +114,7 @@ export async function checkSettingsNavigationGuards(page,{mobile,width}) {
   const after=await snapshot();
   assert.equal(after.saved,before.saved,entry.name+' must not save the discarded key');
   if(entry.name==='open-session-event')assert.deepEqual(after.tabs,{...before.tabs,active:target},'Resume focuses the existing session once without adding tabs');
+  else if(entry.name==='new-session-event'||entry.name==='import-session-event')assertCreationTab(before.tabs,after.tabs);
   else if(entry.name==='notification'){
    assert.deepEqual(after.tabs,{tabs:before.tabs.tabs.includes(notificationTarget)?before.tabs.tabs:[...before.tabs.tabs,notificationTarget],active:notificationTarget},'Notification opens its exact session once');
    assert(!after.banners.includes(notificationKey),'Only approval dismisses the clicked banner');

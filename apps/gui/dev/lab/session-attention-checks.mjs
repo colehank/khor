@@ -43,6 +43,13 @@ export async function checkSessionAttention(browser, { port, report, engine, wid
     await page.screenshot({path:path.join(report,`attention-${engine}-${width}.png`)});
     // Confirm starts delivery while editing remains live; it must not send
     // a turn. Then hold the send receipt to test a newer editor revision.
+    // Reproduce focus moving from the editable fallback to CodeMirror between keystrokes.
+    // Keep the narrow run on the ordinary unpaused path.
+    let loadEditor;
+    if(width===1280){
+      const gate=new Promise(resolve=>{loadEditor=resolve;});
+      await page.route('**/ComposerInputRich*',async route=>{await gate;await route.continue();});
+    }
     await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&items=3&machines=1`);
     const input=page.locator('[data-chat-input]:visible'),send=page.locator('[data-chat-send]:not([aria-hidden=true])');await input.waitFor();
     const text=()=>input.evaluate(node=>'value' in node?node.value:node.innerText);
@@ -51,7 +58,14 @@ export async function checkSessionAttention(browser, { port, report, engine, wid
     await picker.locator('[data-files-input]').setInputFiles({name:'attention-race.bin',mimeType:'application/octet-stream',buffer:Buffer.from('isolated upload race')});
     await picker.locator('[data-file-picker-confirm]').click();await picker.waitFor({state:'hidden'});
     assert(await send.isDisabled(),'An incomplete confirmed transfer blocks sending');
-    await input.press('End');await page.keyboard.insertText(' draft typed while uploading');
+    await input.press('End');
+    if(loadEditor){
+      assert(await input.evaluate(node=>node instanceof HTMLTextAreaElement&&node===document.activeElement));
+      loadEditor();
+      await page.locator('[data-composer-editor] [data-chat-input]:visible').waitFor();
+      assert(await input.evaluate(node=>node===document.activeElement),'The first attachment must preserve focus when the editor loads');
+    }
+    await page.keyboard.insertText(' draft typed while uploading');
     await page.waitForFunction(()=>{const send=document.querySelector('[data-chat-send]:not([aria-hidden=true])');return send&&!send.disabled;});
     assert.match(await text(),/draft typed while uploading/,'Delivery never clears edits made while transferring');
     assert.equal((await api('__ai_preview/says')).length,0,'Finishing the transfer never submits a turn');

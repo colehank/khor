@@ -231,13 +231,17 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
       await timeline.locator('[data-import-row*="original-a"] [data-import-session-icon]').click();
       const preview=page.locator(width<760?'[data-import-preview-deck]':'[data-import-preview-header]');
       const selector=preview.locator('[data-import-mode-menu]');
+      const back=preview.locator('[data-import-preview-back]');
+      // A forced click skips stability checks and can hit the scrim as the sheet slides in.
+      await back.click({trial:true});
       await selector.waitFor();
       assert.equal(await preview.locator('[data-import-preview-title]').innerText(),'项目讨论');
       const confirm=preview.locator('[data-import-confirm]');
       assert(await confirm.isDisabled()&&await selector.isDisabled(),'read-only preview disables both halves of the split action');
       await selector.click({force:true});
       assert.equal(await page.locator('[data-import-mode-option]:visible').count(),0);
-      await preview.locator('[data-import-preview-back]').click();
+      assert(await back.isVisible(),'a disabled mode selector leaves the preview open');
+      await back.click();
       await preview.waitFor({state:'hidden'});
     }finally{
       await page.evaluate(()=>{document.documentElement.dataset.labSource='fixture';});
