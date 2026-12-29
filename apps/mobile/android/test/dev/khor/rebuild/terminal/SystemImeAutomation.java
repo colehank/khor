@@ -24,6 +24,7 @@ public final class SystemImeAutomation extends Instrumentation {
     private long deadline;
     private int sequence, budget;
     private int nodes, virtualKeys, genericViews, buttons;
+    private int literalClassKeys, textEntryKeys, textEntryWithoutClick, nonEntryClickActions, clickableWithoutAction;
     private boolean enabled, includeUnimportant, interactiveWindows;
     private String phase = "observer-connect-failed";
     private static final String PACKAGE = "dev.khor.rebuild.terminal";
@@ -41,7 +42,10 @@ public final class SystemImeAutomation extends Instrumentation {
         return new JSONObject().put("request", request).put("status", status).put("sequence", sequence++)
                 .put("accessibility_enabled", enabled).put("include_unimportant", includeUnimportant)
                 .put("interactive_windows", interactiveWindows).put("nodes", nodes)
-                .put("virtual_keys", virtualKeys).put("generic_views", genericViews).put("buttons", buttons);
+                .put("virtual_keys", virtualKeys).put("generic_views", genericViews).put("buttons", buttons)
+                .put("literal_class_keys", literalClassKeys).put("text_entry_keys", textEntryKeys)
+                .put("text_entry_without_click", textEntryWithoutClick)
+                .put("non_entry_click_actions", nonEntryClickActions).put("clickable_without_action", clickableWithoutAction);
     }
 
     private void report(String request, String status, Rect key, Rect window, int rotation) throws Exception {
@@ -89,7 +93,14 @@ public final class SystemImeAutomation extends Instrumentation {
             nodes++;
             if (node.getClassName() != null && "android.view.View".contentEquals(node.getClassName())) genericViews++;
             if (node.getClassName() != null && "android.widget.Button".contentEquals(node.getClassName())) buttons++;
-            boolean realKey = node.getClassName() != null && "com.android.inputmethod.keyboard.Key".contentEquals(node.getClassName());
+            if (node.getClassName() != null && "com.android.inputmethod.keyboard.Key".contentEquals(node.getClassName())) literalClassKeys++;
+            boolean entry = node.isTextEntryKey(), click = clickAction(node);
+            if (entry) textEntryKeys++;
+            if (entry && !click) textEntryWithoutClick++;
+            if (!entry && click) nonEntryClickActions++;
+            if (node.isClickable() && !click) clickableWithoutAction++;
+            if (textEntryKeys > 256) throw new IllegalStateException("entry-limit");
+            boolean realKey = entry && click;
             if (realKey) {
                 remaining[1]++;
                 virtualKeys++;
@@ -133,6 +144,7 @@ public final class SystemImeAutomation extends Instrumentation {
         includeUnimportant = service != null && (service.flags & AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0;
         interactiveWindows = service != null && (service.flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0;
         nodes = virtualKeys = genericViews = buttons = 0;
+        literalClassKeys = textEntryKeys = textEntryWithoutClick = nonEntryClickActions = clickableWithoutAction = 0;
         if (!enabled || !includeUnimportant || !interactiveWindows) {
             report(request, "observer-not-enabled", null, null, 0); return;
         }

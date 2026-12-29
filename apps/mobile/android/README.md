@@ -346,10 +346,11 @@ window retrieval capability but returns only verified synthetic key geometry.
 
 AOSP LatinIME's
 [KeyboardAccessibilityNodeProvider](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/refs/heads/main/java/src/com/android/inputmethod/accessibility/KeyboardAccessibilityNodeProvider.java)
-exposes virtual `com.android.inputmethod.keyboard.Key` nodes with exact key hit
-boxes, descriptions and `ACTION_CLICK`, without setting `clickable=true`.
-Only this precise provider class in the verified current system IME qualifies;
-a clickable candidate/button is insufficient. No system accessibility or touch
+exposes virtual keys with exact hit boxes, `isTextEntryKey=true`, descriptions
+and `ACTION_CLICK`, without requiring `clickable=true`. Runtime class strings
+come from the key's implementation class and are diagnostic only. Only the
+public text-entry role **and** actual click action in the verified current
+system IME qualify; a merely clickable candidate/button is insufficient. No system accessibility or touch
 exploration setting is changed. An image with inaccessible or differently named
 keys still fails; source facts do not establish hosted acceptance.
 
@@ -474,8 +475,8 @@ The gate now declares a test-only Instrumentation runner, compiled by the
 existing `apk.sh` test-source glob and the same D8 class glob. It uses the public
 `UiAutomation.getWindows`, `AccessibilityWindowInfo` and `AccessibilityNodeInfo`
 APIs, not hidden APIs or a new product dependency. A fresh query before each
-single touchscreen tap must find exactly one visible, enabled LatinIME
-`com.android.inputmethod.keyboard.Key` with the requested supported English
+single touchscreen tap must find exactly one visible, enabled system IME key
+with the public text-entry role and ACTION_CLICK plus its supported English
 label in the bound package's actual `TYPE_INPUT_METHOD` window on display 0.
 Candidate/onboarding buttons cannot qualify. Out-of-window, higher-layer
 occlusion, ambiguous windows/keys, unsupported descriptions, changed window or
@@ -580,3 +581,41 @@ cache failure or touch exploration fail immediately. A layout which never
 exposes the required real keys fails within the original deadline. These checks
 separate readiness observations from the exact per-key selector; actual hosted
 acceptance is still required, and no Latin success is a Pinyin result.
+
+
+### V7 runtime class names are not the public key-role contract
+
+V7 observed 152 owned IME nodes, enabled/accessibility/window flags all true,
+but zero nodes matching the literal Java Key class and zero ordinary Buttons.
+That proves the literal selector found no keys; it does **not** prove the IME
+had no real virtual keys or required touch exploration. Why those exact runtime
+class strings differ is not yet confirmed. AOSP's provider calls
+`info.setClassName(key.getClass().getName())`, not a fixed protocol constant;
+LatinIME's `java/Android.bp` also applies ProGuard rules which do not keep Key's
+name. Optimization, another shipped provider revision or node implementation
+remain possibilities, not an asserted diagnosis of this hosted APK.
+
+The AOSP provider explicitly sets `setTextEntryKey(true)` and ACTION_CLICK.
+API 36 publicly exposes `isTextEntryKey()` and `getActionList()`. The gate now
+requires both of those semantics before reading any key description. A literal
+class name alone cannot qualify; a merely clickable node, ordinary/candidate
+Button without the text-entry role, text-entry node lacking the click action,
+wrong label, wrong owning window and ambiguous geometry still fail. This changes
+only observation/selection, not a touch action: the gate never calls ACTION_CLICK,
+uses no injected characters, and still sends one actual touchscreen tap each for
+a, b and space, followed by the existing exact three-byte and HOME/return checks.
+The pure-Java matcher control includes a changed/obfuscated class name with valid
+public semantics and the independent role/action/button negative controls.
+
+Fixed API36 summaries separately count `text_entry_keys`, eligible-role `virtual_keys`
+(text entry plus click action, before enabled/visibility/geometry selection), `text_entry_without_click`, old
+`literal_class_keys`, `non_entry_click_actions`, and `clickable_without_action`.
+Candidate suggestions and toolbar actions have no public dedicated candidate
+role here; they are honestly grouped with other **non-entry** actions and never
+used as keys or have their descriptions/text read. These are role distinctions,
+not a fabricated exact candidate count. Only the preinstalled package's coarse
+`aosp-latin-package`/`other-preinstalled` family is reported, never its raw name,
+version, identifier or APK contents. Unknown class strings, labels and terminal
+content remain excluded. No bitmap, OCR, screenshot, keyboard restart, system
+setting change or touch-exploration activation is introduced. The next hosted
+run must establish the actual semantic-role counts and real input outcome.

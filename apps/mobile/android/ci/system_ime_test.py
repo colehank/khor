@@ -296,13 +296,15 @@ class SystemImeControls(unittest.TestCase):
         value = dict(request='keyboard', status='tree-ready', window=[0, 0, 100, 100], display=0,
                      rotation=0, touch_exploration=False, accessibility_enabled=True, include_unimportant=True,
                      interactive_windows=True, nodes=40, virtual_keys=30, generic_views=2, buttons=3,
+                     literal_class_keys=0, text_entry_keys=30, text_entry_without_click=0,
+                     non_entry_click_actions=3, clickable_without_action=0,
                      keys=[[0, 10, 20, 30], [30, 40, 50, 60], [10, 70, 90, 90]])
         value.update(changes)
         return value
 
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]
-        rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0),
+        rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0, text_entry_keys=0),
                      self.tree(), self.tree(rotation=1), self.tree(rotation=1)))
         requests = []
         def query(request):
@@ -353,6 +355,26 @@ class SystemImeControls(unittest.TestCase):
         for changes in (dict(virtual_keys=0), dict(keys=[[0, 10, 20, 30]] * 3), dict(keys=[[0, 10, 101, 30]] * 3)):
             with self.subTest(changes=changes), self.assertRaises(EvidenceFailure):
                 tree_signature(self.tree(**changes))
+
+    def test_text_entry_role_is_distinct_from_literal_class_and_non_entry_actions(self):
+        # Optimized runtime class strings are not a role proof. Only metadata
+        # counters are public; candidate/toolbar labels never reach this report.
+        private = 'private-control-text-not-exported'
+        rows = iter((self.tree(raw_class=private, description=private), self.tree(raw_class=private, description=private)))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            prepare_keyboard(lambda _: next(rows), 1, clock=lambda: 0, pause=lambda _: None)
+        self.assertNotIn(private, output.getvalue())
+        report = json.loads(output.getvalue().splitlines()[0])['state']
+        self.assertEqual(report['virtual_keys'], 30)
+        self.assertEqual(report['literal_class_keys'], 0)
+        self.assertEqual(report['non_entry_click_actions'], 3)
+        self.assertNotIn('label', report)
+        for change in (dict(text_entry_keys=0), dict(text_entry_without_click=31),
+                       dict(non_entry_click_actions=2049), dict(clickable_without_action=True)):
+            with self.subTest(change=change), self.assertRaises(EvidenceFailure):
+                prepare_keyboard(lambda _: self.tree(**change), 1, clock=lambda: 0,
+                                 pause=lambda _: self.fail('inconsistent metadata retried'))
 
     def test_orientation_or_ime_window_change_never_reuses_an_old_key_position(self):
         guard = KeyboardGeometryGuard()

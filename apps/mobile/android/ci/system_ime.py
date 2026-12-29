@@ -199,9 +199,13 @@ def prepare_keyboard(query, deadline, *, clock=time.monotonic, pause=time.sleep)
         for name in ('accessibility_enabled', 'include_unimportant', 'interactive_windows'):
             if type(row.get(name)) is not bool: fail('observer-protocol')
             metrics[name] = row[name]
-        for name, maximum in (('nodes', 2048), ('virtual_keys', 256), ('generic_views', 2048), ('buttons', 2048)):
+        for name, maximum in (('nodes', 2048), ('virtual_keys', 256), ('generic_views', 2048), ('buttons', 2048),
+                              ('literal_class_keys', 256), ('text_entry_keys', 256), ('text_entry_without_click', 256),
+                              ('non_entry_click_actions', 2048), ('clickable_without_action', 2048)):
             if type(row.get(name)) is not int or not 0 <= row[name] <= maximum: fail('observer-protocol')
             metrics[name] = row[name]
+        if metrics['virtual_keys'] + metrics['text_entry_without_click'] != metrics['text_entry_keys']:
+            fail('observer-protocol')
         if metrics != last_metrics and reports < 8:
             print(json.dumps(dict(scope='system-latin-input-only', evidence='virtual-tree', state=metrics)), flush=True)
             reports += 1
@@ -410,6 +414,8 @@ def main():
     paths = adb('shell', 'pm', 'path', keyboard_package).splitlines()
     if not paths or not all(p.startswith(('package:/system/', 'package:/product/', 'package:/system_ext/', 'package:/apex/')) for p in paths):
         fail('system-ime-not-preinstalled')
+    print(json.dumps(dict(scope='system-latin-input-only', evidence='ime-family',
+                          family='aosp-latin-package' if keyboard_package == 'com.android.inputmethod.latin' else 'other-preinstalled')), flush=True)
     def snapshot(): return json.loads(adb('shell', 'run-as', PACKAGE, 'cat', 'files/system-ime.json'))
     def wait(predicate, seconds=15, failure='stage-evidence-timeout'):
         return wait_state(snapshot, predicate, seconds, failure)

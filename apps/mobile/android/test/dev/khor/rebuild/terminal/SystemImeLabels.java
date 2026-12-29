@@ -12,7 +12,7 @@ final class SystemImeLabels {
             // separately pinned by the observer; this is not an IME key rule.
             return "android.view.View".contentEquals(value);
         return (request.equals("a") || request.equals("b") || request.equals("space")) &&
-                "com.android.inputmethod.keyboard.Key".contentEquals(value) && textEntryKey && clickAction;
+                textEntryKey && clickAction;
     }
 
     static boolean matches(CharSequence type, CharSequence description, String request,
