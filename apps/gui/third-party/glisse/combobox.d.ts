@@ -15,3 +15,8 @@ export type ComboboxProps=Omit<ComponentProps<typeof SdkCombobox>,'items'|'filte
  embedded?:boolean;
 };
 export declare const Combobox:ForwardRefExoticComponent<ComboboxProps&RefAttributes<HTMLInputElement>>;
+
+export type MultilineFieldProps=Omit<ComponentProps<'textarea'>,'ref'|'onChange'|'value'|'rows'> & {
+ value:string;onValueChange:(value:string)=>void;icon?:ReactNode;trailing?:ReactNode;size?:'sm'|'md'|'lg';
+};
+export declare const MultilineField:ForwardRefExoticComponent<MultilineFieldProps&RefAttributes<HTMLTextAreaElement>>;

@@ -739,6 +739,9 @@ try {
       summary("check-2", "正在比对结果。"),
       note("tool_call", { toolCallId: "archived-check", title: "Run check", kind: "execute", status: "completed" }),
       note("agent_message_chunk", { content: { type: "text", text: "报告核对完成。" } }),
+      // Some providers persist the completed compaction receipt after the
+      // final answer. It must still belong to the same elapsed process.
+      note("compaction_update", { compactionId: "archived-context", status: "completed" }),
       { kind: "turn", stop: "EndTurn", at_ms: messageTime + 1996000 },
     );
     const finalAnswer = page.getByText("报告核对完成。", { exact: true });
@@ -748,6 +751,7 @@ try {
     const archivedGroups = completed.locator("[data-chat-archived-tools]");
     assert.equal(await completedToggle.getAttribute("aria-expanded"), "false");
     assert.equal(await completed.locator("[data-chat-completed-elapsed]").innerText(), "用时 33 分钟 16 秒");
+    assert.equal(await completed.locator("[data-chat-compaction]").count(), 0, "context compaction stays inside the collapsed process");
     for (const text of ["先看报告。", "已核对第一项。", "先核验来源。"])
       assert.equal(await page.getByText(text, {exact: true}).isVisible(), false);
     await finalAnswer.scrollIntoViewIfNeeded();
@@ -755,6 +759,7 @@ try {
     await completedToggle.click();
     await completed.getByText("先看报告。", {exact: true}).waitFor();
     await completed.getByText("已核对第一项。", {exact: true}).waitFor();
+    await completed.getByText("上下文已压缩", {exact: true}).waitFor();
     await completed.locator("[data-chat-reasoning]").waitFor();
     assert(await finalAnswer.isVisible());
     const processMessage = completed.locator("[data-chat-message]").filter({hasText: "已读到报告，接下来核对两项检查。"});
@@ -772,7 +777,7 @@ try {
     assert.equal(await archivedGroups.count(), 2, "intermediate prose separates archived tool groups");
     assert.match(await archivedGroups.last().innerText(), /搜索.*1.*执行.*1/);
     assert.deepEqual(await completed.locator("[data-chat-activity-kind]").evaluateAll(rows=>rows.map(row=>row.dataset.chatActivityKind)),
-      ["tools","thoughts","tools"], "thoughts are chronological siblings of tool groups");
+      ["tools","thoughts","tools","compaction"], "thoughts and compaction are chronological siblings of tool groups");
     const publicThought = completed.locator("[data-reasoning-toggle]");
     assert.equal(await publicThought.locator("svg.lucide-brain").count(),1);
     await publicThought.click();

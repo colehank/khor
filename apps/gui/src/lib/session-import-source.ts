@@ -11,7 +11,7 @@ function currentRows(catalog:ImportCatalog){
     const source=sources.get(row.agent);
     if(source?.status==='failed'){
       const reason=source.authenticated===false?'auth_required':row.execution==='live'?'running_elsewhere':'stale';
-      return {...row,reason,intent:null,takeover:false};
+      return {...row,reason,intent:null,takeover:false,switch_key:undefined};
     }
     if(row.reason==='restore_unsupported'&&source?.create===false&&!source.load&&!source.resume&&!source.fork){
       return {...row,reason:source.cli===false?'runtime_missing':'adapter_unavailable',intent:null,takeover:false};

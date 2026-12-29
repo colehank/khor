@@ -34,7 +34,9 @@ async fn generic_discovery_never_creates_or_loads_a_session() {
 }
 
 fn fixture(mode: &str) -> (std::path::PathBuf, String) {
-    let root = std::env::temp_dir().join(format!("khor-import-{}-{}", std::process::id(), mode));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("khor-import-{}-{mode}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let command =
@@ -319,6 +321,54 @@ async fn third_party_catalog_roles_stay_independent_and_replay_cannot_substitute
         if mode != "wrong-id" {
             assert!(!log.contains("session/load") && !log.contains("session/resume"));
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn atlas_lists_archives_without_changing_active_discovery_or_inferring_missing_flags() {
+    for mode in ["full", "archive-after", "no-archive"] {
+        let (root, command) = fixture(mode);
+        let session_catalog::CatalogProbe::Available { catalog, .. } =
+            session_catalog::probe_import_catalog(&command, None)
+                .await
+                .unwrap()
+        else {
+            panic!("catalog")
+        };
+        let archived: Vec<_> = catalog
+            .sessions
+            .iter()
+            .filter(|row| row.archived == Some(true))
+            .collect();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(
+            archived[0].id,
+            if mode == "archive-after" {
+                "a"
+            } else {
+                "archived"
+            }
+        );
+        assert_eq!(
+            catalog.sessions.len(),
+            if mode == "archive-after" { 1 } else { 3 }
+        );
+        assert!(catalog.sessions.iter().all(|r| r.archived != Some(false)));
+        let log = std::fs::read_to_string(root.join("methods.jsonl")).unwrap();
+        let mut pages = 0;
+        for line in log.lines() {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            if request["method"] == "session/list" {
+                pages += 1;
+                if mode == "no-archive" {
+                    assert!(request["params"].get("archived").is_none());
+                } else {
+                    assert_eq!(request["params"]["archived"], "include");
+                }
+            }
+        }
+        assert_eq!(pages, 2);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

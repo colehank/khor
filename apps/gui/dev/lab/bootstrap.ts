@@ -50,7 +50,9 @@ const validTheme = theme && ['light', 'dark', 'auto'].includes(theme) ? theme : 
 // exercise that same path. Keep the query name for existing links and checks,
 // but only open the unified creation tab when explicitly requested.
 const atlas = runtime.mode === 'frontend' && !realData && runtime.scene === 'atlas';
-if (atlas && query.get('tab') === 'create') document.documentElement.dataset.sessionSetup = 'create';
+const setupTab=query.get('tab');
+if (runtime.mode === 'frontend' && (atlas || realData) && (setupTab==='create'||setupTab==='import')) document.documentElement.dataset.sessionSetup = setupTab;
+if (runtime.mode === 'frontend' && query.get('tab') === 'map') document.documentElement.dataset.sessionSetup = 'map';
 const khorSession = runtime.scene==='khor'||query.get('khor')==='independent' ? independentKhorSession : undefined;
 const items = Number(query.get('items') ?? 5), machines = Number(query.get('machines') ?? 3);
 if (![2,3,5].includes(items) || ![0,1,3,6,60].includes(machines)) throw new Error('Lab data supports items=2/3/5 and machines=0/1/3/6/60');

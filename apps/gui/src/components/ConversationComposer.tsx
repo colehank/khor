@@ -7,7 +7,7 @@ import '@/styles/conversation-glass.css';
 
 /** A single floating input surface. Its measured room remains in the
  * transcript, so the last answer clears the glass without moving the viewport. */
-export function ConversationComposer({children,readingViewport}:{children:ReactNode;readingViewport:RefObject<HTMLDivElement|null>}){
+export function ConversationComposer({children,readingViewport,inline=false}:{children:ReactNode;readingViewport:RefObject<HTMLDivElement|null>;inline?:boolean}){
  const narrow=useNarrow();
  const [element,seat]=useState<HTMLDivElement|null>(null);
  useLayoutEffect(()=>{
@@ -52,5 +52,6 @@ export function ConversationComposer({children,readingViewport}:{children:ReactN
    screen.style.removeProperty('--chat-glass-inset');
   };
  },[element,readingViewport]);
- return <BarSeat at="above"><ConversationGlassContext.Provider value={true}><div ref={seat} data-conversation-composer data-composer-wide={!narrow||undefined}>{children}</div></ConversationGlassContext.Provider></BarSeat>;
+ const composer=<ConversationGlassContext.Provider value={true}><div ref={seat} data-conversation-composer data-composer-wide={!narrow||undefined}>{children}</div></ConversationGlassContext.Provider>;
+ return inline ? composer : <BarSeat at="above">{composer}</BarSeat>;
 }

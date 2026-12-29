@@ -144,7 +144,7 @@ const lab = {
 };
 export function getSessionSetupLab(): SessionSetupLab | null {
   const start = document.documentElement.dataset.sessionSetup;
-  if (start !== 'atlas' && start !== 'create') return null;
+  if (start !== 'atlas' && start !== 'create' && start !== 'import' && start !== 'map') return null;
   // Preserve the selection and draft when narrow navigation replaces its detail subtree.
   const host = document.createElement('div');
   host.className = 'setup-host';

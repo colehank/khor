@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {lazy,Suspense,useEffect,useState} from "react";
 import {IconChevronRight} from "@/components/icons";
 import {Slider} from "@/components/settings/Slider";
 import {PopupRow} from "@/components/settings/PopupRow";
@@ -17,9 +17,10 @@ import {clonePalette,onTermTheme} from "@/lib/term-theme";
 import {MoreSection} from "./MorePage";
 import {TerminalFontRow} from "./TerminalFontRow";
 import {TerminalReadabilityRow,TerminalThemeSection} from "./TerminalThemeSection";
-import {TerminalThemePreview} from "./TerminalThemePreview";
 
 const ROW="flex items-center gap-row px-row py-in";
+const TerminalThemePreview=lazy(()=>import("./TerminalThemePreview"));
+const TerminalThemePreviewFallback=()=> <div className="min-w-0 flex-none overflow-hidden rounded-md p-in font-term text-term text-foreground" style={{height:"calc(5 * var(--text-term--line-height) + 2 * var(--gap-in))"}}/>;
 
 function TerminalSizeRow() {
   const size=useTypeSize();
@@ -76,7 +77,7 @@ export function TerminalSection({onEditKeys}: {onEditKeys:()=>void}) {
       <CursorColorRow/>
       <SwitchRow name="term-bell" label={gui.term_bell} on={bell} onToggle={()=>setTermBell(!bell)}/>
       <SwitchRow name="term-block-lines" label={gui.term_block_lines} on={lines} onToggle={()=>setTermBlockLines(!lines)}/>
-      <div data-terminal-appearance-preview className="px-row pb-row pt-in"><TerminalThemePreview/></div>
+      <div data-terminal-appearance-preview className="px-row pb-row pt-in"><Suspense fallback={<TerminalThemePreviewFallback/>}><TerminalThemePreview/></Suspense></div>
     </MoreSection>
     <MoreSection name="terminal-functions" label={gui.term_functions}>
       <button type="button" data-setting-row="nav" data-setting-row-name="term-key-row" onClick={onEditKeys} className={`${ROW} w-full text-start`}>

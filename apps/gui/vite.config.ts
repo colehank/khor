@@ -106,6 +106,24 @@ const preloadEveryChunk: Plugin = {
   },
 };
 
+// The Windows asset protocol requires the static startup graph to remain a
+// single entry chunk. Keep its measured ceiling explicit so Vite does not emit
+// a generic 500 kB warning for an intentional transport constraint. The build
+// still fails when any output chunk crosses that ceiling.
+const BUNDLE_LIMIT_BYTES = 4 * 1024 * 1024;
+const bundleBudget: Plugin = {
+  name: "khor-bundle-budget",
+  generateBundle(_options, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type !== "chunk") continue;
+      const bytes = Buffer.byteLength(file.code, "utf8");
+      if (bytes > BUNDLE_LIMIT_BYTES) {
+        this.error(`${file.fileName} is ${bytes} bytes, over the ${BUNDLE_LIMIT_BYTES}-byte bundle budget`);
+      }
+    }
+  },
+};
+
 const previewAssets: Plugin = {
   name: "khor-preview-assets",
   generateBundle() {
@@ -141,8 +159,11 @@ const previewAssets: Plugin = {
 const androidWebView = process.env.TAURI_ENV_PLATFORM === "android";
 
 export const sharedConfig = defineConfig({
-  build: androidWebView ? { target: "chrome74" } : undefined,
-  plugins: [contextMenuGesture, react(), tailwindcss(), katexWoff2Only, previewAssets],
+  build: {
+    chunkSizeWarningLimit: 4096,
+    ...(androidWebView ? { target: "chrome74" } : {}),
+  },
+  plugins: [contextMenuGesture, react(), tailwindcss(), katexWoff2Only, bundleBudget, previewAssets],
   resolve: { alias: {
     "@": path.resolve(import.meta.dirname, "src"),
     "@office-parser": path.resolve(import.meta.dirname, "node_modules/@silurus/ooxml/dist"),

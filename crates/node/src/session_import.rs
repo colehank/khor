@@ -16,6 +16,7 @@ mod dsh_auth;
 mod dsh_desktop;
 pub(crate) mod exclusive;
 mod external_owner;
+mod native_cli;
 pub(crate) use discovery::{LOGIN as IMPORT_LOGIN, history_command, public_refusal};
 mod stored;
 pub(crate) use stored::{NativeSessions, same_directory, subagent_ids};
@@ -40,7 +41,8 @@ type ImportSources = std::collections::HashMap<(String, String), SessionId>;
 
 const MAX_CACHE: usize = 4 * 1024 * 1024;
 const FRESH_MS: i64 = 60_000;
-const SUBAGENT_FILTER_VERSION: u8 = 3;
+// Recheck pre-existing snapshots for delegated CLI runs and Claude sidechains.
+const SUBAGENT_FILTER_VERSION: u8 = 5;
 
 pub(crate) fn audited_external_source(agent: &str, spec: &AgentSpec) -> bool {
     external_owner::audited(agent, spec).is_some()
@@ -319,7 +321,7 @@ impl Node {
             .catalog
             .sessions
             .into_iter()
-            .find(|row| row.id == native && row.archived != Some(true))
+            .find(|row| row.id == native)
             .ok_or_else(|| "The source session is no longer in this catalog".to_owned())?;
         Ok((spec, row, snapshot.catalog.capabilities.read))
     }
@@ -456,7 +458,7 @@ impl Node {
         };
         let (existing, activity) = self.import_sources()?;
         let agents = self.agents()?;
-        let compressed = std::cell::OnceCell::new();
+        let codex_history = std::cell::OnceCell::new();
         let claude_writers = std::cell::OnceCell::new();
         let dsh_missing = std::cell::OnceCell::new();
         let mut workspace_keys = std::collections::HashMap::new();
@@ -516,16 +518,17 @@ impl Node {
                 continue;
             };
             let aliases = agent_aliases(agent, spec, &agents);
-            let packed = (provider == Some("codex") && !caps.read).then(|| {
-                compressed.get_or_init(|| {
+            let codex_index = (provider == Some("codex")).then(|| {
+                codex_history.get_or_init(|| {
                     crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(self.root()))
-                        .compressed_ids()
+                        .history_index()
                 })
             });
             let signature = serde_json::to_string(spec).map_err(|error| error.to_string())?;
             let fresh =
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
             let exclusive_provider = exclusive::provider(&snapshot);
+            let terminal = native_cli::alternative::Builtin::from_snapshot(self.root(), &snapshot);
             let external = if exclusive_provider.is_none() {
                 self.external_import_executions(agent)?
             } else {
@@ -549,7 +552,7 @@ impl Node {
                 row.cwd = cwd.to_owned();
                 snapshot.workspaces.insert(cwd.to_owned(), key.to_owned());
             }
-            for native_id in snapshot.catalog.conflicts {
+            for native_id in std::mem::take(&mut snapshot.catalog.conflicts) {
                 out.rows.push(ImportRow {
                     agent: agent.clone(),
                     native_id,
@@ -564,12 +567,14 @@ impl Node {
                     legacy_readonly: Some(false),
                     takeover: Some(false),
                     preview_on_demand: None,
-                    archived: Some(false),
+                    archived: None,
                     message_count: None,
                     size_bytes: None,
+                    terminal_key: None,
+                    switch_key: None,
                 });
             }
-            for row in snapshot.catalog.sessions {
+            for row in std::mem::take(&mut snapshot.catalog.sessions) {
                 let source = (signature.clone(), row.id.clone());
                 if sources
                     .get(&source)
@@ -668,19 +673,30 @@ impl Node {
                     intent = None;
                     reason = Some("identity_conflict".into());
                 }
-                let (message_count, size_bytes) = native_history_agent(spec)
-                    .and_then(|native| stored::transcript_stats(self.root(), native, &row.id))
-                    .unwrap_or((None, None));
-                let candidate = ImportRow {
+                let codex_path = codex_index.and_then(|index| index.path(&row.id));
+                let stored::TranscriptSummary {
+                    message_count,
+                    size_bytes,
+                    setup_only,
+                    title,
+                } = provider
+                    .and_then(|native| {
+                        stored::transcript_summary(self.root(), native, &row, codex_path)
+                    })
+                    .unwrap_or_default();
+                if setup_only && existing_id.is_none() && !caps.read {
+                    continue;
+                }
+                let mut candidate = ImportRow {
                     agent: agent.clone(),
                     preview: Some(!conflict && (caps.read || provider.is_some())),
                     legacy_readonly: Some(!conflict && legacy),
                     takeover: Some(intent == Some(ImportIntent::Import)),
-                    preview_on_demand: packed
-                        .is_some_and(|ids| ids.contains(&row.id))
-                        .then_some(true),
+                    preview_on_demand: (!caps.read
+                        && codex_path.is_some_and(crate::adaptor::codex::is_compressed))
+                    .then_some(true),
                     native_id: row.id,
-                    title: stored::display_title(row.title, row.updated_at.as_deref()),
+                    title: stored::display_title(title.or(row.title), row.updated_at.as_deref()),
                     cwd: row.cwd.display().to_string(),
                     updated_at: row.updated_at,
                     intent,
@@ -690,7 +706,12 @@ impl Node {
                     archived: row.archived,
                     message_count,
                     size_bytes,
+                    terminal_key: None,
+                    switch_key: None,
                 };
+                if let Some(route) = &terminal {
+                    route.qualify(self, &mut candidate, &snapshot);
+                }
                 if let Some((index, at)) = sources.get_mut(&source) {
                     out.rows[*index] = candidate;
                     *at = snapshot.at_ms;
@@ -754,15 +775,12 @@ impl Node {
         let spec = self.agent_or_refuse(agent)?;
         let initial_profile = exclusive::profile(self.root(), &spec);
         let discovery::Discovery {
-            mut catalog,
+            catalog,
             verified_adapter,
             subagents_filtered,
         } = discovery::Discovery::list(self, &spec).await?;
         let external_owners = if verified_adapter && catalog.capabilities.list {
             if let Some(native) = external_owner::audited(agent, &spec) {
-                // The built-in catalog excludes archived rows. Do not
-                // apply that assumption to arbitrary custom commands.
-                external_owner::qualify_unarchived(agent, &spec, &mut catalog);
                 let previous = read_snapshot(self.root(), agent, &spec)?;
                 let root = self.root().to_path_buf();
                 let listed = catalog.clone();
@@ -785,6 +803,7 @@ impl Node {
                 rows: catalog
                     .sessions
                     .iter()
+                    .filter(|row| row.archived != Some(true))
                     .map(|row| crate::AgentSeen {
                         id: row.id.clone(),
                         cwd: row.cwd.display().to_string(),
@@ -852,16 +871,21 @@ impl Node {
                 Err("Saving read-only imports is no longer supported. Use a temporary preview or update the client.".into())
             }
             SessionImportAction::Preview { agent, native_id } => {
+                if let Some(provider) = native_cli::provider(&agent) {
+                    return self.preview_cli(provider, &native_id).await;
+                }
                 self.preview_acp_session(&agent, &native_id).await
             }
             SessionImportAction::Follow { id } => self.follow_acp_observation(&SessionId(id)).await,
             SessionImportAction::Read => Ok(SessionImportReply::Catalog {
-                value: self.import_catalog_here()?,
+                value: self.atlas_catalog().await?,
             }),
             SessionImportAction::Refresh { agent } => {
-                self.refresh_import_here(&agent).await?;
+                if native_cli::provider(&agent).is_none() {
+                    self.refresh_import_here(&agent).await?;
+                }
                 Ok(SessionImportReply::Catalog {
-                    value: self.import_catalog_here()?,
+                    value: self.atlas_catalog().await?,
                 })
             }
             SessionImportAction::ApplyInDirectory {
@@ -876,7 +900,38 @@ impl Node {
                     native_id,
                     ImportIntent::Import,
                     token,
-                    Some((original, cwd)),
+                    admission::Target::Relocate(original, cwd),
+                )
+                .await
+            }
+            SessionImportAction::SwitchMode {
+                agent,
+                native_id,
+                existing_id,
+                switch_key,
+                token,
+            } => {
+                self.apply_import(
+                    agent,
+                    native_id,
+                    ImportIntent::Import,
+                    token,
+                    admission::Target::Switch(SessionId(existing_id), switch_key),
+                )
+                .await
+            }
+            SessionImportAction::ApplyTerminal {
+                agent,
+                native_id,
+                terminal_key,
+                token,
+            } => {
+                self.apply_import(
+                    agent,
+                    native_id,
+                    ImportIntent::Import,
+                    token,
+                    admission::Target::Terminal(terminal_key),
                 )
                 .await
             }
@@ -886,7 +941,8 @@ impl Node {
                 intent: requested,
                 token,
             } => {
-                self.apply_import(agent, native_id, requested, token, None).await
+                self.apply_import(agent, native_id, requested, token, admission::Target::Default)
+                    .await
             }
         }
     }

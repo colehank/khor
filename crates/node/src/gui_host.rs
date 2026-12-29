@@ -156,6 +156,8 @@ pub enum GuiOp {
         input: FollowUp,
         delivery: InputDelivery,
     },
+    /// A mode handoff must never cancel a prompt that raced the UI check.
+    ReleaseIdle,
 }
 
 fn input_result(token: &str, status: &str, error: Option<String>) -> GuiNote {
@@ -1631,6 +1633,7 @@ fn gui_host_main_with_timeouts(
         let loop_ready = ready.clone();
         // block_on drops this future before final exit publication. The outer
         // owner retains the exact key, if the opening actually publishes one.
+        let mut pending_title: Option<String> = None;
         let run_in_loop = &mut run;
         let initial_in_loop = initial.as_ref();
         let recovery_in_loop = recovery.as_ref();
@@ -1743,6 +1746,10 @@ fn gui_host_main_with_timeouts(
                     break Some("GUI opening has no current publication authority".into());
                 };
                 if let Err(why) = run_in_loop.publish(&live, key) { break Some(why); }
+                if let Some(title) = pending_title.take()
+                    && let RunPublication::Live(key) = &*run_in_loop {
+                    key.adopt_title(&title);
+                }
                 bootstrap=Bootstrap::Live;
             }
             if pending_completion.as_ref().is_some_and(|pending| pending.remaining == Some(0)) {
@@ -1900,6 +1907,15 @@ HostCompletion::Control { who, token, operation, result, .. } => {
 match event {
                     Some(khor_acp::Event::Note(n)) => {
                         if n.session_id!=*handle.session() { break Some("ACP update belongs to another session".into()); }
+                        if let SessionUpdate::SessionInfoUpdate(info) = &n.update
+                            && let Some(title) = info.title.value()
+                            && let Some(title) = crate::live::naming::valid(title) {
+                            if let RunPublication::Live(key) = &*run_in_loop {
+                                key.adopt_title(&title);
+                            } else {
+                                pending_title.get_or_insert(title);
+                            }
+                        }
                         // ACP notices belong only to attached clients, never to replayed history.
                         if !matches!(n.update, SessionUpdate::Notice(_))
                             && let Err(why)=journal.note(&n) { break Some(why); }
@@ -2223,6 +2239,15 @@ match event {
                                 .map(|list| Setting::Options { list });
                             let _ = set_tx.send((who, None, out));
                         });
+                    }
+                    Some((who, GuiOp::ReleaseIdle)) => {
+                        if in_turn.is_some() || controlling || steering_pending || !input_queue.is_empty()
+                            || !asks.is_empty() || !elicits.is_empty() {
+                            fanout.send_to(who,&GuiNote::Refused{why:refused::TURN_IN_FLIGHT.to_owned()});
+                            continue;
+                        }
+                        let _=tokio::time::timeout(std::time::Duration::from_secs(2),handle.control("close",&serde_json::json!({}))).await;
+                        break None;
                     }
                     Some((_, GuiOp::Close)) => {asks.clear();elicits.clear();let _=handle.cancel();let _=tokio::time::timeout(std::time::Duration::from_secs(2),handle.control("close",&serde_json::json!({}))).await;break None;},
                     // Put back together by the reader (`Reassembly`).

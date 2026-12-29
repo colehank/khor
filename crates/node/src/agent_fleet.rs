@@ -279,6 +279,22 @@ pub struct Fleet {
     pub agents: Vec<FleetRow>,
 }
 
+/// The picker uses a short brand for Claude in both presentation modes.
+pub(crate) fn launch_label(id: &str) -> &str {
+    let plain = id.strip_prefix("native-cli:").unwrap_or(id);
+    let plain = plain.strip_suffix("-acp").unwrap_or(plain);
+    match plain {
+        "claude" | "claude-code" | "claude-agent" => "Claude",
+        "kimi" | "kimi-cli" => "Kimi Code",
+        "antigravity" | "agy" => "Antigravity",
+        "deepseek-harness" => "DeepSeek Harness",
+        _ => KNOWN
+            .iter()
+            .find(|a| a.id == plain || a.registry == Some(id))
+            .map_or(plain, |a| a.name),
+    }
+}
+
 /// Finds the runner, then every agent, against this machine.
 pub fn fleet() -> Fleet {
     let home = real_home();

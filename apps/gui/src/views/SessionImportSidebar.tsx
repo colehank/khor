@@ -1,12 +1,13 @@
+import {agentBrand,agentPresentation} from "@/lib/acp-session";
+import {isLabReadOnly} from '@/lib/backend-context';
 import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
 import {importFailure} from '@/lib/session-import-feedback';
 import {isImportApplying,markImportApplying} from '@/lib/session-import-progress';
 import {useFocusedPage} from "@/lib/focused-page";
-/** Discovery owns the import operation surface. Reading owns one ephemeral content tab. */
-import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
+import {createContext,lazy,Suspense,useCallback,useContext,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
-import {ImportBackControl,ImportMachineControl,ImportAgentControl,ImportSearchControl,ImportQueryField,ImportArrangementControl,ImportActionControls} from '@/views/SessionImportControls';
+import {ImportConfirm,OpenImported,ImportBackControl,ImportMachineControl,ImportAgentControl,ImportSearchControl,ImportQueryField,ImportArrangementControl,ImportActionControls} from '@/views/SessionImportControls';
 import {agentFleet,sessionImport,type DeviceRow,type ImportCatalog,type ImportRow} from '@/api';
 import {importMachineAway} from '@/components/ImportPicker';
 import {ListPane} from '@/components/ListPane';
@@ -16,34 +17,48 @@ import {ScrollArea} from '@/components/ScrollArea';
 import {sessionKind} from '@/components/SessionFace';
 import {HeaderTitle} from '@/components/HeaderIdentity';
 import {Button} from '@/components/ui/button';
-import {IconCheck} from '@/components/icons';
+import {IconChevronDown,IconChevronRight,IconFiles,IconCheck,IconArchiveBox,IconSessionTree,IconHistory,IconSessionMap} from '@/components/icons';
+import {SegmentedControl} from '@/components/ui/segmented-control';
+import {importRowStats} from '@/lib/session-import-stats';
 import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
-import {importAction,canPreviewImport,importAgentChoices,importRows,importRowKey,importWorkspaces,importRefreshChoices,importPreviewRevision,importPreviewRefreshRequired} from '@/lib/session-import';
+import {archivedImportRow,workspaceLabel,importAction,importModes,type ImportMode,type ImportView,canPreviewImport,importAgentChoices,importRows,importRowKey,importWorkspaces,importRefreshChoices,importPreviewRevision,importPreviewRefreshRequired} from '@/lib/session-import';
 import {readImportCatalog,refreshImportCatalog,receiveImportCatalog,type ImportSource} from '@/lib/session-import-source';
+import {createImportExcerpts} from '@/lib/session-import-excerpts';
 import {openImportPreview,readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent';
 import {gui,speaking} from '@/gen/catalog';
 import {agoOf} from '@/words';
 import {imeKey} from '@/lib/ime';
-import {ChevronDown,ChevronRight,FolderOpen} from 'lucide-react';
 import '@/styles/session-directory.css';
 
+const SessionMap=lazy(()=>import('@/views/SessionMap'));
 const why=(error:unknown)=>importFailure(error,undefined,gui.import_refresh_required);
 type Choice={home:string;row:ImportRow};
-const archivedImportRow=(row:ImportRow)=>row.archived===true||row.reason==='stale'||(
-  !!row.updated_at&&Number.isFinite(Date.parse(row.updated_at))&&Date.now()-Date.parse(row.updated_at)>30*86400000
-);
 const importTreeItems=(target:HTMLElement)=>{
-  const tree=target.closest('[role="tree"]');
-  return tree?[...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')]:[];
+  const tree=target.closest('[data-import-list]');
+  return tree?[...tree.querySelectorAll<HTMLElement>('[role="treeitem"],[role="option"]')]:[];
 };
+// Scroll only the directory, and keep a focused child below its own root.
+// Measure on keyboard navigation, never on the scroll path.
+function focusTreeRow(items:HTMLElement[],target:HTMLElement){
+  items.forEach(item=>{item.tabIndex=item===target?0:-1;});
+  target.focus({preventScroll:true});
+  const view=target.closest<HTMLElement>('[data-import-scroll]');
+  if(!view)return;
+  const head=target.closest('[data-import-workspace]')?.querySelector('.session-import-workspace-head');
+  const bounds=view.getBoundingClientRect(),row=target.getBoundingClientRect();
+  const top=bounds.top+(head&&head!==target?head.getBoundingClientRect().height:0);
+  if(row.top<top)view.scrollTop+=row.top-top;
+  else if(row.bottom>bounds.bottom)view.scrollTop+=row.bottom-bounds.bottom;
+}
+
 const focusImportTreeItem=(event:KeyboardEvent<HTMLElement>,direction:'next'|'previous'|'first'|'last')=>{
   const items=importTreeItems(event.currentTarget),index=items.indexOf(event.currentTarget);
   if(index<0)return;
   const next=direction==='first'?items[0]:direction==='last'?items.at(-1):items[index+(direction==='next'?1:-1)];
   if(!next)return;
-  event.preventDefault();items.forEach(item=>{item.tabIndex=item===next?0:-1;});next.focus({preventScroll:true});
+  event.preventDefault();focusTreeRow(items,next);
 };
 /** Tree disclosure follows the same keyboard model as Finder's outline views.
  * Right opens a closed group, left closes an open group or returns to its
@@ -61,7 +76,7 @@ const importTreeRowKeyDown=(event:KeyboardEvent<HTMLElement>,open:()=>void)=>{
     const archiveParent=current.closest('.session-import-archive-rows')?.parentElement?.querySelector<HTMLElement>('.session-import-archive-head');
     const workspaceParent=current.closest('.session-import-workspace')?.querySelector<HTMLElement>('.session-import-workspace-head');
     const parent=archiveParent??workspaceParent;
-    if(parent&&parent!==current){event.preventDefault();importTreeItems(current).forEach(item=>{item.tabIndex=item===parent?0:-1;});parent.focus({preventScroll:true});return;}
+    if(parent&&parent!==current){event.preventDefault();focusTreeRow(importTreeItems(current),parent);return;}
   }
   if(event.key==='ArrowDown')focusImportTreeItem(event,'next');
   else if(event.key==='ArrowUp')focusImportTreeItem(event,'previous');
@@ -69,18 +84,15 @@ const importTreeRowKeyDown=(event:KeyboardEvent<HTMLElement>,open:()=>void)=>{
   else if(event.key==='End')focusImportTreeItem(event,'last');
 };
 
-/** Keep the directory's secondary facts compact and stable across rows. */
-const formatImportBytes=(bytes:bigint|number)=>{
-  const value=typeof bytes==='bigint'?Number(bytes):bytes;
-  if(value<1024)return `${value} B`;
-  if(value<1024*1024)return `${(value/1024).toFixed(1)} KB`;
-  if(value<1024*1024*1024)return `${(value/(1024*1024)).toFixed(1)} MB`;
-  return `${(value/(1024*1024*1024)).toFixed(1)} GB`;
-};
-const importRowStats=(row:ImportRow)=>{
-  const messages=row.message_count==null?'—':row.message_count.toLocaleString();
-  const size=row.size_bytes==null?'—':formatImportBytes(row.size_bytes);
-  return `${messages} 条消息 · ${size}`;
+const importRowStatsTitle=(row:ImportRow)=>{
+  const hasCount=row.message_count!=null&&row.message_count.toString()!=='0';
+  if(!hasCount&&row.size_bytes==null)
+    return '来源未提供或当前不可安全读取本地历史统计';
+  if(!hasCount)
+    return '文件大小可读取。消息数未提供或未能安全统计，压缩历史不会在目录加载时解压';
+  if(row.size_bytes==null)
+    return '消息数可读取，但来源没有提供可读取的历史文件大小';
+  return '统计用户和智能体可见消息，不含工具调用、思考和内部事件';
 };
 
 // Shell refreshes advance the clock. Only mounted timestamps need that tick,
@@ -91,25 +103,26 @@ function ImportAge({at}: {at: number}) {
   return <span title={gui.import_updated_at}>{agoOf(now - at)}</span>;
 }
 
-function MessageExcerpt({load}:{load:(signal:AbortSignal)=>Promise<string>}){
+function ImportExcerpt({revision,excerpts,load,scroll}:{
+  revision:string;excerpts:ReturnType<typeof createImportExcerpts>;
+  load:(signal:AbortSignal)=>Promise<string>;scroll:{current:HTMLElement|null};
+}){
   const viewport=useContext(ListReadingContext),element=useRef<HTMLSpanElement>(null);
   const [text,setText]=useState('');
+  const read=useCommittedCallback(load);
   useEffect(()=>{
-    const controller=new AbortController();let started=false;
-    const observer=new IntersectionObserver(entries=>{
-      if(started||!entries.some(entry=>entry.isIntersecting))return;started=true;observer.disconnect();
-      void load(controller.signal).then(text=>{if(!controller.signal.aborted)setText(text);},()=>{});
-    },{root:viewport});
-    if(element.current)observer.observe(element.current);
-    return()=>{observer.disconnect();controller.abort();};
-  },[load,viewport]);
-  return <span ref={element} data-import-message title={text}>{text||'\u00a0'}</span>;
+    // An empty subtitle has no layout box. Observe the row until text arrives.
+    const row=element.current?.closest<HTMLElement>('[data-import-row]');
+    if(row)return excerpts.watch(row,scroll.current??viewport,{revision,load:read,show:setText});
+  },[excerpts,scroll,viewport,revision,read]);
+  return <span ref={element} data-import-message title={text||undefined} dir="auto">{text}</span>;
 }
 
-export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onClosePreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange,headerActionTarget}:{
+export function SessionImportSidebar({initialView='list',devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onClosePreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange,previewActionTarget}:{
   devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;fullPage?:boolean;embedded?:boolean;
   machine?:string;onMachineChange?:(id:string)=>void;
-  headerActionTarget?:HTMLElement|null;
+  initialView?:ImportView;
+  previewActionTarget?:HTMLElement|null;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onFailure:(key:string,issue:string)=>void;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onClosePreview?:()=>void;onImported:(choice:Choice,id:string)=>void;onOpen?:(id:string)=>void;
@@ -127,6 +140,10 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   const [searching,setSearching]=useState(false),searchField=useRef<HTMLInputElement>(null);
   useEffect(()=>{if(searching)searchField.current?.focus({preventScroll:true});},[searching]);
   const [arrange,setArrange]=useState<'workspace'|'recent'>('workspace');
+  const [view,setView]=useState<ImportView>(initialView);
+  const [includeArchived,setIncludeArchived]=useState(false);
+  const [mapWorkspace,setMapWorkspace]=useState<string|null>(null);
+  useEffect(()=>{setMapWorkspace(null);},[home,query]);
   const [expandedWorkspaces,setExpandedWorkspaces]=useState<Set<string>>(new Set());
   const [expandedArchives,setExpandedArchives]=useState<Set<string>>(new Set());
   const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
@@ -143,28 +160,36 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
   const deliveries=useRef(new Map<string,string>());
   const admitted=useRef(new Map<string,string>());
   const previews=useRef(new Map<string,Promise<ImportPreview>>());
-  const excerpts=useRef(new Map<string,{signal:AbortSignal;read:Promise<string>}>());
-  const waiting=useRef<(()=>void)[]>([]),running=useRef(0);
+  const excerpts=useMemo(createImportExcerpts,[]);
+  const scroll=useRef<HTMLDivElement>(null);
   const source=!offline&&home===queriedHome&&home?sources[home]:undefined,catalog=source?.catalog;
   const agents=useMemo(()=>catalog?importAgentChoices(catalog,source?.fleet??null):[],[catalog,source?.fleet]);
   // A refreshed source may not yet include the completed read-only admission.
   // Sort with the same receipt that owns the row's displayed imported state.
+  // The flat list uses chronological order. importWorkspaces applies its
+  // own outstanding-first order to each group without changing this array.
   const rows=useMemo(()=>importRows(catalog?.rows.filter(row=>catalog.agents.some(item=>
     item.agent===row.agent&&(item.status==='sessions'||item.status==='failed'&&canPreviewImport(row,item))
   )).map(row=>{
     const id=admitted.current.get(importRowKey(home!,row));
     return id?{...row,existing_id:id,legacy_readonly:false,takeover:false}:row;
-  })??[],agent,'',query),[catalog,home,agent,query]);
+  })??[],agent,'',query,embedded?'time':'outstanding'),[catalog,home,agent,query,embedded]);
   const language=speaking(),unknownDirectory=gui.import_directory_unknown;
   const workspaces=useMemo(()=>importWorkspaces(rows),[rows]);
   useEffect(()=>{
     setExpandedWorkspaces(previous=>{
       const available=new Set(workspaces.map(group=>group.cwd));
       const next=new Set([...previous].filter(key=>available.has(key)));
-      if(next.size===0&&workspaces[0])next.add(workspaces[0].cwd);
+      // A first visit is intentionally quiet. If a preview already exists
+      // when the catalog refreshes or the mode returns to Import, reveal only
+      // that preview's workspace so its selection remains findable.
+      if(previewKey){
+        const selected=workspaces.find(group=>group.rows.some(row=>importRowKey(home!,row)===previewKey));
+        if(selected)next.add(selected.cwd);
+      }
       return next;
     });
-  },[workspaces]);
+  },[workspaces,previewKey,home]);
   // The menu count describes the same sources offered by the filter.
   const identified=catalog?agents.length:null;
   useEffect(()=>{live.current=true;return()=>{live.current=false;epoch.current++;};},[]);
@@ -200,7 +225,16 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
         await checkSource(selected,choices[index++].agent,generation);
       }};
       await Promise.all([worker(),worker()]);
-    }catch(error){if(generation===epoch.current){setQueriedHome(null);setSources(was=>{const next={...was};delete next[selected];return next;});setError(why(error));}}
+    }catch(error){
+      if(generation!==epoch.current)return;
+      // Keep the last catalog visible when a refresh drops halfway through.
+      // Clearing it turns a transient transport failure into the misleading
+      // “没有可导入的会话” state and discards the user's current tree.
+      const hadCatalog=!!sourcesRef.current[selected]?.catalog;
+      setQueriedHome(hadCatalog?selected:null);
+      if(!hadCatalog)setSources(was=>{const next={...was};delete next[selected];return next;});
+      setError(why(error));
+    }
     finally{if(generation===epoch.current){setChecking(new Set());setRefreshing(false);}}
   };
   useEffect(()=>{
@@ -249,25 +283,17 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     while(previews.current.size>96)previews.current.delete(previews.current.keys().next().value!);
     return read;
   },[]);
-  const message=useCallback(async(home:string,row:ImportRow,signal:AbortSignal)=>{
-    const source=sourcesRef.current[home]?.catalog.agents.find(item=>item.agent===row.agent);
-    const key=importPreviewRevision(home,row,source);
-    const cached=excerpts.current.get(key);if(cached&&!cached.signal.aborted)return cached.read;
-    const read=(async()=>{
-      await new Promise<void>(resolve=>{if(running.current<2){running.current++;resolve();}else waiting.current.push(resolve);});
-      try{if(signal.aborted||!live.current)return '';return await readImportMessage(await getPreview(home,row,key),signal);}
-      finally{const next=waiting.current.shift();if(next)next();else running.current--;}
-    })();
-    excerpts.current.set(key,{signal,read});
-    const evict=()=>{if(excerpts.current.get(key)?.read===read)excerpts.current.delete(key);};
-    void read.then(()=>{if(signal.aborted)evict();},evict);
-    while(excerpts.current.size>96)excerpts.current.delete(excerpts.current.keys().next().value!);
-    return read;
-  },[getPreview]);
+  const message=useCallback((home:string,row:ImportRow)=>{
+    const agent=catalog?.agents.find(item=>item.agent===row.agent);
+    if(checking.has(row.agent)||row.preview_on_demand||!canPreviewImport(row,agent))return;
+    const revision=importPreviewRevision(home,row,agent);
+    return <ImportExcerpt key={revision} revision={revision} excerpts={excerpts} scroll={scroll}
+      load={async signal=>readImportMessage(await getPreview(home,row,revision),signal)}/>;
+  },[catalog,checking,excerpts,getPreview]);
   const showPreview=useCommittedCallback((row:ImportRow)=>{
     if(!home||offline)return;
     const sameRow=preview&&preview.home===home&&importRowKey(home,preview.row)===importRowKey(home,row);
-    if(sameRow&&onClosePreview){onClosePreview();return;}
+    if(!embedded&&sameRow&&onClosePreview){onClosePreview();return;}
     const watching=row.legacy_readonly&&(row.execution==='live'||row.reason==='running_elsewhere');
     // A row click is always a lightweight selection. Even an already
     // imported Khor row first renders its latest-message peek. Opening the
@@ -335,15 +361,37 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     });
     return()=>{stopped=true;};
   },[catalog,checking,failures,home,offline,error,batch,preview,previewKey,getPreview,syncPreview]);
-  const selected=[...picked.values()];
+  // Only the selected row of the current machine can be admitted in Atlas.
+  // Never retain an invisible selection after filtering or closing a preview.
+  const openAtlasRow=useCommittedCallback((row:ImportRow)=>{
+    setImported(0);
+    showPreview(row);
+  });
+  const activeRow=embedded&&home&&previewKey?rows.find(row=>importRowKey(home,row)===previewKey):undefined;
+  const mapGroup=workspaces.find(group=>group.cwd===mapWorkspace);
+  const visibleSelection=activeRow&&(view!=='map'||((includeArchived||!archivedImportRow(activeRow))&&
+    (!mapGroup||mapGroup.rows.includes(activeRow))));
+  const selected=embedded
+    ? visibleSelection&&home?[{home,row:activeRow}]:[]
+    : [...picked.values()];
   const eligible=selected.filter(choice=>{
     if(choice.home===home&&checking.has(choice.row.agent))return false;
     const machine=devices.find(device=>device.id===choice.home),catalog=sources[choice.home]?.catalog;
     const row=catalog?.rows.find(row=>importRowKey(choice.home,row)===importRowKey(choice.home,choice.row));
     return machine&&!importMachineAway(machine)&&row&&!admitted.current.has(importRowKey(choice.home,row))&&importAction(row,catalog?.agents.find(agent=>agent.agent===row.agent))==='import';
   });
-  const canImport=eligible.length>0;
-  const apply=async()=>{
+  const readOnly=isLabReadOnly();
+  const activeSource=catalog?.agents.find(agent=>agent.agent===activeRow?.agent);
+  const modes=activeRow?importModes(activeRow,activeSource):[];
+  // Some providers grant a native resume without a read-only history API.
+  // Only a positive import verdict may proceed in that case. A failed read
+  // from a provider that does support preview still requires a fresh check.
+  const currentPreview=!!home&&!!activeRow&&!!preview&&!preview.pending&&
+    preview.revision===importPreviewRevision(home,activeRow,activeSource)&&
+    (canPreviewImport(activeRow,activeSource)?!!preview.locator&&!preview.issue:
+      !!activeSource&&modes.length>0&&!failures[preview.id]);
+  const canImport=!readOnly&&eligible.length>0&&(!embedded||currentPreview);
+  const apply=async(mode?:ImportMode)=>{
     if(!canImport||applying.current)return;
     applying.current=true;setBatch(true);setError(null);setImported(0);
     setFailures(was=>Object.fromEntries(Object.entries(was).filter(([key])=>!eligible.some(choice=>importRowKey(choice.home,choice.row)===key))));
@@ -353,12 +401,20 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
       if(!row||isImportApplying(choice.home,row.agent,row.native_id))continue;
       markImportApplying(choice.home,row.agent,row.native_id,true);
       try{
-        const action=importAction(row,sources[choice.home]?.catalog.agents.find(agent=>agent.agent===row.agent));let id:string;
+        const source=sources[choice.home]?.catalog.agents.find(agent=>agent.agent===row.agent);
+        const action=importAction(row,source);let id:string;
         if(action==='import'){
-          const token=deliveries.current.get(key)??await claimImportIntent(choice.home,row.agent,row.native_id,'import');deliveries.current.set(key,token);
-          const reply=await sessionImport(choice.home,{kind:'apply',agent:row.agent,native_id:row.native_id,intent:'import',token});
+          if(embedded&&(!mode||!importModes(row,source).includes(mode)))throw new Error(gui.import_source_changed);
+          const terminalKey=mode==='TUI'&&source?.source!=='native-cli'?row.terminal_key:undefined;
+          const delivery=JSON.stringify([key,terminalKey]);
+          const token=deliveries.current.get(delivery)??await claimImportIntent(choice.home,row.agent,row.native_id,'import',terminalKey);
+          deliveries.current.set(delivery,token);
+          const identity={agent:row.agent,native_id:row.native_id,token};
+          const reply=await sessionImport(choice.home,terminalKey
+            ?{kind:'apply_terminal',...identity,terminal_key:terminalKey}
+            :{kind:'apply',...identity,intent:'import'});
           if(reply.kind!=='imported'||reply.home!==choice.home||reply.intent!=='import')throw new Error(gui.import_source_changed);id=reply.id;
-          await settleImportIntent(choice.home,row.agent,row.native_id,'import',token).then(()=>deliveries.current.delete(key),()=>undefined);
+          await settleImportIntent(choice.home,row.agent,row.native_id,'import',token,terminalKey).then(()=>deliveries.current.delete(delivery),()=>undefined);
         }else throw new Error(gui.import_source_changed);
         if(!live.current)break;
         admitted.current.set(key,id);
@@ -377,9 +433,9 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     applying.current=false;if(live.current)setBatch(false);
   };
 
-  const ordered=useMemo(()=>arrange==='workspace'
+  const ordered=useMemo(()=>embedded?[]:arrange==='workspace'
     ? workspaces.flatMap(group=>group.rows.map(row=>({row,group:group.cwd||unknownDirectory})))
-    : rows.map(row=>({row,group:''})),[arrange,workspaces,rows,unknownDirectory]);
+    : rows.map(row=>({row,group:''})),[embedded,arrange,workspaces,rows,unknownDirectory]);
   const face=device?.face??null;
   const loading=!!home&&!offline&&!error&&(!catalog||refreshing&&rows.length===0);
   const filtered=!!query||!!agent;
@@ -395,14 +451,14 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
       const updatedAt=row.updated_at ? Date.parse(row.updated_at) : NaN;
       const pending=checking.has(row.agent);
       const key=importRowKey(home!,row),action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
-      const readable=!pending&&canPreviewImport(row,sourceAgent),failure=failures[key];
-      const state=pending?gui.import_refreshing:failure?gui.import_preview:action==='import'?gui.import_ready:
-        row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_preview;
-      return {id:key,group,pinned:false,face:{machine:face},mark:sessionKind('observe',row.agent),title:row.title,
+      const stats=importRowStats(row);
+      return {id:key,group,pinned:false,face:{machine:face},mark:sessionKind('observe',row.agent,'color'),title:row.title,
         name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
-        sub:!readable||row.preview_on_demand?undefined:
-          <ImportExcerpt key={importPreviewRevision(home!,row,sourceAgent)} row={row} home={home!} read={message}/>,
-        corners:{top:admitted.current.has(key)||row.existing_id&&!row.legacy_readonly?gui.import_existing:state,bottom:Number.isFinite(updatedAt)?<ImportAge at={updatedAt}/>:undefined},
+        sub:message(home!,row),
+        // Keep the retired sidebar renderer consistent with Atlas. The right
+        // column is temporal first, then source facts. Unknown facts simply
+        // leave the lower corner empty instead of showing a guessed dash.
+        corners:{top:Number.isFinite(updatedAt)?<ImportAge at={updatedAt}/>:undefined,bottom:stats||undefined},
         menu:[],onOpen:()=>void showPreview(row),rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
         after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={action!=='import'||batch}
           onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
@@ -414,73 +470,99 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
       label={group=>group} empty={empty} none={gui.no_matches} mark={{'data-import-list':''}}/>;
   },[embedded,ordered,catalog,checking,home,failures,face,previewKey,message,showPreview,picked,batch,loading,filtered,empty,language]);
   const reload=useCommittedCallback(()=>{if(home)void refresh(home,true);});
+  const notice=error&&<div data-import-error role="alert" className="session-import-directory-error text-callout text-state-failed"><span className="min-w-0 flex-1">{error}</span><Button size="sm" variant="ghost" onClick={reload}>{gui.import_recheck}</Button></div>;
   const modernList=useMemo(()=>{
-    const notice=error&&<div data-import-error role="alert" className="session-import-directory-error text-callout text-state-failed"><span className="min-w-0 flex-1">{error}</span><Button size="sm" variant="ghost" onClick={reload}>{gui.import_recheck}</Button></div>;
+    if(!embedded||view==='map')return null;
     if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{notice}<span>{gui.import_refreshing}</span></div>;
     if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{notice}<span>{empty}</span></div>;
-    const agentsById=new Map(catalog?.agents.map(item=>[item.agent,item]));
-    // Finder-style trees expose one tab stop. Keep the selected row focused
-    // while its workspace is visible, then fall back to the first workspace
-    // when the selected group is collapsed.
-    const visiblePreviewKey=previewKey&&workspaces.some(group=>expandedWorkspaces.has(group.cwd)&&group.rows.some(row=>importRowKey(home!,row)===previewKey))?previewKey:null;
-    const focusKey=visiblePreviewKey??(workspaces[0]?`workspace:${workspaces[0].cwd}`:null);
-    return <div data-import-list className="session-import-directory" role="tree" aria-label={gui.import_title}>
+    const timeline=view==='time';
+    const previewVisible=activeRow&&(timeline||workspaces.some(group=>expandedWorkspaces.has(group.cwd)&&
+      group.rows.includes(activeRow)&&(!archivedImportRow(activeRow)||expandedArchives.has(group.cwd))));
+    const focusKey=previewVisible?previewKey:timeline?importRowKey(home!,rows[0]):`workspace:${workspaces[0].cwd}`;
+    const renderRow=(row:ImportRow)=>{
+      const key=importRowKey(home!,row);
+      const updatedAt=Date.parse(row.updated_at??'');
+      const mark=sessionKind('observe',row.agent,'color');
+      const stats=importRowStats(row);
+      const archived=archivedImportRow(row);
+      const openRow=()=>openAtlasRow(row);
+      return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
+        <button type="button" role={timeline?'option':'treeitem'} aria-level={timeline?undefined:archived?3:2}
+          aria-selected={previewKey===key} tabIndex={focusKey===key?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,openRow)}
+          className="session-import-entry-main" onClick={openRow}>
+          <span data-import-session-icon title={agentPresentation(row.agent).name} className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-full object-contain')}</span>
+          <span className="session-import-entry-name min-w-0 flex-1">
+            <span className="flex items-center gap-xxs">
+              <strong className="truncate">{row.title}</strong>
+              {timeline&&archived&&<span data-import-archived role="img" aria-label={gui.import_archived} title={gui.import_archived} className="shrink-0 text-muted-foreground"><IconArchiveBox className="size-4"/></span>}
+            </span>
+            <small className="block truncate text-muted-foreground" title={timeline?row.cwd:undefined}>
+              {timeline?row.cwd:message(home!,row)}
+            </small>
+          </span>
+          <span className="session-import-entry-state">{Number.isFinite(updatedAt)&&<span data-import-updated><ImportAge at={updatedAt}/></span>}{stats&&<small data-import-stats title={importRowStatsTitle(row)}>{stats}</small>}</span>
+        </button>
+      </div>;
+    };
+    if(timeline)return <>{notice}<div data-import-list className="session-import-directory session-creation-content-measure"
+      role="listbox" aria-label={gui.import_recent}>{rows.map(renderRow)}</div></>;
+    return <div data-import-list className="session-import-directory session-creation-content-measure" role="tree" aria-label={gui.import_title}>
       {notice}
       {workspaces.map(group=>{
         const open=expandedWorkspaces.has(group.cwd);
-        const workspaceName=group.cwd.split('/').filter(Boolean).at(-1)||group.cwd;
+        const toggleWorkspace=(head:HTMLElement)=>{
+          // Before removing the children, bring the natural position up to
+          // the pinned position so the collapsed root stays under the pointer.
+          if(open){
+            const view=head.closest<HTMLElement>('[data-import-scroll]');
+            const section=head.closest('[data-import-workspace]');
+            if(view&&section){
+              // The roving tab stop may be on a child about to unmount.
+              // A selected preview already restores its own tab stop on render.
+              if(!previewVisible&&section.querySelector('.session-import-workspace-rows [tabindex="0"]'))head.tabIndex=0;
+              const offset=head.getBoundingClientRect().top-section.getBoundingClientRect().top;
+              if(offset>0)view.scrollTop-=offset;
+            }
+          }
+          setExpandedWorkspaces(previous=>{
+            const next=new Set(previous);
+            if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);
+            return next;
+          });
+        };
+        const workspaceName=workspaceLabel(group.cwd)||unknownDirectory;
         const recent=group.rows.filter(row=>!archivedImportRow(row));
         const archived=group.rows.filter(archivedImportRow);
         const archiveOpen=expandedArchives.has(group.cwd);
-        const agentIds=[...new Set(group.rows.map(row=>row.agent))];
-        const renderRow=(row:ImportRow)=>{
-            const sourceAgent=agentsById.get(row.agent);
-            const key=importRowKey(home!,row),pending=checking.has(row.agent);
-            const action=pending?'unavailable':admitted.current.has(key)?'open':importAction(row,sourceAgent);
-            const existing=admitted.current.has(key)||!!(row.existing_id&&!row.legacy_readonly);
-            const state=pending?gui.import_refreshing:existing?gui.import_existing:action==='import'?gui.import_ready:row.execution==='live'||row.reason==='running_elsewhere'?gui.import_external_readonly:gui.import_preview;
-            const mark=sessionKind('observe',row.agent);
-            const openRow=()=>{
-              // Atlas uses the current preview as the single import selection.
-              // This keeps the Finder row clean while making the top-right
-              // action immediately reflect the item being inspected.
-              setPicked(action==='import'&&!existing?new Map([[key,{home:home!,row}]]):new Map());
-              setImported(0);
-              void showPreview(row);
-            };
-            return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
-              <button type="button" role="treeitem" aria-level={3} aria-selected={previewKey===key} tabIndex={focusKey===key?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,openRow)} className="session-import-entry-main" onClick={openRow}>
-                <span data-import-session-icon className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-6')}</span>
-                <span className="min-w-0 flex-1"><strong className="block truncate">{row.title}</strong><small className="block truncate text-muted-foreground">{row.cwd}</small></span>
-                <span className="session-import-entry-state"><span>{state}</span><small>{importRowStats(row)}</small></span>
-              </button>
-            </div>;
-        };
-        const agentIcons=agentIds.map(agentId=>{
-          const mark=sessionKind('observe',agentId);
+        const agentIds=[...new Set(group.rows.map(row=>agentBrand(row.agent)?.id??row.agent))];
+        const names=agentIds.map(id=>agentPresentation(id).name).join(', ');
+        const visibleAgents=agentIds.length>5?agentIds.slice(0,4):agentIds;
+        const agentIcons=visibleAgents.map(agentId=>{
+          const mark=sessionKind('observe',agentId,'color');
           return <span key={agentId} data-import-agent-icon className="session-import-agent-icon" aria-hidden="true">{mark.glyph('size-4')}</span>;
         });
         return <section key={group.cwd} className="session-import-workspace" data-import-workspace={group.cwd}>
-          <button type="button" role="treeitem" aria-level={1} aria-expanded={open} tabIndex={focusKey===`workspace:${group.cwd}`?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;}))} className="session-import-workspace-head"
-            onClick={()=>setExpandedWorkspaces(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
-            {open?<ChevronDown size={15}/>:<ChevronRight size={15}/>}<FolderOpen size={17}/>
+          <button type="button" role="treeitem" aria-level={1} aria-expanded={open} tabIndex={focusKey===`workspace:${group.cwd}`?0:-1} className="session-import-workspace-head"
+            onKeyDown={event=>importTreeRowKeyDown(event,()=>toggleWorkspace(event.currentTarget))}
+            onClick={event=>toggleWorkspace(event.currentTarget)}>
+            {open?<IconChevronDown/>:<IconChevronRight/>}<IconFiles className="size-4"/>
             <span className="session-import-workspace-copy min-w-0 flex-1" title={group.cwd}><strong>{workspaceName}</strong><small>{group.cwd}</small></span>
-            <span className="session-import-workspace-summary"><small>{group.rows.length} 个会话</small><span className="session-import-agent-icons" aria-label={`${agentIds.length} 个智能体`}>{agentIcons}</span></span>
+            <span className="session-import-workspace-summary"><small>{gui.import_session_count(group.rows.length)}</small><span className="session-import-agent-icons" role="img" title={names} aria-label={names}>{agentIcons}{agentIds.length>visibleAgents.length&&<small>+{agentIds.length-visibleAgents.length}</small>}</span></span>
           </button>
           {open&&<div className="session-import-workspace-rows" role="group">
             {recent.map(renderRow)}
             {archived.length>0&&<>
               <button type="button" role="treeitem" aria-level={2} aria-expanded={archiveOpen} tabIndex={focusKey===`archive:${group.cwd}`?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;}))} className="session-import-archive-head"
                 onClick={()=>setExpandedArchives(previous=>{const next=new Set(previous);if(next.has(group.cwd))next.delete(group.cwd);else next.add(group.cwd);return next;})}>
-                {archiveOpen?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<span>已归档</span><small>{archived.length} 个会话</small>
+                {archiveOpen?<IconChevronDown/>:<IconChevronRight/>}<IconArchiveBox/><span>{gui.import_archived}</span><small>{gui.import_session_count(archived.length)}</small>
               </button>
-              {archiveOpen&&<div className="session-import-archive-rows" role="group" aria-label="已归档">{archived.map(renderRow)}</div>}
+              {archiveOpen&&<div className="session-import-archive-rows" role="group" aria-label={gui.import_archived}>{archived.map(renderRow)}</div>}
             </>}
           </div>}
         </section>;
       })}
     </div>;
-  },[workspaces,loading,empty,error,catalog,expandedWorkspaces,expandedArchives,checking,home,admitted,previewKey,showPreview,reload]);
+  },[embedded,view,rows,workspaces,loading,empty,notice,expandedWorkspaces,expandedArchives,home,previewKey,activeRow,openAtlasRow,unknownDirectory,language]);
   const cancel=useCommittedCallback(onCancel),submit=useCommittedCallback(()=>{void apply();});
   const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);onMachineChange?.(id);},[onMachineChange]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
@@ -509,28 +591,62 @@ export function SessionImportSidebar({devices,pane,narrow,watchCatalog,preview,o
     </div>
     {importControls}
   </div>;
-  const headerAction=embedded&&headerActionTarget?createPortal(
-    <Button data-import-confirm variant={canImport?'primary':'default'} size="auto" className={!canImport?'invisible':''} disabled={!canImport} loading={batch} onClick={submit}>
-      {gui.import_sessions}
-    </Button>,headerActionTarget):null;
-  if(fullPage) return <div data-import-page className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+  const changeView=(next:ImportView)=>{
+    if(activeRow&&next!=='time'){
+      const group=workspaces.find(group=>group.rows.includes(activeRow));
+      if(group){
+        if(next==='list'){
+          setExpandedWorkspaces(previous=>new Set(previous).add(group.cwd));
+          if(archivedImportRow(activeRow))setExpandedArchives(previous=>new Set(previous).add(group.cwd));
+        }else{
+          if(archivedImportRow(activeRow))setIncludeArchived(true);
+          if(mapWorkspace!==group.cwd)setMapWorkspace(null);
+        }
+      }
+    }
+    setView(next);
+  };
+  const previewAction=embedded&&previewActionTarget?createPortal(
+    home&&activeRow?.existing_id&&!activeRow.legacy_readonly&&onOpen?
+      <OpenImported key={activeRow.existing_id} row={activeRow} home={home} readOnly={readOnly} onOpen={onOpen}
+        onSwitched={id=>onImported({home,row:activeRow},id)}/>:
+    <ImportConfirm key={JSON.stringify([previewKey,activeRow?.agent])} agent={activeRow?.agent??''} modes={modes} device={device}
+      onRecheck={async()=>{if(home)await refresh(home,true);}}
+      enabled={canImport} busy={batch} readOnly={readOnly} onApply={apply}/>,previewActionTarget):null;
+  if(fullPage) return <div data-import-page aria-busy={refreshing||checking.size>0} data-import-view={view} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
     {/* The unified creation tab owns machine and mode in its shared header.
-        Its import body is the Atlas tree, without the legacy filter/actions
-        row that belonged to the former sidebar importer. */}
+        Tree and map share discovery, search, selection and the import action. */}
     {!embedded&&headContent}
-    {headerAction}
-    <ScrollArea data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
-      <div className={`${embedded?'w-full':'mx-auto w-full max-w-measure'} pb-nav-room`}><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
-    </ScrollArea>
+    {previewAction}
+    {embedded&&<div className="flex shrink-0 px-page pt-in">
+      <div className="session-creation-content-measure mx-auto flex items-center gap-in">
+        <SegmentedControl appearance="glass" label={gui.import_arrangement} value={view} onChange={changeView}
+          options={[
+            {key:'list',label:gui.workspaces_tab,icon:<IconSessionTree/>},
+            {key:'time',label:gui.import_time,icon:<IconHistory/>},
+            {key:'map',label:gui.import_graph,icon:<IconSessionMap/>},
+          ]}/>
+        <div className="min-w-0 flex-1">
+          {searching&&<ImportQueryField ref={searchField} data-import-field aria-label={gui.import_search} placeholder={gui.import_search} value={query} onValueChange={setQuery} onKeyDown={searchKey}/>}
+        </div>
+        <ImportSearchControl language={language} searching={searching} onToggle={toggleSearch}/>
+      </div>
+    </div>}
+    {embedded&&view==='map'?<>
+      {notice}
+      {loading||!home||!workspaces.length?<div role="status" className="session-import-directory-empty">{loading?gui.import_refreshing:empty}</div>:
+        <Suspense fallback={<div role="status" className="session-import-directory-empty">{gui.import_refreshing}</div>}>
+          <SessionMap key={home} home={home} groups={workspaces} selected={previewKey} onSelect={openAtlasRow} onClearSelection={onClosePreview}
+            workspace={mapWorkspace} onWorkspace={setMapWorkspace}
+            includeArchived={includeArchived} onArchived={setIncludeArchived}/>
+        </Suspense>}
+    </>:<ScrollArea key={view} ref={scroll} data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
+      <div className={`${embedded?'mx-auto session-creation-content-measure':'mx-auto w-full max-w-measure'} pb-nav-room`}><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
+    </ScrollArea>}
   </div>;
   const head=<SideSeat>{headContent}</SideSeat>;
   return <ListPane mark="data-import-sidebar" name={gui.import_title} pane={pane} narrow={narrow} seat="side" head={head}
     onRefresh={home&&!offline?()=>refresh(home,true):undefined} seam={{'data-list-seam':''}}>
     <ImportClock.Provider value={Date.now()}>{list}</ImportClock.Provider>
   </ListPane>;
-}
-
-function ImportExcerpt({home,row,read}:{home:string;row:ImportRow;read:(home:string,row:ImportRow,signal:AbortSignal)=>Promise<string>}){
-  const load=useCallback((signal:AbortSignal)=>read(home,row,signal),[home,row,read]);
-  return <MessageExcerpt load={load}/>;
 }

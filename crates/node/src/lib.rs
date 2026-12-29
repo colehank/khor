@@ -3496,7 +3496,10 @@ impl Node {
         // conversation, with the directory each was recorded in as its
         // place — which is what the project grouping groups by.
         if let Ok(sessions) = crate::dsh_sessions::sessions() {
-            for session in sessions.into_iter().filter(|row| !row.is_subagent) {
+            for session in sessions
+                .into_iter()
+                .filter(|row| !row.is_subagent && row.archived != Some(true))
+            {
                 let alias = session_content::Observation::id(
                     self.device(),
                     khor_core::ObservationNamespace::Native,
@@ -3536,7 +3539,7 @@ impl Node {
     fn import_dsh_candidate(&self, id: &str) -> Result<SessionId, String> {
         let native = id.strip_prefix(DSH_CANDIDATE).unwrap_or(id);
         let session = crate::dsh_sessions::session_of(native)
-            .filter(|row| !row.is_subagent)
+            .filter(|row| !row.is_subagent && row.archived != Some(true))
             .ok_or_else(|| msg::not_a_candidate(id))?;
         self.register_observation(session_content::Observation::new(
             self.device(),
@@ -5525,7 +5528,7 @@ impl Node {
         if !path.is_dir() {
             return Err(msg::no_such_dir(path.display().to_string()));
         }
-        let title = if title.trim().is_empty() {
+        let title = if form != "chat" && title.trim().is_empty() {
             path.file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| {

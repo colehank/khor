@@ -27,6 +27,10 @@
 [data-content-mode]>[data-session-bar]{height:var(--content-deck-reserve);visibility:hidden;pointer-events:none}
 .mobile-content-overlay{position:absolute;inset:0;z-index:5;display:flex;justify-content:flex-end;flex-direction:column;pointer-events:none}
 .mobile-content-scrim{position:absolute;inset:0;background:var(--sheet-scrim);pointer-events:auto}
+/* Atlas keeps its creation header actionable while the import preview rises
+   from the bottom.  The scrim still protects the page body below that header,
+   so the sheet behaves like a preview rather than a second navigation page. */
+.mobile-content-scrim-creation{top:calc(var(--gap-pane) + var(--touch))}
 .mobile-content-sheet{--place-sheet-full:1;display:flex;flex-direction:column;position:relative;min-height:0;flex:none;height:var(--content-sheet-half-height,0rem);border-radius:var(--radius-xl) var(--radius-xl) 0 0;pointer-events:auto;overflow:hidden;transition:height var(--dur-240) var(--ease-out);animation:sheet-up var(--dur-240) var(--ease-out)}
 .mobile-content-sheet:not([data-khor-glisse]){background:var(--canvas-solid);border-top:var(--hair) solid var(--border)}
 .mobile-content-sheet[data-detent=full]{height:var(--content-sheet-full-height,0rem);padding-top:var(--safe-top)}

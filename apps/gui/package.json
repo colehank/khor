@@ -195,6 +195,7 @@
     "notification-banners": "node scripts/check-notification-banners.mjs",
     "type-size": "node scripts/check-type-size.mjs",
     "lab:workbench": "storybook dev --config-dir dev/lab/storybook --port 23912 --no-open",
+    "lab:real-session": "node scripts/start-real-session-lab.mjs",
     "lab:workbench:build": "storybook build --config-dir dev/lab/storybook",
     "history-tools-ui": "node scripts/check-history-tools-ui.mjs",
     "message-attachments-ui": "node scripts/check-message-attachments-ui.mjs",

@@ -139,6 +139,10 @@ const LIVE = {
   finder: fit(1.17, 1.17, 13.66), // square
   file: fit(1.07, 1.07, 13.87), // square
   fileTray: fit(0.575, 0.575, 14.85), // square
+  sessionTree: fit(0, 0, 16),
+  sessionMap: fit(0, 0, 16),
+  archiveBox: fit(0, 0, 16),
+  fitMap: fit(0, 0, 16),
   link: fit(2.14, 2.14, 11.73), // round
   // The cursor key's (2026-10-03): ink 11 across, centred on the 16
   // canvas; a few strokes reaching out to their ends, so bare.
@@ -335,6 +339,50 @@ export function IconFiles({ className }: IconProps) {
         d="M6.6 10.2h12.8a1.1 1.1 0 0 1 1.1 1.4l-1.6 6.6a1.7 1.7 0 0 1-1.7 1.3H5.2a1.1 1.1 0 0 1-1.1-1.4l1.4-6.6a1.4 1.4 0 0 1 1.1-1.3z"
       />
     </RailGlyph>
+  );
+}
+
+/** The root and its two leaves mirror the import tree's disclosure levels. */
+export function IconSessionTree({ className }: IconProps) {
+  return (
+    <Mark className={className} live={LIVE.sessionTree} icon="session-tree">
+      <rect data-body x="1.55" y="1.55" width="6.25" height="3.1" rx="1.1" />
+      <path d="M3.45 4.65v6.65a1.55 1.55 0 0 0 1.55 1.55h2.8M3.45 7.85H7.8" />
+      <rect x="7.8" y="6.3" width="6.65" height="3.1" rx="1.1" />
+      <rect x="7.8" y="11.3" width="6.65" height="3.1" rx="1.1" />
+    </Mark>
+  );
+}
+
+/** A small matrix of session disks, with one filled intersection. */
+export function IconSessionMap({ className }: IconProps) {
+  return (
+    <Mark className={className} live={LIVE.sessionMap} icon="session-map">
+      <circle cx="4.4" cy="4.4" r="3" />
+      <circle cx="12" cy="4.4" r="1.85" />
+      <circle cx="4.4" cy="12" r="1.85" />
+      <circle data-body cx="12" cy="12" r="2.6" />
+    </Mark>
+  );
+}
+
+/** A closed lidded box with a label pull. File navigation has an open tray. */
+export function IconArchiveBox({ className }: IconProps) {
+  return (
+    <Mark className={className} live={LIVE.archiveBox} icon="archive-box">
+      <rect data-body x="1.55" y="2.3" width="12.9" height="3" rx="1" />
+      <path d="M2.55 5.3v6.6a1.8 1.8 0 0 0 1.8 1.8h7.3a1.8 1.8 0 0 0 1.8-1.8V5.3M6.25 8.45h3.5" />
+    </Mark>
+  );
+}
+
+/** Return the session disks to the centre of the visible map. */
+export function IconFitMap({ className }: IconProps) {
+  return (
+    <Mark className={className} live={LIVE.fitMap} icon="fit-map">
+      <path d="M1.6 5.35V3.5a1.9 1.9 0 0 1 1.9-1.9h1.85m5.3 0h1.85a1.9 1.9 0 0 1 1.9 1.9v1.85m0 5.3v1.85a1.9 1.9 0 0 1-1.9 1.9h-1.85m-5.3 0H3.5a1.9 1.9 0 0 1-1.9-1.9v-1.85" />
+      <circle data-body cx="8" cy="8" r="2.3" />
+    </Mark>
   );
 }
 
@@ -781,6 +829,15 @@ export function IconDocumentNotes({ className }: IconProps) {
     <rect x="3" y="1.8" width="10" height="12.4" rx="1.65"/>
     <path d="M5.4 5.1h5.2m-5.2 2.8h5.2m-5.2 2.8h3.3"/>
   </Mark>;
+}
+
+export function IconLock({ className }: IconProps) {
+  return (
+    <Mark className={className} live={LIVE.file} icon="lock">
+      <rect x="3" y="7" width="10" height="7" rx="1.5" />
+      <path d="M5 7V5a3 3 0 1 1 6 0v2M8 10v1" />
+    </Mark>
+  );
 }
 
 export function IconDocumentRevisions({ className }: IconProps) {

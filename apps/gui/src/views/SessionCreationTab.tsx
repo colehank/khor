@@ -1,20 +1,20 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useMemo} from 'react';
 import type {DeviceRow} from '@/api';
 import {SegmentedControl} from '@/components/ui/segmented-control';
 import {ImportMachineControl} from '@/views/SessionImportControls';
 import {NewSessionPage} from '@/views/NewSessionPage';
 import {SessionImportSidebar} from '@/views/SessionImportSidebar';
-import {readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
-import {SessionFace} from '@/components/SessionFace';
+import type {ImportView} from '@/lib/session-import';
+import type {ImportPreview} from '@/lib/session-import-preview';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {gui,menu,speaking} from '@/gen/catalog';
-import {agoOf} from '@/words';
 
 export type SessionCreationMode='new'|'import';
 
 export type SessionCreationTabProps={
   devices:DeviceRow[];
   mode:SessionCreationMode;
+  initialImportView?:ImportView;
   machine:string;
   dir?:string;
   active?:boolean;
@@ -22,11 +22,12 @@ export type SessionCreationTabProps={
   narrow?:boolean;
   watchCatalog?:boolean;
   preview:ImportPreview|null;
+  previewActionTarget:HTMLElement|null;
   onModeChange:(mode:SessionCreationMode)=>void;
   onMachineChange:(machine:string)=>void;
   onCancel:()=>void;
   onOpened:(id:string)=>void;
-  onPreview:(preview:ImportPreview)=>void;
+  onPreview:(preview:ImportPreview|null)=>void;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onImported:(choice:{home:string;row:ImportPreview['row']},id:string)=>void;
   onFailure:(key:string,issue:string)=>void;
@@ -38,65 +39,30 @@ export type SessionCreationTabProps={
  * and the operation mode live here so switching modes never remounts a second
  * navigation path with its own machine selection.
  */
-export function SessionCreationTab({devices,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onSyncPreview,onImported,onFailure,onOpen}:SessionCreationTabProps){
-  const [headerActionTarget,setHeaderActionTarget]=useState<HTMLDivElement|null>(null);
+export function SessionCreationTab({devices,initialImportView,mode,machine,dir,active=true,pane=null,narrow=false,watchCatalog=false,preview,previewActionTarget,onModeChange,onMachineChange,onCancel,onOpened,onPreview,onSyncPreview,onImported,onFailure,onOpen}:SessionCreationTabProps){
   const machines=useMemo(()=>devices.filter(device=>device.hosts&&!device.sponsor),[devices]);
   const current=machines.find(device=>device.id===machine||device.name===machine)||machines.find(device=>device.me)||machines[0]||null;
   const selected=current?.id??machine;
   const language=speaking();
   const machineControl=current&&<ImportMachineControl language={language} machines={machines} home={selected} disabled={false} onPick={onMachineChange}/>;
-  const modeControl=<SegmentedControl className="session-creation-header-mode w-24 shrink-0 md:w-auto" appearance="glass" label={gui.new_session} value={mode} options={[
+  const modeControl=<SegmentedControl className="session-creation-header-mode min-w-0 shrink-0" appearance="glass" label={gui.new_session} value={mode} options={[
     {key:'new',label:menu.new},
     {key:'import',label:gui.import_sessions},
   ]} onChange={onModeChange}/>;
   return <div data-session-creation-tab className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
-    <header data-session-creation-header className="mx-auto grid min-w-0 w-full max-w-[44rem] flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-group px-page pt-pane pb-in">
-      <div className="session-creation-header-machine-wrap flex min-w-0 items-center gap-in justify-self-start">
-        <div className="session-creation-header-machine min-w-0">{machineControl}</div>
-      </div>
-      <div className="session-creation-header-mode flex min-w-0 justify-self-center">{modeControl}</div>
-      <div ref={setHeaderActionTarget} className="session-creation-header-action flex min-w-0 flex-none justify-self-end" />
+    <header data-session-creation-header className="mx-auto grid min-w-0 flex-none items-center gap-in pt-pane pb-in">
+      <div className="session-creation-header-machine min-w-0 justify-self-start">{machineControl}</div>
+      {modeControl}
     </header>
     <div data-session-creation-body className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {mode==='new'?<NewSessionPage embedded headerActionTarget={headerActionTarget} hideMachine active={active} machine={selected} machineValue={selected} onMachineChange={onMachineChange} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<div className={`session-creation-import-shell flex min-h-0 min-w-0 flex-1${narrow?' is-narrow':''}`}>
-        <SessionImportSidebar fullPage embedded devices={devices} pane={pane} narrow={narrow}
+      {mode==='new'?<NewSessionPage key={selected} embedded hideMachine active={active} machine={selected} dir={dir} onCancel={onCancel} onOpened={onOpened}/>:<div className={`session-creation-import-shell flex min-h-0 min-w-0 flex-1${narrow?' is-narrow':''}`}>
+        <SessionImportSidebar initialView={initialImportView} fullPage embedded devices={devices} pane={pane} narrow={narrow}
           machine={selected} onMachineChange={onMachineChange} watchCatalog={watchCatalog} preview={preview}
-          onCancel={onCancel} onPreview={onPreview} onSyncPreview={onSyncPreview} onImported={onImported}
-          onFailure={onFailure} onOpen={onOpen} headerActionTarget={headerActionTarget}/>
+          onCancel={onCancel} onPreview={onPreview} onClosePreview={()=>onPreview(null)} onSyncPreview={onSyncPreview} onImported={onImported}
+          onFailure={onFailure} onOpen={onOpen} previewActionTarget={previewActionTarget}/>
       </div>}
       </div>
     </div>
-  </div>;
-}
-
-/** A compact preview tab. It deliberately shows one latest message instead
- * of mounting the full transcript. The surrounding SessionScreen owns the
- * real Khor bottom capsule and its sheet. */
-export function ImportSessionPreviewContent({preview}:{preview:ImportPreview}){
-  const [message,setMessage]=useState('');
-  const [loading,setLoading]=useState(false);
-  const [failed,setFailed]=useState(false);
-  useEffect(()=>{
-    let alive=true;
-    setMessage('');setFailed(false);
-    if(preview.pending||!preview.locator){setLoading(false);return;}
-    setLoading(true);
-    const controller=new AbortController();
-    void readImportMessage(preview,controller.signal).then(value=>{
-      if(alive)setMessage(value);
-    },()=>{if(alive)setFailed(true);}).finally(()=>{if(alive)setLoading(false);});
-    return()=>{alive=false;controller.abort();};
-  },[preview]);
-  const updatedAt=preview.row.updated_at?Date.parse(preview.row.updated_at):NaN;
-  const updated=Number.isFinite(updatedAt)?agoOf(Math.max(0,Date.now()-updatedAt)):'';
-  const latest=preview.pending||loading?gui.import_reading:preview.issue?preview.issue:failed?gui.content_unreadable:message||gui.chat_empty;
-  return <div data-import-preview-card aria-label={gui.import_preview} className="session-import-preview-screen">
-      <SessionFace face={null} word={null} kind="observe" category={preview.row.agent} size="head"/>
-      <div className="session-import-preview-copy min-w-0 flex-1">
-        <div className="session-import-preview-title" title={preview.row.title}>{preview.row.title}</div>
-        <div className="session-import-preview-message">{latest}</div>
-      </div>
-      <span className="session-import-preview-meta">{preview.pending?gui.import_refreshing:updated||gui.import_preview}</span>
   </div>;
 }

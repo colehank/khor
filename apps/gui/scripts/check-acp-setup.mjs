@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {agentPresentation,conversationAgents,conversationLaunchAgents,conversationRecents,agentSetupFailure,configValueName} from '../src/lib/acp-session.ts';
+import {readdirSync} from 'node:fs';
+import {agentBrand,agentPresentation,conversationAgents,conversationLaunchAgents,conversationRecents,agentSetupFailure,configValueName} from '../src/lib/acp-session.ts';
 
 assert.equal(agentPresentation('codex').name,'Codex');
 assert.equal(agentPresentation('claude').native,true);
@@ -36,4 +37,26 @@ const model={id:'model',name:'Model',type:'select',currentValue:opaque,options:[
 assert.equal(configValueName(model),'DeepSeek-V4.1-Flash');
 assert.equal(model.currentValue,opaque,'Presentation must not rewrite the routing value');
 assert.equal(configValueName({...model,currentValue:'unlisted'}),'unlisted');
+
+// A brand is shared across CLI and ACP identities. The original route stays intact.
+for (const [label, aliases] of [
+  ['Pi', ['pi', 'pi-acp', 'pi_agent']],
+  ['Antigravity', ['agy', 'antigravity', 'antigravity-acp']],
+  ['Gemini CLI', ['gemini', 'gemini-cli', 'gemini-acp']],
+  ['Kimi Code', ['kimi', 'kimi-code', 'kimi-cli']],
+  ['GitHub Copilot', ['copilot_cli', 'github-copilot-cli']],
+]) {
+  for (const id of aliases) assert.equal(agentPresentation(id).name, label);
+}
+assert.equal(agentPresentation('my-pi-helper').name, 'my-pi-helper');
+assert.deepEqual(conversationLaunchAgents([{name:'pi-acp',registered:true}], [{id:'pi'}]), ['pi','pi-acp']);
+
 console.log('Agent setup: protocol-free names, single choices, preserved routing and recents, finite startup causes and private stderr isolation passed');
+
+const variants = ['opencode','opencode2','qoder','qoder-cn','claude-agent-teams'];
+assert.deepEqual(conversationAgents(variants).slice(3),variants);
+assert.deepEqual(conversationRecents(['agent:qoder-cn'],['qoder']),['agent:qoder-cn']);
+for(const file of readdirSync(new URL('../src/assets/brands/agents/',import.meta.url))){
+  const id = file.replace(/\.svg$/,'');
+  assert.equal(agentBrand(id)?.id,id);
+}

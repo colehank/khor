@@ -44,7 +44,7 @@ import {
 } from "@/api";
 import { AgentContent, CompletedTurnProcessItems } from "@/components/ai-elements/content";
 import { AgentActivityDisclosure, AgentConfirmation, AgentPlan, AgentRuntimeStatus, CompletedTurnActivity, ThoughtDisclosure, type AgentToolData, type AgentPlanEntry } from "@/components/ai-elements/agent";
-import { Waiting } from "@/components/RegionState";
+import { EmptyState, Waiting } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
 import {ComposerInput,type ComposerInputHandle} from '@/components/ComposerInput';
 import { gui } from "@/gen/catalog";
@@ -2251,15 +2251,19 @@ export function ChatView({
       {sourceBinding && <HistorySearch key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding}
         stop={stopHistorySearch} open={findingHistory} onClose={() => { setFindingHistory(false); setMatchedEntry(null); }} onJump={jumpHistoryMatch} />}
       <div data-scroll-viewport className="relative flex min-h-0 flex-1">
+      {/* Import previews keep the turn locator for reading, while removing
+          bookmark controls because the source is not a formal Khor session. */}
       {sourceBinding && !narrow && <HistoryTurnRail
         key={`${id}:${sourceBinding}:${historyEpoch}`} id={id} binding={sourceBinding} window={history?.window ?? EMPTY_HISTORY_WINDOW}
-        steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}/>}
+        steps={paint.projection?.steps ?? []} scroller={scroller} readingRows={readingRows} onJump={jumpHistoryTurn}
+        allowFavorites={!hideComposer}/>}
       <ScrollArea
         ref={scroller}
         bar="calc(var(--band-h) + var(--gap-row))"
         id={scrollId}
         data-global-history={globalScrollbar || undefined}
         data-scroll-before={history?.window.older ? '' : undefined}
+        data-sheet-reader={hideComposer ? (history?.loaded && !history.busy ? 'ready' : 'loading') : undefined}
         data-chat-scroll
         onTouchMove={preserveTouchReading}
         onScroll={() => {
@@ -2331,8 +2335,11 @@ export function ChatView({
             onRetry={() => setAttempt((n) => n + 1)}
           />
         )}
-        {/* A fresh session already has a composer. Deferred records can hold
-            real messages even while the inline item list is empty. */}
+        {/* A preview has no composer. Wait until the full window, including
+            deferred records, is known before reporting an empty transcript. */}
+        {hideComposer && history?.loaded && !history.busy && !history.error && !readFault
+          && !history.window.older && history.window.latest && !timeline.length
+          && <EmptyState data-import-empty-history>{gui.chat_empty}</EmptyState>}
         {/* The fixed newer boundary joins the reading list without the
             column's sibling gap; its own reserved height is the full gutter. */}
         <div data-history-body className="min-w-0">

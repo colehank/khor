@@ -15,7 +15,7 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
   try{
    const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
    // An old diagnostic URL must not accidentally re-enable refraction in App.
-   await page.goto(origin+`/app/?scene=${scene}&sample=previous&machines=60&theme=${theme}&refraction=on`);
+   await page.goto(origin+`/app/?scene=${scene}&machines=60&theme=${theme}&refraction=on`);
    await page.locator(scene==='codex'?'[data-chat-input]:visible':'[data-ws-row]:visible').first().waitFor();
    assert(await page.evaluate(()=>'__KHOR_LAB__'in window));
    assert.equal(await page.locator('html').getAttribute('data-glisse-refraction'),'off','Every App surface uses native frosting, including mixed-content conversations');
@@ -28,6 +28,15 @@ for(const [engine,driver]of [['chromium',chromium],['webkit',webkit]]){
    await page.waitForTimeout(250);await check();
    let draft;
    if(scene==='codex'){
+    // The Codex fixture contains only text. Exercise mixed content with the
+    // Lab's bundled image and the same fixture API used by the composer.
+    assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
+    const image=await page.request.get(origin+'/assets/preview-fixtures/media/khor-icon.png');
+    assert.equal(image.headers()['content-type'],'image/png');
+    await page.evaluate(async png=>{
+      const sent=await fetch('/api/chat_say',{method:'POST',body:JSON.stringify({id:'gui/codex-review',text:'图片预览',images:[['image/png',png]]})});
+      if(!sent.ok)throw Error('Unable to attach the local test image');
+    },(await image.body()).toString('base64'));
     const field=page.locator('[data-chat-input]:visible');await field.fill('C 材质下保留的草稿\n第二行');draft=await field.elementHandle();
     await page.waitForFunction(()=>{const images=[...document.querySelectorAll('[data-chat-column] img')];return images.some(img=>img.complete&&img.naturalWidth)&&images.every(img=>img.complete)});
    }

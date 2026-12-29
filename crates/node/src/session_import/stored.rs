@@ -48,7 +48,9 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<NativeSessions, Strin
     match std::fs::read_dir(&directory) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(NativeSessions::default());
+            if native != "codex" || !home.join("archived_sessions").is_dir() {
+                return Ok(NativeSessions::default());
+            }
         }
         Err(error) => return Err(format!("Cannot read {}: {error}", directory.display())),
     }
@@ -67,7 +69,7 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<NativeSessions, Strin
                     cwd: row.cwd.into(),
                     title: row.title,
                     updated_at: crate::adaptor::modified_at(Path::new(&row.path)),
-                    archived: None,
+                    archived: row.archived,
                 });
             }
             sessions
@@ -79,25 +81,126 @@ pub(super) fn catalog(root: &Path, native: &str) -> Result<NativeSessions, Strin
     Ok(sessions)
 }
 
+/// Atlas visibility is a property of this read, never a permanent cache
+/// exclusion. Once the first message is appended the row can reappear.
+#[derive(Default)]
+pub(super) struct TranscriptSummary {
+    pub message_count: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub setup_only: bool,
+    pub title: Option<String>,
+}
+
+/// Unknown or partial histories stay visible. Only exclude complete,
+/// positively identified setup logs. A missing count is not proof of this.
+fn setup_only(path: &Path, native: &str, id: &str, size: u64) -> bool {
+    use std::io::{BufReader, Read};
+    const LIMIT: u64 = 64 * 1024;
+    if size == 0 || size > LIMIT {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let input = BufReader::new(file.take(LIMIT + 1));
+    let mut text = String::new();
+    let read = if matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("zst" | "zstd")
+    ) {
+        let Ok(packed) = crate::adaptor::packed_reader(input) else {
+            return false;
+        };
+        packed.take(LIMIT + 1).read_to_string(&mut text)
+    } else {
+        input.take(LIMIT + 1).read_to_string(&mut text)
+    };
+    if read.is_err() || text.len() as u64 > LIMIT || !text.ends_with('\n') {
+        return false;
+    }
+    let mut records = 0;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            return false;
+        };
+        let kind = event["type"].as_str().unwrap_or_default();
+        let setup = match native {
+            "codex" if records == 0 => kind == "session_meta" && event["payload"]["id"] == id,
+            "codex" => kind == "event_msg" && event["payload"]["type"] == "thread_settings_applied",
+            "dsh" if records == 0 => {
+                kind == "session" && event["id"] == id && event["version"] == 4
+            }
+            "dsh" => matches!(
+                kind,
+                "permission/preset"
+                    | "sandbox/mode"
+                    | "approval/policy"
+                    | "agent-preset/selected"
+                    | "session/end-seed"
+            ),
+            "claude" if event["sessionId"] == id => match kind {
+                "mode" | "permission-mode" | "cost-state" | "last-prompt" | "continued-in" => true,
+                "system" => event["subtype"] == "local_command",
+                "attachment" => matches!(
+                    event["attachment"]["type"].as_str(),
+                    Some("hook_success" | "session_cron_carry")
+                ),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !setup {
+            return false;
+        }
+        records += 1;
+    }
+    records > 0 && std::fs::metadata(path).is_ok_and(|after| after.len() == size)
+}
+
 /// Cheap, local metadata for the Atlas directory. Bytes are exact from the
 /// provider file. Compressed stores may omit the message count rather than
 /// making discovery decompress every history eagerly.
-pub(crate) fn transcript_stats(
+pub(super) fn transcript_summary(
     root: &Path,
     native: &str,
-    id: &str,
-) -> Option<(Option<u64>, Option<u64>)> {
+    row: &CatalogSession,
+    codex_path: Option<&Path>,
+) -> Option<TranscriptSummary> {
+    let id = row.id.as_str();
     let path = match native {
-        "codex" => crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(root))
-            .rollout_path(id)?,
-        "claude" => crate::adaptor::claude::Claude::at(crate::adaptor::claude_home(root))
-            .transcript_path(id)
-            .map(|(path, _)| path)?,
+        "codex" => codex_path?.to_owned(),
+        "claude" => {
+            // Import catalog rows keep Claude's full UUID. The normal
+            // transcript reader accepts Khor's 24-character cleaned leaf,
+            // so using it here silently missed every full UUID and dropped
+            // both size and message statistics. Stats are read-only and can
+            // use the exact lookup to avoid prefix collisions.
+            let (path, _) = crate::adaptor::claude::Claude::at(crate::adaptor::claude_home(root))
+                .unique_transcript_path(&crate::live::clean_leaf(id), Some(id))
+                .ok()??;
+            path
+        }
         "dsh" => crate::dsh_sessions::file_for_in(&crate::adaptor::dsh_home(root), id)?,
         _ => return None,
     };
-    Some(crate::adaptor::transcript_stats(&path))
+    let (message_count, size_bytes) = crate::adaptor::transcript_stats(&path, native);
+    let unnamed = row.title.as_deref().is_none_or(|s| s.trim().is_empty());
+    let setup_only = unnamed
+        && message_count.is_none()
+        && size_bytes.is_some_and(|size| setup_only(&path, native, id, size));
+    let title = if native == "claude" && unnamed && !setup_only {
+        crate::adaptor::claude::read_transcript_title(&path, true)
+    } else {
+        None
+    };
+    Some(TranscriptSummary {
+        message_count,
+        size_bytes,
+        setup_only,
+        title,
+    })
 }
+
 /// Compare the recorded directory independently of native identity. Equal
 /// absolute spellings may still supply a title after the directory was removed.
 pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
@@ -123,6 +226,9 @@ pub(super) fn fill_titles(catalog: &mut SessionCatalog, local: SessionCatalog) {
             if !same_directory(&original.cwd, &row.cwd) {
                 catalog.conflicts.insert(row.id.clone());
                 return false;
+            }
+            if original.archived == Some(true) || row.archived.is_none() {
+                row.archived = original.archived;
             }
             if row
                 .title
@@ -183,6 +289,33 @@ mod tests {
     use crate::{Node, SessionId};
     use serde_json::json;
 
+    #[test]
+    fn atlas_setup_filter_protects_unknown_and_incomplete_histories() {
+        use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("test.jsonl.zst");
+        let pack = |s: &str| compress_to_vec(s.as_bytes(), CompressionLevel::Fastest);
+        let header = pack("{\"type\":\"session_meta\",\"payload\":{\"id\":\"t\"}}\n");
+        let settings =
+            pack("{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\"}}\n");
+        let check = |bytes: &[u8], id: &str| {
+            std::fs::write(&file, bytes).unwrap();
+            setup_only(&file, "codex", id, bytes.len() as u64)
+        };
+        let setup = [header, settings].concat();
+        assert!(check(&setup, "t"));
+        assert!(!check(&setup, "different"));
+        for tail in [
+            pack("{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\"}}\n"),
+            pack("{\"type\":\"future_message\"}\n"),
+            pack("{\"type\":\"event_msg\""),
+            pack("{\"invalid\"}\n"),
+            pack(&"\n".repeat(70 * 1024)),
+            vec![1, 2, 3, 4],
+        ] {
+            assert!(!check(&[setup.as_slice(), &tail].concat(), "t"));
+        }
+    }
     #[test]
     fn session_import_titles_use_the_source_timestamp_only_for_unnamed_rows() {
         let at = Some("2026-12-15T13:10:00+08:00");
@@ -602,6 +735,27 @@ mod tests {
                 "a successful empty ACP catalog stays authoritative"
             );
 
+
+            // These files have a real identity and workspace, but no dialogue.
+            let codex_stub = "72345678-1234-7234-8234-123456789abc";
+            let claude_stub = "82345678-1234-4234-8234-123456789abc";
+            let dsh_stub = "session-stub-12345678";
+            let boot = lines(&[
+                json!({"type":"session_meta","payload":{"id":codex_stub,"cwd":root}}),
+                json!({"type":"event_msg","payload":{"type":"thread_settings_applied"}})
+            ]);
+            write(&format!(".codex/sessions/2026/12/12/rollout-2026-12-12T11-00-00-{codex_stub}.jsonl.zst"),pack(&boot));
+            let (claude_stub_path, stub_bytes) = write(&format!(".claude/projects/private/{claude_stub}.jsonl"),lines(&[
+                json!({"type":"mode","sessionId":claude_stub,"cwd":root}),
+                json!({"type":"system","subtype":"local_command","sessionId":claude_stub,"cwd":root}),
+                json!({"type":"last-prompt","sessionId":claude_stub,"lastPrompt":"not a message"})
+            ]).into_bytes());
+            write(&format!(".dsh/sessions/private/{dsh_stub}/session.v4.jsonl.zstd"),pack(&lines(&[
+                json!({"type":"session","version":4,"id":dsh_stub,"cwd":root}),
+                json!({"type":"permission/preset"}),
+                json!({"type":"sandbox/mode"}),
+                json!({"type":"approval/policy"})
+            ])));
             for (agent, native, title, vendor, child) in [
                 ("codex-acp", codex_id, "Codex desktop title", "codex", delegated),
                 ("claude-acp", claude_id, "Claude native title", "claude", "agent-worker"),
@@ -616,6 +770,14 @@ mod tests {
                 else {
                     panic!("catalog")
                 };
+                assert!(value.rows.iter().all(|row| ![codex_stub, claude_stub, dsh_stub].contains(&row.native_id.as_str())), "Atlas must not offer setup-only records");
+                if agent=="claude-acp" {
+                    let mut with_turn=stub_bytes.clone();
+                    with_turn.extend(lines(&[json!({"type":"user","sessionId":claude_stub,"message":{"content":"first real turn"}})]).as_bytes());
+                    std::fs::write(&claude_stub_path,&with_turn).unwrap();
+                    assert!(node.import_catalog_here().unwrap().rows.iter().any(|r| r.native_id==claude_stub), "first message must make the same cached session visible");
+                    std::fs::write(&claude_stub_path,&stub_bytes).unwrap();
+                }
                 let source = value
                     .agents
                     .iter()
@@ -637,6 +799,8 @@ mod tests {
                     for (filtered, version) in [
                         (true, None),
                         (true, Some(1)),
+                        (true, Some(3)),
+                        (true, Some(4)),
                         (false, Some(super::super::SUBAGENT_FILTER_VERSION)),
                     ] {
                         old["subagents_filtered"] = json!(filtered);
@@ -701,6 +865,32 @@ mod tests {
                 assert!(!observation.session().can_control);
             }
 
+            // An archive can be discovered after an active-only snapshot.
+            // It is visible to Atlas, never the compatibility picker or a
+            // write route, and has its own exact read-only transcript.
+            let archived_id="92345678-1234-7234-8234-123456789abc";
+            let path=format!(".codex/archived_sessions/rollout-2026-12-12T09-00-00-{archived_id}.jsonl");
+            let (file,bytes)=write(&path, lines(&[
+                json!({"type":"session_meta","payload":{"id":archived_id,"cwd":root}}),
+                json!({"type":"event_msg","payload":{"type":"user_message","message":"Archived message"}})
+            ]).into_bytes());
+            let SessionImportReply::Catalog { value } = node.session_import_here(SessionImportAction::Refresh {
+                agent:"codex-acp".into(),
+            }).await.unwrap() else {panic!("archive refresh")};
+            let old=value.rows.iter().find(|r|r.native_id==archived_id).unwrap();
+            assert_eq!(old.archived,Some(true));
+            assert_eq!(old.size_bytes,Some(bytes.len() as u64));
+            assert_eq!(old.intent,None);
+            assert_eq!(old.terminal_key,None);
+            assert_eq!(old.takeover,Some(false));
+            assert_eq!(old.preview,Some(true));
+            let SessionImportReply::Previewed{id,..}=node.preview_acp_session("codex-acp",archived_id).await.unwrap() else {panic!("archive preview")};
+            assert!(crate::session_content::Observation::read(&root,&SessionId(id)).unwrap().is_none());
+            assert!(node.observe_acp_session("codex-acp",archived_id).await.is_err());
+            let Some(crate::AgentAnswer::Sessions{rows,..})=node.agent_seen("codex-acp").unwrap() else {panic!("seen")};
+            assert!(!rows.iter().any(|r|r.id==archived_id));
+            assert_eq!(std::fs::read(&file).unwrap(),bytes);
+
             // Reopen the same history with the old synced registration. The
             // existing observation still owns it and preview never forks it.
             node.register_agent(
@@ -739,6 +929,7 @@ mod tests {
 
             let packed = value.rows.iter().find(|row| row.native_id == cold).unwrap();
             assert_eq!(packed.preview_on_demand, Some(true));
+            assert_ne!(packed.archived,Some(true),"compressed active history stays active");
             assert!(packed.existing_id.is_none());
             let cache = root.join(".khor/cache/codex-history");
             assert!(!cache.exists(), "listing must not unpack a cold history");

@@ -4,15 +4,80 @@ export type SessionConfigGroup={group:string;name:string;options:SessionConfigVa
 export type SessionConfigOption={id:string;name:string;description?:string|null;category?:string|null;type:string;currentValue?:string|boolean;options?:(SessionConfigValue|SessionConfigGroup)[]};
 export type AgentProtocol={khor?:{inputDelivery?:boolean;steering?:boolean};_meta?:Record<string,unknown>;agentInfo?:{name:string;title?:string;version?:string};capabilities?:{sessionCapabilities?:Record<string,unknown>;auth?:{logout?:unknown}};authMethods?:{id:string;name:string;type?:string;description?:string}[]};
 
-/** Protocol suffixes describe the connection, not the agent's identity.
- * The original registration remains the launch/routing identifier. */
+/** Exact provider and executable IDs only. Never infer a brand from a title,
+ * model, path or arbitrary command. The first column names the local artwork. */
+const agentBrands = [
+  ['claude', 'Claude', 'claude-agent', 'claude-code', 'claude-agent-teams'],
+  ['codex', 'Codex', 'codex-cli'],
+  ['dsh', 'DeepSeek Harness', 'deepseek-harness', 'dsh-tui'],
+  ['cursor', 'Cursor', 'cursor-agent'],
+  ['pi', 'Pi', 'pi-agent', 'pi-coding-agent'],
+  ['antigravity', 'Antigravity', 'agy', 'antigravity-cli'],
+  ['gemini', 'Gemini CLI', 'gemini-cli'],
+  ['kimi', 'Kimi Code', 'kimi-code', 'kimi-cli'],
+  ['aider', 'Aider'],
+  ['amp', 'Amp'],
+  ['ante', 'Ante'],
+  ['aug', 'Augment', 'auggie', 'augment'],
+  ['autohand', 'Autohand'],
+  ['cline', 'Cline'],
+  ['codebuddy', 'CodeBuddy', 'codebuddy-code', 'cbc'],
+  ['codebuff', 'Codebuff'],
+  ['command-code', 'Command Code'],
+  ['continue', 'Continue', 'cn'],
+  ['copilot', 'GitHub Copilot', 'github-copilot', 'github-copilot-cli', 'copilot-cli'],
+  ['crush', 'Crush'],
+  ['devin', 'Devin'],
+  ['droid', 'Factory Droid', 'factory', 'factory-droid'],
+  ['freebuff', 'Freebuff'],
+  ['goose', 'Goose'],
+  ['grok', 'Grok', 'grok-build'],
+  ['hermes', 'Hermes', 'hermes-agent'],
+  ['jcode', 'jcode'],
+  ['kilo', 'Kilo Code', 'kilocode', 'kilo-code'],
+  ['kiro', 'Kiro', 'kiro-cli'],
+  ['mimo-code', 'MiMo Code', 'mimo'],
+  ['minimax-code', 'MiniMax Code', 'mcode'],
+  ['mistral-vibe', 'Mistral Vibe', 'vibe'],
+  ['muse', 'Muse', 'muse-code'],
+  ['omp', 'OMP', 'oh-my-pi'],
+  ['openclaude', 'OpenClaude'],
+  ['openclaw', 'OpenClaw'],
+  ['opencode', 'OpenCode', 'opencode2'],
+  ['prime-agent', 'Prime Agent'],
+  ['qoder', 'Qoder', 'qodercli', 'qoder-cn', 'qoderclicn', 'qodercn'],
+  ['qwen-code', 'Qwen Code', 'qwen'],
+  ['reasonix', 'Reasonix'],
+  ['rovo', 'Rovo Dev', 'rovo-dev', 'rovodev'],
+  ['trae', 'TRAE', 'traecli'],
+  ['zcode', 'ZCode'],
+];
+const brandById = new Map<string, {id:string; name:string}>();
+for (const [id, name, ...aliases] of agentBrands) {
+  const identity = {id, name};
+  for (const key of [id, ...aliases]) brandById.set(key, identity);
+}
+
+/** Presentation only. Keep the original registration as the routing identifier. */
+function plainAgent(agent:string) {
+  return agent.trim().replace(/(?:[-_\s]+acp|\s*[（(]ACP(?:\s*(?:扩展|adapter|extension))?[）)])$/i,'').trim() || agent;
+}
+
+export function agentBrand(agent:string) {
+  return brandById.get(plainAgent(agent).toLowerCase().replace(/^native-cli:/,"").replace(/[_ ]/g,'-'));
+}
+
 export function agentPresentation(agent:string){
-  const plain=agent.trim().replace(/(?:[-_\s]+acp|\s*[（(]ACP(?:\s*(?:扩展|adapter|extension))?[）)])$/i,'').trim()||agent;
-  const key=plain.toLowerCase();
-  const name=['codex','codex-cli','codex cli'].includes(key)?'Codex':
-    ['claude','claude-agent','claude agent','claude-code','claude code'].includes(key)?'Claude':
-    ['dsh','deepseek-harness','deepseek harness'].includes(key)?'DeepSeek Harness':plain;
-  return {name,native:agent==='codex'||agent==='claude'};
+  return {name:agentBrand(agent)?.name ?? plainAgent(agent),native:agent==='codex'||agent==='claude'};
+}
+
+// Artwork can be shared by distinct executables. Only group known launch aliases.
+function launchKey(agent:string) {
+  const key=plainAgent(agent).toLowerCase();
+  if(['codex-cli','codex cli'].includes(key))return 'codex';
+  if(['claude-agent','claude agent','claude-code','claude code'].includes(key))return 'claude';
+  if(['deepseek-harness','deepseek harness'].includes(key))return 'dsh';
+  return key;
 }
 
 /** One choice per agent. An already remembered connection stays selected;
@@ -21,7 +86,7 @@ export function conversationAgents(registered:readonly string[],preferred?:strin
   const names=[...new Set(['claude','codex','dsh',...registered])];
   const groups=new Map<string,string>();
   for(const name of names){
-    const key=agentPresentation(name).name.toLowerCase();
+    const key=launchKey(name);
     if(!groups.has(key)||name===preferred)groups.set(key,name);
   }
   return [...groups.values()];
@@ -42,8 +107,8 @@ export function conversationLaunchAgents(
 export function conversationRecents(recent:readonly string[],agents:readonly string[]):string[]{
   return [...new Set(recent.map(id=>{
     if(!id.startsWith('agent:'))return id;
-    const label=agentPresentation(id.slice(6)).name.toLowerCase();
-    const selected=agents.includes(id.slice(6))?id.slice(6):agents.find(name=>agentPresentation(name).name.toLowerCase()===label);
+    const label=launchKey(id.slice(6));
+    const selected=agents.includes(id.slice(6))?id.slice(6):agents.find(name=>launchKey(name)===label);
     return selected?'agent:'+selected:id;
   }))];
 }

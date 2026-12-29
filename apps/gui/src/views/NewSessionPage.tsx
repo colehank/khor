@@ -2,14 +2,14 @@ import {useFocusedPage} from "@/lib/focused-page";
 import {SegmentedControl} from '@/components/ui/segmented-control';
 import {ScrollArea} from '@/components/ScrollArea';
 import {AcpAgentSetup,EMPTY_ENVIRONMENT,type SessionEnvironment} from "@/views/AcpAgentSetup";
-import {agentPresentation,conversationLaunchAgents,conversationRecents} from '@/lib/acp-session';
+import {agentBrand,agentPresentation,conversationLaunchAgents,conversationRecents} from '@/lib/acp-session';
 import {managePi} from "@/lib/pi-accounts";
 import {KhorSessionSetup, type KhorModelSelection} from '@/views/KhorSessionSetup';
 // New session: the target, its current directory, and what to run. The same
 // sidebar configures it; only a successful creation opens a content tab.
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
-import {createPortal} from 'react-dom';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
+import {SessionLaunchPicker} from '@/views/SessionLaunchPicker';
 import {SessionCreationHeader,SessionDirectoryField,SessionMachineField,SessionNameField} from '@/views/NewSessionFields';
 import { agentAsk, agentFleet, fetchLs, makeDir, agents as fetchAgents, agentsKnown, agentsKnownTaken, fetchDevices, launchPresets, saveLaunchPreset, deleteLaunchPreset, openShell, openSession, khorAgent, registerKnownAgent, type AgentFleet, type AgentRow, type DeviceRow, type KnownAgent, type LaunchPreset } from '@/api';
 import {ListPane} from '@/components/ListPane';
@@ -25,11 +25,12 @@ import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitl
 import { IconClose, IconSearch, IconGear, IconPencil, IconPlus } from '@/components/icons';
 import { gui,speaking } from '@/gen/catalog';
 import { dropHandOff, peekHandOff } from '@/lib/composer-handoff';
-import {launchId, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
+import {launchId, launchTitle, submittedTitle, preferredLaunch, readNewSessionChoices, recentLaunchChoices, rememberNewSessionChoice, supportsConversation, windowsShells, type SessionLaunch as Launch} from '@/lib/new-session-choices';
 import { useHereHosts } from '@/lib/here';
 import { useSetting } from '@/settings';
 import {inspectSessionDirectory,ensureSessionDirectory,type SessionDirectory} from '@/lib/session-directory';
 import {connectionWord} from '@/words';
+import {isLabReadOnly} from '@/lib/backend-context';
 type LaunchOption = ChoiceOption & {
   launch: Launch;
 };
@@ -67,18 +68,12 @@ export function NewSessionPage({
   importAction,
   embedded = false,
   hideMachine = false,
-  machineValue,
-  onMachineChange,
   active = true,
-  headerActionTarget,
 }: {
   active?: boolean;
-  headerActionTarget?: HTMLElement|null;
   importAction?: React.ReactNode;
   embedded?: boolean;
   hideMachine?: boolean;
-  machineValue?: string;
-  onMachineChange?: (machine: string) => void;
   onCancel: () => void;
   onOpened: (id: string) => void;
   machine?: string;
@@ -86,11 +81,12 @@ export function NewSessionPage({
   sidebar?:{pane:PaneWidth|null;narrow:boolean};
 }) {
   useFocusedPage(active);
+  const labReadOnly = isLabReadOnly();
   const here = useHereHosts(),
     wantsTerm = useSetting('session-form') === 'term';
   const [preferences, setPreferences] = useState(readNewSessionChoices);
   const [devices, setDevices] = useState<DeviceRow[]>([]),
-    [machine, setMachine] = useState(machineValue || picked || preferences.machine),
+    [machine, setMachine] = useState(picked || preferences.machine),
     [paths, setPaths] = useState<Record<string, string>>({});
   const [known, setKnown] = useState<AgentRow[]>([]),
     [presets, setPresets] = useState<LaunchPreset[]>([]);
@@ -140,7 +136,7 @@ export function NewSessionPage({
     setDevices([]);
     setInstalled([]);
     setLaunchesLoaded(false);
-    setMachine(machineValue || picked || restored.machine);
+    setMachine(picked || restored.machine);
     setPaths({});
     setName('');
     setEnvironment(EMPTY_ENVIRONMENT);
@@ -169,7 +165,10 @@ export function NewSessionPage({
     }, e => {
       if (live) why(e);
     });
-    void Promise.allSettled([fetchAgents(), launchPresets()]).then(([agents, presets]) => {
+    // The read-only Lab forwards the selected host's inventory, but its
+    // registration and preset APIs belong to the synthetic fixture.
+    if(labReadOnly)setLaunchesLoaded(true);
+    else void Promise.allSettled([fetchAgents(), launchPresets()]).then(([agents, presets]) => {
       if (!live) return;
       if (agents.status === 'fulfilled') setKnown(agents.value); else why(agents.reason);
       if (presets.status === 'fulfilled') setPresets(presets.value); else why(presets.reason);
@@ -202,7 +201,7 @@ export function NewSessionPage({
   const agents = conversationLaunchAgents(known,installed.filter(agent=>supportsConversation(agent.road)),launch.kind==='agent'?launch.agent:undefined);
   const allChoices: LaunchOption[] = [{id:'khor',label:'khor',icon:kindIcon('gui','khor'),launch:{kind:'khor'}}, {
     id: 'shell',
-    label: 'Shell',
+    label: embedded ? gui.launch_default_shell : 'Shell',
     icon: kindIcon('shell', null),
     launch: {
       kind: 'shell',
@@ -214,17 +213,6 @@ export function NewSessionPage({
     terms,
     icon: kindIcon('shell', null),
     launch: {kind: 'shell' as const, command: '', shell},
-  })), ...['claude', 'codex'].filter(id=>installed.some(agent=>agent.id===id)).map(name => ({
-    id: 'term:' + name,
-    label: name === 'claude' ? 'Claude' : 'Codex',
-    terms: name,
-    aside: name,
-    icon: kindIcon('tui', name),
-    launch: {
-      kind: 'shell' as const,
-      command: name,
-      ...(installed.find(agent=>agent.id===name)?.program?{argv:[installed.find(agent=>agent.id===name)!.program]}:{})
-    }
   })), ...agents.map(name => ({
     id: 'agent:' + name,
     label: agentPresentation(name).name,
@@ -236,17 +224,10 @@ export function NewSessionPage({
       agent: name
     }
   })), ...installed
-    // **Installed tools the ACP registry does not list.** DeepSeek Harness
-    // is on this machine and has never been a registry entry, so it was
-    // missing from the one place a person picks what to start. Its own
-    // road is the terminal floor (a TUI), so that is the form offered —
-    // the honest one, not a 对话 that nothing would answer.
-    .filter(a => !['claude','codex'].includes(a.id))
     .map(a => ({
       id: 'term:' + a.id,
-      label: a.name,
+      label: agentBrand(a.id)?.name ?? a.name,
       terms: a.id,
-      aside: a.name,
       icon: kindIcon('tui', a.id),
       launch: {
         kind: 'shell' as const,
@@ -264,13 +245,20 @@ export function NewSessionPage({
       preset: p.id
     }
   }))];
-  const choices = recentLaunchChoices(allChoices, conversationRecents(preferences.machines[machineId]?.recent ?? [],agents));
+  const recent=conversationRecents(preferences.machines[machineId]?.recent ?? [],agents);
+  const choices=recentLaunchChoices(allChoices,recent);
+  if(embedded)choices.push({id:'command',label:gui.launch_custom_command,icon:kindIcon('shell',null),
+    launch:{kind:'shell',command:'',manual:true}});
   const terminal=launch.kind==='shell';
-  const splitLaunch = !!sidebar || !!importAction;
+  const splitLaunch = !embedded && (!!sidebar || !!importAction);
   const visibleChoices=splitLaunch?choices.filter(choice=>(choice.launch.kind==='shell')===terminal):choices;
-  const selected = visibleChoices.find(c => c.id === launchId(launch));
-  const launchReady = !!selected && !(launch.kind === 'shell' && launch.preset && (selected.launch.kind !== 'shell' || selected.launch.command !== launch.command));
+  // Older saved free-form commands shared the default shell's ID.
+  const id=launchId(launch);
+  const selectedId=embedded && id==='shell' && launch.kind==='shell' && launch.command?'command':id;
+  const selected=visibleChoices.find(c=>c.id===selectedId);
   const command = launch.kind === 'shell' ? launch.command : '';
+  const available = !!selected && !(launch.kind === 'shell' && launch.preset && (selected.launch.kind !== 'shell' || selected.launch.command !== launch.command));
+  const launchReady = available && (selectedId!=='command' || !!command.trim());
   const explicitShell = launch.kind === 'shell' && (launch.shell !== undefined||launch.argv!==undefined);
   const contextReady = launch.kind === 'khor' ? khorSelection?.home === target?.id && !!khorSelection : launch.kind !== 'agent' || contextValid;
   const remember = (id: string, change: Parameters<typeof rememberNewSessionChoice>[2] = {}) => {
@@ -283,7 +271,6 @@ export function NewSessionPage({
     if (!target) return;
     const next = remember(target.id);
     setMachine(target.id);
-    onMachineChange?.(target.id);
     setInstalled([]);
     launchTouched.current=false;
     setLaunch(next.machines[target.id]?.launch??preferredLaunch(wantsTerm,[]));
@@ -296,13 +283,6 @@ export function NewSessionPage({
     },error=>{if(epoch===generation.current)why(error);});
     setEnvironment(EMPTY_ENVIRONMENT); setContextValid(true);
   };
-  useEffect(() => {
-    if (!machineValue || !devices.length || machineValue === machine) return;
-    pickMachine(machineValue);
-    // `pickMachine` owns the inventory reset and launch refresh. The parent
-    // changes this value from the unified session tab header.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machineValue, devices]);
   const pickLaunch = (launch: Launch, used = true) => {
     launchTouched.current=true;
     setLaunch(launch);
@@ -310,7 +290,7 @@ export function NewSessionPage({
     setEnvironment(EMPTY_ENVIRONMENT); setContextValid(true);
   };
   const create = () => {
-    if (opening || pending || !target?.hosts || !launchReady || !contextReady) return;
+    if (labReadOnly || opening || pending || !target?.hosts || !launchReady || !contextReady) return;
     // Remember the choice, but resolve an installed program from this target's
     // current inventory. An upgrade may have moved its executable since use.
     const runLaunch = launch.kind === 'shell' && selected?.launch.kind === 'shell' && selected.launch.argv ? selected.launch : launch;
@@ -319,7 +299,7 @@ export function NewSessionPage({
       setError(gui.need_path);
       return;
     }
-    const title = name.trim() || (launch.kind === 'shell' && launch.preset ? presets.find(p => p.id === launch.preset)?.name || '' : '');
+    const title = submittedTitle(name, cwd, runLaunch, selected?.label);
     const selection = launch.kind === 'khor' && khorSelection ? {account: khorSelection.account, model: khorSelection.model} : null;
     const key = JSON.stringify([channel, cwd, runLaunch, title,environment,selection]);
     if (creation.current?.key !== key) creation.current = {key, token: crypto.randomUUID()};
@@ -413,28 +393,24 @@ export function NewSessionPage({
     {directoryFacts?.state==='unavailable'&&<p data-new-session-directory-error role="status" className="text-callout text-muted-foreground">{String(directoryFacts.error instanceof Error?directoryFacts.error.message:directoryFacts.error)}</p>}
   </>;
   const startup=<div data-new-session-launch data-kind={launch.kind} data-selected={selected?.id} data-installed-agents={installed.length} className="min-w-0 flex-1">
+    {embedded?<SessionLaunchPicker key={machineId} choices={choices} installed={installed} recent={recent}
+      launch={launch} selected={selected} disabled={opening||!target} onPick={pickLaunch} onPendingChange={setPending}
+      onManage={labReadOnly?undefined:()=>setManage(true)} onSave={labReadOnly?undefined:add}/>:
     <ChoiceField label={gui.launch_method} value={launch.kind==='shell'?(explicitShell?selected?.label||launch.shell||'':command):selected?.label||(launch.kind==='agent'?launch.agent:'khor')}
       selected={selected?.id} options={visibleChoices} disabled={opening||!target} multiline={!sidebar} leadingIcon={selected?.icon} placeholder={gui.launch_shell_hint}
       onPendingChange={setPending} onInput={explicitShell||splitLaunch&&!terminal?undefined:text=>pickLaunch({kind:'shell',command:text},false)}
       onPick={id=>{const choice=visibleChoices.find(choice=>choice.id===id);if(choice)pickLaunch(choice.launch);}} onSubmit={create}
-      actions={terminal?[...(command.trim()?[{id:'save-command',label:gui.launch_add,icon:<IconPlus/>,run:add}]:[]),{id:'manage',label:gui.launch_manage,icon:<IconGear/>,run:()=>setManage(true)}]:[]}/>
+      actions={terminal?[...(command.trim()?[{id:'save-command',label:gui.launch_add,icon:<IconPlus/>,run:add}]:[]),{id:'manage',label:gui.launch_manage,icon:<IconGear/>,run:()=>setManage(true)}]:[]}/>}
   </div>;
-  const nameField=<SessionNameField value={name} disabled={opening} placeholder={gui.new_session_name_hint} onValueChange={setName} onSubmit={submit}/>;
-  const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
+  const nameField=<SessionNameField value={name} disabled={opening} placeholder={launchTitle(settledPath(dir) || '', launch, selected?.label) || gui.new_session_name_hint} onValueChange={setName} onSubmit={submit}/>;
+  const createButton=<Button variant="primary" size="auto" data-new-session-create disabled={labReadOnly||opening||pending||!target?.hosts||!launchReady||!contextReady||!dir.trim()}
     loading={opening} onMouseDown={event=>event.preventDefault()} onClick={create}>{gui.create}</Button>;
-  const headerCreate=embedded&&headerActionTarget?createPortal(createButton,headerActionTarget):null;
-  const embeddedKind=embedded&&<div data-new-session-embedded-kind className="session-creation-new-kind" onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent}>
-    <span className="text-callout text-muted-foreground">{gui.new_session_kind}</span>
-    <SegmentedControl appearance="glass" label={gui.new_session_kind} value={terminal?'terminal':'gui'}
-      mark={{'data-new-session-form-switch':true}}
-      options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
-      onChange={chooseForm}/>
-  </div>;
   const context=<>
     {launch.kind==='khor'&&target?.hosts&&<FormGrid stacked={!!sidebar} data-new-khor-setup><KhorSessionSetup key={target.id} machine={target.id} disabled={opening} onChange={setKhorSelection}/></FormGrid>}
     {handed&&launch.kind==='agent'&&<p data-new-session-handed className="min-w-0 truncate text-callout text-muted-foreground" title={handed}>{gui.new_session_handed} · {handed}</p>}
-    {launch.kind==='agent'&&launchReady&&<AcpAgentSetup key={`${channel}:${launch.agent}`} agent={launch.agent} machine={channel} environment={environment} onEnvironment={setEnvironment} onValid={setContextValid}/>}
-    {devices.length>0&&(!target||!target.hosts||launchesLoaded&&!launchReady)&&<p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target?gui.new_session_machine_missing:!target.hosts?gui.new_session_host_required:gui.new_session_launch_missing}</p>}
+    {!labReadOnly&&launch.kind==='agent'&&launchReady&&<AcpAgentSetup key={`${channel}:${launch.agent}`} agent={launch.agent} machine={channel} environment={environment} onEnvironment={setEnvironment} onValid={setContextValid}/>}
+    {devices.length>0&&(!target||!target.hosts||launchesLoaded&&!available)&&<p data-new-session-unavailable role="status" className="text-callout text-secondary-foreground">{!target?gui.new_session_machine_missing:!target.hosts?gui.new_session_host_required:gui.new_session_launch_missing}</p>}
+    {labReadOnly&&<p data-new-session-readonly role="status" className="text-callout text-muted-foreground">{gui.new_session_lab_readonly}</p>}
     {error&&<p data-new-session-error role="alert" className="text-callout text-destructive">{error}</p>}
   </>;
   const machineField=<div data-new-session-machines data-machine={channel}><SessionMachineField language={speaking()} reading={sidebarMachines.map(connectionWord).join('\0')} devices={sidebarMachines} value={channel||machine} disabled={opening} onPick={chooseMachine} onPendingChange={setPending}/></div>;
@@ -447,7 +423,6 @@ export function NewSessionPage({
   const header=<SideSeat><SessionCreationHeader terminal={terminal} opening={opening} title={gui.new_session} backLabel={gui.back} kindLabel={gui.new_session_kind} terminalLabel={gui.view_terminal} chatLabel={gui.view_chat}
     onCancel={cancelForm} onFormChange={chooseForm} onIntent={keepLaunchIntent}/></SideSeat>;
   return <>
-  {headerCreate}
   {sidebar?<ListPane mark="data-new-session-sidebar" name={gui.new_session} pane={sidebar.pane} narrow={sidebar.narrow} seat="side" head={header} seam={{'data-list-seam':''}}>
     <div data-new-session-form onPointerDownCapture={keepLaunchIntent} onFocusCapture={keepLaunchIntent} className="flex min-w-0 flex-col gap-group px-group pt-in pb-nav-room">
       <div className="flex min-w-0 flex-col gap-in"><span className="text-callout text-muted-foreground">{gui.new_session_machine}</span>{machineField}</div>
@@ -466,8 +441,12 @@ export function NewSessionPage({
           options={[{key:'gui',label:gui.view_chat},{key:'terminal',label:gui.view_terminal}]}
           onChange={chooseForm}/>
       </header>}
-      {embedded ? <section data-new-session-embedded-panel className="mx-auto flex w-full max-w-[860px] flex-col gap-group">
-        <div className="session-creation-new-card">{embeddedKind}{pageFields}<div className="session-creation-new-context">{context}</div>{!embedded&&<div className="flex items-center justify-end gap-in">{createButton}</div>}</div>
+      {embedded ? <section data-new-session-embedded-panel className="session-creation-content-measure mx-auto flex flex-col gap-group">
+        <div className="session-creation-new-card">
+          {pageFields}
+          <div className="session-creation-new-context">{context}</div>
+          <div className="flex justify-end pt-group">{createButton}</div>
+        </div>
       </section> : <>{pageFields}{context}<div className="flex items-center justify-end gap-in">
         <Button data-new-tab-cancel onClick={cancel}>{gui.delete_keep}</Button>{createButton}</div></>}
     </div>
@@ -486,16 +465,27 @@ export function NewSessionPage({
           })} />
   </FormGrid>{editError && <p role="alert" className="text-callout text-destructive">{editError}</p>}</DialogBody><TaskActions busy={saving} dirty={JSON.stringify(edit) !== editStart.current} back={manage ? <Button onClick={() => setEdit(null)}>{gui.back}</Button> : undefined} cancel={!manage ? <Button disabled={saving} onClick={() => setEdit(null)}>{gui.delete_keep}</Button> : undefined} primary={<Button variant="primary" disabled={saving} onClick={save}>{gui.watch_save}</Button>}/></TaskOverlay></Dialog>
   <Dialog open={manage && !browsing && !edit} onOpenChange={setManage}>
-    <TaskOverlay purpose="selection" scrollable data-launch-manage>
-      <DialogTitle>{gui.launch_method}</DialogTitle>
-      <DialogBody><MenuRows choices={allChoices} presets={presets} onEdit={p => {
-        setEditError(null);
-        beginEdit({...p});
-      }} onRemove={p => {
-        setEditError(null);
-        setRemoving(p);
-      }}/></DialogBody>
-      <TaskActions close={<Button data-footer-trailing onClick={() => setManage(false)}>{gui.close}</Button>} tools={<><Button onClick={add}><IconPlus className="size-kind-mark"/>{gui.launch_add_title}</Button><Button variant="ghost" onClick={browse}>{gui.launch_attach_agent}</Button></>}/>
+    <TaskOverlay purpose="selection" initialHeight="fit" maxHeight="large" scrollable data-launch-manage>
+      <DialogTitle>{gui.launch_manage}</DialogTitle>
+      <DialogBody className="flex flex-col gap-in">
+        <Button variant="ghost" className="justify-start text-foreground" onClick={add}>
+          <IconPlus className="size-kind-mark"/>{gui.launch_add_title}
+        </Button>
+        <Button variant="ghost" className="justify-start text-foreground" onClick={browse}>
+          <IconGear className="size-kind-mark"/>{gui.launch_attach_agent}
+        </Button>
+        {presets.map(preset=><div key={preset.id} className="flex min-w-0 items-center gap-in">
+          <div className="min-w-0 flex-1 ps-row">
+            <div className="truncate text-body">{preset.name}</div>
+            <div className="truncate text-caption text-muted-foreground">{preset.command}</div>
+          </div>
+          <Button size="icon" variant="ghost" aria-label={gui.accounts_edit+' '+preset.name}
+            onClick={()=>{setEditError(null);beginEdit({...preset});}}><IconPencil className="size-kind-mark"/></Button>
+          <Button size="icon" variant="ghost" aria-label={gui.delete+' '+preset.name}
+            onClick={()=>{setEditError(null);setRemoving(preset);}}><IconClose className="size-kind-mark"/></Button>
+        </div>)}
+      </DialogBody>
+      <TaskActions close={<Button onClick={()=>setManage(false)}>{gui.close}</Button>}/>
     </TaskOverlay>
   </Dialog>
   <Dialog open={manage && browsing} onOpenChange={on => {if(!on)setBrowsing(false)}}>
@@ -516,20 +506,4 @@ export function NewSessionPage({
   </Dialog>
   <Dialog open={!!removing} onOpenChange={on => !on && setRemoving(null)}><DialogContent><DialogTitle>{gui.launch_remove}</DialogTitle><p className="text-body">{removing?.name}</p>{editError && <p role="alert" className="text-callout text-destructive">{editError}</p>}<DialogFooter><Button disabled={saving} onClick={() => setRemoving(null)}>{gui.delete_keep}</Button><Button disabled={saving} onClick={remove}>{gui.delete}</Button></DialogFooter></DialogContent></Dialog>
  </>;
-}
-function MenuRows({
-  choices,
-  presets,
-  onEdit,
-  onRemove
-}: {
-  choices: LaunchOption[];
-  presets: LaunchPreset[];
-  onEdit: (p: LaunchPreset) => void;
-  onRemove: (p: LaunchPreset) => void;
-}) {
-  return <div>{choices.map(c => {
-      const preset = presets.find(p => 'custom:' + p.id === c.id);
-      return <div key={c.id} className="flex min-w-0 items-center gap-row border-b py-in last:border-0"><span className="choice-row-icon">{c.icon}</span><div className="min-w-0 flex-1"><div className="truncate text-body">{c.label}</div><div className="truncate text-caption text-muted-foreground">{c.aside || (preset ? gui.launch_command : gui.launch_built_in)}</div></div>{preset && <><Button variant="ghost" aria-label={gui.accounts_edit + ' ' + preset.name} onClick={() => onEdit(preset)}><IconPencil className="size-kind-mark" /></Button><Button variant="ghost" aria-label={gui.delete + ' ' + preset.name} onClick={() => onRemove(preset)}><IconClose className="size-kind-mark" /></Button></>}</div>;
-    })}</div>;
 }

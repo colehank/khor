@@ -13,9 +13,9 @@ function open():Promise<IDBDatabase>{
     request.onsuccess=()=>{request.result.onversionchange=()=>request.result.close();resolve(request.result);};
   });
 }
-async function edit(home:string,agent:string,native:string,intent:ImportIntent,settled?:string):Promise<string>{
+async function edit(home:string,agent:string,native:string,intent:ImportIntent,settled?:string,terminalKey?:string):Promise<string>{
   if(!home||!agent||!native||home.length>256||agent.length>256||native.length>4096)throw new Error('Invalid import identity');
-  const db=await open(),key=[home,agent,native];
+  const db=await open(),key=terminalKey?[home,agent,native,'TUI',terminalKey]:[home,agent,native];
   try{return await new Promise((resolve,reject)=>{
     const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),read=store.get(key);
     let answer='',failure:unknown;
@@ -32,5 +32,5 @@ async function edit(home:string,agent:string,native:string,intent:ImportIntent,s
     tx.onerror=()=>{failure??=new Error('Cannot preserve the import retry; no action was sent');};
   });}finally{db.close();}
 }
-export const claimImportIntent=(home:string,agent:string,native:string,intent:ImportIntent)=>edit(home,agent,native,intent);
-export const settleImportIntent=(home:string,agent:string,native:string,intent:ImportIntent,token:string)=>edit(home,agent,native,intent,token);
+export const claimImportIntent=(home:string,agent:string,native:string,intent:ImportIntent,terminalKey?:string)=>edit(home,agent,native,intent,undefined,terminalKey);
+export const settleImportIntent=(home:string,agent:string,native:string,intent:ImportIntent,token:string,terminalKey?:string)=>edit(home,agent,native,intent,token,terminalKey);

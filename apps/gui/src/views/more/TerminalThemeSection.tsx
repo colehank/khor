@@ -1,3 +1,4 @@
+import {lazy,Suspense} from "react";
 import {SectionHeading} from "@/components/settings/SectionHeading";
 import { useEffect, useRef, useState } from "react";
 import { inApp, saveTerminalPalette } from "@/api";
@@ -9,8 +10,8 @@ import { Dialog, DialogContent, TaskOverlay, TaskActions, DialogBody, DialogTitl
 import { ANSI_KEYS, BASE_KEYS, PRESETS, THEME_FAMILIES, DEFAULT_CONTRAST, colorHex, clonePalette, importPalette, readPalette, removePalette, savePalette, setTermTheme, termTheme, useTermTheme, THEME_FILE_MAX, type Palette, type ColorKey } from "@/lib/term-theme";
 import { useWindowSupport } from "@/lib/window-surface";
 
-import {TerminalThemePreview} from "./TerminalThemePreview";
-export {TerminalThemePreview} from "./TerminalThemePreview";
+const TerminalThemePreview=lazy(()=>import("./TerminalThemePreview"));
+const TerminalThemePreviewFallback=()=> <div className="min-w-0 flex-none overflow-hidden rounded-md p-in font-term text-term text-foreground" style={{height:"calc(5 * var(--text-term--line-height) + 2 * var(--gap-in))"}}/>;
 
 const labels = (): Record<ColorKey, string> => ({
   background: gui.term_color_background, foreground: gui.term_color_foreground, cursor: gui.key_cursor, cursorAccent: gui.term_color_cursor_accent,
@@ -114,7 +115,7 @@ export function TerminalThemeSection() {
         {editor && <>
           <DialogBody>
           <label className="flex flex-none items-center gap-row text-body"><span className="flex-none whitespace-nowrap">{gui.new_session_name}</span><Input className="min-w-0 flex-1" aria-label={gui.new_session_name} value={editor.name} maxLength={48} onChange={e => setEditor({ ...editor, name: e.target.value })} /></label>
-          <TerminalThemePreview theme={valid ?? lastPreview.current ?? undefined} />
+          <Suspense fallback={<TerminalThemePreviewFallback/>}><TerminalThemePreview theme={valid ?? lastPreview.current ?? undefined} /></Suspense>
           <SectionHeading className="px-in">{gui.term_theme_basic}</SectionHeading>
           <div className="term-theme-grid">{BASE_KEYS.map(k => <ColorField key={k} name={k} value={editor.theme[k]} onChange={v => setEditor({ ...editor, theme: { ...editor.theme, [k]: v } })} />)}</div>
           <SectionHeading className="px-in">{gui.term_theme_ansi}</SectionHeading>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ChevronDown, ChevronRight, Folder, LockKeyhole, Search, Plus } from "lucide-react";
+import { IconChevronDown, IconChevronRight, IconFiles, IconLock, IconSearch, IconPlus } from "@/components/icons";
 import type { DeviceRow, SessionRow } from "@/api";
 import { MachineFace, SessionFace } from "@/components/SessionFace";
 import { ScrollArea } from "@/components/ScrollArea";
@@ -79,7 +79,7 @@ function SessionEntry({ row, selected, onSelect }: { row: SessionRow; selected: 
         <small>{sessionStats(row) || status} · {status}</small>
         {row.last && <small className="session-directory-preview">{row.last.replace(/\s+/g, " ")}</small>}
       </span>
-      {row.imported && <LockKeyhole size={13} aria-label="已导入" />}
+      {row.imported && <span role="img" aria-label={gui.import_existing}><IconLock className="size-3" /></span>}
     </button>
   );
 }
@@ -89,7 +89,6 @@ export function SessionDirectory({ rows, devices, loading = false, selected, onS
   const [machineId, setMachineId] = useState(() => availableMachines.find(device => device.me)?.id ?? availableMachines[0]?.id ?? "");
   const [filter, setFilter] = useState(query);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
-  const [archives, setArchives] = useState<Set<string>>(() => new Set());
   const booted = useRef(false);
   const machine = availableMachines.find(device => device.id === machineId) ?? availableMachines[0] ?? null;
   const needle = filter.trim().toLowerCase();
@@ -135,42 +134,35 @@ export function SessionDirectory({ rows, devices, loading = false, selected, onS
           value={machine?.id ?? ""}
           choices={choices}
           className="session-directory-machine"
-          onPick={id => { setMachineId(id); setOpen(new Set()); setArchives(new Set()); }}
+          onPick={id => { setMachineId(id); setOpen(new Set()); }}
         />
         <label className="session-directory-search">
-          <Search size={15} aria-hidden="true" />
+          <IconSearch className="size-4" />
           <input aria-label="搜索会话" value={filter} placeholder="搜索会话" onChange={event => setFilter(event.target.value)} />
         </label>
-        <button type="button" className="session-directory-action" aria-label={gui.new_session} onClick={() => onNew(machine ? { machine: machine.name } : undefined)}><Plus size={18} /></button>
+        <button type="button" className="session-directory-action" aria-label={gui.new_session} onClick={() => onNew(machine ? { machine: machine.name } : undefined)}><IconPlus /></button>
       </header>
       <ScrollArea className="session-directory-scroll" viewportClassName="session-directory-viewport">
         {loading ? <div className="session-directory-empty">正在读取会话…</div> : !machine ? <div className="session-directory-empty">没有可用的机器</div> : !groups.length ? <div className="session-directory-empty">这台机器没有可显示的会话</div> : (
           <div className="session-directory-tree" role="tree" aria-label={`${machine.shown} 的工作区和会话`}>
             <div className="session-directory-root" role="treeitem" aria-level={1}>
-              <ChevronDown size={14} aria-hidden="true" />
+              <IconChevronDown />
               <MachineFace face={machine.face} system={machine.vitals?.vitals.system} size="row" />
               <span><strong>{machine.shown}</strong><small>{groups.length} 个工作区 · {scopedRows.length} 个会话</small></span>
             </div>
             {groups.map(group => {
               const isOpen = open.has(group.key) || group.rows.some(row => row.id === selected);
-              const recent = group.rows.filter(row => !row.stale).sort((a, b) => b.at_ms - a.at_ms);
-              const archived = group.rows.filter(row => row.stale).sort((a, b) => b.at_ms - a.at_ms);
-              const archiveOpen = archives.has(group.key);
+              // Managed session age does not establish provider archive status.
+              const recent = [...group.rows].sort((a, b) => b.at_ms - a.at_ms);
               return <section className="session-directory-workspace" key={group.key}>
                 <button type="button" className={cn("session-directory-workspace-row", isOpen && "is-open")} role="treeitem" aria-level={2} aria-expanded={isOpen} onClick={() => chooseWorkspace(group)}>
-                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span className="session-directory-folder"><Folder size={16} /></span>
+                  {isOpen ? <IconChevronDown /> : <IconChevronRight />}
+                  <span className="session-directory-folder"><IconFiles className="size-4" /></span>
                   <span className="session-directory-workspace-copy"><strong>{group.name}</strong><small title={group.cwd}>{group.cwd || "未指定目录"}</small></span>
                   <small className="session-directory-count">{stats(group.rows)}</small>
                 </button>
                 {isOpen && <div className="session-directory-sessions" role="group">
                   {recent.map(row => <SessionEntry key={row.id} row={row} selected={row.id === selected} onSelect={onSelect} />)}
-                  {archived.length > 0 && <>
-                    <button type="button" className="session-directory-archive" role="treeitem" aria-level={3} aria-expanded={archiveOpen} onClick={() => setArchives(previous => { const next = new Set(previous); next.has(group.key) ? next.delete(group.key) : next.add(group.key); return next; })}>
-                      {archiveOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<Archive size={14} /><span>已归档</span><small>{archived.length} 个会话</small>
-                    </button>
-                    {archiveOpen && archived.map(row => <SessionEntry key={row.id} row={row} selected={row.id === selected} onSelect={onSelect} />)}
-                  </>}
                 </div>}
               </section>;
             })}

@@ -59,7 +59,7 @@ impl Observation {
             import_spec: None,
         }
     }
-    fn path(root: &Path, id: &SessionId) -> PathBuf {
+    pub(crate) fn path(root: &Path, id: &SessionId) -> PathBuf {
         root.join(".khor/observations").join(format!(
             "{}.observe.json",
             blake3::hash(id.0.as_bytes()).to_hex()

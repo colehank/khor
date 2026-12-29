@@ -39,6 +39,23 @@ pub enum SessionImportAction {
         cwd: String,
         token: String,
     },
+    /// Explicit secondary route. An older owner must reject the request
+    /// rather than ignoring a mode field and opening a GUI session.
+    ApplyTerminal {
+        agent: String,
+        native_id: String,
+        terminal_key: String,
+        token: String,
+    },
+    /// Exchange the exact hosted execution for the other native client.
+    /// A stale selection must never close a replacement execution.
+    SwitchMode {
+        agent: String,
+        native_id: String,
+        existing_id: String,
+        switch_key: String,
+        token: String,
+    },
     Apply {
         agent: String,
         native_id: String,
@@ -142,6 +159,15 @@ pub struct ImportRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub size_bytes: Option<u64>,
+    /// Optional terminal alternative for a writable GUI import. Bound to
+    /// the source and workspace, never a command supplied by the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub terminal_key: Option<String>,
+    /// Bound to one published Khor execution and its verified alternate route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub switch_key: Option<String>,
 }
 
 // Compact MessagePack encodes a derived struct by position. Older owners
@@ -196,7 +222,17 @@ named_catalog_row!(
         execution,
         existing_id
     ],
-    [preview_on_demand, takeover, legacy_readonly, preview, archived, message_count, size_bytes]
+    [
+        preview_on_demand,
+        takeover,
+        legacy_readonly,
+        preview,
+        archived,
+        message_count,
+        size_bytes,
+        terminal_key,
+        switch_key
+    ]
 );
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -312,6 +348,8 @@ mod tests {
             rmp_serde::from_slice(&rmp_serde::to_vec(&agent).unwrap()).unwrap();
         let mut row: ImportRow = rmp_serde::from_slice(&rmp_serde::to_vec(&row).unwrap()).unwrap();
         assert_eq!(row.takeover, None);
+        assert!(row.terminal_key.is_none());
+        row.terminal_key = Some("selection".into());
         assert!(agent.load && agent.read);
         agent.source = Some("builtin".into());
         agent.authenticated = Some(false);
@@ -328,6 +366,7 @@ mod tests {
         assert_eq!(old.native_id, "original");
         let new: ImportRow = rmp_serde::from_slice(&bytes).unwrap();
         assert_eq!(new.preview, Some(true));
+        assert_eq!(new.terminal_key.as_deref(), Some("selection"));
         assert_eq!(new.takeover, Some(false));
         assert_eq!(new.legacy_readonly, None);
         assert_eq!(new.preview_on_demand, None);

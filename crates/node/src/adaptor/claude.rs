@@ -28,13 +28,22 @@ fn agent_file_id(path: &Path) -> Option<&str> {
 fn flat_subagent_id(path: &Path) -> Option<&str> {
     use std::io::{BufRead, BufReader, Read};
     let id = agent_file_id(path)?;
-    let mut first = String::new();
-    BufReader::new(std::fs::File::open(path).ok()?.take(256 * 1024))
-        .read_line(&mut first)
-        .ok()?;
-    let row: serde_json::Value = serde_json::from_str(&first).ok()?;
-    (row["isSidechain"] == true && row["agentId"].as_str() == id.strip_prefix("agent-"))
-        .then_some(id)
+    let reader = BufReader::new(std::fs::File::open(path).ok()?.take(256 * 1024));
+    for line in reader.lines().take(64) {
+        let line = line.ok()?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let row: serde_json::Value = serde_json::from_str(&line).ok()?;
+        if matches!(row["type"].as_str(), Some("user" | "assistant"))
+            || row.get("isSidechain").is_some()
+        {
+            return (row["isSidechain"] == true
+                && row["agentId"].as_str() == id.strip_prefix("agent-"))
+            .then_some(id);
+        }
+    }
+    None
 }
 
 /// Claude's live status file. Unknown fields are ignored on purpose:
@@ -417,6 +426,7 @@ impl Claude {
         if id != sid
             || !path.symlink_metadata().ok()?.is_file()
             || flat_subagent_id(&path).is_some()
+            || transcript_metadata(&path, true).is_some_and(|(_, archived)| archived == Some(true))
         {
             return None;
         }
@@ -459,12 +469,13 @@ impl Claude {
             } else if path.extension().is_some_and(|ext| ext == "jsonl")
                 && let Some(id) = path.file_stem().and_then(|stem| stem.to_str())
             {
+                let (title, archived) = transcript_metadata(&path, true).unwrap_or_default();
                 sessions.roots.push(khor_acp::CatalogSession {
                     id: id.to_owned(),
                     cwd: cwd_in(&path).map(PathBuf::from).unwrap_or_default(),
-                    title: read_transcript_title(&path),
+                    title,
                     updated_at: super::modified_at(&path),
-                    archived: None,
+                    archived,
                 });
             }
         }
@@ -537,7 +548,7 @@ impl Claude {
     /// so a found title must not be cached for the life of this process.
     pub fn ai_title(&self, leaf: &str) -> Option<String> {
         let (path, _) = self.unique_transcript_path(leaf, None).ok()??;
-        read_transcript_title(&path)
+        read_transcript_title(&path, false)
     }
 
     pub(crate) fn transcript_path(&self, leaf: &str) -> Option<(PathBuf, std::time::SystemTime)> {
@@ -857,6 +868,119 @@ pub enum Utterance {
     ToolDone(serde_json::Value),
 }
 
+/// Some imported Codex/Claude harnesses record delegated work as a visible
+/// assistant message wrapped in a small textual protocol. It is still a tool
+/// exchange, even though it is not a native `tool_use` block. Keep the
+/// protocol normalization next to the vendor utterance type so both native
+/// readers can replay it through the same ACP tool-card renderer.
+#[derive(Default)]
+pub(crate) struct ExternalAgentMarkers {
+    next: u64,
+    pending: Option<String>,
+}
+
+/// Turn exact external-agent marker blocks into tool call/result utterances.
+/// Ordinary prose is preserved as an agent message. A marker must begin a
+/// line and have its matching closing tag, which prevents code discussing an
+/// incomplete marker from being silently re-attributed as a tool exchange.
+pub(crate) fn external_agent_markers(
+    text: &str,
+    state: &mut ExternalAgentMarkers,
+) -> Option<Vec<Utterance>> {
+    const CALL_OPEN: &str = "[external_agent_tool_call:";
+    const CALL_CLOSE: &str = "[/external_agent_tool_call]";
+    const RESULT_OPEN: &str = "[external_agent_tool_result]";
+    const RESULT_CLOSE: &str = "[/external_agent_tool_result]";
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    let mut found = false;
+    let flush = |value: &str, out: &mut Vec<Utterance>| {
+        let value = value.trim();
+        if !value.is_empty() {
+            out.push(Utterance::Agent(value.to_owned()));
+        }
+    };
+    loop {
+        let call = text[cursor..].find(CALL_OPEN).map(|at| (cursor + at, true));
+        let result = text[cursor..]
+            .find(RESULT_OPEN)
+            .map(|at| (cursor + at, false));
+        let Some((start, is_call)) = [call, result]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(at, _)| *at)
+        else {
+            flush(&text[cursor..], &mut out);
+            break;
+        };
+        let line_start = start == 0 || text[..start].ends_with('\n');
+        if !line_start {
+            cursor = start
+                + if is_call {
+                    CALL_OPEN.len()
+                } else {
+                    RESULT_OPEN.len()
+                };
+            continue;
+        }
+        let (open_len, close_tag) = if is_call {
+            (CALL_OPEN.len(), CALL_CLOSE)
+        } else {
+            (RESULT_OPEN.len(), RESULT_CLOSE)
+        };
+        let body_start = if is_call {
+            let Some(end) = text[start + open_len..].find(']') else {
+                flush(&text[cursor..], &mut out);
+                break;
+            };
+            let name = text[start + open_len..start + open_len + end].trim();
+            if name.is_empty() {
+                flush(&text[cursor..], &mut out);
+                break;
+            }
+            start + open_len + end + 1
+        } else {
+            start + open_len
+        };
+        let Some(close_offset) = text[body_start..].find(close_tag) else {
+            flush(&text[cursor..], &mut out);
+            break;
+        };
+        flush(&text[cursor..start], &mut out);
+        let body_end = body_start + close_offset;
+        let body = text[body_start..body_end].trim();
+        if is_call {
+            let name_end = text[start + open_len..]
+                .find(']')
+                .expect("call marker name was parsed above");
+            let name = text[start + open_len..start + open_len + name_end].trim();
+            let id = format!("external-agent-tool-{}", state.next);
+            state.next = state.next.saturating_add(1);
+            state.pending = Some(id.clone());
+            out.push(Utterance::Tool(serde_json::json!({
+                "type": "tool_use",
+                "id": id,
+                "name": name,
+                "input": body,
+            })));
+        } else {
+            let id = state.pending.take().unwrap_or_else(|| {
+                let id = format!("external-agent-tool-{}", state.next);
+                state.next = state.next.saturating_add(1);
+                id
+            });
+            out.push(Utterance::ToolDone(serde_json::json!({
+                "type": "tool_result",
+                "tool_use_id": id,
+                "content": body,
+            })));
+        }
+        found = true;
+        cursor = body_end + close_tag.len();
+    }
+    found.then_some(out)
+}
+
 /// Transcript JSONL in, utterances out. Only `user` and `assistant`
 /// lines speak; the rest of the file (snapshots, modes, attachments,
 /// summaries) is the vendor's bookkeeping. Within a user line, a string
@@ -923,6 +1047,7 @@ pub(crate) fn utterances_of(text: &str) -> Vec<Utterance> {
         Some(Utterance::User(s.to_owned()))
     };
     let mut out = Vec::new();
+    let mut external = ExternalAgentMarkers::default();
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -937,14 +1062,26 @@ pub(crate) fn utterances_of(text: &str) -> Vec<Utterance> {
         };
         match content {
             serde_json::Value::String(s) if from_user => out.extend(user_text(s)),
-            serde_json::Value::String(s) => out.push(Utterance::Agent(s.clone())),
+            serde_json::Value::String(s) => {
+                if let Some(markers) = external_agent_markers(s, &mut external) {
+                    out.extend(markers);
+                } else {
+                    out.push(Utterance::Agent(s.clone()));
+                }
+            }
             serde_json::Value::Array(blocks) => {
                 for b in blocks {
                     let field = |name: &str| b.get(name).and_then(|x| x.as_str()).unwrap_or("");
                     match (b.get("type").and_then(|t| t.as_str()), from_user) {
                         (Some("text"), true) => out.extend(user_text(field("text"))),
                         (Some("text"), false) if !field("text").is_empty() => {
-                            out.push(Utterance::Agent(field("text").to_owned()));
+                            if let Some(markers) =
+                                external_agent_markers(field("text"), &mut external)
+                            {
+                                out.extend(markers);
+                            } else {
+                                out.push(Utterance::Agent(field("text").to_owned()));
+                            }
                         }
                         (Some("thinking"), false) if !field("thinking").is_empty() => {
                             out.push(Utterance::Thought(field("thinking").to_owned()));
@@ -1133,6 +1270,56 @@ impl Adaptor for Claude {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn atlas_claude_recognises_preludes_and_titles_without_promoting_sidechains() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("projects/sample");
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = Claude::at(home.path().into());
+        let child = dir.join("agent-test.jsonl");
+        let id = "12345678-1111-2222-3333-444444444444";
+        let root = dir.join(format!("{id}.jsonl"));
+        let prelude = "{\"type\":\"mode\"}\n";
+        let side =
+            serde_json::json!({"type":"user","agentId":"test","isSidechain":true,"sessionId":id});
+        std::fs::write(&child, format!("{prelude}{side}\n")).unwrap();
+        let injection = serde_json::json!({"type":"user","sessionId":id,"isMeta":true,"message":{"content":"system scaffolding"}});
+        let user = serde_json::json!({"type":"user","sessionId":id,"isSidechain":false,"message":{"content":[{"type":"text","text":"  Real  question\n here  "}]}});
+        std::fs::write(&root, format!("{injection}\n{user}\n{side}\n")).unwrap();
+        let catalog = claude.stored_sessions();
+        assert!(catalog.subagents.contains("agent-test"));
+        assert_eq!(catalog.roots.len(), 1);
+        assert_eq!(
+            catalog.roots[0].title.as_deref(),
+            Some("Real question here")
+        );
+        let title =
+            serde_json::json!({"type":"ai-title","sessionId":id,"aiTitle":"Generated late"});
+        std::fs::write(
+            &root,
+            format!("{user}\n{}\n{title}\n", "{}".repeat(300_000)),
+        )
+        .unwrap();
+        assert_eq!(
+            claude.stored_sessions().roots[0].title.as_deref(),
+            Some("Generated late")
+        );
+        std::fs::write(&root, format!("{injection}\n")).unwrap();
+        assert!(claude.stored_sessions().roots[0].title.is_none());
+    }
+
+    #[test]
+    fn external_agent_markers_replay_as_a_tool_exchange() {
+        let text = "[external_agent_tool_call: Bash]\ncommand: printf ok\n[/external_agent_tool_call]\n[external_agent_tool_result]\nok\n[/external_agent_tool_result]";
+        let mut state = ExternalAgentMarkers::default();
+        let mut said = external_agent_markers(text, &mut state).unwrap();
+        assert!(matches!(&said[0], Utterance::Tool(block) if block["name"] == "Bash"));
+        assert!(matches!(&said[1], Utterance::ToolDone(block) if block["content"] == "ok"));
+        let call = serde_json::to_value(crate::cagent::replayed(said.remove(0)).unwrap());
+        assert_eq!(call.unwrap()["sessionUpdate"], "tool_call");
+    }
+
     #[test]
     fn native_image_survives_replay_with_its_author_and_mime() {
         let record = serde_json::json!({"type":"user","message":{"content":[
@@ -1925,6 +2112,51 @@ mod tests {
     }
 
     #[test]
+    fn session_import_claude_archive_follows_only_the_matched_explicit_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("sid.jsonl");
+        let mut data = String::new();
+        let mut append = |value: serde_json::Value| {
+            data.push_str(&format!("{value}\n"));
+            std::fs::write(&path, &data).unwrap();
+            super::transcript_metadata(&path, true).unwrap()
+        };
+        use serde_json::json;
+        assert_eq!(
+            append(json!({"type":"ai-title","sessionId":"sid","aiTitle":"[archived] topic"})).1,
+            None
+        );
+        assert_eq!(
+            append(
+                json!({"type":"custom-title","sessionId":"other","customTitle":"[archived] other"})
+            )
+            .1,
+            None
+        );
+        assert_eq!(
+            append(
+                json!({"type":"custom-title","sessionId":"sid","customTitle":"[archived]  topic"})
+            ),
+            (Some("topic".into()), Some(true))
+        );
+        assert_eq!(
+            append(json!({"type":"agent-name","sessionId":"sid","agentName":"topic"})).1,
+            Some(false)
+        );
+        assert_eq!(
+            append(
+                json!({"type":"custom-title","sessionId":"sid","customTitle":"[archived] stale"})
+            )
+            .1,
+            Some(false)
+        );
+        assert_eq!(
+            append(json!({"type":"agent-name","sessionId":"sid","agentName":"[archived] topic"})).1,
+            Some(true)
+        );
+    }
+
+    #[test]
     fn session_import_claude_prefers_matching_user_renames_and_preserves_old_titles() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("projects").join("same-name");
@@ -2023,11 +2255,15 @@ mod tests {
     }
 }
 
-/// Generated names appear near the head (first occurrence at most line
-/// 130 in the original measurements). Keep the 256-line cutoff for them.
-/// A later user rename can supersede those repeated AI titles. Also inspect
-/// the last 64 KiB so finding a recent rename never requires a full scan.
-fn read_transcript_title(path: &Path) -> Option<String> {
+/// Check the first 256 records for generated names, plus the tail for
+/// user renames. For imports, the tail can also supply a generated name
+/// when large startup events pushed it beyond the head. A public prompt
+/// is a last resort for imports only, never a generated name elsewhere.
+pub(crate) fn read_transcript_title(path: &Path, import: bool) -> Option<String> {
+    transcript_metadata(path, import)?.0
+}
+
+fn transcript_metadata(path: &Path, import: bool) -> Option<(Option<String>, Option<bool>)> {
     use std::io::{Read, Seek, SeekFrom};
     const HEAD: u64 = 256 * 1024;
     const TAIL: u64 = 64 * 1024;
@@ -2038,6 +2274,8 @@ fn read_transcript_title(path: &Path) -> Option<String> {
     file.by_ref().take(HEAD).read_to_end(&mut bytes).ok()?;
     let mut generated = None;
     let mut renamed = None;
+    let mut agent_name = None;
+    let mut prompt = None;
     let mut scan = |bytes: &[u8], head: bool| {
         for (index, line) in bytes.split(|&byte| byte == b'\n').enumerate() {
             // Even a fully escaped 4096-byte name fits this metadata budget.
@@ -2047,8 +2285,13 @@ fn read_transcript_title(path: &Path) -> Option<String> {
             let Ok(line) = std::str::from_utf8(line) else {
                 continue;
             };
-            let allow_ai = head && index < 256 && generated.is_none();
-            if !(line.contains("\"custom-title\"") || allow_ai && line.contains("\"ai-title\"")) {
+            let allow_ai = (if head { index < 256 } else { import }) && generated.is_none();
+            let allow_prompt = import && head && prompt.is_none() && line.contains("\"user\"");
+            if !(allow_prompt
+                || line.contains("\"custom-title\"")
+                || import && line.contains("\"agent-name\"")
+                || allow_ai && line.contains("\"ai-title\""))
+            {
                 continue;
             }
             let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -2056,10 +2299,27 @@ fn read_transcript_title(path: &Path) -> Option<String> {
             };
             let sid = row.get("sessionId");
             let matches_id = sid.and_then(|s| s.as_str()) == Some(id);
+            if allow_prompt
+                && row["type"] == "user"
+                && matches_id
+                && row["isSidechain"] != true
+                && row["isMeta"] != true
+                && row["isCompactSummary"] != true
+                && row.get("agentId").is_none()
+            {
+                prompt = utterances_of(line).into_iter().find_map(|item| {
+                    let Utterance::User(text) = item else {
+                        return None;
+                    };
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    (!text.is_empty()).then(|| text.chars().take(120).collect::<String>())
+                });
+            }
             let (field, slot) = match row["type"].as_str() {
                 Some("custom-title") if matches_id => ("customTitle", &mut renamed),
+                Some("agent-name") if import && matches_id => ("agentName", &mut agent_name),
                 // Older generated records sometimes omit sessionId.
-                Some("ai-title") if allow_ai && (matches_id || sid.is_none()) => {
+                Some("ai-title") if allow_ai && (matches_id || head && sid.is_none()) => {
                     ("aiTitle", &mut generated)
                 }
                 _ => continue,
@@ -2086,5 +2346,23 @@ fn read_transcript_title(path: &Path) -> Option<String> {
     } else {
         scan(&bytes, true);
     }
-    renamed.or(generated)
+    // AIR archive format: the last matching agent name overrides custom
+    // titles. A prompt or generated summary is never an archive signal.
+    // https://github.com/agentclientprotocol/claude-agent-acp/blob/main/docs/air-extensions.md#archive
+    let mut name = agent_name.or(renamed);
+    let archived = if import {
+        name.as_mut().map(|title| {
+            let Some(rest) = title
+                .strip_prefix("[archived]")
+                .filter(|s| s.starts_with(char::is_whitespace))
+            else {
+                return false;
+            };
+            *title = rest.trim_start().to_owned();
+            true
+        })
+    } else {
+        None
+    };
+    Some((name.or(generated).or(prompt), archived))
 }

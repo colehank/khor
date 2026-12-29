@@ -1,3 +1,5 @@
+import {launchTitle} from '../../src/lib/new-session-choices';
+import {agentPresentation} from '../../src/lib/acp-session';
 import {accountFixture} from './account-fixture';
 import {sessionImportFixture} from './session-import-fixture';
 import labMedia from './data/media.generated.json';
@@ -582,7 +584,9 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
         if(!home?.hosts||home.paused)throw new FixtureRefusal('Machine unavailable');
         const cwd=String(path==='open_shell'?body.cwd:body.dir);if(!cwd||cwd==='undefined')throw new FixtureRefusal('Directory required');
         const kind=path==='open_shell'?'shell':'gui',id=kind+'/lab-created-'+(createdSessions.size+1);
-        createdSessions.set(id,{id,kind,title:String(body.title||cwd.split(/[\\/]/).filter(Boolean).pop()||'Shell'),cwd,home,agent:String(body.agent||'shell'),at_ms:Date.now()});
+        const agent=String(body.agent || (Array.isArray(body.argv) && ['claude','codex'].find(id=>body.argv[0]==='/preview/bin/'+id)) || 'shell');
+        const fallback=agent==='shell' ? launchTitle(cwd,{kind:'shell',command:''}) : launchTitle(cwd,{kind:'agent',agent},agentPresentation(agent).name);
+        createdSessions.set(id,{id,kind,title:String(body.title||fallback),cwd,home,agent,at_ms:Date.now()});
         if(body.token)creationReceipts.set(String(body.token),id);
         if(kind==='gui'){
           importFrames.set(id,[boot()]);
@@ -806,7 +810,7 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
               via: null, via_face: null, home: devices[i%Math.max(1,devices.length)]?.name??device.name, execution_home: devices[i%Math.max(1,devices.length)]?.id??device.id, place:labRoot(devices[i%Math.max(1,devices.length)])+'/project', doing: null, mux: false, ended: null}));
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
-            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='observe'?'observe':'gui',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent!=='observe',hosted:imported.intent!=='observe',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='observe'?'observe':imported.id.startsWith('tui/')?'tui':'gui',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent!=='observe',hosted:imported.intent!=='observe',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
             const template = rows[0];
             if (atlas) rows.length = 0;
             for(const session of createdSessions.values())rows.push({...template,id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});

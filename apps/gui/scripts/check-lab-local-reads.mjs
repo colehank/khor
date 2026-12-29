@@ -23,6 +23,24 @@ try{
   const result=await read('session_import',{home,action:{kind,agent:'codex',native_id:'fixture'}});
   assert.equal(result.value.body.action.kind,kind);
  }
+ // A second Lab window can open while discovery holds the desktop's
+ // per-agent refresh lock. Only share the matching in-flight refresh.
+ const refresh=(machine=home,agent='codex')=>read('session_import',{home:machine,action:{kind:'refresh',agent}});
+ const start=calls;
+ const [one,two]=await Promise.all([refresh(),refresh(),refresh('other'),refresh(home,'claude')]);
+ assert.deepEqual(one,two);
+ assert.equal(calls,start+3,'Same credential, home and agent share discovery across windows');
+ await refresh();
+ assert.equal(calls,start+4,'Completed discoveries are not cached');
+ const importPreview=()=>read('session_import',{home,action:{kind:'preview',agent:'codex',native_id:'fixture'}});
+ await Promise.all([importPreview(),importPreview()]);
+ assert.equal(calls,start+6,'Preview readers keep independent bindings');
+ failure={status:400,body:'This source is already refreshing its catalog PRIVATE-UPSTREAM-DETAIL'};
+ const refusals=await Promise.all([refresh(),refresh()]);
+ assert.equal(calls,start+7);
+ assert(refusals.every(result=>result.status===400&&!JSON.stringify(result).includes('PRIVATE-UPSTREAM-DETAIL')));
+ failure=null;
+ assert.equal((await refresh()).status,200,'A failed shared discovery must release the in-flight slot');
  assert.equal((await read('sessions',{by:'recent'})).status,200);
  const historyBefore=calls;
  const leaseA=await read('history_begin',{id:'session',binding:'binding'});
@@ -30,7 +48,7 @@ try{
  assert.equal(calls,historyBefore+2,'History leases never use the ordinary cache');
  assert.notDeepEqual(leaseA.value,leaseB.value,'History leases are independent');
  const before=calls;
- for(const kind of ['observe','apply','apply_in_directory','unknown']){
+ for(const kind of ['observe','apply','apply_terminal','switch_mode','apply_in_directory','switch_mode','unknown']){
   assert.equal((await read('session_import',{home,action:{kind}})).status,403);
  }
  for(const [command,body] of [['remove_account',{}],['devices?command=remove_account',{}],['../api/remove_account',{}],['khor_agent',{action:'configure'}],['load',{machine:'',top:10000}],['devices',null]])assert((await read(command,body)).status>=400);

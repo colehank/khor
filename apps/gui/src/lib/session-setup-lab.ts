@@ -8,7 +8,7 @@ export type AtlasProps = {
 };
 
 export type SessionSetupLab = {
-  start: 'create' | 'atlas';
+  start: 'create' | 'atlas' | 'import' | 'map';
   mount: (slot: HTMLDivElement | null) => void;
   render: (tabs: ReactNode) => ReactNode;
   mark: KindMark;

@@ -7501,21 +7501,15 @@ impl Node {
                     "Automatic terminal startup requires a supported shell integration".into(),
                 );
             }
-            let title = if start.title.trim().is_empty() {
-                std::path::Path::new(&shell)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            } else {
-                start.title.trim().to_owned()
-            };
-            live.register(
+            let (title, naming) =
+                crate::live::naming::terminal(&cwd, &start.title, start.argv.as_deref());
+            live.register_named(
                 &id,
                 crate::kind::SHELL,
                 &title,
                 None,
                 Self::category_of_started(crate::kind::SHELL),
+                Some(naming),
             )?;
             live.learn_place(&id, &cwd)?;
             if ancestry.is_some() || start.shell.is_some() {

@@ -1,4 +1,7 @@
 import { sessionContentPreview } from "@/lib/session-preview";
+import { SessionModeSwitch } from "@/views/SessionModeSwitch";
+import { switchTarget } from "@/lib/session-import";
+import { isLabReadOnly } from "@/lib/backend-context";
 import { askOpenSession } from "@/lib/composer-handoff";
 import { SendMessageDialog } from "@/components/SendMessageDialog";
 import { useNotifications, setSessionNotifications } from "@/lib/notifications";
@@ -77,6 +80,7 @@ export function SessionsList({
   selected,
   onSelect,
   onChildSession,
+  onSwitched,
   onPin,
   onClose,
   pinFailed,
@@ -96,6 +100,7 @@ export function SessionsList({
   selected: string | null;
   onSelect: (row: SessionRow) => void;
   onChildSession: (parent: SessionRow, child: DelegatedChild) => void;
+  onSwitched?: (previous:string,next:string) => void;
   /** **Rejects when the write did not take** — that is how the menu
       knows to stay open on the item that was pressed, instead of
       closing over a row that did not move (`RowMenu`, `App`). */
@@ -139,6 +144,7 @@ export function SessionsList({
   /** The conversation a message is being written for, when the dialog is
       up: the vendor's id, not the row's — the row may not outlive it. */
   const [messaging, setMessaging] = useState<{ agent: string; id: string; cwd: string | null } | null>(null);
+  const [switching,setSwitching]=useState<{id:string;home:string}|null>(null);
   // The ticked words narrow here; the box is `SideList`'s one rule,
   // against what each row says it can be found by (`find` below) — the
   // same four things `visibleSessions` reads, so the two agree.
@@ -198,6 +204,17 @@ export function SessionsList({
    * not have to guess from the label (`takeover_*` in the catalog).
    */
   const turnInto = (r: SessionRow): RowAction[] => {
+    const target=switchTarget(r.id);
+    // Ordinary GUI sessions may have a tui/<vendor uuid> id too. Leave
+    // those and manually-created terminals on their existing takeover path.
+    if((target==='TUI'&&r.kind==='gui')||(target==='GUI'&&r.kind==='tui'&&/^tui\/[a-f0-9]{24}$/.test(r.id))){
+      const home=r.execution_home;
+      if(!onSwitched||!home||isLabReadOnly())return [];
+      return [{
+        key:'switch-mode',label:gui.import_switch_mode(target),
+        run:()=>{requestAnimationFrame(()=>requestAnimationFrame(()=>setSwitching({home,id:r.id})));},
+      }];
+    }
     const refused = turnRefused.get(r.id);
     const said = (e: unknown) =>
       setTurnRefused((m) => new Map(m).set(r.id, String(e instanceof Error ? e.message : e)));
@@ -569,6 +586,8 @@ export function SessionsList({
     {/* One dialog for the column, driven by `messaging`: the row it was
         opened from may be gone by the time it closes (a poll, a filter),
         so what it needs — the vendor's id — was copied when it opened. */}
+    {switching&&onSwitched&&<SessionModeSwitch {...switching} onClose={()=>setSwitching(null)}
+      onSwitched={next=>onSwitched(switching.id,next)}/>}
     <SendMessageDialog
       open={messaging !== null}
       onClose={() => setMessaging(null)}

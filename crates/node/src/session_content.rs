@@ -423,9 +423,7 @@ impl NativeTranscript {
         match self.provider {
             Provider::Claude => adaptor::claude::Claude::at(adaptor::claude_home(root))
                 .recorded_cwd(&self.native_id),
-            Provider::Codex => {
-                adaptor::codex::Codex::at(adaptor::codex_home(root)).recorded_cwd(&self.native_id)
-            }
+            Provider::Codex => adaptor::codex::history_cwd(&self.path, &self.native_id),
             // The header states the directory; the same locator finds the
             // file, and one frame answers the question.
             Provider::Dsh => {

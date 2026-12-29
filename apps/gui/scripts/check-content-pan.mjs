@@ -26,6 +26,29 @@ try{for(const[name,engine]of[['chromium',chromium],['webkit',webkit]]){
   scroll.scrollTop=120;const start=h();touch('touchstart',400);touch('touchmove',300);check(Math.abs(h()-start-100)<1,'half sheet must expand even with an existing directory scroll position');check(scroll.scrollTop===120,'expansion moved the directory');touch('touchcancel',300);check(!sheet.style.height,'cancel left intermediate height');
   scroll.scrollTop=120;touch('touchstart',400);touch('touchmove',40);touch('touchend',40);await frame();check(sheet.dataset.detent==='full','upward drag did not settle full');
   scroll.scrollTop=100;touch('touchstart',200);touch('touchmove',230);check(!sheet.hasAttribute('data-sheet-pulling'),'full sheet took down scroll before list top');scroll.scrollTop=0;touch('touchmove',232);check(h()<735,'same gesture did not hand off at list top');touch('touchcancel',232);
+  // Paged readers only hand off a fresh pull at the actual beginning.
+  const readPull=(start,change,label)=>{
+   const height=h();scroll.scrollTop=start;touch('touchstart',200);
+   check(touch('touchmove',240),label+' prevented native scrolling');
+   change();
+   check(touch('touchmove',420)&&!sheet.hasAttribute('data-sheet-pulling')&&h()===height,label+' handed off mid-gesture');
+   touch('touchend',420);
+  };
+  scroll.dataset.sheetReader='ready';
+  readPull(90,()=>{scroll.scrollTop=0},'reaching the first message');
+  scroll.dataset.scrollBefore='';
+  readPull(0,()=>{delete scroll.dataset.scrollBefore},'last page arriving under the finger');
+  body.style.height='10px';scroll.dataset.sheetReader='loading';
+  check(scroll.scrollHeight===scroll.clientHeight,'short page should not overflow');
+  readPull(0,()=>{},'a loading page without overflow');
+  const wheelBack=()=>body.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,bubbles:true,cancelable:true}));
+  check(wheelBack(),'loading reader lost the wheel');
+  scroll.dataset.sheetReader='ready';
+  check(wheelBack(),'the end of a wheel gesture collapsed the reader');
+  body.style.removeProperty('height');
+  touch('touchstart',200);touch('touchmove',260);
+  check(sheet.hasAttribute('data-sheet-pulling'),'a fresh pull at the real top should move the sheet');
+  touch('touchcancel',260);delete scroll.dataset.sheetReader;
   // A code block, a wide table or a display formula scrolls only sideways;
   // pressed on one, the document under it decides the hand-off. Each is a
   // computed overflow-y:auto box whose scrollTop is always 0.

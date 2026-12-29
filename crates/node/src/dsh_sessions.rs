@@ -52,6 +52,8 @@ pub struct DshSession {
     /// Delegation may be recorded separately from the origin.
     #[serde(skip)]
     pub is_subagent: bool,
+    #[serde(skip)]
+    pub(crate) archived: Option<bool>,
     /// Where the file is, for a later reader.
     pub path: String,
 }
@@ -78,6 +80,8 @@ struct Header {
     delegation_depth: Option<u64>,
     #[serde(skip)]
     has_descriptor: bool,
+    #[serde(default)]
+    archived: Option<bool>,
 }
 
 impl Header {
@@ -107,6 +111,7 @@ impl Scan {
         let header = self.header.filter(|header| header.kind == "session")?;
         Some(DshSession {
             is_subagent: header.is_subagent(),
+            archived: header.archived,
             id: header.id,
             cwd: header.cwd,
             created_at_ms: header.created_at,
@@ -235,6 +240,7 @@ pub(crate) fn verified_file(home: &Path, id: &str, cwd: &Path) -> Option<PathBuf
     let header = read_header(&file)?;
     (header.kind == "session"
         && header.id == id
+        && header.archived != Some(true)
         && header.parent_session.is_none()
         && !header.is_subagent()
         && Path::new(&header.cwd).is_absolute()
@@ -352,6 +358,17 @@ fn read_header(file: &Path) -> Option<Header> {
         return scan(&String::from_utf8_lossy(&first), &mut |_| false).header;
     }
     (header.kind == "session").then_some(header)
+}
+
+/// Listing live rows must never decompress unrelated sessions to locate an ID.
+pub(crate) fn native_title(home: &Path, native_id: &str, cwd: &Path) -> Option<String> {
+    let scan = read_session(&verified_file(home, native_id, cwd)?).ok()?;
+    let header = scan.header?;
+    if header.id != native_id || header.is_subagent() {
+        return None;
+    }
+    scan.renamed
+        .or_else(|| scan.title.filter(|_| scan.titled_by_provider))
 }
 
 /// One session by id, for a caller that has the id and needs its facts
@@ -706,6 +723,25 @@ mod tests {
         }
         std::fs::write(&index, b"incomplete").unwrap();
         assert!(projected_title(&log, &header).is_none());
+    }
+
+    #[test]
+    fn import_archive_is_only_the_explicit_dsh_header_flag() {
+        let read = |s: &str| {
+            scan_all(s)
+                .into_session(Path::new("test"))
+                .unwrap()
+                .archived
+        };
+        assert_eq!(read(r#"{"type":"session","id":"id","cwd":"/work"}"#), None);
+        assert_eq!(
+            read(r#"{"type":"session","id":"id","cwd":"/work","archived":true}"#),
+            Some(true)
+        );
+        assert_eq!(
+            read(r#"{"type":"session","id":"id","cwd":"/work","archived":false}"#),
+            Some(false)
+        );
     }
 
     #[test]

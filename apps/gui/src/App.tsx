@@ -85,6 +85,7 @@ import { isConversationKind } from "@/lib/session-layout";
 import { useSessionContent, type ContentView } from "@/hooks/use-session-content";
 import { SessionContentPane } from "@/views/SessionContent";
 import { useContentNavigation } from "@/hooks/use-content-navigation";
+import { ContentDeck, ContentPill } from "@/components/ContentDeck";
 import { MobileContentSheet } from "@/views/MobileSessionContent";
 import { useBrowseTabs } from "@/browse/use-browse-tabs";
 import { gui, msg, menu, speaking } from "@/gen/catalog";
@@ -108,7 +109,7 @@ import { useDayStrips, useStripWidth } from "@/hooks/use-day-strips";
 import { useHidden } from "@/hooks/use-hidden";
 import { useWoken } from "@/hooks/use-woken";
 import { LIST_PANE, roomBeside, useListWidth } from "@/hooks/use-list-width";
-import { useAllSessionTabs, IMPORT_PREVIEW_TAB, isNewTab, useSessionTabs } from "@/hooks/use-session-tabs";
+import { useAllSessionTabs, isNewTab, useSessionTabs } from "@/hooks/use-session-tabs";
 import { delegatedSessionId, delegatedSessionRef, rememberDelegatedSession, useSessionRowLookup, type DelegatedChild } from "@/lib/delegated-sessions";
 import { tabsLimitOf } from "@/browse/tab-limit";
 import { useLock } from "@/hooks/use-lock";
@@ -188,9 +189,10 @@ import { useShortcuts, useTabHost } from "@/lib/shortcuts";
 import { getSessionSetupLab } from "@/lib/session-setup-lab";
 import type {ImportPreview} from '@/lib/session-import-preview';
 import {importRowKey} from '@/lib/session-import';
-import { ImportSessionPreviewContent, SessionCreationTab, type SessionCreationMode } from "@/views/SessionCreationTab";
+import { SessionCreationTab, type SessionCreationMode } from "@/views/SessionCreationTab";
+import { SessionImportReview } from "@/views/SessionImportReview";
 import { MachineChat,retainKhorPromptTokens } from "@/views/MachineChat";
-import { sessionKind, newTabKind } from "@/components/SessionFace";
+import { newTabKind, sessionKind } from "@/components/SessionFace";
 
 /**
  * The four landings, all present from the first day.
@@ -608,17 +610,14 @@ export default function App() {
   const [sessionCreation,setSessionCreation]=useState<{mode:SessionCreationMode;at:NewTabAt;machine:string;from:{landing:Landing;screen:typeof screen;morePage:MorePage|null;front:string|null}|null}|null>(null);
   const closeCreationRef=useRef<()=>void>(()=>{});
   const [importPreview,setImportPreview]=useState<ImportPreview|null>(null);
-  // The Atlas preview uses the same session-content sheet as a real session.
-  // Keep this separate from SessionScreen's TabSheet, which only switches
-  // among open tabs.
-  const [importPreviewSheet,setImportPreviewSheet]=useState(false);
+  // One destination for the directory's import action, in whichever
+  // preview surface is mounted. No preview means no submit control.
+  const [previewActionTarget,setPreviewActionTarget]=useState<HTMLDivElement|null>(null);
   const importPreviewRef=useRef(importPreview);importPreviewRef.current=importPreview;
   useEffect(()=>{
-    // The creation tab owns the selected import preview. Keep it alive while
-    // the creation tab or the wide preview tab is selected, and only clear it
-    // when the user leaves the whole creation flow.
-    if(importPreview&&selected!==IMPORT_PREVIEW_TAB&&selected!==CREATE_TAB){setImportPreview(null);setImportPreviewSheet(false);sessionTabs.close(IMPORT_PREVIEW_TAB);}
-    if(selected!==CREATE_TAB)setImportPreviewSheet(false);
+    // The creation tab owns the selected import preview. Clear it whenever
+    // the user leaves that unified creation flow.
+    if(importPreview&&selected!==CREATE_TAB)setImportPreview(null);
   },[selected,importPreview,sessionTabs.close]);
   onScreen.current = (id) =>
     document.visibilityState === "visible" && windowFocused && !lock.locked && morePage === null && !switchingTabs &&
@@ -801,7 +800,7 @@ export default function App() {
   useEffect(()=>{
     if(landing==='sessions'&&morePage===null)return;
     setSessionCreation(null);setImportPreview(null);
-    sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.close(CREATE_TAB);
+    sessionTabs.close(CREATE_TAB);
   },[landing,morePage,sessionTabs.close]);
   const settingsBack=useRef<(()=>void)|null>(null);
   const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
@@ -1540,7 +1539,7 @@ export default function App() {
     openedSetup.current = true;
     if (setup.start === 'atlas') openSetup(ATLAS_TAB);
     else {
-      setSessionCreation({mode:'new',at:{},machine:'',from:null});
+      setSessionCreation({mode:setup.start==='create'?'new':'import',at:{},machine:'',from:null});
       openSetup(CREATE_TAB);
     }
   }, [setup]);
@@ -1566,8 +1565,8 @@ export default function App() {
   };
   const leaveCreation = () => {
     const state=sessionCreation;if(!state)return;
-    const {from,at}=state;setSessionCreation(null);setImportPreview(null);setImportPreviewSheet(false);
-    sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.close(CREATE_TAB);
+    const {from,at}=state;setSessionCreation(null);setImportPreview(null);
+    sessionTabs.close(CREATE_TAB);
     if(!from){setLanding('sessions');setScreen('list');return;}
     if(at.inPlace)setWsBack(true);
     if(from.front&&openTabs.includes(from.front))sessionTabs.focus(from.front);
@@ -1593,11 +1592,6 @@ export default function App() {
   const tabFaces: TabFace[] = useMemo(
     () =>
       openTabs.map((id) => {
-        if(id===IMPORT_PREVIEW_TAB&&importPreview)return {
-          id,label:importPreview.row.title,face:devices.find(device=>device.id===importPreview.home)?.face??null,
-          mark:sessionKind('observe',importPreview.row.agent),path:importPreview.row.cwd,
-          menu:[{key:'close',label:gui.close_tab,run:()=>sessionTabs.close(id)}],
-        };
         if (isNewTab(id))
           return {
             id,
@@ -1714,8 +1708,10 @@ export default function App() {
           : { id, label: id, face: null, path: "", again };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [openTabs, rows, sessionRowOf, devices, side, actsVersion, noticesVersion, days, selected, rung, narrow, content.tabs, importPreview, setup],
+    [openTabs, rows, sessionRowOf, devices, side, actsVersion, noticesVersion, days, selected, rung, narrow, content.tabs, setup],
   );
+  // Discovery is not a second tab. The creation tab keeps its identity as
+  // 「新会话」 while a selected source is previewed beside or above it.
   // The open tabs as rows to pick from — one switcher, written once,
   // whichever face asked for it (`BrowseLanding`'s rule). No `onNew`:
   // a session tab *is* its session, so there is no blank tab to mint —
@@ -2059,6 +2055,12 @@ export default function App() {
             selected={selected}
             onSelect={onSelect}
             onChildSession={openChildSession}
+            onSwitched={(previous,next)=>{
+              justOpened.current.set(next,Date.now());
+              sessionTabs.become(previous,next);
+              setScreen('detail');
+              void refresh().catch(()=>{});
+            }}
             onPin={onPinSession}
             onClose={onCloseSession}
             pinFailed={pinFailed}
@@ -2614,8 +2616,6 @@ export default function App() {
   const creationMachine = sessionCreation?.machine || sessionCreation?.at.machine || devices.find(device=>device.me&&device.hosts)?.id || devices.find(device=>device.hosts&&!device.sponsor)?.id || '';
   const changeCreationMachine = (machine:string) => {
     setImportPreview(null);
-    setImportPreviewSheet(false);
-    sessionTabs.close(IMPORT_PREVIEW_TAB);
     setSessionCreation(previous => previous ? {...previous,machine,at:{...previous.at,machine}} : previous);
   };
   const onCreated = (id:string) => {
@@ -2623,56 +2623,49 @@ export default function App() {
     if(sessionCreation?.at.inPlace){leaveCreation();setOpenedInWs(id);return;}
     setSessionCreation(null);sessionTabs.become(CREATE_TAB,id);void refresh().catch(()=>{});
   };
-  // Keep the import discovery owner mounted while its ephemeral preview tab
-  // is selected. Its catalog revision effect resolves the preview, so
-  // unmounting it here would leave a permanent "正在查询" preview.
-  const closeImportPreview = () => {
+  const openImportedSession = (id:string) => {
+    justOpened.current.set(id,Date.now());
+    setSessionCreation(null);
     setImportPreview(null);
-    setImportPreviewSheet(false);
-    sessionTabs.close(IMPORT_PREVIEW_TAB);
-    sessionTabs.focus(CREATE_TAB);
-    setScreen("detail");
+    sessionTabs.become(CREATE_TAB,id);
+    setScreen('detail');
+    void refresh().catch(()=>{});
   };
   const creationTab = sessionCreation ? (
-    <SessionCreationTab devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
+    <SessionCreationTab initialImportView={setup?.start==='map'?'map':'list'} devices={devices} mode={sessionCreation.mode} machine={creationMachine} dir={sessionCreation.at.dir}
       active={!hidden&&!lock.locked&&!switchingTabs&&morePage===null} pane={listPane} narrow={narrow}
       watchCatalog={windowFocused&&!hidden&&!lock.locked&&morePage===null}
       // Keep the selected row in the creation tab's discovery state. The
       // ephemeral preview session reuses the same object in its compact view.
-      preview={importPreview}
-      onModeChange={mode=>setSessionCreation(previous=>previous?{...previous,mode}:previous)}
-      onMachineChange={changeCreationMachine} onCancel={leaveCreation} onOpened={onCreated}
-      // Narrow Atlas keeps the directory visible and opens the selected row in
-      // Khor's session-content sheet. Wide Atlas retains the normal preview
-      // tab because it has a persistent detail pane.
-      onPreview={preview=>{
-        setImportPreview(preview);
-        if(narrow){sessionTabs.focus(CREATE_TAB);setImportPreviewSheet(true);}
-        else sessionTabs.open(IMPORT_PREVIEW_TAB);
-        setScreen('detail');
+      preview={importPreview} previewActionTarget={previewActionTarget}
+      onModeChange={mode=>{
+        // The preview belongs to the import mode.  Switching to New must
+        // leave the creation tab as a clean form instead of keeping a stale
+        // right pane or mobile sheet beside it.
+        setImportPreview(null);
+        setSessionCreation(previous=>previous?{...previous,mode}:previous);
       }}
+      onMachineChange={changeCreationMachine} onCancel={leaveCreation} onOpened={onCreated}
+      // Atlas keeps the directory visible and puts the selected row in the
+      // current Khor preview surface. Narrow uses the existing bottom sheet,
+      // while wide keeps the same preview in the right-hand panel.
+      onPreview={setImportPreview}
       onSyncPreview={(previous,next)=>setImportPreview(current=>current===previous?next:current)}
-      onOpen={id=>{setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);sessionTabs.open(id);setScreen('detail');}}
+      onOpen={openImportedSession}
       onFailure={(key,issue)=>setImportPreview(current=>current&&importRowKey(current.home,current.row)===key?{...current,issue}:current)}
       onImported={(choice,id)=>{
         justOpened.current.set(id,Date.now());
+        if(choice.row.existing_id&&choice.row.existing_id!==id)sessionTabs.close(choice.row.existing_id);
         const preview=importPreviewRef.current;
         if(preview&&importRowKey(preview.home,preview.row)===importRowKey(choice.home,choice.row)){
           setSessionCreation(null);
-          setImportPreviewSheet(false);
-          sessionTabs.become(narrow?CREATE_TAB:IMPORT_PREVIEW_TAB,id);
+          sessionTabs.become(CREATE_TAB,id);
           setImportPreview(null);
         }
       }}/>
   ) : null;
   const detail = setupSelected ? (
     <div ref={setup.mount} className="setup-host" />
-  ) : sessions && selected===IMPORT_PREVIEW_TAB && importPreview ? (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <div data-import-preview role="region" aria-label={gui.import_preview} className="flex min-h-0 flex-1 flex-col">
-        <ImportSessionPreviewContent preview={importPreview}/>
-      </div>
-    </div>
   ) : sessions && selectedRow === null && isChatTab(selected) ? (
     // That conversation's page, before its row is back (UX-45).
     <MachineChat key={selected} id={selected ?? ""} sessions={rows} active={!hidden && morePage === null && !switchingTabs && (!narrow || screen === "detail")} onSession={(id) => { setMorePage(null); sessionTabs.open(id); setScreen("detail"); }} />
@@ -3018,18 +3011,43 @@ export default function App() {
   // terminal's alone, for its directory.
   const terminalPill = selectedRow !== null;
   const conversationNavigation = isConversationKind(selectedRow?.kind) || isChatTab(selected);
+  const closeImportPreview = () => setImportPreview(null);
+  // Selection opens the shell immediately. Only the reader needs a locator.
+  const preview = creationSelected && sessionCreation?.mode === 'import' ? importPreview : null;
+  const previewBack = <GlassCircle data-import-preview-back aria-label={gui.back} onClick={closeImportPreview}><IconBack /></GlassCircle>;
+  const previewIdentity = preview && <>
+    <span data-import-preview-avatar className="grid size-6 flex-none place-items-center text-muted-foreground" aria-hidden="true">
+      {sessionKind('observe', preview.row.agent, 'color').glyph('size-5')}
+    </span>
+    <span data-import-preview-title className="min-w-0 flex-1 truncate text-start">{preview.row.title}</span>
+  </>;
+  const previewAction = <div ref={setPreviewActionTarget} data-import-preview-action className="flex shrink-0 items-center" />;
+  const desktopImportPreview = !narrow && preview ? (
+    <aside
+      data-import-preview-panel
+      className="flex min-h-0 min-w-0 flex-col border-l bg-card"
+      style={{ flex: "0 0 min(var(--session-side-w), 42%)", minWidth: "min(var(--session-side-min), 50%)" }}
+    >
+      <header data-import-preview-header {...WINDOW_DRAG} className="flex h-pane-head flex-none items-center gap-in border-b px-(--page-inset) text-title-sm font-title">
+        {previewBack}
+        {previewIdentity}
+        {previewAction}
+      </header>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <SessionImportReview preview={preview} />
+      </div>
+    </aside>
+  ) : undefined;
   const sessionScreen = (
     <SessionScreen
       navigation
       renderHeader={conversationNavigation ? props=><SessionHeader {...props}/> : undefined}
+      showDeck={narrow}
       faces={tabFaces}
       active={selected ?? ""}
-      contentMode={narrow && ((side.open && selectedRow !== null) || (selected === CREATE_TAB && importPreviewSheet))}
+      contentMode={narrow && ((side.open && selectedRow !== null) || !!preview)}
       onTabs={narrow&&selectedRow&&!conversationNavigation?()=>{(document.activeElement as HTMLElement|null)?.blur();contentNavigation.sessions(selectedRow.id);setSessionSide(selectedRow.id,{open:true,seat:"workspace"});}:undefined}
-      onTitle={narrow && selected === CREATE_TAB && importPreview ? () => {
-        (document.activeElement as HTMLElement | null)?.blur();
-        setImportPreviewSheet(value => !value);
-      } : terminalPill && selectedRow ? () => {
+      onTitle={terminalPill && selectedRow ? () => {
         (document.activeElement as HTMLElement | null)?.blur();
         if (!side.open) contentNavigation.resume(selectedRow.id);
         setSessionSide(selectedRow.id, { open: !side.open, seat: "workspace" });
@@ -3053,7 +3071,8 @@ export default function App() {
         // tab. Returning from it must restore that tab on narrow screens,
         // otherwise the mobile back gesture drops the user at the session
         // list and loses the import form state.
-        if (selected === IMPORT_PREVIEW_TAB && sessionCreation) closeImportPreview();
+        if (preview) closeImportPreview();
+        else if (selected === CREATE_TAB && sessionCreation) leaveCreation();
         else setScreen("list");
       }}
       caption={sessionStaleMessage}
@@ -3068,11 +3087,22 @@ export default function App() {
         <MobileContentSheet onClose={() => { (document.activeElement as HTMLElement | null)?.blur(); setSessionSide(selectedRow.id, { open: false }); }}>{ordinaryContentScope&&<SessionContentSeat dock={contentDock} scope={ordinaryContentScope}/>}</MobileContentSheet>
       </>}
 
-      {narrow && selected === CREATE_TAB && importPreview && importPreviewSheet && (
-        <MobileContentSheet onClose={() => setImportPreviewSheet(false)}>
-          <div data-import-preview-sheet className="flex min-h-0 flex-1 flex-col overflow-y-auto px-page py-pane">
-            <ImportSessionPreviewContent preview={importPreview}/>
-          </div>
+      {narrow && preview && (
+        <MobileContentSheet scrimClassName="mobile-content-scrim-creation" onClose={closeImportPreview}>
+          {(toggle,expanded) => <div data-import-preview-sheet className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <SessionImportReview preview={preview} />
+            </div>
+            <ContentDeck data-import-preview-deck>
+              {previewBack}
+              <ContentPill data-import-preview-pill>
+                <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-in px-in" aria-expanded={expanded} onClick={toggle}>
+                  {previewIdentity}
+                </button>
+              </ContentPill>
+              {previewAction}
+            </ContentDeck>
+          </div>}
         </MobileContentSheet>
       )}
 
@@ -3110,8 +3140,8 @@ export default function App() {
       ? null
       : morePage
         ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
-        : selected === IMPORT_PREVIEW_TAB && sessionCreation
-          ? closeImportPreview
+        : selected === CREATE_TAB && sessionCreation
+          ? (preview ? closeImportPreview : leaveCreation)
           : landing === "devices" && fileBack
           ? fileBack.go
           : () => setScreen("list");
@@ -3672,7 +3702,9 @@ export default function App() {
                   : switchingTabs && openTabs.length > 0
                     ? tabSwitcher
                     : screen === "detail" && stableDetail
-                      ? inSession
+                      ? creationSelected
+                        ? sessionScreen
+                        : inSession
                         ? sessionScreen
                         : stableDetail
                       : list}
@@ -3767,7 +3799,23 @@ export default function App() {
               {/* ⚠️ 墓碑 (UX-30): `ref={setDetailBox}` stood here — the day's
                   axis was this pane's; it is the column's now
                   (`SessionSide` `boxRef`). */}
-              {sessions && openTabs.length > 0 ? (
+              {creationSelected ? (
+                <SessionFrame
+                  aside={desktopImportPreview}
+                  grouped
+                  bodyClass="flex min-h-0 flex-col"
+                  faces={tabFaces}
+                  active={selected ?? ""}
+                  seek={sessionTabs.picks}
+                  onFocus={id => { sessionTabs.focus(id); setScreen("detail"); }}
+                  onClose={closeOpenTab}
+                  onNew={() => openNewTab()}
+                  onReorder={sessionTabs.reorder}
+                  stripData={{ "data-session-tabs": "", "aria-label": gui.session_tabs }}
+                >
+                  <Fault name="detail" reset={seamAt}>{sessionScreen}</Fault>
+                </SessionFrame>
+              ) : sessions && openTabs.length > 0 ? (
                 <SessionFrame
                   aside={sessionSide && <Fault name="side" reset={seamAt}>{sessionSide}</Fault>}
                   grouped
