@@ -53,6 +53,9 @@ pub enum TaskAction {
     Lookup {
         request: String,
     },
+    Context {
+        task: TaskRef,
+    },
     Activity {
         task: TaskRef,
         run: String,
@@ -431,6 +434,7 @@ impl PeerHost {
                 binding: SessionBinding { task, .. },
             }
             | TaskAction::Session { task, .. }
+            | TaskAction::Context { task }
             | TaskAction::Activity { task, .. }
             | TaskAction::Inspect { task }
             | TaskAction::Revise { task, .. }
@@ -480,7 +484,7 @@ impl PeerHost {
                     if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
                     serde_json::to_value(value)?
                 },
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"body_check":1,"task_activity":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"body_check":1,"task_activity":1,"task_context":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }
@@ -497,6 +501,7 @@ impl PeerHost {
                 TaskAction::Lookup { request } => {
                     serde_json::to_value(store.lookup(&principal, &request)?)?
                 }
+                TaskAction::Context { task } => host.visible_task(&store, &principal, peer, &task)?,
                 TaskAction::Activity { task, run } => host.task_activity(&store, &principal, peer, &task, &run)?,
                 TaskAction::Inspect { task } => {
                     serde_json::to_value(store.inspect(&principal, &task)?)?

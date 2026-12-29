@@ -72,9 +72,59 @@ impl Store {
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
         let head = self.controlled_head(&records, &meta, principal, task)?;
+        self.recent_sessions(&records, task, head.revision)
+    }
+
+    /// Build a projection in one read snapshot. The Host filters every row
+    /// against the live subject and terminal generation. A progress grant
+    /// is never enough to read a plan or to infer a missing session.
+    pub fn task_context(
+        &self,
+        principal: &Principal,
+        task: &TaskRef,
+        mut access: impl FnMut(&SessionBinding) -> Option<bool>,
+    ) -> Result<TaskContext, Error> {
+        principal.validate()?;
+        self.check_ref(task)?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        let head = self.head(&records, &meta, principal, task)?;
+        let definition = self.definition(&records, task, head.revision)?;
+        let progress = self.progress_with_runs(&records, &head, &definition)?;
+        let plan =
+            (self.is_owner(principal) || *principal == head.creator).then_some(ActivityPlan {
+                goal: definition.goal,
+                criteria: definition.criteria,
+                exit: None,
+            });
+        let sessions = self
+            .recent_sessions(&records, task, head.revision)?
+            .into_iter()
+            .filter(|binding| binding.node == task.node)
+            .filter_map(|binding| {
+                Some(VisibleSession {
+                    writable: access(&binding)? && binding.revision == head.revision,
+                    binding,
+                })
+            })
+            .collect();
+        Ok(TaskContext {
+            progress,
+            plan,
+            sessions,
+        })
+    }
+
+    fn recent_sessions(
+        &self,
+        records: &impl ReadableTable<&'static str, &'static [u8]>,
+        task: &TaskRef,
+        current: u64,
+    ) -> Result<Vec<SessionBinding>, Error> {
         let mut result = Vec::new();
-        for revision in (1..=head.revision).rev() {
-            if let Some(binding) = self.session_at(&records, task, revision)? {
+        for revision in (1..=current).rev() {
+            if let Some(binding) = self.session_at(records, task, revision)? {
                 result.push(binding);
                 if result.len() == MAX_ACTIVITY_ROWS {
                     break;

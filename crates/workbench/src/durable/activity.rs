@@ -4,12 +4,19 @@ use super::*;
 
 pub const MAX_ACTIVITY_ROWS: usize = 8;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActivityPlan {
     pub goal: String,
     pub criteria: Vec<String>,
     pub exit: Option<String>,
+}
+
+// Goal and criteria are private input. Keep them out of diagnostic output.
+impl std::fmt::Debug for ActivityPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActivityPlan").finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

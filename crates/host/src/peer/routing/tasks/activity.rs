@@ -119,3 +119,47 @@ impl PeerHost {
         Ok(serde_json::to_value(value)?)
     }
 }
+
+impl PeerHost {
+    /// Both the task and each exact session must remain accessible. The
+    /// writable bit is a UI hint. Only a fresh terminal attach grants control.
+    pub(super) fn visible_task(
+        &self,
+        store: &Store,
+        principal: &Principal,
+        peer: Option<DeviceId>,
+        task: &TaskRef,
+    ) -> Result<Value> {
+        let access = |b: &SessionBinding| {
+            let allowed = |write| {
+                self.check_task_terminal(peer, &b.node, &b.session, &b.generation, write)
+                    .is_ok()
+            };
+            if allowed(true) {
+                Some(true)
+            } else {
+                allowed(false).then_some(false)
+            }
+        };
+        let mut context = store.task_context(principal, task, access)?;
+        if !context.matches(task) {
+            return Err(Error::Corrupt.into());
+        }
+        let creator = store.task_creator(task)?;
+        if peer.is_some() && self.current_task_subject(&creator.device)? != creator {
+            return Err(Error::NotVisible.into());
+        }
+        context.sessions.retain_mut(|row| {
+            if let Some(write) = access(&row.binding) {
+                row.writable &= write;
+                true
+            } else {
+                false
+            }
+        });
+        if store.inspect(principal, task)? != context.progress {
+            return Err(Error::Busy.into());
+        }
+        Ok(serde_json::to_value(context)?)
+    }
+}

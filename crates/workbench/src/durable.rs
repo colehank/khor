@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 mod activity;
 pub use activity::*;
+mod context;
+pub use context::*;
 mod coordination;
 pub use coordination::*;
 mod delegation;
