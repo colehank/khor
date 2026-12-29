@@ -43,8 +43,10 @@ def stop_pid(pid,marker):
         ps=subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=','-o','command='],capture_output=True,text=True,timeout=5)
         if ps.returncode==1 and not ps.stdout.strip():return
         ps.check_returncode();fields=ps.stdout.strip().split(None,1)
-        if not fields or fields[0].startswith('Z'):return
+        if fields and fields[0].startswith('Z'):return
         if len(fields)!=2 or marker not in fields[1]:
+            if len(fields)==2 and not (fields[1].startswith('(') and fields[1].endswith(')')):
+                raise RuntimeError('refusing to signal unrelated process')
             # A process can exit between ps's state and argv reads. Wait for
             # positive exit evidence; never signal an unmatched command line.
             exit_deadline=time.monotonic()+1
@@ -52,7 +54,10 @@ def stop_pid(pid,marker):
                 again=subprocess.run(['ps','-ww','-p',str(pid),'-o','stat=','-o','command='],capture_output=True,text=True,timeout=3)
                 if again.returncode==1 and not again.stdout.strip():return
                 again.check_returncode()
-                if again.stdout.strip().startswith('Z'):return
+                observed=again.stdout.strip().split(None,1)
+                if observed and observed[0].startswith('Z'):return
+                if len(observed)==2 and not (observed[1].startswith('(') and observed[1].endswith(')')):
+                    raise RuntimeError('refusing to signal unrelated process')
                 time.sleep(.02)
             raise RuntimeError('refusing to signal unrelated process')
         if not signalled:

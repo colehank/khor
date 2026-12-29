@@ -47,3 +47,19 @@ requires the exclusively created binding's original device/inode, non-symlink
 path, and exact bytes. `run7` was not launched: the preflight found one existing
 desktop process and refused window access. Final Python syntax and diff checks
 passed; the coordinator will rerun the updated harness after window cleanup.
+
+## Exit snapshot cleanup regression
+
+All three VT scripts now allow up to one second for an incomplete argv or a
+parenthesized comm-only `ps` snapshot to become positively absent or zombie.
+They never signal during that interval. A different full command, failed `ps`,
+or a persistent ambiguous snapshot fails closed. A successful empty `ps` result
+is ambiguous, not proof of exit. The existing ten-second owned shutdown bound
+and single SIGTERM limit remain.
+
+Local check: `python3 tests/desktop/test_cleanup.py` exercises the actual AST
+extracted functions from all three scripts with 12 synthetic sequences each:
+absence, zombie, incomplete/comm-only exit, signal-once exit, live/replaced PID,
+persistent ambiguity, malformed empty result, ps failure, and shutdown timeout.
+No real subprocess or signal is used. No remote access or window run was made
+for this follow-up; the coordinator owns independent native acceptance.
