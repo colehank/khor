@@ -88,7 +88,7 @@ func runTaskTests(_ list: TaskListController) async {
     guard arguments.count >= 3, arguments[arguments.count - 2] == "--task-fixture" else { return }
     let root = URL.documentsDirectory
     let result = root.appendingPathComponent("task-result")
-    var step = "profiles"
+    var step = "reference controls"
     var attempt: FilePreview?
     var fileResult = "not_requested"
     func recordPhase(_ phase: String) throws {
@@ -116,8 +116,14 @@ func runTaskTests(_ list: TaskListController) async {
               (try? DevicePicker.referenceText(expected: ordinary, verified: ordinary,
                                                actor: "actor", node: "replacement")) == nil else { throw TerminalError.staleBinding }
         ordinary.receipt = TaskReceipt(id: "run", operation: "operation", revision: 1, phase: .completed, artifacts: 0)
-        guard try DevicePicker.referenceText(expected: ordinary, verified: ordinary, actor: "actor", node: "executor") == plain + "\nrun"
+        let runText = try DevicePicker.referenceText(expected: ordinary, verified: ordinary, actor: "actor", node: "executor")
+        let lines = runText.components(separatedBy: "\n")
+        guard lines.count == 2, lines[1] == "run",
+              try JSONDecoder().decode(TaskRef.self, from: Data(lines[0].utf8)) == ref,
+              let fields = try JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: String],
+              Set(fields.keys) == Set(["node", "store", "task"])
         else { throw TerminalError.invalidFrame }
+        step = "profiles"
         try await eventually { list.idle && list.targets.count == 1 }
         guard let target = list.targets.first, list.current == nil, list.terminal == nil
         else { throw TerminalError.staleBinding }
@@ -244,6 +250,13 @@ func runTaskTests(_ list: TaskListController) async {
         try recordPhase("complete")
         try Data("PASS".utf8).write(to: result, options: .atomic)
     } catch {
+        let failure: String
+        if error is DecodingError { failure = "decode" }
+        else if error is EncodingError { failure = "encode" }
+        else if error is CancellationError { failure = "cancelled" }
+        else if error is TerminalError { failure = "terminal" }
+        else { failure = "fixture" }
+        try? Data(failure.utf8).write(to: root.appendingPathComponent("task-failure-kind"), options: .atomic)
         try? recordPhase(step)
         try? Data(("FAIL " + step + " " + (attempt?.outcome.rawValue ?? "not_requested")).utf8)
             .write(to: result, options: .atomic)

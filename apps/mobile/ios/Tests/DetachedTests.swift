@@ -125,9 +125,13 @@ func runDetachedTests(_ list: TaskListController) async {
             step = "copy verified Run reference"
             picker.copyReference(current)
             try await waitUntil { picker.idle }
-            let expected = try DevicePicker.referenceText(expected: current, verified: current,
-                                                          actor: pin.selection.actor, node: pin.selection.node)
-            guard UIPasteboard.general.string == expected else { throw TerminalError.staleBinding }
+            guard let copied = UIPasteboard.general.string else { throw TerminalError.invalidFrame }
+            let lines = copied.components(separatedBy: "\n")
+            guard lines.count == 2, lines[1] == current.receipt?.id,
+                  try JSONDecoder().decode(TaskRef.self, from: Data(lines[0].utf8)) == current.entry.reference,
+                  let fields = try JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: String],
+                  Set(fields.keys) == Set(["node", "store", "task"])
+            else { throw TerminalError.staleBinding }
             step = "retire pending reference verification"
             UIPasteboard.general.string = "synthetic-new-clipboard"
             picker.copyReference(current)
