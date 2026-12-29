@@ -1,0 +1,38 @@
+[package]
+name = "khor-zed"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+serde_json = "1"
+semver = "1"
+editor = { path = "../zed/crates/editor", default-features = false }
+language = { path = "../zed/crates/language", default-features = false }
+settings = { path = "../zed/crates/settings", default-features = false }
+theme = { path = "../zed/crates/theme", default-features = false }
+release_channel = { path = "../zed/crates/release_channel", default-features = false }
+paths = { path = "../zed/crates/paths", default-features = false }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false, features = ["runtime_shaders", "font-kit"] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[features]
+qa-image = ["gpui/test-support", "gpui_platform/test-support"]
+
+[patch.crates-io]
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "80e2aa24464f4388d5436f9f13cd02bb46f0ff9c" }
+
+[dependencies.util]
+path = "../zed/crates/util"
+default-features = false
+features = ["debug-embed"]

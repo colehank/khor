@@ -7,6 +7,7 @@ real-device and OS-sandbox claims false instead of inferring them from tests.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +65,8 @@ def main() -> int:
         ["cargo", "test", "--locked", "-p", "khor-runtime", "--test", "package_directory"],
         ["cargo", "test", "--locked", "-p", "khor-cli", "--test", "package"],
     ]
+    if os.name == "posix":
+        commands.append([sys.executable, "tests/plugins/markdown.py"])
     if sys.platform == "linux":
         # Host-independent refusal and executable pin checks only. The live
         # profile requires a provisioned builder and explicit process tests.

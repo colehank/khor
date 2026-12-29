@@ -2,6 +2,8 @@
 pub mod cli;
 pub mod control;
 pub mod create;
+#[cfg(feature = "markdown-export")]
+pub mod markdown;
 pub mod native;
 use khor_protocol::{
     Endpoint, InputOffer, InputRefusal, OfferedReceipt, Op, Output, Reply, Session, WriteOffer,

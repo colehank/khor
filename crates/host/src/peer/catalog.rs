@@ -267,6 +267,9 @@ impl PeerClient {
                     || ((entry.kind != "session" || entry.capability != "input")
                         && (entry.input_ready.is_some() || entry.writer_attached.is_some()))
                     || entry.evidence.as_ref().is_some_and(|e| {
+                        if e == "workspace_present" {
+                            return entry.kind != "workspace" || entry.availability != "available";
+                        }
                         !matches!(
                             e.as_str(),
                             "file_present"
@@ -286,6 +289,7 @@ impl PeerClient {
                         (entry.kind.as_str(), entry.capability.as_str()),
                         ("session", "view" | "input")
                             | ("file", "read")
+                            | ("workspace", "edit")
                             | ("agent", "invoke")
                             | ("quota", "inspect")
                     )

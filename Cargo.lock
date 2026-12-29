@@ -3936,6 +3936,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]
@@ -3945,6 +3946,7 @@ name = "khor-markdown-export"
 version = "0.1.0"
 dependencies = [
  "khor-runtime",
+ "serde_json",
 ]
 
 [[package]]
@@ -4090,6 +4092,7 @@ name = "khor-workbench"
 version = "0.1.0"
 dependencies = [
  "khor-resource-graph",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

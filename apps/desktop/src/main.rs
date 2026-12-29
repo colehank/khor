@@ -3,8 +3,6 @@ mod appearance;
 #[cfg(all(target_os = "macos", feature = "browser"))]
 mod browser_window;
 #[cfg(target_os = "macos")]
-mod editor_window;
-#[cfg(target_os = "macos")]
 mod grid_output;
 #[cfg(target_os = "macos")]
 mod line_input;
@@ -16,6 +14,9 @@ mod qa;
 mod session_create;
 #[cfg(target_os = "macos")]
 mod session_view;
+#[cfg(all(target_os = "macos", feature = "markdown-export"))]
+static MARKDOWN: std::sync::OnceLock<khor_desktop::local_sessions::markdown::Package> =
+    std::sync::OnceLock::new();
 #[cfg(target_os = "macos")]
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -37,10 +38,13 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature = "markdown-export")]
+    let (mut markdown_root, mut markdown_hash) = (None, None);
     let mut root = None;
     let mut open_text = Vec::new();
     let (mut session, mut session_generation) = (None, None);
-    let (mut editor_workspace, mut editor_file, mut editor_node) = (None, None, None);
+    #[cfg(feature = "editor")]
+    let mut editor = khor_desktop::editor_client::Arguments::default();
     #[cfg(feature = "browser")]
     let (mut browser_manager, mut browser_cache) = (None, None);
     #[cfg(feature = "qa")]
@@ -54,12 +58,24 @@ fn main() {
             std::process::exit(2);
         };
         match flag.to_str() {
+            #[cfg(feature = "markdown-export")]
+            Some("--markdown-catalog") if markdown_root.is_none() => {
+                markdown_root = Some(std::path::PathBuf::from(value))
+            }
+            #[cfg(feature = "markdown-export")]
+            Some("--trust-markdown-sha256") if markdown_hash.is_none() => {
+                markdown_hash = Some(value)
+            }
             Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
             Some("--session") => session = value.to_str().map(str::to_owned),
             Some("--session-generation") => session_generation = value.to_str().map(str::to_owned),
-            Some("--editor-workspace") => editor_workspace = Some(std::path::PathBuf::from(value)),
-            Some("--editor-file") => editor_file = Some(std::path::PathBuf::from(value)),
-            Some("--editor-node") => editor_node = value.to_str().map(str::to_owned),
+            #[cfg(feature = "editor")]
+            Some(flag) if flag.starts_with("--editor-") => {
+                if let Err(error) = editor.set(flag, value) {
+                    eprintln!("{error}");
+                    std::process::exit(2);
+                }
+            }
             Some("--open-text") => open_text.push(std::path::PathBuf::from(value)),
             #[cfg(feature = "browser")]
             Some("--browser-manager") => browser_manager = Some(std::path::PathBuf::from(value)),
@@ -104,10 +120,20 @@ fn main() {
             }
         }
     }
+    #[cfg(feature = "markdown-export")]
+    if markdown_root.is_some() || markdown_hash.is_some() {
+        let package = markdown_root.zip(markdown_hash).and_then(|(path, hash)| {
+            khor_desktop::local_sessions::markdown::Package::trusted_local(path, hash.to_str()?)
+        });
+        if !package.is_some_and(|package| MARKDOWN.set(package).is_ok()) {
+            eprintln!(
+                "expected --markdown-catalog ABSOLUTE_PATH and --trust-markdown-sha256 REVIEWED_HASH"
+            );
+            std::process::exit(2);
+        }
+    }
     let Some(node_root) = root else {
-        eprintln!(
-            "usage: khor-desktop --node-data PRIVATE_NODE_DIRECTORY [--open-text FILE] [--editor-workspace GIT_REPOSITORY --editor-file RELATIVE_PATH --editor-node NODE_ID]"
-        );
+        eprintln!("usage: khor-desktop --node-data PRIVATE_NODE_DIRECTORY [--open-text FILE]");
         std::process::exit(2);
     };
     if session.is_some() != session_generation.is_some()
@@ -120,22 +146,11 @@ fn main() {
         std::process::exit(2);
     }
     let session = session.zip(session_generation);
-    let editor = match (editor_workspace, editor_file, editor_node) {
-        (None, None, None) => None,
-        (Some(workspace), Some(file), Some(node)) if !node.is_empty() => {
-            Some(editor_window::Settings {
-                workspace,
-                file,
-                node,
-            })
-        }
-        _ => {
-            eprintln!(
-                "--editor-workspace, --editor-file and --editor-node must be provided together"
-            );
-            std::process::exit(2);
-        }
-    };
+    #[cfg(feature = "editor")]
+    let editor = editor.finish().unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
     #[cfg(feature = "qa")]
     let report = report_path
         .map(|path| {
@@ -170,6 +185,7 @@ fn main() {
         node_root,
         open_text,
         session,
+        #[cfg(feature = "editor")]
         editor,
         #[cfg(feature = "browser")]
         browser,
