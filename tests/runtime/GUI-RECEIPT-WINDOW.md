@@ -32,7 +32,7 @@ closure; the same function is exercised by deterministic Rust tests, not a secon
 schedule implementation. On the authorized build machine run:
 
 ```
-cargo test --offline --locked -p khor-desktop --lib session_view::receipt_query::tests
+cargo test --offline --locked -p khor-desktop --bin khor-desktop session_view::receipt_query::tests
 ```
 
 Tests exercise actual baseline four-query times, six-query ceiling, eligibility,
@@ -50,3 +50,7 @@ existing one-command 250ms GUI/lost-ack comparison. The deterministic Rust
 entry supplies the shared production schedule proof; hardware GUI comparison
 remains separate and must not be reported as passed from this entry. No GUI
 or Rust compilation was run in the source-only checkout.
+
+The module belongs to the macOS binary, not the library. Run on macOS and
+require the output to show **2 tests passed**, never accept a zero-test result.
+The parent supplies InputOutcome from khor_desktop::local_sessions.
