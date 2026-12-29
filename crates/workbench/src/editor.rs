@@ -133,6 +133,7 @@ impl EditorBuffer {
             BufferState::Closed => return Err(SaveError::Closed),
             BufferState::Revoked => return Err(SaveError::Revoked),
             BufferState::Conflict => return Err(SaveError::Conflict),
+            _ if !self.writable => return Err(SaveError::NotWritable),
             _ => {}
         }
         self.draft = content;
@@ -152,6 +153,11 @@ impl EditorBuffer {
         revision: String,
         content: String,
     ) -> Result<RemoteUpdate, SaveError> {
+        match self.state {
+            BufferState::Closed => return Err(SaveError::Closed),
+            BufferState::Revoked => return Err(SaveError::Revoked),
+            _ => {}
+        }
         self.ensure_target(target)?;
         if revision.is_empty() {
             return Err(SaveError::StaleTarget);
@@ -228,8 +234,16 @@ impl EditorBuffer {
         if self.state != BufferState::Conflict {
             return Err(SaveError::Conflict);
         }
-        self.conflict = None;
-        self.state = BufferState::Dirty;
+        // The user reviewed this exact revision. A later save must compare
+        // against it and still reject any subsequent edit on the executor.
+        let remote = self.conflict.take().ok_or(SaveError::Conflict)?;
+        self.revision = remote.revision;
+        self.base = remote.content;
+        self.state = if self.base == self.draft {
+            BufferState::Clean
+        } else {
+            BufferState::Dirty
+        };
         Ok(())
     }
 
@@ -324,6 +338,8 @@ mod tests {
         // Keep-local is explicit and leaves a writable dirty buffer.
         buffer.keep_local().unwrap();
         assert_eq!(buffer.save_request().unwrap().content, "local");
+        assert_eq!(buffer.save_request().unwrap().expected_revision, "r2");
+        assert_eq!(buffer.base(), "remote");
         // A fresh conflict can be resolved by accepting the remote version.
         buffer
             .observe_remote(&selected, "r3".into(), "remote-2".into())
@@ -367,8 +383,18 @@ mod tests {
         buffer.revoke();
         assert_eq!(buffer.edit("new".into()), Err(SaveError::Revoked));
         assert_eq!(buffer.save_request(), Err(SaveError::Revoked));
+        assert_eq!(
+            buffer.observe_remote(&target(), "r2".into(), "new".into()),
+            Err(SaveError::Revoked)
+        );
+        assert_eq!(buffer.content(), "old");
         buffer.close();
         assert_eq!(buffer.edit("new".into()), Err(SaveError::Closed));
         assert_eq!(buffer.save_request(), Err(SaveError::Closed));
+        assert_eq!(
+            buffer.observe_remote(&target(), "r2".into(), "new".into()),
+            Err(SaveError::Closed)
+        );
+        assert_eq!(buffer.content(), "old");
     }
 }

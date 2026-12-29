@@ -107,6 +107,7 @@ pub struct PeerHost {
     /// routing endpoint. Handles are restored from the durable catalog
     /// publication when a catalog is configured.
     zed_workspaces: Arc<std::sync::Mutex<routing::ZedRegistry>>,
+    zed_slots: Arc<Semaphore>,
     #[cfg(feature = "peer-relay")]
     forwarding: Option<Arc<peer_relay::Gateway>>,
     #[cfg(feature = "peer-relay")]
@@ -146,6 +147,7 @@ impl PeerHost {
             routing_epoch: Arc::new(std::sync::Mutex::new(None)),
             routing_owner: None,
             zed_workspaces: Arc::new(std::sync::Mutex::new(routing::ZedRegistry::default())),
+            zed_slots: routing::ZedRegistry::lease_capacity(),
             #[cfg(feature = "peer-relay")]
             forwarding: None,
             #[cfg(feature = "peer-relay")]
