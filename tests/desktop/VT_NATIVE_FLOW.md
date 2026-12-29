@@ -1,0 +1,41 @@
+# Native VT fault-injection regression
+
+`vt_native.py NEW_ROOT --bin-dir QA_BIN_DIR` runs `grids`, `raw`, and
+`grid_performance` against real macOS windows containing owned fixture data.
+It requires a QA + ghostty-vt desktop binary. OS IME acceptance remains manual.
+
+The raw fixture must not change the Host endpoint in `session.json`: the PTY
+writer rechecks the entire recorded endpoint before admission and correctly
+rejects such a change. Fault injection instead changes the desktop transport
+only, behind the `qa` feature. Production builds do not read proxy settings.
+
+The fixture exclusively creates a private binding file `qa-proxy-origin.json`
+in its newly created Runtime. It contains the original endpoint and the owned
+loopback proxy port. The QA client requires the exact canonical Runtime path,
+original endpoint, generation, and bound port; missing or conflicting settings
+fail closed. Authentication and operation parameters pass through unchanged.
+Keep this private binding with the private run evidence; never publish cookies.
+The original session record must match byte-for-byte after the flow.
+
+## Validation on 2026-12-29
+
+Isolated source branch: `fix/rebuild-vt-native-flow`, baseline `61315cd69`.
+Remote evidence: `khor-build-mac:~/Khor/m/vtwin1/`.
+The remote source copy `f1` preserves the existing Android boot guard change;
+no original source or run evidence was overwritten.
+
+- `run1.log`: original failure at first InputOffered.
+- `raw3`: diagnostic refusal: session changed during input reservation.
+- `run5.log`: first full three-case pass.
+- `run6/vt-native.json`, `run6.log`: final three-case pass using `p3` binaries.
+- Final raw: unchanged Host authority, 201 Unicode burst events in 0.183s,
+  two dropped business replies, exact effects `RAWHOLDUNKNOWNDRAFTNEXTAFTER`.
+- `test2.log`: proxy binding negative regression passed (different Runtime,
+  generation, destination, authority, missing binding).
+- `noqa1.log`: desktop library check without QA passed.
+- `test3.log`: all 59 desktop library tests passed in 8.01s.
+- `fmt2.log`: formatting check passed (empty output).
+- Final desktop SHA-256: `4a9b75a590ca3c2fad8f2644fc1fef13f27c160acfeeefde8428d6b79d03e2f1`.
+
+Only owned app input and owned window render output are used. No global input,
+permission changes, display capture, or user session data are involved.

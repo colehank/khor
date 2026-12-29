@@ -105,13 +105,16 @@ try:
     fixture=root/'controlled.rs';fixture.write_text('fn main() {\n    println!("中文 组合 é");\n}\n')
     created=node_call({'Create':{'request':'one-real-grid-shell','cwd':str(root),'program':'/bin/sh','args':['-i']}});assert created['ok'];session=created['value']
     record=runtime/'sessions'/session['id']/'session.json';original=record.read_bytes()
-    owned=json.loads(original);proxy=ControlledChannel(owned['endpoint']);owned['endpoint']['port']=proxy.listener.getsockname()[1];record.write_text(json.dumps(owned));record.chmod(0o600)
+    # The desktop proxy changes transport only; session.json remains Host authority.
+    proxy=ControlledChannel(json.loads(original)['endpoint'])
+    with (runtime/'qa-proxy-origin.json').open('x') as binding:json.dump({'authority':json.loads(original)['endpoint'],'port':proxy.listener.getsockname()[1]},binding)
+    assert record.read_bytes()==original
     offer=act('WriteOffer')['value']['offer']
-    reply=act('InputOffered',request=str(offer['sequence']),offer=offer['nonce'],intent='launch-controlled-real-vim',bytes=list(b"/usr/bin/vi -u NONE -i NONE -n -c 'set number' -c 'syntax on' controlled.rs\n"));assert reply['ok']
+    reply=act('InputOffered',request=str(offer['sequence']),offer=offer['nonce'],intent='launch-controlled-real-vim',bytes=list(b"/usr/bin/vi -u NONE -i NONE -n -c 'set number' -c 'syntax on' controlled.rs\n"));assert reply['ok'],reply
     wait(lambda:act('ReceiptOffered',request=str(offer['sequence']),intent='launch-controlled-real-vim')['value']['receipt']['state']=='delivered')
     for name,size in [('wide','820x600'),('narrow','400x500')]:
         window={'report':root/f'{name}.json','commands':root/f'{name}-commands.json','image':root/f'{name}-grid.png'};windows.append(window)
-        subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}',str(bundle),'--args','--node-data',str(runtime),'--open-text',str(fixture),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
+        subprocess.run(['open','-n','-o',str(root/f'{name}.stdout'),'--stderr',str(root/f'{name}.stderr'),'--env',f'HOME={root/"home"}','--env',f'KHOR_QA_SESSION_PROXY_PORT={proxy.listener.getsockname()[1]}','--env',f'KHOR_QA_SESSION_PROXY_GENERATION={session["generation"]}','--env',f'KHOR_QA_SESSION_PROXY_RUNTIME={runtime}',str(bundle),'--args','--node-data',str(runtime),'--open-text',str(fixture),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
         wait(lambda:state(window)['stream_confirmed'] and state(window)['output_bytes']>100)
         command(window,grid=True)
         wait(lambda:state(window)['grid_open'] and state(window)['grid']['alternate'] and state(window)['grid']['nonblank']>20 and state(window)['grid']['wide']>0)
@@ -201,7 +204,8 @@ try:
     assert (root/'raw-effects.txt').read_bytes()==b'RAWHOLDUNKNOWNDRAFTNEXTAFTER'
 
     assert state(wide)['host_pid']==session['host_pid'] and state(narrow)['shell_pid']==session['shell_pid']
-    observations={'real_raw_input':True,'unicode_vim_burst_events':len(burst),'burst_seconds':round(elapsed,3),'actual_effects':'RAWHOLDUNKNOWNDRAFTNEXTAFTER','inactive_claim_expires_and_cannot_write':True,'early_release_preserves_original_receipt':True,'resource_withdrawal_clears_protected_input':True,'dropped_business_replies':proxy.dropped,'capacity_recovers_without_replay':True,'single_existing_host':True,'observer_cannot_write_or_claim':True,'multiline_text_rejected':True}
+    assert record.read_bytes()==original
+    observations={'host_authority_unchanged':True,'real_raw_input':True,'unicode_vim_burst_events':len(burst),'burst_seconds':round(elapsed,3),'actual_effects':'RAWHOLDUNKNOWNDRAFTNEXTAFTER','inactive_claim_expires_and_cannot_write':True,'early_release_preserves_original_receipt':True,'resource_withdrawal_clears_protected_input':True,'dropped_business_replies':proxy.dropped,'capacity_recovers_without_replay':True,'single_existing_host':True,'observer_cannot_write_or_claim':True,'multiline_text_rejected':True}
 
 finally:
     errors=[]
