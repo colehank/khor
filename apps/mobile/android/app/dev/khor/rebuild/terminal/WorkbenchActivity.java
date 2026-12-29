@@ -265,6 +265,14 @@ public final class WorkbenchActivity extends MobileScreen {
             action("取消", cancel);
             long ticket = pageID;
             main.postDelayed(() -> { if (live(ticket)) cancel.run(); }, remaining * 1000);
+        }, code -> {
+            if (code == MobileClient.REFUSED || code == MobileClient.REVOKED)
+                status("无法验证设备，请核对设备 ID、地址和配对状态");
+            else if (code == MobileClient.STALE || code == MobileClient.STALE_TASK)
+                status("连接已变化，请重新核对设备");
+            else if (code == MobileClient.BUSY)
+                status("连接繁忙，请稍后重新验证");
+            else status("暂时联系不到执行设备，请核对网络和地址");
         });
     }
 
