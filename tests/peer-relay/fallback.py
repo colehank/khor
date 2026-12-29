@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from create_receipt import create_session
-from local_trace import LocalTrace
+from local_trace import LocalTrace, refusal_rows
 import threading
 from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'recovery'))
@@ -37,6 +37,7 @@ if case=='ready-race' and not matrix_child:
 created_sessions=[]
 race_started=time.monotonic();race_times={};preparation_reads=0;preparation_observations=[]
 input_observations=[];input_confirmed=False;input_started=None
+admin_refusals=[];diagnostic_roles={}
 traces={};business_observation=None;business_reply=None;original_entered=None
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
@@ -44,6 +45,7 @@ def launch(argv,env=None,capture=False):
     if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and str(argv[0])==peer:
         env=dict(os.environ if env is None else env,KHOR_DIAG_TRACE='1')
     path=root/f'process-{len(children)}.stderr'
+    diagnostic_roles[path]='middle' if 'serve-peer-relay' in argv else 'target' if 'serve-terminal-relay' in argv else 'client_or_admin'
     if capture:
         p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
         traces[path]=LocalTrace(p.stderr)
@@ -67,7 +69,9 @@ def receive(p,within=9):
     line,buffers[p.pid]=buffers[p.pid].split(b'\n',1);return json.loads(line)
 
 def call(*argv):
-    p=subprocess.run(list(map(str,argv)),capture_output=True,timeout=15)
+    observed=case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and str(argv[0])==peer
+    p=subprocess.run(list(map(str,argv)),capture_output=True,timeout=15,env=dict(os.environ,KHOR_DIAG_TRACE='1') if observed else None)
+    if observed:admin_refusals.extend(refusal_rows(p.stderr,'client_or_admin'))
     if p.returncode:raise RuntimeError('fixture command failed: '+p.stderr.decode())
     return [json.loads(line) for line in p.stdout.splitlines()]
 
@@ -563,11 +567,17 @@ finally:
 
     if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
         server=[]
+        refusals=list(admin_refusals)
         for path in root.glob('process-*.stderr'):
-            for line in path.read_bytes().splitlines():
+            data=path.read_bytes()
+            refusals.extend(refusal_rows(data,diagnostic_roles.get(path,'client_or_admin')))
+            for line in data.splitlines():
                 if b'peer_candidate_server' not in line:continue
                 event=json.loads(line)['peer_candidate_server']
                 assert event.get('stage') in ('accept_stream','hello_header','grant_check','slot_admission','middle_connect','target_ready','middle_grant_recheck','serving','target_terminal_check','target_inner_handshake')
-                assert event.get('failure') in ('connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy')
-                server.append(dict(stage=event['stage'],failure=event['failure']))
+                assert event.get('outcome') in (None,'preparation_failed','serving_error','serving_completed')
+                assert event.get('failure') in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy')
+                assert event.get('outer_closed') in (None,True,False)
+                server.append(dict(origin=diagnostic_roles.get(path,'client_or_admin'),stage=event['stage'],outcome=event.get('outcome'),failure=event.get('failure'),outer_closed=event.get('outer_closed')))
+        (root/'candidate-refusals.json').write_text(json.dumps(refusals,indent=2)+'\n')
         (root/'candidate-server-trace.json').write_text(json.dumps(server,indent=2)+'\n')

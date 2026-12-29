@@ -1,6 +1,7 @@
 //! Two authenticated outer legs carry opaque inner QUIC datagrams. The middle
 //! chooses only the fixed target in its local grant, never a caller-supplied URL.
 use super::*;
+use crate::peer::peer_relay::diagnostics::{Refusal, checked, refusal};
 use khor_network::p2p::{
     Connection, RecvStream, SendStream,
     carrier::{Attachment, CarrierEndpoint},
@@ -152,31 +153,40 @@ impl PeerHost {
         hello: &Hello,
     ) -> Result<(Grant, String, Instant)> {
         if hello.version != 1 || !khor_protocol::valid_id(&hello.grant) {
+            refusal(Refusal::RequestShape);
             return error("invalid forwarding request");
         }
-        hello.scope.validate()?;
+        checked(Refusal::ScopeShape, hello.scope.validate())?;
         let store = self.store.clone();
         let node = self.id;
         let gateway = self
             .forwarding
             .clone()
-            .ok_or("forwarding service disabled")?;
+            .ok_or("forwarding service disabled")
+            .inspect_err(|_| refusal(Refusal::ServiceDisabled))?;
         let grant_id = hello.grant.clone();
         let scope = hello.scope.clone();
         let clock = gateway.clock.clone();
         gateway
             .checks
             .run(move || {
-                if store.identity()?.id() != node {
+                if checked(Refusal::IdentityRead, store.identity())?.id() != node {
+                    refusal(Refusal::IdentityChanged);
                     return error("identity changed");
                 }
-                let record: PairRecord = store.read_record()?.ok_or("pairing record missing")?;
-                record.validate(node)?;
-                let now = clock.check(&record)?;
+                let record: PairRecord = checked(Refusal::RecordRead, store.read_record())?
+                    .ok_or("pairing record missing")
+                    .inspect_err(|_| refusal(Refusal::RecordMissing))?;
+                checked(Refusal::RecordInvalid, record.validate(node))?;
+                let now = checked(Refusal::ClockCheck, clock.check(&record))?;
                 let grant = record
                     .forwarding
                     .as_ref()
                     .and_then(|r| r.grants.iter().find(|g| g.id == grant_id))
+                    .or_else(|| {
+                        refusal(Refusal::GrantMissing);
+                        None
+                    })
                     .filter(|g| g.allows(&record, actor, &scope, now))
                     .ok_or("forwarding not authorized")?
                     .clone();
@@ -333,7 +343,7 @@ impl PeerHost {
                 let runtime = self
                     .terminal
                     .as_ref()
-                    .ok_or("terminal service disabled")?
+                    .ok_or("terminal service disabled").inspect_err(|_| refusal(Refusal::TerminalServiceDisabled))?
                     .runtime
                     .clone();
                 let scope = hello.scope.clone();
@@ -342,25 +352,28 @@ impl PeerHost {
                     ready_by,
                     tokio::task::spawn_blocking(move || {
                         let _permit = permit;
-                        let current = terminal::session(&runtime, &scope.session)?;
+                        let current = checked(Refusal::SessionRead, terminal::session(&runtime, &scope.session))?;
                         if current.generation != scope.generation {
+                            refusal(Refusal::SessionGeneration);
                             return error("terminal generation changed");
                         }
                         let endpoint: khor_protocol::Endpoint =
-                            khor_protocol::load(&runtime.join("node.json"))?;
-                        let reply = khor_protocol::call(
+                            checked(Refusal::NodeRecordRead, khor_protocol::load(&runtime.join("node.json")))?;
+                        let reply = checked(Refusal::NodeCall, khor_protocol::call(
                             &endpoint,
                             khor_protocol::Op::Read {
                                 session: scope.session,
                                 generation: scope.generation,
                                 cursor: u64::MAX,
                             },
-                        )?;
+                        ))?;
                         if !reply.ok {
+                            refusal(Refusal::NodeRefused);
                             return error("terminal unavailable");
                         }
-                        let output: khor_protocol::Output = serde_json::from_value(reply.value)?;
+                        let output: khor_protocol::Output = checked(Refusal::NodeOutputInvalid, serde_json::from_value(reply.value).map_err(Into::into))?;
                         if output.exited {
+                            refusal(Refusal::SessionExited);
                             return error("terminal exited");
                         }
                         Ok(())
@@ -435,10 +448,21 @@ impl PeerHost {
                 eprintln!(
                     "{}",
                     serde_json::json!({"peer_candidate_server":{
-                        "stage":phase,"failure":khor_network::p2p::candidate_setup_failure(error.as_ref())
+                        "stage":phase,"outer_closed":outer.close_reason().is_some(),"outcome":if phase == "serving" { "serving_error" } else { "preparation_failed" },"failure":khor_network::p2p::candidate_setup_failure(error.as_ref())
                     }})
                 );
             }
+        }
+        if result.is_ok()
+            && phase == "serving"
+            && std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1")
+        {
+            eprintln!(
+                "{}",
+                serde_json::json!({"peer_candidate_server":{
+                    "stage":"serving","outcome":"serving_completed"
+                }})
+            );
         }
         result
     }

@@ -8,6 +8,18 @@ if not __debug__:
     raise RuntimeError('run acceptance without -O')
 
 
+REFUSAL_CHECKS=('request_shape', 'scope_shape', 'service_disabled', 'identity_read', 'identity_changed', 'record_read', 'record_missing', 'record_invalid', 'clock_check', 'grant_missing', 'actor_mismatch', 'scope_mismatch', 'grant_not_yet_valid', 'grant_expired', 'admission_changed', 'terminal_grant_changed', 'terminal_service_disabled', 'session_read', 'session_generation', 'node_record_read', 'node_call', 'node_refused', 'node_output_invalid', 'session_exited', 'clock_evidence_read', 'clock_evidence_missing', 'clock_epoch_mismatch', 'clock_digest_mismatch', 'clock_sampling', 'clock_boot_read', 'clock_boot_mismatch', 'clock_elapsed_regressed', 'clock_overflow', 'clock_drift', 'clock_fenced', 'clock_replacement_race', 'clock_owner_absent', 'clock_owner_probe_error', 'clock_retire', 'clock_mutex')
+def refusal_rows(data, origin):
+    assert origin in ('middle','target','client_or_admin')
+    result=[]
+    for line in data.splitlines():
+        if b'peer_refusal' not in line:continue
+        check=json.loads(line)['peer_refusal']['check']
+        assert check in REFUSAL_CHECKS, 'unknown refusal observation'
+        result.append(dict(origin=origin,check=check))
+    return result
+
+
 class LocalTrace:
     def __init__(self, stream, limit=128*1024):
         self.stream=stream;self.limit=limit;self.data=bytearray();self.closed=False;self.error=None
@@ -78,6 +90,10 @@ class LocalTrace:
 
 
 def controls():
+    assert refusal_rows(b'{"peer_refusal":{"check":"grant_expired"}}', 'target') == [dict(origin='target',check='grant_expired')]
+    try:refusal_rows(b'{"peer_refusal":{"check":"arbitrary-private-text"}}', 'middle')
+    except AssertionError:pass
+    else:raise AssertionError('unknown refusal vocabulary passed')
     # Real local pipes: the marker must be visible while the writer remains open.
     read,write=os.pipe();stream=os.fdopen(read,'rb',buffering=0);trace=LocalTrace(stream)
     try:
