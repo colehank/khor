@@ -70,6 +70,8 @@ func runRemoteTests(controller: TerminalController, transport: RemoteTransport) 
         guard session.binding == nil, controller.canvas.viewport == nil,
               (try? session.send(Data([65]), for: latest)) == nil else { throw TerminalError.staleBinding }
         step = "delay, unknown, reconnect and revoke controls"
+        try await runLifecycleFlowControls()
+        try await runInputFlowControls()
         try await runRecoveryControls()
         try Data("PASS".utf8).write(to: result, options: .atomic)
     } catch {
@@ -181,5 +183,145 @@ private func runRecoveryControls() async throws {
     try await eventually { link.status == .revoked }
     guard session.binding == nil, controller.canvas.viewport == nil, await backend.writes == 2
     else { throw TerminalError.staleBinding }
+}
+
+private actor InputFlowProbe: RemoteOperations {
+    private(set) var events: [String] = []
+    private(set) var payloads: [Data] = []
+    func open() -> (UInt64, UInt64, Bool) { (1, 1, true) }
+    func suspend() {}
+    func reconnect() -> (UInt64, Bool) { (2, true) }
+    func checkReceipt() -> Bool { true }
+    func type(_ bytes: Data, on expected: UInt64) -> Bool {
+        events.append("write"); payloads.append(bytes); return true
+    }
+    func read(_ cursor: UInt64, on expected: UInt64) -> TerminalOutput {
+        events.append("read")
+        return TerminalOutput(start: cursor, next: cursor, bytes: [], gap: false, exited: false)
+    }
+    func file(_ offset: UInt64, on expected: UInt64) throws -> RemoteFile { throw TerminalError.disconnected }
+    func close() {}
+}
+
+@MainActor
+private func runInputFlowControls() async throws {
+    let backend = InputFlowProbe()
+    let link = RemoteTransport(client: backend)
+    let session = try TerminalSession(transport: link)
+    link.start(session, watchPath: false)
+    defer { link.stop() }
+    try await eventually { session.state == .ready(.control) }
+    guard let binding = session.binding else { throw TerminalError.disconnected }
+    // Controls are command boundaries and must never coalesce. Queue the whole
+    // burst without yielding MainActor; the old drain-first loop starves reads.
+    for _ in 0..<16 { try session.send(Data([13]), for: binding) }
+    for _ in 0..<240 {
+        if await backend.payloads.count == 16 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let events = await backend.events
+    var consecutive = 0
+    for event in events {
+        if event == "write" { consecutive += 1; guard consecutive <= 8 else { throw TerminalError.invalidFrame } }
+        else { consecutive = 0 }
+    }
+    guard await backend.payloads == Array(repeating: Data([13]), count: 16) else { throw TerminalError.invalidFrame }
+    let before = await backend.payloads.count
+    // These are all pending on this MainActor turn; control bytes separate
+    // commands. Invalid UTF-8 and multi-byte text are not byte-truncated.
+    let chunks = [Data("你".utf8), Data("好".utf8), Data([13]), Data([27,91,65]), Data("a".utf8), Data("b".utf8)]
+    for bytes in chunks { try session.send(bytes, for: binding) }
+    for _ in 0..<240 {
+        if await backend.payloads.count >= before + 4 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let combined = await backend.payloads
+    guard Array(combined.dropFirst(before)) == [Data("你好".utf8), Data([13]), Data([27,91,65]), Data("ab".utf8)] else { throw TerminalError.invalidFrame }
+    guard !RemoteTransport.mergeable(Data([0xff])), !RemoteTransport.mergeable(Data([127])),
+          !RemoteTransport.mergeable(Data("x\ny".utf8)), RemoteTransport.mergeable(Data("中文".utf8)) else { throw TerminalError.invalidFrame }
+    for text in ["\u{200D}", "\u{2028}", "\u{2029}"] {
+        guard !RemoteTransport.mergeable(Data(text.utf8)) else { throw TerminalError.invalidFrame }
+    }
+    let sizeStart = await backend.payloads.count
+    for _ in 0..<2 { try session.send(Data(repeating: 65, count: 700), for: binding) }
+    for _ in 0..<240 {
+        if await backend.payloads.count >= sizeStart + 2 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let sizes = await backend.payloads
+    guard Array(sizes.dropFirst(sizeStart)).map(\.count) == [700, 700] else { throw TerminalError.invalidFrame }
+    // Capacity stays 32 original events even though dequeue will coalesce them.
+    for _ in 0..<32 { try session.send(Data([65]), for: binding) }
+    guard (try? session.send(Data([66]), for: binding)) == nil else { throw TerminalError.invalidFrame }
+}
+
+/// Deterministic cross-actor completion gates: mutate lifecycle on MainActor
+/// before the actor call returns, so no timing/sleep race selects the result.
+private actor LifecycleFlowProbe: RemoteOperations {
+    private var receiptGate: (@MainActor @Sendable () -> Void)?
+    private var readGate: (@MainActor @Sendable () -> Void)?
+    private(set) var reads = 0
+    private(set) var readsAtReceipt = 0
+    func gateReceipt(_ action: @escaping @MainActor @Sendable () -> Void) { receiptGate = action }
+    func gateRead(_ action: @escaping @MainActor @Sendable () -> Void) { readGate = action }
+    func open() -> (UInt64, UInt64, Bool) { (1, 1, true) }
+    func suspend() {}
+    func reconnect() -> (UInt64, Bool) { (2, true) }
+    func type(_ bytes: Data, on expected: UInt64) -> Bool { false }
+    func checkReceipt() -> Bool {
+        if let action = receiptGate {
+            readsAtReceipt = reads
+            receiptGate = nil
+            DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
+        }
+        return true
+    }
+    func read(_ cursor: UInt64, on expected: UInt64) -> TerminalOutput {
+        reads += 1
+        if let action = readGate {
+            readGate = nil
+            DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
+            return TerminalOutput(start: cursor, next: cursor + 5, bytes: Array("STALE".utf8), gap: false, exited: false)
+        }
+        return TerminalOutput(start: cursor, next: cursor, bytes: [], gap: false, exited: false)
+    }
+    func file(_ offset: UInt64, on expected: UInt64) throws -> RemoteFile { throw TerminalError.disconnected }
+    func close() {}
+}
+
+@MainActor
+private func runLifecycleFlowControls() async throws {
+    for revoke in [false, true] {
+        let backend = LifecycleFlowProbe()
+        let link = RemoteTransport(client: backend)
+        let session = try TerminalSession(transport: link)
+        link.start(session, watchPath: false)
+        try await eventually { session.state == .ready(.control) }
+        guard let current = session.binding else { throw TerminalError.disconnected }
+        await backend.gateReceipt {
+            if revoke { session.revoke(current) } else { session.setActive(false) }
+        }
+        try session.send(Data([65]), for: current)
+        try await eventually { revoke ? session.binding == nil : session.state == .suspended }
+        // Wait for the gated completion and possible erroneous follow-on Read.
+        try await Task.sleep(for: .milliseconds(100))
+        let finalReads = await backend.reads
+        let gatedReads = await backend.readsAtReceipt
+        guard finalReads == gatedReads else { link.stop(); throw TerminalError.invalidFrame }
+        link.stop()
+    }
+    let backend = LifecycleFlowProbe()
+    let link = RemoteTransport(client: backend)
+    let session = try TerminalSession(transport: link)
+    let controller = TerminalController(session: session)
+    controller.loadViewIfNeeded()
+    link.start(session, watchPath: false)
+    defer { link.stop() }
+    try await eventually { session.state == .ready(.control) }
+    guard let old = session.binding else { throw TerminalError.disconnected }
+    await backend.gateRead { session.setActive(false) }
+    try await eventually { session.state == .suspended }
+    try await Task.sleep(for: .milliseconds(100))
+    guard session.binding != old, controller.canvas.viewport == nil else { throw TerminalError.invalidFrame }
 }
 #endif

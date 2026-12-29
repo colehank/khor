@@ -425,3 +425,51 @@ local operations. Near-limit replies still omit metadata rather than fail.
 The simulator controls cover the five-second boundary, changed path, first read,
 key operations, lifecycle reservation and mailbox bound. Normal builds compile
 out the sampler, mailbox, metadata decoder and writer.
+
+### Input burst fairness regression
+
+On the authorized macOS simulator build host, from a clean checkout:
+
+```
+bash apps/mobile/ios/build.sh remote-test
+```
+
+`RemoteTests.swift::runInputFlowControls` uses the actual RemoteTransport drive
+with a separate actor backend. Sixteen queued CR commands must retain their
+individual payloads and permit a read after at most eight write RPCs. This is a
+negative control for the previous drain-first loop, not evidence of real network
+latency. The same run then checks adjacent Chinese commits coalesce, CR/escape
+stay separate, invalid UTF-8/control classification, and the original 32-event
+queue capacity. Existing delayed receipt/reconnect/revocation controls still run.
+
+To reproduce red independently, use baseline `841e0c928` plus test-only commit
+`24c9a9c24`; run the same command in an exclusive checkout. It must fail at the
+new burst control (16 writes before a read). To reproduce green, use the fixed
+branch and run the identical command with a fresh test root per the existing
+smoke harness. Do not count a build or a zero-test run as regression execution.
+Neither simulator run was executed in the source-only workspace.
+
+Only already queued same-binding compatible text coalesces at dequeue, ≤1024
+bytes. Queue admission still counts original events (32). CR/LF, escape, delete,
+Unicode Cc/Cf/Zl/Zp scalars, invalid UTF-8, resize and terminal-response events are boundaries.
+There is no batching timer. A pending/unknown write is never modified or replayed;
+new binding/disconnect clears queued events. Eight RPCs is the maximum write
+burst, not a requirement to wait for eight keys; an empty queue reads immediately.
+A read can still take its original protocol timeout. Slow-read results must pass
+the existing post-await binding and authority checks before display.
+
+Lifecycle completion regression: test-only `5394ab92a` on `814ecbf21` gates a
+Receipt completion while MainActor backgrounds or revokes the binding. No Read
+may be issued after that completion. A separate Read gate returns `STALE` after
+background changed the binding; the hidden viewport must remain empty. These
+run in the same `remote-test` command. The follow-up fix schedules fairness only
+at the lifecycle-checked loop head, retains explicit retry priority, and checks
+post-read lifecycle before updating burst counters or rendering. Gate callbacks
+execute before returning the actor operation; sleeps only allow observing the
+completion, not select the fault timing. Source-only review did not execute them.
+
+For a strict independent lifecycle red run, use a clean `814ecbf21` checkout and
+copy only the latest `Tests/RemoteTests.swift` from this branch into it before
+running `remote-test`. The latest test freezes its read counter inside the
+Receipt gate, avoiding an unrelated idle-read race while installing the gate.
+Keep product RemoteTransport.swift at the old revision for that negative control.

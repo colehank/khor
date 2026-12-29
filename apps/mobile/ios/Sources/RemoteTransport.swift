@@ -209,7 +209,10 @@ final class RemoteTransport: TerminalTransport {
     private var pause: Task<Void, Never>?
     private var route: UInt64 = 0
     private var cursor: UInt64 = 0
-    private var input: [Data] = []
+    private struct QueuedInput { let bytes: Data; let joinsPrevious: Bool }
+    private var input: [QueuedInput] = []
+    private var mergeTail = false
+    private var writesSinceRead = 0
     private var mustSuspend = false
     private var readingFile = false
     private var monitor: NWPathMonitor?
@@ -257,6 +260,8 @@ final class RemoteTransport: TerminalTransport {
         task?.cancel()
         pause?.cancel()
         input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
         opening = UUID()
     }
 
@@ -299,15 +304,30 @@ final class RemoteTransport: TerminalTransport {
         pause?.cancel()
     }
 
+    // Only adjacent unsent plain text is compatible. CR/LF, escape, delete,
+    // bracketed paste and every Unicode control stay independent commands.
+    static func mergeable(_ bytes: Data) -> Bool {
+        guard !bytes.isEmpty, let text = String(data: bytes, encoding: .utf8) else { return false }
+        return !text.unicodeScalars.contains {
+            switch $0.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return true
+            default: return false
+            }
+        }
+    }
+
     func enqueue(_ write: TerminalWrite, for binding: TerminalBinding) throws {
         guard session?.binding == binding, session?.state == .ready(.control),
               !mustSuspend, route != 0 else { throw TerminalError.staleBinding }
         switch write {
         case .input(let data):
             guard input.count < 32, data.count <= 1024 else { throw TerminalError.disconnected }
-            input.append(data)
+            let compatible = Self.mergeable(data)
+            input.append(QueuedInput(bytes: data, joinsPrevious: compatible && mergeTail))
+            mergeTail = compatible
             pause?.cancel()
         case .resize, .response:
+            mergeTail = false
             // The remote protocol currently has no device-reply or resize
             // action. Never translate those events into Shell input.
             break
@@ -316,6 +336,8 @@ final class RemoteTransport: TerminalTransport {
 
     func disconnect(_ binding: TerminalBinding) {
         input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
         mustSuspend = true
         retryCount = 0
         pause?.cancel()
@@ -414,10 +436,10 @@ final class RemoteTransport: TerminalTransport {
         retryRequested = false
         for delay in [0, 80, 160, 320, 640] {
             if delay != 0 { await idle(delay) }
-            guard session.binding == current, !Task.isCancelled else { return }
+            guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
             do {
                 let confirmed = try await client.checkReceipt()
-                guard session.binding == current else { return }
+                guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
                 if confirmed {
 #if KHOR_DEVICE_QA
         DeviceQA.record(.receiptConfirmed)
@@ -435,6 +457,8 @@ final class RemoteTransport: TerminalTransport {
         }
         guard session.binding == current else { return }
         input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
         if session.state == .ready(.control) { try session.setAccess(.observe, for: current) }
 #if KHOR_DEVICE_QA
         DeviceQA.record(.receiptUnknown)
@@ -482,12 +506,21 @@ final class RemoteTransport: TerminalTransport {
                     if unresolved { try await verify(session, current) }
                     else { status = .ready }
                 case .ready:
+                    guard session.active else { continue }
                     if unresolved && retryRequested {
                         try await verify(session, current)
                         continue
                     }
-                    if !unresolved && !input.isEmpty {
-                        let bytes = input.removeFirst()
+                    if !unresolved && !input.isEmpty && writesSinceRead < 8 {
+                        var bytes = input.removeFirst().bytes
+                        // Preserve the original 32-event capacity. Coalesce only
+                        // after dequeue, never mutate in-flight or unknown bytes.
+                        while let next = input.first, next.joinsPrevious,
+                              bytes.count + next.bytes.count <= 1024 {
+                            bytes.append(input.removeFirst().bytes)
+                        }
+                        if input.isEmpty { mergeTail = false }
+                        writesSinceRead += 1
                         unresolved = true
                         let confirmed: Bool
                         do {
@@ -503,6 +536,8 @@ final class RemoteTransport: TerminalTransport {
                             // here was before the executor offered a number.
                             unresolved = false
                             input.removeAll()
+                            mergeTail = false
+                            writesSinceRead = 0
                             try session.setAccess(.observe, for: current)
                             status = .inputRefused
                             continue
@@ -511,10 +546,15 @@ final class RemoteTransport: TerminalTransport {
                         unresolved = !confirmed
                         if unresolved { try await verify(session, current) }
                         delay = 40
+                        // Always return through cancellation, suspend, binding
+                        // and retry checks. The next turn reads after eight RPCs.
                         continue
                     }
                     let output = try await client.read(cursor, on: route)
-                    guard session.binding == current else { continue }
+                    guard !Task.isCancelled, session.active, !mustSuspend,
+                          session.binding == current else { continue }
+                    guard case .ready = session.state else { continue }
+                    writesSinceRead = 0
                     guard !output.gap, output.start == cursor,
                           output.next >= cursor, output.next - cursor == UInt64(output.bytes.count)
                     else { throw TerminalError.invalidFrame }
