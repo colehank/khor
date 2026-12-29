@@ -127,6 +127,9 @@ private actor DelayedReceipts: RemoteOperations {
 
 @MainActor
 private func runRecoveryControls() async throws {
+#if KHOR_DEVICE_QA
+    try DeviceQA.checkSchemaAndRotation()
+#endif
     let backend = DelayedReceipts()
     let link = RemoteTransport(client: backend)
     let session = try TerminalSession(transport: link)

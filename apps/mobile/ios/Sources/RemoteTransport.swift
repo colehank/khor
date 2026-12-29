@@ -3,27 +3,77 @@ import Network
 
 #if KHOR_DEVICE_QA
 /// Development builds only. Fixed vocabulary; never accepts payloads or identifiers.
-private enum DeviceQA {
-    enum Event: String { case pathChanged, inactive, opening, attached, reconnecting, recovered,
-        receiptChecking, receiptConfirmed, receiptUnknown, fileStarted, fileCompleted, revoked }
-    private static let queue = DispatchQueue(label: "dev.khor.device-qa")
-    private static let origin = DispatchTime.now().uptimeNanoseconds
-    nonisolated(unsafe) private static var rows: [[String: Any]] = []
-    static func record(_ event: Event) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        let milliseconds = (now >= origin ? now - origin : 0) / 1_000_000
-        queue.async {
-            rows.append(["event": event.rawValue, "elapsed_ms": milliseconds])
-            if rows.count > 256 { rows.removeFirst(rows.count - 256) }
-            let document: [String: Any] = ["schema": 1, "actual_route": "unavailable",
-                "first_network_packet_ms": NSNull(), "events": rows]
-            guard let bytes = try? JSONSerialization.data(withJSONObject: document), bytes.count < 65536 else { return }
-            let root = URL.applicationSupportDirectory
-            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            try? bytes.write(to: root.appendingPathComponent("device-qa.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+@MainActor
+enum DeviceQA {
+    enum Event: String, Codable, Sendable { case pathChanged, inactive, foreground, opening, attached,
+        reconnecting, recovered, inputDispatch, receiptChecking, receiptConfirmed, receiptUnknown,
+        fileStarted, fileCompleted, revoked }
+    struct Row: Codable, Sendable { let event: Event; let elapsed_ms: UInt64 }
+    struct Document: Encodable, Sendable {
+        let schema = 1
+        let actual_route = "unavailable"
+        let first_network_packet_ms: UInt64? = nil
+        let events: [Row]
+        enum CodingKeys: String, CodingKey { case schema, actual_route, first_network_packet_ms, events }
+        func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(schema, forKey: .schema)
+            try box.encode(actual_route, forKey: .actual_route)
+            try box.encodeNil(forKey: .first_network_packet_ms)
+            try box.encode(events, forKey: .events)
         }
     }
+    private static let origin = DispatchTime.now().uptimeNanoseconds
+    private static var rows: [Row] = []
+    private static var writing = false
+    private static var dirty = false
+    static func record(_ event: Event) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        append(Row(event: event, elapsed_ms: (now >= origin ? now - origin : 0) / 1_000_000), to: &rows)
+        dirty = true
+        flush()
+    }
+    private static func flush() {
+        guard !writing, dirty else { return }
+        writing = true
+        dirty = false
+        let snapshot = Document(events: rows)
+        Task.detached(priority: .utility) {
+            if let bytes = try? JSONEncoder().encode(snapshot), bytes.count < 65536 {
+                let root = URL.applicationSupportDirectory
+                try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                try? bytes.write(to: root.appendingPathComponent("device-qa.json"),
+                                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+            await finished()
+        }
+    }
+#if KHOR_REMOTE_TEST && targetEnvironment(simulator)
+    static func checkSchemaAndRotation() throws {
+        var sample: [Row] = []
+        for index in 0..<300 {
+            append(Row(event: index == 299 ? .recovered : .opening, elapsed_ms: UInt64(index)), to: &sample)
+        }
+        guard sample.count == 256, sample.first?.elapsed_ms == 44,
+              sample.last?.event == .recovered else { throw TerminalError.invalidFrame }
+        let data = try JSONEncoder().encode(Document(events: sample))
+        let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard decoded?["actual_route"] as? String == "unavailable",
+              decoded?["first_network_packet_ms"] is NSNull,
+              (decoded?["events"] as? [Any])?.count == 256,
+              data.count < 65536 else { throw TerminalError.invalidFrame }
+    }
+#endif
+    private static func append(_ row: Row, to buffer: inout [Row]) {
+        buffer.append(row)
+        if buffer.count > 256 { buffer.removeFirst(buffer.count - 256) }
+    }
+    private static func finished() {
+        writing = false
+        flush()
+    }
 }
+
 #endif
 
 enum RemoteStatus: Equatable {
@@ -108,6 +158,12 @@ final class RemoteTransport: TerminalTransport {
             pause?.cancel()
         }
         else if status == .unavailable { retry() }
+    }
+
+    func sceneActive() {
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.foreground)
+#endif
     }
 
     func sceneInactive() {
@@ -317,6 +373,9 @@ final class RemoteTransport: TerminalTransport {
                         unresolved = true
                         let confirmed: Bool
                         do {
+#if KHOR_DEVICE_QA
+                            DeviceQA.record(.inputDispatch)
+#endif
                             confirmed = try await client.type(bytes, on: route)
                         } catch TerminalError.rejected(let code) where code != KHOR_TRANSPORT_REVOKED
                             && code != KHOR_TRANSPORT_STALE_TASK {
