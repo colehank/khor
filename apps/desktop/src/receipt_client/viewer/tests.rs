@@ -60,6 +60,7 @@ impl Lab {
                 .send(Ok(Readout {
                     run: self.run.clone(),
                     progress_until: self.now + BUDGET,
+                    activity: None,
                     display
                 }))
                 .is_ok()
@@ -69,6 +70,7 @@ impl Lab {
         self.ui.lookup(&self.input, 1, self.now);
         let query = self.rx.try_recv().unwrap();
         assert!(query.query.body.is_none());
+        assert!(!query.query.activity);
         self.answer(query, None);
         assert!(self.ui.tick(1, self.now));
         assert_eq!(self.ui.progress(self.now), Some(&self.run));
@@ -275,7 +277,25 @@ fn capability_requires_same_node_generation_and_strict_display_schema() {
     );
     old["body_check"] = json!(1);
     assert_eq!(supports_checks(confirmed(old.clone()), task), Ok(true));
+    assert_eq!(
+        supports(confirmed(old.clone()), task, "task_activity"),
+        Ok(false)
+    );
+    old["task_activity"] = json!("1");
+    assert_eq!(
+        supports(confirmed(old.clone()), task, "task_activity"),
+        Err(Failure::Invalid)
+    );
+    old["task_activity"] = json!(1);
+    assert_eq!(
+        supports(confirmed(old.clone()), task, "task_activity"),
+        Ok(true)
+    );
     old["identity"]["generation"] = json!("new");
+    assert_eq!(
+        supports(confirmed(old.clone()), task, "task_activity"),
+        Err(Failure::Invalid)
+    );
     assert_eq!(supports_checks(confirmed(old), task), Err(Failure::Invalid));
     let mut body = json!({"reference":artifact.reference,"display_ms":1500});
     assert_eq!(
@@ -325,3 +345,5 @@ fn re_pairing_does_not_inherit_a_pinned_view() {
     std::fs::write(local.join("network.json"), "invalid").unwrap();
     assert!(settings().is_err());
 }
+
+mod activity;

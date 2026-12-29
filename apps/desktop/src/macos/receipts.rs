@@ -1,5 +1,7 @@
 //! Open an explicit mobile handoff in the existing Task pane. The field is
 //! editable and implements the standard paste action, with no clipboard watcher.
+mod presentation;
+mod readout;
 use super::*;
 use crate::line_input::LineInput;
 use gpui::{Entity, Focusable};
@@ -37,13 +39,18 @@ impl Desktop {
         }
     }
 
-    pub(super) fn receipt_link(&self, colors: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn receipt_link(
+        &self,
+        colors: Palette,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let selected = self.receipt.is_some();
         div()
             .id("select-remote-run")
             .flex_none()
             .h(px(CONTROL))
-            .px(px(GAP_ROW))
+            .px(px(if compact { GAP_IN } else { GAP_ROW }))
             .flex()
             .items_center()
             .bg(if selected {
@@ -59,7 +66,11 @@ impl Desktop {
                 })
             })
             .on_click(cx.listener(|this, _, window, cx| this.show_receipt(window, cx)))
-            .child("查看远程任务")
+            .child(if compact {
+                "远程"
+            } else {
+                "查看远程任务"
+            })
             .into_any_element()
     }
 }
@@ -67,6 +78,7 @@ impl Desktop {
 pub(super) struct Pane {
     viewer: Result<Viewer, &'static str>,
     target: String,
+    expanded_ids: bool,
     input: Entity<LineInput>,
     timer: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -77,6 +89,9 @@ impl Pane {
         let edits = cx.observe(&input, |this, input, cx| {
             if let Ok(view) = &mut this.viewer {
                 view.edited(input.read(cx).revision());
+                if !view.observing() {
+                    this.expanded_ids = false;
+                }
             }
             cx.notify();
         });
@@ -87,6 +102,7 @@ impl Pane {
         let this = Self {
             input,
             target: settings.target(),
+            expanded_ids: false,
             viewer: Viewer::new(settings),
             timer: None,
             _subscriptions: vec![edits, active, visible],
@@ -106,6 +122,7 @@ impl Pane {
     }
     pub(super) fn hide(&mut self) {
         self.timer = None;
+        self.expanded_ids = false;
         if let Ok(view) = &mut self.viewer {
             view.clear();
         }
@@ -130,6 +147,8 @@ impl Pane {
                     self.lookup(window, cx);
                 }
             }
+            Some("activity") => self.toggle_activity(window, cx),
+            Some("details") => self.toggle_ids(window, cx),
             Some("preview") => {
                 let Some(index) = command["index"]
                     .as_u64()
@@ -165,6 +184,12 @@ impl Pane {
             "checking":view.reading(),
             "following":view.observing(),
             "notice":!view.notice().is_empty(),
+            "activity":view.activity(now).is_some(),
+            "plan":view.activity(now).is_some_and(|a|a.plan.is_some()),
+            "sessions":view.activity(now).map_or(0,|a|a.sessions.len()),
+            "handoffs":view.activity(now).map_or(0,|a|a.handoffs.len()),
+            "historical":view.activity(now).is_some_and(readout::historical),
+            "details":run.is_some()&&self.expanded_ids,
         })
     }
 
@@ -192,11 +217,15 @@ impl Pane {
                                 return false;
                             };
                             if !window.is_window_active() || !window.is_visible() {
+                                this.expanded_ids = false;
                                 view.clear();
                                 cx.notify();
                                 return false;
                             }
                             if view.tick(this.input.read(cx).revision(), Instant::now()) {
+                                if view.progress(Instant::now()).is_none() {
+                                    this.expanded_ids = false;
+                                }
                                 cx.notify();
                             }
                             view.observing()
@@ -210,158 +239,5 @@ impl Pane {
                 }
             }
         }));
-    }
-}
-
-fn description(phase: RunPhase) -> &'static str {
-    match phase {
-        RunPhase::Pending => "等待执行设备领取",
-        RunPhase::Working => "执行中",
-        RunPhase::NeedsReconciliation => {
-            "执行结果待核实，请在原任务确认。此处只查询，不会重新执行。"
-        }
-        RunPhase::Completed => "已完成",
-        RunPhase::Denied => "执行被拒绝，请在原设备检查权限",
-        RunPhase::Failed => "执行失败，请在原任务检查原因",
-    }
-}
-
-impl Render for Pane {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Palette::system(window.appearance());
-        let secondary = || {
-            div()
-                .text_size(px(CAPTION))
-                .text_color(colors.muted)
-                .whitespace_normal()
-        };
-        let now = Instant::now();
-        let mut pane = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .gap(px(GAP_ROW))
-            .child("查看远程任务")
-            .child(secondary().child(format!("执行设备  {}", self.target)))
-            .child("粘贴手机复制的两行内容，或输入任务引用和运行编号，以空格分隔。")
-            .child(self.input.clone());
-        let Ok(view) = &self.viewer else {
-            return pane.child("任务读取服务未启动，请重新打开此页");
-        };
-        let blocked =
-            view.reading() || self.input.read(cx).composing() || self.input.read(cx).rejected();
-        pane = pane.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(GAP_ROW))
-                .child(
-                    div()
-                        .id("receipt-read")
-                        .flex_none()
-                        .h(px(CONTROL))
-                        .px(px(GAP_ROW))
-                        .flex()
-                        .items_center()
-                        .rounded(px(RADIUS_SM))
-                        .bg(colors.fill)
-                        .text_color(if blocked { colors.muted } else { colors.ink })
-                        .when(!blocked, |button| {
-                            button.hover(|style| style.bg(colors.selected)).on_click(
-                                cx.listener(|this, _, window, cx| this.lookup(window, cx)),
-                            )
-                        })
-                        .child(if view.reading() {
-                            "正在核实"
-                        } else if view.observing() {
-                            "重新查询"
-                        } else {
-                            "查询进度"
-                        }),
-                )
-                .child(secondary().child(if view.observing() {
-                    "前台自动刷新，90 秒后暂停"
-                } else {
-                    "仅读取，不会重新执行"
-                })),
-        );
-        if !view.notice().is_empty() {
-            pane = pane.child(secondary().child(view.notice()));
-        }
-        let Some(run) = view.progress(now) else {
-            return pane;
-        };
-        pane = pane
-            .child(
-                div()
-                    .border_t(px(HAIRLINE))
-                    .border_color(colors.hairline)
-                    .pt(px(GAP_ROW))
-                    .child(description(run.phase)),
-            )
-            .child(secondary().child(format!(
-                "任务  {}   ·   第 {} 版",
-                view.task().unwrap_or_default(),
-                run.task_revision
-            )))
-            .child(secondary().child(format!("运行  {}   ·   操作  {}", run.id, run.operation)))
-            .child(secondary().child(format!("输入版本  {}", run.input_version)));
-        for (index, artifact) in run.artifacts.iter().enumerate() {
-            let selected = artifact.clone();
-            let kind = match artifact.kind {
-                ArtifactKind::HttpResponse => "HTTP 响应",
-                ArtifactKind::TextReport => "文本报告",
-            };
-            pane = pane
-                .child(
-                    div()
-                        .border_t(px(HAIRLINE))
-                        .border_color(colors.hairline)
-                        .pt(px(GAP_ROW))
-                        .child(format!(
-                            "成果 {}   ·   {}   ·   {} 字节",
-                            index + 1,
-                            kind,
-                            artifact.byte_len
-                        )),
-                )
-                .child(secondary().child(format!("成果编号  {}", artifact.reference.artifact)))
-                .child(secondary().child(format!("版本摘要  {}", artifact.reference.version)))
-                .child(
-                    div()
-                        .id(("receipt-preview", index))
-                        .h(px(CONTROL))
-                        .flex()
-                        .items_center()
-                        .text_color(if blocked { colors.muted } else { colors.accent })
-                        .when(!blocked, |button| {
-                            button.on_click(cx.listener(move |this, _, window, cx| {
-                                if window.is_window_active()
-                                    && window.is_visible()
-                                    && let Ok(viewer) = &mut this.viewer
-                                {
-                                    viewer.open_preview(
-                                        &selected,
-                                        this.input.read(cx).revision(),
-                                        Instant::now(),
-                                    );
-                                    cx.notify();
-                                }
-                            }))
-                        })
-                        .child("核验并预览正文"),
-                );
-            if let Some(text) = view.preview(artifact, now) {
-                pane = pane.child(
-                    div()
-                        .p(px(GAP_ROW))
-                        .bg(colors.fill)
-                        .rounded(px(RADIUS_SM))
-                        .whitespace_normal()
-                        .child(text.to_owned()),
-                );
-            }
-        }
-        pane
     }
 }

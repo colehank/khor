@@ -24,13 +24,22 @@ after seven seconds.
 2. Choose **查看远程任务** in the desktop sidebar. Paste the two lines into
    the editable field, or type the Task JSON followed by a space and the
    Run ID. Verify the execution device and choose **查询进度**.
-3. Check the original run's status, revision, operation, input digest and
-   result references. Pending reconciliation stays visible as uncertainty.
+3. Check the selected run's status, revision and results. **核对完整编号与摘要**
+   expands full identifiers and digests. Compact labels are hints only.
+   The optional copy button uses unabridged values from a still visible
+   result, excluding the goal, criteria, body and identity credentials.
+   Pending reconciliation stays visible as uncertainty.
    A read never reconciles, retries a side effect or changes an assignment.
 4. Choose **核验并预览正文** on the desired artifact. A separate read grant
    is required. The desktop verifies the full versioned reference, length,
    kind, run and input against the received bytes. It displays plain text
    only. The viewer never executes or navigates response data.
+5. **查看任务关联** explicitly requests the current Task phase and revision
+   alongside the selected Run. A historical run never replaces the selected
+   reference with the latest one. The service filters the selected goal,
+   criteria, readable sessions, exit and handoffs as described in
+   [durable tasks](durable-tasks.md). The viewer neither attaches to a
+   session nor decides a review. Closing this section stops the extra read.
 
 ## Limits and mixed versions
 
@@ -42,6 +51,14 @@ after seven seconds.
   activation or visibility, navigation, editing and explicit denial discard
   affected data and cancel pending display updates. A late reply cannot
   restore a hidden or expired preview.
+- `task_activity: 1` in the selected generation’s `info` response permits
+  one read-only `activity` query in place of each Run query while expanded.
+  Negotiation is scoped to the open connection and store generation.
+  Replies are independently checked against the exact task, run, selected
+  artifact versions and session generations. The details can expire before
+  progress. A late refresh cannot reopen a hidden or expired section.
+  A reader on an older host keeps reading progress, without sending an
+  unsupported action. Older clients still receive the original Run shape.
 - The existing `body` operation keeps its wire format. An optional
   `body_check: 1` in the extensible `info` response advertises a distinct
   read-only `body_check` action. The request supplies the exact artifact
@@ -80,12 +97,16 @@ the window is active and visible. Increase the serial for each action.
 ```json
 {"serial":1,"receipt":{"action":"lookup","locator":"{\"node\":\"NODE\",\"store\":\"STORE\",\"task\":\"TASK\"}\nRUN"}}
 {"serial":2,"receipt":{"action":"preview","index":0}}
+{"serial":3,"receipt":{"action":"activity"}}
+{"serial":4,"receipt":{"action":"details"}}
 ```
 
 Use the actual isolated locator. These actions enter the field and invoke
 the same user handlers without accessing the clipboard. The report's
 `receipt` contains phase, artifact count and booleans for preview,
-explicit checking, following and notice. The report omits identifiers,
+explicit checking, following and notice. The two toggle actions expose
+`activity`, `historical`, `plan`, `details` and counts of visible `sessions`
+and `handoffs`. Neither invokes the copy button. The report omits identifiers,
 locators, digests and body bytes. Request a window image only when the
 entire window contains synthetic data. Confirm denied progress, granted
 progress with body denied, grant, continued visibility beyond five seconds,

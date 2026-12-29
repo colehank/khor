@@ -1,7 +1,7 @@
 //! Read-only receipt viewer. No task creation, reconciliation, execution or grants.
 mod channel;
 mod viewer;
-use durable::{Artifact, Run, TaskRef};
+use durable::{Artifact, Run, TaskActivity, TaskRef};
 use khor_host::peer::{
     Address, DeviceId, DirectEndpoint, NetworkConfig, PeerHost,
     routing::{
@@ -158,10 +158,12 @@ enum Display {
 struct Query {
     locator: Locator,
     body: Option<Body>,
+    activity: bool,
 }
 struct Readout {
     run: Run,
     progress_until: Instant,
+    activity: Option<(TaskActivity, Instant)>,
     display: Option<Result<Display, Failure>>,
 }
 type Response = Result<Readout, Failure>;
@@ -173,6 +175,8 @@ struct Request {
 struct Channel {
     endpoint: DirectEndpoint,
     client: RoutingClient,
+    // Capability negotiation only. Every display requires fresh authorization.
+    activity: Option<(String, bool)>,
 }
 impl Channel {
     async fn close(self) {
@@ -196,12 +200,16 @@ fn confirmed(reply: &TaskReply) -> Result<(), Failure> {
 }
 
 fn supports_checks(reply: TaskReply, task: &TaskRef) -> Result<bool, Failure> {
+    supports(reply, task, "body_check")
+}
+
+fn supports(reply: TaskReply, task: &TaskRef, feature: &str) -> Result<bool, Failure> {
     confirmed(&reply)?;
     let info = reply.value.ok_or(Failure::Invalid)?;
     if info["identity"]["node"] != task.node || info["identity"]["generation"] != task.store {
         return Err(Failure::Invalid);
     }
-    match info.get("body_check") {
+    match info.get(feature) {
         None => Ok(false),
         Some(version) if version.as_u64() == Some(1) => Ok(true),
         _ => Err(Failure::Invalid),

@@ -1019,14 +1019,22 @@ impl Render for Desktop {
             });
             cx.notify();
         }
+        #[cfg(feature = "task-results")]
+        let task_title = if self.receipt.is_some() {
+            "远程任务"
+        } else {
+            "任务"
+        };
+        #[cfg(not(feature = "task-results"))]
+        let task_title = "任务";
         let status = if self.state.refreshing {
-            "正在刷新节点"
+            "正在刷新本机节点"
         } else {
             match self.state.connection {
-                Connection::Loading => "正在读取节点",
-                Connection::Online => "节点已连接",
-                Connection::Disconnected => "节点未连接",
-                Connection::Unknown => "节点状态未知",
+                Connection::Loading => "正在读取本机节点",
+                Connection::Online => "本机节点已连接",
+                Connection::Disconnected => "本机节点未连接",
+                Connection::Unknown => "本机节点状态未知",
             }
         };
         let mut list = div()
@@ -1190,7 +1198,7 @@ impl Render for Desktop {
             }
             body
         } else if let Some(pane) = &self.receipt {
-            div().child(pane.clone())
+            div().min_w_0().child(pane.clone())
         } else {
             body
         };
@@ -1213,9 +1221,9 @@ impl Render for Desktop {
             div()
                 .text_size(px(CAPTION))
                 .child(match self.state.connection {
-                    Connection::Online => "在线",
-                    Connection::Disconnected => "离线",
-                    _ => "未知",
+                    Connection::Online => "本机\n在线",
+                    Connection::Disconnected => "本机\n离线",
+                    _ => "本机\n未知",
                 })
         } else {
             node_details
@@ -1230,7 +1238,7 @@ impl Render for Desktop {
                     .child(if compact {
                         format!("会话\n{}", attention.short())
                     } else {
-                        attention.message().to_owned()
+                        format!("本机 · {}", attention.message())
                     })
                     .on_mouse_down(
                         gpui::MouseButton::Left,
@@ -1395,7 +1403,7 @@ impl Render for Desktop {
                     .children({
                         #[cfg(feature = "task-results")]
                         {
-                            self.results.as_ref().map(|_| self.receipt_link(colors,cx))
+                            self.results.as_ref().map(|_| self.receipt_link(colors,compact,cx))
                         }
                         #[cfg(not(feature = "task-results"))]
                         {
@@ -1450,7 +1458,7 @@ impl Render for Desktop {
                                     } else if self.active_session.is_some() {
                                         "Shell"
                                     } else {
-                                        "任务"
+                                        task_title
                                     },
                                 ),
                             )

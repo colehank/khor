@@ -1,4 +1,6 @@
 use super::*;
+mod activity;
+use activity::Details;
 
 const REFRESH: Duration = Duration::from_millis(2500);
 const FOLLOW: Duration = Duration::from_secs(90);
@@ -32,6 +34,7 @@ pub struct Viewer {
     follow: Option<Follow>,
     progress: Option<(Run, Instant)>,
     preview: Option<Preview>,
+    details: Details,
     notice: &'static str,
     body_notice: &'static str,
 }
@@ -64,6 +67,7 @@ impl Viewer {
             follow: None,
             progress: None,
             preview: None,
+            details: Details::default(),
             notice: "",
             body_notice: "",
         }
@@ -72,6 +76,7 @@ impl Viewer {
     pub fn clear(&mut self) {
         self.pending = None;
         self.follow = None;
+        self.details = Details::default();
         self.progress = None;
         self.preview = None;
         self.notice = "";
@@ -90,7 +95,9 @@ impl Viewer {
         self.follow.is_some()
     }
     pub fn notice(&self) -> &'static str {
-        if self.notice.is_empty() {
+        if self.notice.is_empty() && self.body_notice.is_empty() {
+            self.details.notice
+        } else if self.notice.is_empty() {
             self.body_notice
         } else {
             self.notice
@@ -170,6 +177,7 @@ impl Viewer {
         let query = Query {
             locator: watch.locator.clone(),
             body: body.clone(),
+            activity: self.details.requested,
         };
         let (response, reply) = oneshot::channel();
         if self.queue.try_send(Request { query, response }).is_ok() {
@@ -189,6 +197,7 @@ impl Viewer {
     pub fn tick(&mut self, revision: u64, now: Instant) -> bool {
         let mut changed = self.revision != revision;
         self.edited(revision);
+        changed |= self.details.expire(now);
         if self.preview.as_ref().is_some_and(|p| now >= p.until) {
             self.preview = None;
             self.body_notice = "正文核验已到期，内容已收起，请再次打开";
@@ -200,6 +209,7 @@ impl Viewer {
             .is_some_and(|(_, until)| now >= *until)
         {
             self.progress = None;
+            self.details = Details::default();
             self.preview = None;
             self.notice = "上次结果已收起，正在核对访问权限";
             changed = true;
@@ -224,6 +234,11 @@ impl Viewer {
             };
             let prior_notice = self.notice();
             let redraw = pending.explicit
+                || self.details.value.as_ref().map(|(a, _)| a)
+                    != response
+                        .as_ref()
+                        .ok()
+                        .and_then(|r| r.activity.as_ref().map(|(a, _)| a))
                 || self.progress.as_ref().map(|(run, _)| run)
                     != response.as_ref().ok().map(|read| &read.run)
                 || !matches!(
@@ -259,6 +274,7 @@ impl Viewer {
             Ok(Readout {
                 run,
                 progress_until,
+                activity,
                 display,
             }) => {
                 if self
@@ -269,6 +285,7 @@ impl Viewer {
                     self.preview = None;
                 }
                 self.notice = "";
+                self.details.accept(activity, now);
                 self.progress = Some((run, progress_until));
                 if let Some(body) = pending.body {
                     match (body, display) {

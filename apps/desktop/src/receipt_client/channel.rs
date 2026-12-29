@@ -18,15 +18,40 @@ impl Settings {
                 .routing_connect_address(&endpoint, self.target, self.hint)
                 .await
                 .map_err(|_| Failure::Unavailable)?;
-            *channel = Some(Channel { endpoint, client });
+            *channel = Some(Channel {
+                endpoint,
+                client,
+                activity: None,
+            });
         }
-        let client = &channel.as_ref().ok_or(Failure::Unavailable)?.client;
+        let connection = channel.as_mut().ok_or(Failure::Unavailable)?;
+        let client = &connection.client;
         self.check()?;
         let locator = &query.locator;
+        let activity = if query.activity {
+            if let Some((generation, enabled)) = &connection.activity
+                && generation == &locator.task.store
+            {
+                *enabled
+            } else {
+                let enabled = supports(
+                    client.task(&TaskAction::Info).await,
+                    &locator.task,
+                    "task_activity",
+                )?;
+                self.check()?;
+                connection.activity = Some((locator.task.store.clone(), enabled));
+                enabled
+            }
+        } else {
+            false
+        };
         if let Some(Body::Check(artifact)) = &query.body {
-            return self.validate_visible(client, locator, artifact, None).await;
+            return self
+                .validate_visible(client, locator, activity, artifact, None)
+                .await;
         }
-        let mut status = self.progress(client, locator).await?;
+        let mut status = self.progress(client, locator, activity).await?;
         if let Some(Body::Open(artifact)) = &query.body {
             if !status.run.artifacts.contains(artifact) {
                 return Err(Failure::Invalid);
@@ -38,7 +63,7 @@ impl Settings {
             status.display = Some(match result {
                 Ok((text, true)) => {
                     return self
-                        .validate_visible(client, locator, artifact, Some(text))
+                        .validate_visible(client, locator, activity, artifact, Some(text))
                         .await;
                 }
                 Ok((text, false)) => Ok(Display::Opened {
@@ -51,24 +76,44 @@ impl Settings {
         Ok(status)
     }
 
-    async fn progress(&self, client: &RoutingClient, locator: &Locator) -> Response {
-        let progress_until = Instant::now() + BUDGET;
-        let reply = client
-            .task(&TaskAction::Run {
-                task: locator.task.clone(),
-                run: locator.run.clone(),
-            })
-            .await;
+    async fn progress(
+        &self,
+        client: &RoutingClient,
+        locator: &Locator,
+        activity: bool,
+    ) -> Response {
+        let task = locator.task.clone();
+        let run = locator.run.clone();
+        let action = if activity {
+            TaskAction::Activity { task, run }
+        } else {
+            TaskAction::Run { task, run }
+        };
+        let sent = Instant::now();
+        let reply = client.task(&action).await;
         self.check()?;
         confirmed(&reply)?;
-        let run: Run = serde_json::from_value(reply.value.ok_or(Failure::Invalid)?)
-            .map_err(|_| Failure::Invalid)?;
+        let value = reply.value.ok_or(Failure::Invalid)?;
+        let (run, details) = if activity {
+            let info: TaskActivity = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
+            if !info.matches(&locator.task, &locator.run) {
+                return Err(Failure::Invalid);
+            }
+            let deadline = sent + Duration::from_millis(info.display_ms);
+            (info.run.clone(), Some((info, deadline)))
+        } else {
+            (
+                serde_json::from_value(value).map_err(|_| Failure::Invalid)?,
+                None,
+            )
+        };
         if !run.matches(&locator.task, &locator.run) {
             return Err(Failure::Invalid);
         }
         Ok(Readout {
             run,
-            progress_until,
+            progress_until: sent + BUDGET,
+            activity: details,
             display: None,
         })
     }
@@ -80,6 +125,7 @@ impl Settings {
         &self,
         client: &RoutingClient,
         locator: &Locator,
+        activity: bool,
         artifact: &Artifact,
         text: Option<String>,
     ) -> Response {
@@ -92,7 +138,8 @@ impl Settings {
                 .await;
             Ok::<_, Failure>(duration(reply, artifact).map(|ttl| sent + ttl))
         };
-        let (mut status, until) = tokio::try_join!(self.progress(client, locator), check)?;
+        let (mut status, until) =
+            tokio::try_join!(self.progress(client, locator, activity), check)?;
         self.check()?;
         if !status.run.artifacts.contains(artifact) {
             return Err(Failure::Invalid);
