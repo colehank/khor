@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import runpy
 import sys
+from phases import classification
 
 record=Path(sys.argv[1])
 script=Path(sys.argv[2]).resolve()
@@ -19,10 +20,13 @@ except BaseException as error:
             while trace is not None:
                 if trace.tb_frame.f_code.co_filename==str(script):
                     candidate=trace.tb_frame.f_locals.get('phase')
-                    if candidate in {'fixture_cleanup','setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:
-                        phase=candidate
+                    phase=classification({'phase':candidate},phase)['phase']
                 trace=trace.tb_next
-            name=type(error).__name__
-            if name not in {'AssertionError','TimeoutError','RuntimeError','BrokenPipeError','OSError','ValueError','KeyError','IndexError','FileNotFoundError','PermissionError','SystemExit'}:name='OtherError'
-            record.write_text(json.dumps({'phase':phase,'error':name})+'\n')
+            evidence=classification({'phase':phase,'error':type(error).__name__},phase)
+            evidence.setdefault('error','OtherError')
+            try:
+                record.write_text(json.dumps(evidence)+'\n')
+            except OSError:
+                # Evidence persistence must never replace the original traceback.
+                pass
     raise

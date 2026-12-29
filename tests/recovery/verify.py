@@ -420,8 +420,9 @@ except Exception as error:
     (root/'failure.json').write_text(json.dumps(failure,indent=2)+'\n')
     raise
 finally:
-    phase='fixture_cleanup'
     active_error=sys.exc_info()[1]
+    if active_error is None or isinstance(active_error,SystemExit) and active_error.code in (None,0):
+        phase='fixture_cleanup'
     primary=active_error is not None and not (isinstance(active_error,SystemExit) and active_error.code in (None,0))
     cleanup_errors=[]
     def cleanup_attempt(action):

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from phases import classification, launch_failure, PHASES, ERRORS
 
 
 def failure_context(directory):
@@ -28,8 +29,8 @@ def failure_context(directory):
         if type(value.get(key)) is bool:
             result[key] = value[key]
     allowed = {
-        'error': {'AssertionError', 'TimeoutError', 'RuntimeError', 'BrokenPipeError', 'OSError', 'ValueError', 'KeyError', 'IndexError', 'FileNotFoundError', 'PermissionError', 'SystemExit', 'OtherError'},
-        'phase': {'verify_bootstrap', 'setup', 'session_created', 'paired', 'status', 'attach_reply', 'attached', 'input_reply', 'input_confirmation', 'effect_wait', 'input_delivered', 'backup_prepare', 'backup_fault', 'backup_wait_report', 'backup_wait_evidence', 'backup_restore', 'backup_status', 'backup_read', 'backup_receipt'},
+        'error': ERRORS,
+        'phase': PHASES,
         'initial_input_state': {'unknown', 'delivered', 'expired', 'not_accepted', 'intent_bound'},
     }
     for key, choices in allowed.items():
@@ -84,7 +85,7 @@ def main():
                                            start_new_session=True)
             except OSError:
                 record={'case':name,'exit':-1,'seconds':round(time.monotonic()-started,3),
-                        'failure':{'record_available':False,'phase':'child_launch','error':'OSError'}}
+                        'failure':launch_failure()}
                 print(json.dumps(record),flush=True)
                 return record
             try:
@@ -106,10 +107,7 @@ def main():
                 try:
                     evidence=json.loads(bootstrap.read_text())
                 except (OSError,ValueError):evidence={}
-                record['failure']['phase']='child_exit_without_record'
-                if evidence.get('phase') in {'verify_bootstrap','fixture_cleanup','setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:record['failure']['phase']=evidence['phase']
-                if evidence.get('error') in {'AssertionError','TimeoutError','RuntimeError','BrokenPipeError','OSError','ValueError','KeyError','IndexError','FileNotFoundError','PermissionError','SystemExit','OtherError'}:
-                    record['failure']['error']=evidence['error']
+                record['failure'].update(classification(evidence))
         print(json.dumps(record), flush=True)
         return record
 
