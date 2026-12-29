@@ -223,6 +223,27 @@ final class DevicePicker: UITableViewController {
         }
     }
 
+    private func copyReference(_ view: TaskView) {
+        guard active, idle, pending == nil, delivery == view, let actorID,
+              let route = catalog?.route, peers.contains(route.node),
+              view.entry.actor == actorID, view.entry.node == route.node else { return }
+        perform("正在核实任务引用…") { picker in
+            // Recheck live authorization on click; a historical displayed row
+            // is never sufficient permission to export a reference.
+            let verified = try await picker.history.recovery(actor: actorID, route: route, entry: view.entry)
+            try Task.checkCancellation()
+            guard picker.active, picker.actorID == actorID, picker.catalog?.route == route,
+                  picker.delivery == view, let ref = verified.entry.reference,
+                  ref.node == route.node else { throw TerminalError.staleBinding }
+            let body = try JSONEncoder().encode(ref)
+            guard let text = String(data: body, encoding: .utf8) else { throw TerminalError.invalidFrame }
+            let suffix = verified.receipt.map { "\n" + $0.id } ?? ""
+            UIPasteboard.general.setItems([["public.utf8-plain-text": text + suffix]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+            picker.delivery = verified
+        }
+    }
+
     func pick(_ entry: DeviceResource) {
         guard active, idle, entry.selectable, catalog?.resources.contains(entry) == true else { return }
         if entry.kind == "file" { document = document == entry ? nil : entry }
@@ -398,23 +419,16 @@ final class DevicePicker: UITableViewController {
         if let deliveries {
             if deliveries.isEmpty { tasks.append(Row(title: "本机尚无提交记录")) }
             for entry in deliveries {
-                guard let attempt = entry.attempt else { continue }
                 let confirmed = delivery.flatMap { $0.entry == entry ? $0 : nil }
-                tasks.append(Row(title: confirmed?.entry.label ?? "操作 " + String(attempt.operation),
+                tasks.append(Row(title: confirmed?.entry.label ?? entry.label,
                     detail: confirmed?.deliveryLabel ?? "点此核实当前进度",
                     image: "arrow.clockwise") { $0.checkDelivery(entry) })
             }
         }
-        if let delivery, let ref = delivery.entry.reference, let receipt = delivery.receipt {
-            tasks.append(Row(title: "复制任务引用与执行编号",
-                detail: "仅本机剪贴板保留 60 秒。查看进度与读取成果仍需分别授权。",
-                image: "doc.on.doc") { picker in
-                guard picker.delivery == delivery,
-                      let body = try? JSONEncoder().encode(ref),
-                      let text = String(data: body, encoding: .utf8) else { return }
-                UIPasteboard.general.setItems([["public.utf8-plain-text": text + "\n" + receipt.id]],
-                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
-            })
+        if let delivery, delivery.entry.reference != nil {
+            tasks.append(Row(title: delivery.receipt == nil ? "复制任务引用" : "复制任务引用与执行编号",
+                detail: "只复制引用，不授予访问。仅本机剪贴板保留 60 秒。",
+                image: "doc.on.doc") { $0.copyReference(delivery) })
         }
         result.append(("任务", tasks))
         return result
