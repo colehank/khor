@@ -1,4 +1,6 @@
 //! One retained view of an existing local terminal. Navigation owns its lifetime.
+#[cfg(feature = "markdown-export")]
+mod markdown;
 mod native;
 mod raw;
 mod records;
@@ -45,6 +47,8 @@ struct Pending {
     revision: u64,
 }
 pub struct SessionView {
+    #[cfg(feature = "markdown-export")]
+    markdown: markdown::Panel,
     handle: SessionHandle,
     native: Option<(
         Entity<native::NativeView>,
@@ -185,6 +189,8 @@ impl SessionView {
             reading: false,
             read_failures: 0,
             read_after: Instant::now(),
+            #[cfg(feature = "markdown-export")]
+            markdown: markdown::Panel::default(),
             active: false,
             polling: false,
             epoch: 0,
@@ -263,6 +269,8 @@ impl SessionView {
             || self.sending
     }
     pub fn deactivate(&mut self) {
+        #[cfg(feature = "markdown-export")]
+        self.markdown.cancel();
         if let Some((_, active)) = &self.record_view {
             active.store(false, std::sync::atomic::Ordering::Release);
         }
@@ -277,6 +285,8 @@ impl SessionView {
         }
     }
     pub fn revoke(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "markdown-export")]
+        self.markdown.cancel();
         if let Some((native, _)) = &self.native {
             native.update(cx, |native, cx| native.revoke(window, cx));
             return;
@@ -337,6 +347,8 @@ impl SessionView {
         });
     }
     fn toggle_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "markdown-export")]
+        self.markdown.cancel();
         if self.record_view.is_none() || self.grid_loading || self.stream == StreamState::Revoked {
             return;
         }
@@ -375,6 +387,8 @@ impl SessionView {
         cx.notify();
     }
     fn toggle_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "markdown-export")]
+        self.markdown.cancel();
         if self.grid_loading || self.stream == StreamState::Revoked {
             return;
         }
@@ -1016,6 +1030,11 @@ impl SessionView {
             native.update(cx, |native, cx| native.command(command, window, cx));
             return;
         }
+        #[cfg(feature = "markdown-export")]
+        if let Some(action) = command.get("markdown") {
+            self.markdown_command(action, window, cx);
+            return;
+        }
         if let Some(open) = command.get("records").and_then(|value| value.as_bool())
             && open != self.records_open
         {
@@ -1135,7 +1154,7 @@ impl SessionView {
             snapshot["shell_pid"] = self.handle.shell_pid().into();
             return snapshot;
         }
-        serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
+        let snapshot = serde_json::json!({"session":self.handle.key().id,"generation":self.handle.key().generation,
             "host_pid":self.handle.host_pid(),"shell_pid":self.handle.shell_pid(),"cursor":self.transcript.cursor,
             "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
             "raw_events":self.raw_events.len(),"raw_event_bytes":self.raw_event_bytes,"raw_input_painted":self.raw_input.read(cx).painted(),"raw_input_focused":self.raw_input.read(cx).focus_handle(cx).is_focused(window),"raw_control":self.raw.report(),"grid_open":self.grid_open,"grid_loading":self.grid_loading,"grid_dimensions":self.grid_geometry,"grid":self.grid_report,
@@ -1143,7 +1162,14 @@ impl SessionView {
             "input_revision":self.input.read(cx).revision(),"input_focused":self.input.read(cx).focus_handle(cx).is_focused(window),
             "scroll_y":f32::from(self.scroll.offset().y),"output_width":self.list_scroll.0.borrow().last_item_size.map(|size|f32::from(size.item.width)),"row_cells":self.row_cells,"retired":self.stream==StreamState::Revoked,
             "stream_confirmed":matches!(self.stream,StreamState::Live|StreamState::Ended),"pending":self.pending.is_some(),
-            "sending":self.sending,"checking":self.checking,"ready_sequence":self.offer.as_ref().filter(|_|self.offer_fresh()).map(|offer|offer.sequence)})
+            "sending":self.sending,"checking":self.checking,"ready_sequence":self.offer.as_ref().filter(|_|self.offer_fresh()).map(|offer|offer.sequence)});
+        #[cfg(feature = "markdown-export")]
+        let snapshot = {
+            let mut snapshot = snapshot;
+            snapshot["markdown"] = self.markdown_state().into();
+            snapshot
+        };
+        snapshot
     }
 }
 impl Render for SessionView {
@@ -1189,6 +1215,10 @@ impl Render for SessionView {
             }
         }
         let colors = Palette::system(window.appearance());
+        #[cfg(feature = "markdown-export")]
+        let (export_action, export_panel) = self.markdown_controls(colors, cx);
+        #[cfg(not(feature = "markdown-export"))]
+        let (export_action, export_panel) = (None::<gpui::AnyElement>, None::<gpui::AnyElement>);
         let status = match self.stream {
             StreamState::Loading => "正在确认会话",
             StreamState::Live if self.transcript.gap => "已连接原宿主 · 较早输出已略去",
@@ -1237,15 +1267,18 @@ impl Render for SessionView {
                     .when(!self.records_open && self.grid_open && self.raw.discardable(), |view|view.child(div().id("discard-raw-draft").p(px(GAP_IN)).on_click(cx.listener(|this,_,window,cx|this.discard_raw(window,cx))).child("丢弃保留输入")))
                     .when(!self.records_open && self.grid_open && self.raw.can_resume(), |view| view.child(div().id("resume-terminal-input").p(px(GAP_IN)).on_click(cx.listener(|this, _, window,cx|this.resume_raw(window,cx))).child(self.raw.resume_label())))
                     .when(!self.records_open && self.grid_open && !self.notice.is_empty(), |view|view.child(div().text_size(px(CAPTION)).child(self.notice)))
-                    .child(div().min_w_0().flex().gap(px(GAP_IN))
+                    .child(div().min_w_0().flex().flex_wrap().gap(px(GAP_IN))
                         .when(!self.records_open, |view|view.child(div().id("terminal-view-mode").p(px(GAP_IN))
                             .on_click(cx.listener(|this,_,window,cx|this.toggle_grid(window,cx)))
                             .child(if self.grid_loading { "确认终端尺寸…" } else if self.grid_open { "返回文本" } else { "终端网格" })))
                         .child(div().id("cli-records-mode").p(px(GAP_IN))
                             .on_click(cx.listener(|this,_,window,cx|this.toggle_records(window,cx)))
-                            .child(if self.records_open { "返回终端" } else { "只读记录" }))),
+                            .child(if self.records_open { "返回终端" } else { "只读记录" }))
+                        .children(export_action)),
             )
-            .child(if self.records_open {
+            .child(if let Some(panel) = export_panel {
+                panel
+            } else if self.records_open {
                 div().flex_1().w_full().min_h_0().child(self.record_view.as_ref().expect("record view").0.clone()).into_any_element()
             } else if self.grid_open {
                 div()
