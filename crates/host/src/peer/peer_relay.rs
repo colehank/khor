@@ -116,40 +116,58 @@ impl Grant {
     }
     #[cfg(feature = "peer-relay")]
     fn allows(&self, record: &PairRecord, actor: DeviceId, scope: &Scope, now: u64) -> bool {
+        use diagnostics::{Refusal, allowed};
         let expected_actor = match self.role {
             Role::Middle { .. } => &self.scope.source,
             Role::Target { .. } => &self.middle,
         };
-        actor.to_string() == *expected_actor
-            && khor_trust::TimedAccess {
-                subject: &self.scope.source,
-                node: &self.scope.target,
-                resource: &self.scope.session,
-                generation: &self.scope.generation,
-                operation: "forward_terminal",
-                issued_ms: self.issued,
-                until_ms: self.until,
-            }
-            .allows(
-                &scope.source,
-                &scope.target,
-                &scope.session,
-                &scope.generation,
-                "forward_terminal",
-                now,
+        allowed(Refusal::ActorMismatch, actor.to_string() == *expected_actor)
+            && allowed(
+                if self.scope != *scope {
+                    Refusal::ScopeMismatch
+                } else if now < self.issued {
+                    Refusal::GrantNotYetValid
+                } else if now >= self.until {
+                    Refusal::GrantExpired
+                } else {
+                    Refusal::ScopeMismatch
+                },
+                khor_trust::TimedAccess {
+                    subject: &self.scope.source,
+                    node: &self.scope.target,
+                    resource: &self.scope.session,
+                    generation: &self.scope.generation,
+                    operation: "forward_terminal",
+                    issued_ms: self.issued,
+                    until_ms: self.until,
+                }
+                .allows(
+                    &scope.source,
+                    &scope.target,
+                    &scope.session,
+                    &scope.generation,
+                    "forward_terminal",
+                    now,
+                ),
             )
-            && self.admissions.iter().all(|(id, nonce)| {
-                record.peers.contains(id) && record.admissions.get(id) == Some(nonce)
-            })
-            && match &self.role {
-                Role::Middle { .. } => true,
-                Role::Target { terminal_grant } => record.terminals.iter().any(|g| {
-                    g.id == *terminal_grant
-                        && g.subject == self.scope.source
-                        && g.session == self.scope.session
-                        && g.generation == self.scope.generation
+            && allowed(
+                Refusal::AdmissionChanged,
+                self.admissions.iter().all(|(id, nonce)| {
+                    record.peers.contains(id) && record.admissions.get(id) == Some(nonce)
                 }),
-            }
+            )
+            && allowed(
+                Refusal::TerminalGrantChanged,
+                match &self.role {
+                    Role::Middle { .. } => true,
+                    Role::Target { terminal_grant } => record.terminals.iter().any(|g| {
+                        g.id == *terminal_grant
+                            && g.subject == self.scope.source
+                            && g.session == self.scope.session
+                            && g.generation == self.scope.generation
+                    }),
+                },
+            )
     }
 }
 #[derive(Serialize, Deserialize)]

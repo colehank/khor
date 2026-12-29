@@ -50,6 +50,8 @@ version = "3"
 optional = true
 
 [dev-dependencies]
+# Deterministic deadline controls; not enabled by production dependencies.
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 
 [dependencies.khor-protocol]

@@ -49,3 +49,29 @@ python3 tests/peer-relay/fallback.py PEER NODE SESSION_HOST PRIVATE_RELAY UDP_GA
 CI 还逐项运行 `baseline`、`native-return`、`relay-return`、`healthy-slow`、`ready-race`、`unknown-input`、`revoke`、`cancel`、`no-grant`、`preflight-old-id`、`conflicting-input`、`preflight-then-input` 、`cancel-restored` 、`relay-unblock-observe`、`native-unblock-observe` 和 `healthy-500`。`native-return` 先确认原 Read 已到执行端，再阻断其回程，并把候选扣在 B 的实际 Ready 预检。恢复原业务后必须收到原生回包，才能释放预检屏障。`native-unblock-observe` 和 `relay-unblock-observe` 分别保留 0.9 秒 UDP / Relay 数据面放行观察，允许原生或 Peer 在原 5 秒内真实响应，不把物理放开等同于原 QUIC 已恢复。UDP 观察记录执行端 Read 到达相对时间及其是否早于原绑定恢复事件，只有实际原生回包才计作原生恢复。原固定时钟断言在两核对照中 8 次有 2 次失败，这两次放行后直到 Peer 恢复原绑定都没有原 Read 到达。失败证据保留，不把兜底成功改称原路恢复。`ready-race` 在原 Read 的最终回包扣住、候选已完成 TLS/Ready 时放行原业务，要求原主路胜出。输入相关场景在真实 Node IPC 记录派发次数、原号回执与一次文件副作用，包含旧同号不同内容和两段连续失答。`healthy-500` 以真实输入跨越原 256-wire 续期段，不启动载体。另保留不同会话的健康写者，取消恢复中的候选后再以不夺写的普通 attach 验证旧写者已回收。
 
 当前证据来自隔离 Linux 开发构建，不替代跨机器、高 RTT、移动休眠和能耗验收。默认无此开关的原网络回归、严格中继、原终端权限和节点总容量门继续执行。
+
+### Ready 实验的前提与负控
+
+`fallback.py … ready-race` 的矩阵保留 ready-race、retired-ip-dual-udp、
+ready-one-way-loss，另加 retired-ip-blocked-control。仍要求全部用例通过，
+不重跑挑结果、不将场景未达到算成功。新负控也可单独用同一命令尾参运行。
+它保留真实 UDP 故障：旧 A–B 目标端口双向一直封锁、原配置 Relay 一直损坏，
+Peer A–M–B 的独立目标不封。必须观察已接受的路径报告、候选 Ready、真实
+handoff，且当时旧 IP 不存在、只有 Relay、没有进展撤销，最后真实业务走 Peer。
+它不能替代恢复双 UDP 的原严格用例。
+
+Turing matrix-2 的双 UDP 样本曾观察到 IP 退休，但恢复双 UDP并释放原 Read 后，
+约 287ms 内旧连接交付了同一原始快照，没有 Peer 接管。路径报告只证明当时
+移除路径，不保证原连接永不恢复；这一结果保留为严格用例失败，不能冒称达到
+“退休后持续无进展”的前提。产品当前仍允许真实业务进展撤销候选。
+
+WSL2 matrix-2 的 ready-race 在观察 Ready 前已经出现 RuntimeGate BarrierTimeout。
+其原 Read 夹具屏障限时 1.8 秒，而 Ready marker 观察上限 4 秒；后者不能延长前者。
+观察现在会在屏障前提失效时直接失败，既不放行屏障也不扩大任何业务或夹具期限。
+结果中的 fixture_prerequisites 区分前提失效与已达到前提后的断言失败。
+
+所有 Ready 用例即使在首输入阶段退出也写 input-preparation.json：原输入/原号
+Receipt 的阶段时间、有限状态、RuntimeGate 转发时序和错误类别。共享 5 秒及
+Input 单次发送不变。原号/代次/摘要检查全部通过且实际一次副作用成立才记录
+confirmed=true。报告不保存输入、回执摘要、会话 ID、地址或凭据。若首输入未确认，
+fault_installed=false，不能将该样本作为故障恢复失败的证据。

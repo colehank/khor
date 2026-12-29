@@ -32,6 +32,41 @@ pub struct FallbackTerminal {
 // A replacement Peer Relay can require a fresh authenticated carrier and a
 // target writer cleanup. Keep this bounded, while leaving enough room for the
 // new route to become usable before restoring the original view.
+fn trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1"))
+}
+fn trace_stage(stage: &'static str) {
+    if trace_enabled() {
+        eprintln!("{}", json!({"peer_candidate":{"stage":stage}}));
+    }
+}
+struct CandidateTrace {
+    report: Option<peer_relay::SetupDiagnostics>,
+    outcome: &'static str,
+    failure: Option<khor_network::p2p::CandidateSetupFailure>,
+}
+impl CandidateTrace {
+    fn begin() -> Self {
+        trace_stage("candidate_started");
+        Self {
+            report: trace_enabled().then(peer_relay::SetupDiagnostics::default),
+            outcome: "cancelled_primary_or_drop",
+            failure: None,
+        }
+    }
+}
+impl Drop for CandidateTrace {
+    fn drop(&mut self) {
+        if let Some(report) = &self.report {
+            eprintln!(
+                "{}",
+                json!({"peer_candidate":{"stage":self.outcome,"setup":report.snapshot(),"failure":self.failure}})
+            );
+        }
+    }
+}
+
 const HANDOFF_GRACE: Duration = Duration::from_secs(5);
 const HANDOFF_OUTER_SLACK: Duration = Duration::from_millis(250);
 
@@ -46,6 +81,122 @@ fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 's
     error.is::<Unresponsive>()
         || error.is::<tokio::time::error::Elapsed>()
         || khor_network::p2p::is_transport_failure(error)
+}
+
+async fn candidate_within_deadline<T, F, Fut>(
+    deadline: tokio::time::Instant,
+    prepare: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    use std::{future::Future, task::Poll};
+    // Defer even the factory until the budget gate is polled before deadline.
+    let candidate = async { prepare().await };
+    tokio::pin!(candidate);
+    let gated = std::future::poll_fn(|cx| {
+        if tokio::time::Instant::now() >= deadline {
+            return Poll::Pending;
+        }
+        match Future::poll(candidate.as_mut(), cx) {
+            Poll::Ready(Ok(value)) if tokio::time::Instant::now() >= deadline => {
+                drop(value);
+                Poll::Pending
+            }
+            // A refusal observed by a poll begun before deadline stays the
+            // original refusal, even if that poll used its final scheduling slice.
+            result => result,
+        }
+    });
+    // The single original timer supplies Elapsed. No past-deadline poll may
+    // advance the candidate, and no replacement timer or budget is allocated.
+    tokio::time::timeout_at(deadline, gated).await?
+}
+
+// Keep the observation and candidate future independently injectable so the
+// foreground race can be verified without a live transport or timing fixture.
+async fn prepare_candidates<T, F, Fut>(
+    mut changes: tokio::sync::watch::Receiver<khor_network::p2p::DeliveryState>,
+    attempts: &mut u8,
+    mut after_revision: Option<u64>,
+    deadline: tokio::time::Instant,
+    mut prepare: F,
+) -> Result<Option<(T, u64)>>
+where
+    F: FnMut(Option<peer_relay::SetupDiagnostics>) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    use khor_network::p2p::{CandidateSetupFailure, candidate_setup_failure};
+    while *attempts < 2 && tokio::time::Instant::now() < deadline {
+        loop {
+            let state = *changes.borrow_and_update();
+            if state.stalled && Some(state.revision) != after_revision {
+                break;
+            }
+            tokio::time::timeout_at(deadline, changes.changed())
+                .await?
+                .map_err(|_| "fallback observation closed")?;
+        }
+        if *attempts > 0 {
+            // Give the outer biased original operation the next poll before
+            // starting another network attempt after an immediately ready error.
+            tokio::task::yield_now().await;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let state = *changes.borrow();
+        if !state.stalled || Some(state.revision) == after_revision {
+            continue;
+        }
+        *attempts += 1;
+        let revision = state.revision;
+        let mut diagnostic = CandidateTrace::begin();
+        let cancel_on_progress = async {
+            loop {
+                if changes.borrow().revision != revision {
+                    return;
+                }
+                if changes.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        let report = diagnostic.report.clone();
+        let candidate = candidate_within_deadline(deadline, || prepare(report));
+        tokio::pin!(candidate);
+        let flow = tokio::select! {
+            biased;
+            _=cancel_on_progress => {
+                diagnostic.outcome = "cancelled_progress";
+                after_revision = Some(revision);
+                continue;
+            },
+            flow=&mut candidate => flow,
+        };
+        diagnostic.outcome = if flow.is_ok() {
+            "setup_completed"
+        } else {
+            "setup_failed"
+        };
+        match flow {
+            Ok(flow) => return Ok(Some((flow, revision))),
+            Err(error) => {
+                let failure = candidate_setup_failure(error.as_ref());
+                diagnostic.failure = Some(failure);
+                if !matches!(
+                    failure,
+                    CandidateSetupFailure::ConnectionUnavailable
+                        | CandidateSetupFailure::LocalContention
+                ) {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    trace_stage("candidate_budget_exhausted");
+    Ok(None)
 }
 
 fn active_recovery_action(action: &Action) -> Option<Action> {
@@ -235,80 +386,73 @@ impl FallbackTerminal {
             generation: binding.scope.generation.clone(),
         };
         let signal = RecoveryObserver::default();
-        let mut changes = signal.subscribe();
-        let prepare = async {
-            loop {
-                if changes.borrow_and_update().stalled {
-                    break;
-                }
-                changes
-                    .changed()
-                    .await
-                    .map_err(|_| "fallback observation closed")?;
-            }
-            let revision = signal.state().revision;
-            let cancel_on_progress = async {
-                loop {
-                    if signal.state().revision != revision {
-                        return;
-                    }
-                    if changes.changed().await.is_err() {
-                        return;
-                    }
-                }
-            };
-            let candidate = host.terminal_via_with_options(
-                &self.endpoint,
-                self.plan.middle.parse()?,
-                self.plan.hint.parse()?,
-                &self.plan.grant,
-                scope,
-                peer_relay::ConnectOptions::default(),
-            );
-            tokio::pin!(candidate);
-            tokio::select! {
-                biased;
-                _=cancel_on_progress => Ok(None),
-                flow=&mut candidate => flow.map(|flow| Some((flow, revision))),
-            }
-        };
-        tokio::pin!(prepare);
+        let middle = self.plan.middle.parse()?;
+        let hint = self.plan.hint.parse()?;
         let operation = self
             .primary
             .act_observed(action, deadline, false, Some(&signal), step);
         tokio::pin!(operation);
-        let ready = tokio::select! {
-            biased;
-            result=&mut operation => return result,
-            candidate=&mut prepare => candidate,
-        };
-        let Ok(Some((mut candidate, revision))) = ready else {
-            return operation.await;
-        };
-        // Keep the handoff observable without exposing identities, grants, or
-        // addresses. The recovery fixture uses this fixed local marker to
-        // release its deterministic fault at the Ready boundary.
-        eprintln!("{{\"peer_fallback\":{{\"stage\":\"candidate_ready\"}}}}");
-        signal.request_handoff(revision);
-        let mut restored_progress = signal.subscribe();
-        let cancel_candidate = async {
-            loop {
-                let state = *restored_progress.borrow_and_update();
-                if !state.stalled || state.revision != revision {
-                    return;
-                }
-                if restored_progress.changed().await.is_err() {
-                    return;
-                }
-            }
-        };
-        let result = tokio::select! {
-            biased;
-            result=&mut operation => result,
-            _=cancel_candidate => {
-                drop(candidate);
+        let mut attempts = 0;
+        let mut after_revision = None;
+        let (mut candidate, result) = loop {
+            let prepare = prepare_candidates(
+                signal.subscribe(),
+                &mut attempts,
+                after_revision,
+                deadline.into(),
+                |diagnostics| {
+                    host.terminal_via_with_options(
+                        &self.endpoint,
+                        middle,
+                        hint,
+                        &self.plan.grant,
+                        scope.clone(),
+                        peer_relay::ConnectOptions {
+                            diagnostics,
+                            prefetch_initial: false,
+                        },
+                    )
+                },
+            );
+            tokio::pin!(prepare);
+            let ready = tokio::select! {
+                biased;
+                result=&mut operation => { trace_stage("primary_priority_during_prepare"); return result; },
+                candidate=&mut prepare => candidate,
+            };
+            let Ok(Some((candidate, revision))) = ready else {
+                trace_stage("primary_only_after_prepare");
                 return operation.await;
-            }
+            };
+            // Keep the handoff observable without exposing identities, grants, or
+            // addresses. The recovery fixture uses this fixed local marker to
+            // release its deterministic fault at the Ready boundary.
+            eprintln!("{{\"peer_fallback\":{{\"stage\":\"candidate_ready\"}}}}");
+            signal.request_handoff(revision);
+            let mut restored_progress = signal.subscribe();
+            let cancel_candidate = async {
+                loop {
+                    let state = *restored_progress.borrow_and_update();
+                    if !state.stalled || state.revision != revision {
+                        return;
+                    }
+                    if restored_progress.changed().await.is_err() {
+                        return;
+                    }
+                }
+            };
+            let result = tokio::select! {
+                biased;
+                result=&mut operation => { trace_stage("primary_priority_after_ready"); result },
+                _=cancel_candidate => {
+                    trace_stage("ready_cancelled_progress");
+                    drop(candidate);
+                    trace_stage("prepare_rearmed_after_progress");
+                    after_revision = Some(revision);
+                    continue;
+                }
+            };
+            break (candidate, result);
         };
         // End the exclusive borrow before restoring a different owned client.
         if !result
@@ -321,6 +465,7 @@ impl FallbackTerminal {
         // authenticated candidate a bounded window to restore the original
         // view and complete the same request without replaying it.
         let handoff_deadline = Instant::now() + HANDOFF_GRACE;
+        trace_stage("binding_restore_started");
         let restored = candidate
             .client()
             .restore_bound_view(&binding, handoff_deadline)
@@ -329,10 +474,12 @@ impl FallbackTerminal {
             return Ok(restored);
         }
         eprintln!("{{\"peer_fallback\":{{\"stage\":\"restored_original_binding\"}}}}");
+        trace_stage("peer_business_started");
         let reply = candidate
             .client()
             .act_within(retry, handoff_deadline, false)
             .await?;
+        trace_stage("peer_business_completed");
         if let Some(digest) = input_digest
             && reply.ok
             && (reply.value["digest"] != digest
@@ -452,7 +599,281 @@ impl Drop for FallbackTerminal {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn transient_candidate_failure_does_not_abandon_remaining_request() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (_sender, changes) = tokio::sync::watch::channel(state);
+        let calls = AtomicUsize::new(0);
+        let mut attempts = 0;
+        let result = prepare_candidates(
+            changes,
+            &mut attempts,
+            None,
+            tokio::time::Instant::now() + REQUEST,
+            |_| async {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into());
+                }
+                Ok(42u8)
+            },
+        )
+        .await;
+        assert!(
+            matches!(result, Ok(Some((42, 0)))),
+            "first transient setup failure abandoned the candidate"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
     use super::*;
+
+    #[tokio::test]
+    async fn candidate_retry_is_bounded_and_refusal_is_not_retried() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for (kind, expected) in [
+            (std::io::ErrorKind::ConnectionReset, 2),
+            (std::io::ErrorKind::PermissionDenied, 1),
+            (std::io::ErrorKind::InvalidData, 1),
+        ] {
+            let mut state = khor_network::p2p::DeliveryState::default();
+            state.stalled = true;
+            let (_sender, changes) = tokio::sync::watch::channel(state);
+            let calls = AtomicUsize::new(0);
+            let mut attempts = 0;
+            let result = prepare_candidates(
+                changes,
+                &mut attempts,
+                None,
+                tokio::time::Instant::now() + REQUEST,
+                |_| async {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Err::<u8, _>(std::io::Error::from(kind).into())
+                },
+            )
+            .await;
+            assert!(result.is_err() || matches!(result, Ok(None)));
+            assert_eq!(calls.load(Ordering::SeqCst), expected);
+            assert_eq!(usize::from(attempts), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn original_completion_wins_before_a_second_candidate_is_started() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (_sender, changes) = tokio::sync::watch::channel(state);
+        let (notify, received) = tokio::sync::oneshot::channel::<()>();
+        let mut notify = Some(notify);
+        let calls = AtomicUsize::new(0);
+        let mut attempts = 0;
+        let prepare = prepare_candidates(
+            changes,
+            &mut attempts,
+            None,
+            tokio::time::Instant::now() + REQUEST,
+            |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let notify = notify.take();
+                async move {
+                    if let Some(notify) = notify {
+                        let _ = notify.send(());
+                    }
+                    Err::<u8, _>(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into())
+                }
+            },
+        );
+        tokio::pin!(prepare);
+        let original_won = tokio::select! {
+            biased;
+            _ = received => true,
+            _ = &mut prepare => false,
+        };
+        assert!(original_won);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn cancelled_preparation_waits_for_a_new_stalled_revision() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (sender, changes) = tokio::sync::watch::channel(state);
+        let started = tokio::sync::Notify::new();
+        let calls = AtomicUsize::new(0);
+        let mut attempts = 0;
+        let prepare = prepare_candidates(
+            changes,
+            &mut attempts,
+            None,
+            tokio::time::Instant::now() + REQUEST,
+            |_| async {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    started.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                Ok(7u8)
+            },
+        );
+        let change = async {
+            started.notified().await;
+            state.revision = 1;
+            state.stalled = false;
+            sender.send_replace(state);
+            tokio::task::yield_now().await;
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            state.stalled = true;
+            sender.send_replace(state);
+        };
+        let (result, ()) = tokio::time::timeout(REQUEST, async { tokio::join!(prepare, change) })
+            .await
+            .unwrap();
+        assert!(matches!(result, Ok(Some((7, 1)))));
+        assert_eq!(attempts, 2);
+    }
+
+    #[tokio::test]
+    async fn ready_cancellation_cannot_reuse_its_old_revision_or_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (sender, changes) = tokio::sync::watch::channel(state);
+        let calls = AtomicUsize::new(0);
+        let mut attempts = 1;
+        let prepare = prepare_candidates(
+            changes,
+            &mut attempts,
+            Some(0),
+            tokio::time::Instant::now() + REQUEST,
+            |_| async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(8u8)
+            },
+        );
+        tokio::pin!(prepare);
+        tokio::select! {
+            biased;
+            _ = &mut prepare => panic!("old Ready revision reused"),
+            _ = tokio::task::yield_now() => {},
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        state.revision = 1;
+        sender.send_replace(state);
+        assert!(matches!(prepare.await, Ok(Some((8, 1)))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preparation_cannot_start_or_continue_past_the_original_deadline() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (_sender, changes) = tokio::sync::watch::channel(state);
+        let mut attempts = 0;
+        let result = prepare_candidates(
+            changes.clone(),
+            &mut attempts,
+            None,
+            tokio::time::Instant::now(),
+            |_| async { Ok(0u8) },
+        )
+        .await;
+        assert!(matches!(result, Ok(None)));
+        assert_eq!(attempts, 0);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let entered = AtomicBool::new(false);
+        let result = {
+            let candidate = prepare_candidates(changes, &mut attempts, None, deadline, |_| {
+                entered.store(true, Ordering::SeqCst);
+                std::future::pending::<Result<u8>>()
+            });
+            tokio::pin!(candidate);
+            tokio::select! {
+                biased;
+                _ = &mut candidate => panic!("pending candidate completed before its deadline"),
+                _ = tokio::task::yield_now() => {},
+            }
+            assert!(entered.load(Ordering::SeqCst));
+            tokio::time::advance(Duration::from_millis(10)).await;
+            candidate.await
+        };
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(attempts, 1);
+        assert_eq!(tokio::time::Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_candidate_is_not_polled_again_at_the_deadline() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let polls = AtomicUsize::new(0);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let result = candidate_within_deadline(deadline, || {
+            std::future::poll_fn(|_| {
+                polls.fetch_add(1, Ordering::SeqCst);
+                std::task::Poll::<Result<u8>>::Pending
+            })
+        })
+        .await;
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(tokio::time::Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn candidate_refusal_before_deadline_retains_its_original_error() {
+        let started = tokio::time::Instant::now();
+        let result = candidate_within_deadline(started + Duration::from_millis(10), || async {
+            tokio::time::sleep(Duration::from_millis(9)).await;
+            Err::<u8, _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into())
+        })
+        .await;
+        assert_eq!(
+            result
+                .unwrap_err()
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            tokio::time::Instant::now(),
+            started + Duration::from_millis(9)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_candidate_deadline_never_invokes_the_factory() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let result = candidate_within_deadline(tokio::time::Instant::now(), || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Ok(1u8) }
+        })
+        .await;
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn candidate_ready_on_deadline_tick_cannot_escape_total_budget() {
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (_sender, changes) = tokio::sync::watch::channel(state);
+        let mut attempts = 0;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let result = prepare_candidates(changes, &mut attempts, None, deadline, |_| async {
+            tokio::time::sleep_until(deadline).await;
+            Ok(9u8)
+        })
+        .await;
+        assert!(
+            result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()),
+            "candidate completed at the deadline was accepted"
+        );
+        assert_eq!(attempts, 1);
+        assert_eq!(tokio::time::Instant::now(), deadline);
+    }
 
     #[test]
     fn active_recovery_only_replays_idempotent_actions() {

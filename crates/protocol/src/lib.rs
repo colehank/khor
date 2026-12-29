@@ -6,6 +6,7 @@ mod windows;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 #[cfg(windows)]
 pub use windows::*;
+pub mod input_trace;
 pub mod native;
 pub use native::*;
 pub mod observation;

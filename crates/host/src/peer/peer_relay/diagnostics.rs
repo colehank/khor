@@ -2,6 +2,77 @@
 use super::*;
 use std::{future::Future, sync::Mutex, time::Instant};
 
+/// Fixed refusal vocabulary only. Observations never replace or wrap errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Refusal {
+    RequestShape,
+    ScopeShape,
+    ServiceDisabled,
+    IdentityRead,
+    IdentityChanged,
+    RecordRead,
+    RecordMissing,
+    RecordInvalid,
+    ClockCheck,
+    GrantMissing,
+    ActorMismatch,
+    ScopeMismatch,
+    GrantNotYetValid,
+    GrantExpired,
+    AdmissionChanged,
+    TerminalGrantChanged,
+    TerminalServiceDisabled,
+    SessionRead,
+    SessionGeneration,
+    NodeRecordRead,
+    NodeCall,
+    NodeRefused,
+    NodeOutputInvalid,
+    SessionExited,
+    ClockEvidenceRead,
+    ClockEvidenceMissing,
+    ClockEpochMismatch,
+    ClockDigestMismatch,
+    ClockSampling,
+    ClockBootRead,
+    ClockBootMismatch,
+    ClockElapsedRegressed,
+    ClockOverflow,
+    ClockDrift,
+    ClockFenced,
+    ClockReplacementRace,
+    ClockOwnerAbsent,
+    ClockOwnerProbeError,
+    ClockRetire,
+    ClockMutex,
+}
+pub(super) fn refusal(reason: Refusal) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static USED: AtomicUsize = AtomicUsize::new(0);
+    if !*ENABLED.get_or_init(|| std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1")) {
+        return;
+    }
+    if USED
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            if n < 256 { Some(n + 1) } else { None }
+        })
+        .is_ok()
+    {
+        eprintln!("{}", serde_json::json!({"peer_refusal":{"check":reason}}));
+    }
+}
+pub(super) fn checked<T>(reason: Refusal, result: Result<T>) -> Result<T> {
+    result.inspect_err(|_| refusal(reason))
+}
+pub(super) fn allowed(reason: Refusal, result: bool) -> bool {
+    if !result {
+        refusal(reason);
+    }
+    result
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupPhase {
@@ -160,6 +231,29 @@ impl SetupDiagnostics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refusal_observers_preserve_authority_results_and_error_types() {
+        assert!(!allowed(Refusal::GrantExpired, false));
+        assert!(allowed(Refusal::ScopeMismatch, true));
+        let error = checked::<()>(
+            Refusal::NodeCall,
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            serde_json::to_value(Refusal::ClockDrift).unwrap(),
+            "clock_drift"
+        );
+        assert_eq!(
+            serde_json::to_value(Refusal::GrantExpired).unwrap(),
+            "grant_expired"
+        );
+    }
+
     #[tokio::test]
     async fn live_snapshots_include_pending_time_without_accumulating_observations() {
         let report = SetupDiagnostics::default();

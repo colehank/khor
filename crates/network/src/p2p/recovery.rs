@@ -79,6 +79,114 @@ pub fn is_transport_failure(error: &(dyn std::error::Error + 'static)) -> bool {
             | "route_policy_violation"
     )
 }
+/// Conservative typed setup classification. Closed streams can be authorization
+/// refusals and must never be promoted to retryable connection failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateSetupFailure {
+    ConnectionUnavailable,
+    LocalContention,
+    Deadline,
+    StreamOrApplicationClosed,
+    ProtocolOrPolicy,
+}
+pub fn candidate_setup_failure(error: &(dyn std::error::Error + 'static)) -> CandidateSetupFailure {
+    use iroh::endpoint::{ConnectionError, ReadError, WriteError};
+    let mut current = Some(error);
+    for _ in 0..8 {
+        let Some(error) = current else {
+            break;
+        };
+        if let Some(connection) = error.downcast_ref::<ConnectionError>() {
+            return match connection {
+                ConnectionError::Reset | ConnectionError::TimedOut => {
+                    CandidateSetupFailure::ConnectionUnavailable
+                }
+                ConnectionError::ApplicationClosed(_) => {
+                    CandidateSetupFailure::StreamOrApplicationClosed
+                }
+                _ => CandidateSetupFailure::ProtocolOrPolicy,
+            };
+        }
+        if matches!(
+            error.downcast_ref::<ReadError>(),
+            Some(ReadError::Reset(_) | ReadError::ClosedStream)
+        ) || matches!(
+            error.downcast_ref::<WriteError>(),
+            Some(WriteError::Stopped(_) | WriteError::ClosedStream)
+        ) {
+            return CandidateSetupFailure::StreamOrApplicationClosed;
+        }
+        if error.is::<tokio::time::error::Elapsed>() {
+            return CandidateSetupFailure::Deadline;
+        }
+        if matches!(
+            error.downcast_ref::<std::fs::TryLockError>(),
+            Some(std::fs::TryLockError::WouldBlock)
+        ) {
+            return CandidateSetupFailure::LocalContention;
+        }
+        if let Some(io) = error.downcast_ref::<std::io::Error>() {
+            return match io.kind() {
+                std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::ConnectionRefused
+                | std::io::ErrorKind::NetworkDown
+                | std::io::ErrorKind::NetworkUnreachable
+                | std::io::ErrorKind::HostUnreachable => {
+                    CandidateSetupFailure::ConnectionUnavailable
+                }
+                std::io::ErrorKind::WouldBlock => CandidateSetupFailure::LocalContention,
+                std::io::ErrorKind::TimedOut => CandidateSetupFailure::Deadline,
+                _ => CandidateSetupFailure::ProtocolOrPolicy,
+            };
+        }
+        current = error.source();
+    }
+    CandidateSetupFailure::ProtocolOrPolicy
+}
+
+#[cfg(test)]
+#[test]
+fn candidate_setup_retry_whitelist_excludes_refusal_protocol_and_policy() {
+    use iroh::endpoint::ConnectionError;
+    assert_eq!(
+        candidate_setup_failure(&ConnectionError::Reset),
+        CandidateSetupFailure::ConnectionUnavailable
+    );
+    assert_eq!(
+        candidate_setup_failure(&ConnectionError::TimedOut),
+        CandidateSetupFailure::ConnectionUnavailable
+    );
+    assert_eq!(
+        candidate_setup_failure(&ConnectionError::VersionMismatch),
+        CandidateSetupFailure::ProtocolOrPolicy
+    );
+    assert_eq!(
+        candidate_setup_failure(&ConnectionError::LocallyClosed),
+        CandidateSetupFailure::ProtocolOrPolicy
+    );
+    assert_eq!(
+        candidate_setup_failure(&std::fs::TryLockError::WouldBlock),
+        CandidateSetupFailure::LocalContention
+    );
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::InvalidData,
+        std::io::ErrorKind::UnexpectedEof,
+        std::io::ErrorKind::Other,
+    ] {
+        assert_eq!(
+            candidate_setup_failure(&std::io::Error::from(kind)),
+            CandidateSetupFailure::ProtocolOrPolicy
+        );
+    }
+    assert_eq!(
+        candidate_setup_failure(&std::io::Error::from(std::io::ErrorKind::TimedOut)),
+        CandidateSetupFailure::Deadline
+    );
+}
+
 /// Per-operation, local-only coordination for an explicitly selected fallback.
 /// Progress invalidates every prior handoff request; this never grants authority.
 #[derive(Clone)]

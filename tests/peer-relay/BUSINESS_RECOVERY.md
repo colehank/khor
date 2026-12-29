@@ -173,3 +173,149 @@ cases passed. These two prerequisite failures remain failures and are preserved;
 the aggregate entry returned nonzero. No failed round was retried until green.
 The final no-op-notification revision is independently recorded in its frozen
 QA manifest and is subject to the same fixed cross-platform comparison.
+
+## Current four-case matrix and candidate diagnostics
+
+The current matrix is three hard business competitors plus the independent
+`retired-ip-blocked-control`. Every row must pass; the continuing blocked old
+A–B UDP path is not a substitute for the original dual-UDP restoration case.
+The negative control now records `old_carriers_kept_blocked`, never
+`carriers_restored`, because neither old carrier was restored.
+
+With exactly `KHOR_DIAG_TRACE=1`, the foreground fallback emits fixed local
+`peer_candidate` stages: candidate start, setup completion/failure, cancellation
+by progress or primary/drop, primary priority, the primary-only wait, binding
+restore start and Peer business start/completion. Candidate setup reuses the
+existing SetupDiagnostics scalar snapshots: local admission, carrier prepare,
+outer connect, upstream Ready, inner connect and their completed/in-flight counts
+and elapsed milliseconds. Incomplete phase identifies where setup failed or was
+cancelled; it does not expose a raw error. Upstream and inner setup can overlap,
+so their times must not be added as independent serial legs. A missing completion
+marker alone does not classify a transport failure. Logs contain no addresses,
+IDs, grants, relay names, payloads or original error strings.
+
+LocalTrace validates the stage vocabulary, preserves setup snapshots and writes
+`candidate-trace.json` after process cleanup even if a prerequisite failed.
+`business-observation.json` also includes stages observed before its snapshot.
+Use these with the existing input-preparation and barrier errors to distinguish
+no candidate start, pending setup phase, progress cancellation and primary wins.
+No business, observation or 1.8-second barrier deadline was increased.
+
+Before the bounded preparation repair, source review confirmed two primary-only branches: if preparation is
+cancelled by progress (or setup fails), it returns `operation.await`; after Ready,
+progress cancellation drops the candidate and also returns `operation.await`.
+Neither branch re-enters preparation within that operation if the primary stalls
+again. The outer request deadline still bounds the wait, and a later foreground
+operation gets a fresh observation. This is a potential remaining within-request
+coverage gap, not evidence that it caused the current missing-Ready samples.
+The new `cancelled_progress` / `primary_only_after_prepare` and
+`ready_cancelled_progress` / `primary_only_after_ready` events allow those samples
+to establish whether that branch was actually entered. This patch changes only
+diagnostics; candidate policy and limits remain unchanged pending that evidence.
+
+
+## Bounded replacement after failed or cancelled preparation
+
+The `dbdfb92ed` regression ran red independently on Turing: a first typed
+ConnectionReset abandoned preparation although the original foreground operation
+was still outstanding. Preparation now has at most two sequential starts per
+`act_once`, shared across progress cancellation both before and after Ready.
+The original operation future, original deadline, binding and action remain the
+same. Input is never retried: a successful eventual handoff may only look up its
+original Receipt. WriteReady that changes carriers still refuses to dispatch
+Input, following the existing user-confirmation boundary.
+
+The retry decision uses an explicit typed whitelist. Only connection Reset or
+TimedOut, specific standard-I/O connection-unavailable kinds, and local lock
+WouldBlock are eligible. Application closure, stream reset/stop, protocol errors,
+policy mismatch, invalid/missing grants, malformed Ready and all unclassified
+errors are not eligible. A Tokio/grant deadline does not grant another attempt.
+The decision does not match error text or reuse the broader transport-failure
+predicate. Each fresh attempt performs the existing authorization checks;
+restoring the original view still verifies its original binding and writer epoch.
+Failed/refused preparation is logged and never relabeled as successful recovery.
+
+Between attempts the helper yields so the biased original operation is polled
+first. A ready original reply or refusal wins without starting another candidate.
+Progress cancels the prior candidate and its revision; another attempt must wait
+for a **new** stalled revision. The two-start limit is per foreground segment,
+not per revision. Preparation and waiting are bounded by the unchanged original
+request deadline. No new handoff grace or extension of the 1.8-second fixture
+barrier is introduced. Old carrier cleanup retains its existing slots until real
+cleanup, rather than silently freeing capacity for the second attempt.
+
+Candidate trace includes a fixed failure category with the existing setup phase.
+The four Ready scenarios also enable opt-in tracing on their owned peer servers.
+`candidate-server-trace.json` records fixed failure stages such as grant check,
+slot admission, middle connect, target Ready, grant recheck and target terminal
+check. These stages identify where refusal occurred; `protocol_or_policy` is a
+conservative unknown/refusal category, not proof of a specific authorization
+failure. Raw error strings and identifiers remain excluded. These diagnostics
+are needed because the 14–35ms upstream-Ready failures alone do not establish
+whether a transient connection failure or a genuine denial caused the close.
+
+Controls cover transient failure then success, total two-attempt exhaustion,
+permission/protocol refusal with no retry, original completion priority, progress
+cancellation followed by a new stalled revision, Ready cancellation's spent
+budget/old revision, and the original deadline. Existing exact Input, revoke,
+cancel, receipt identity and four real-UDP competitors remain required.
+
+## Precise refusal observations without changing authorization
+
+The service emits bounded (256/process), opt-in `peer_refusal.check` observations
+from an enum only. It preserves original errors and boolean decisions. Reports
+separate request/scope shape, disabled service, identity read/change, record
+read/missing/invalid, missing grant, actor/scope mismatch, not-yet-valid/expired
+grant, pairing-admission change and terminal-grant change. Target validation
+separates absent terminal service, session read/generation, Node metadata/read
+call/refusal/output format and a genuinely exited session. `candidate-refusals.json`
+contains only those fixed checks and a fixed middle/target/client-or-admin role.
+The administrative grant commands are observed too; no request identity or
+record content is retained. Unknown observation words fail fixture parsing.
+
+Clock checks distinguish evidence I/O/missing data, epoch/digest mismatch, failed
+sampling, boot read/change, continuous elapsed regression/overflow, wall drift,
+already fenced state, replacement epoch race, missing/unusable clock owner,
+mutex failure and retirement failure. No wall/boot values or epoch identifiers
+are logged. The 2-second clock-drift rule, fencing, evidence format, record
+transactions and grant deadlines are unchanged. M and B independently validate
+read-only timed grants; using both does not consume either TTL or decrement a
+shared grant count. Issuance holds the existing administrator transaction;
+Guard protects its local anchor and retirement invalidates only the observed
+epoch. Explicit reset or loss of continuity can still correctly reject an old
+record. Current coarse upstream-Ready failures do not prove such a race.
+
+`candidate-server-trace.json` now distinguishes `preparation_failed`,
+`serving_error` and `serving_completed`. Normal outer closure after serving is
+recorded as completion with no failure category. An `outer_closed` boolean records whether the old outer connection was already
+closed when an error was returned; this does not infer who cancelled it. Errors during established
+forwarding are retained as serving errors, rather than mislabeled as preparation
+failures. The fixture does not turn any authorization refusal into success and
+keeps the same strict handoff assertions and time limits. Use the precise check
+and role to establish whether the 30ms grant-check failure is true expiry,
+clock fencing, pairing/terminal withdrawal, missing authority or another record
+failure before proposing a behavioral repair.
+
+## Deterministic deadline entry and same-tick readiness
+
+The former pending-candidate test used a real 10ms deadline. If scheduling paused
+its task before helper entry, the correct no-start path returned None, rather
+than the Elapsed that the test assumed. The paused-clock replacement explicitly
+polls until the candidate has started, advances exactly 10ms, and still requires
+Elapsed and one attempt. Already-expired entry separately requires zero starts.
+The helper uses Tokio Instant consistently; production converts the same original
+standard-clock deadline once. Test-util is a development-only dependency.
+
+The additional `89cec6101` same-tick test ran red independently in both bare and
+input-trace configurations: Timeout polls its inner future first, so readiness on
+the deadline tick could escape the total-budget guard. The factory wrapper now
+checks the original deadline before every candidate poll, including invoking
+setup, and checks successful results again before accepting them. Late candidates
+are dropped. A poll begun before deadline that returns a refusal keeps its
+original error. The gate returns Pending for expired work and lets the **single
+original timeout timer** supply Elapsed. It cannot allocate another five seconds,
+advance the deadline, register a replacement timer or poll the candidate after
+expiry. Paused controls assert the clock remains exactly at the original deadline,
+that an expired factory is never called, that a Pending candidate is polled only
+once before its timer expires, and that a refusal before deadline preserves its
+original error type.

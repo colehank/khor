@@ -1,10 +1,10 @@
-"""The existing ready-race entry runs all three hard business competitors."""
+"""The existing ready-race entry runs all three hard business competitors and the blocked-native control."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 
-CASES=('ready-race','retired-ip-dual-udp','ready-one-way-loss')
+CASES=('ready-race','retired-ip-dual-udp','ready-one-way-loss','retired-ip-blocked-control')
 
 
 def run(fixture, binaries, root):
