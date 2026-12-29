@@ -309,11 +309,13 @@ standard-clock deadline once. Test-util is a development-only dependency.
 The additional `89cec6101` same-tick test ran red independently in both bare and
 input-trace configurations: Timeout polls its inner future first, so readiness on
 the deadline tick could escape the total-budget guard. The factory wrapper now
-checks the original deadline before invoking setup and checks successful results
-again before accepting them. Late candidates are dropped. Rejections remain
-unchanged. It obtains Elapsed from a permanently pending future timed against
-that **same already expired instant**; it cannot allocate another five seconds,
-advance the deadline, or wait for a candidate. Under a running timer this is an
-already-due timer poll, not another observation window. Paused controls also
-assert the clock remains exactly at the original deadline and that an expired
-factory is never called.
+checks the original deadline before every candidate poll, including invoking
+setup, and checks successful results again before accepting them. Late candidates
+are dropped. A poll begun before deadline that returns a refusal keeps its
+original error. The gate returns Pending for expired work and lets the **single
+original timeout timer** supply Elapsed. It cannot allocate another five seconds,
+advance the deadline, register a replacement timer or poll the candidate after
+expiry. Paused controls assert the clock remains exactly at the original deadline,
+that an expired factory is never called, that a Pending candidate is polled only
+once before its timer expires, and that a refusal before deadline preserves its
+original error type.

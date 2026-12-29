@@ -91,22 +91,27 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
-    async fn elapsed(deadline: tokio::time::Instant) -> tokio::time::error::Elapsed {
-        tokio::time::timeout_at(deadline, std::future::pending::<()>())
-            .await
-            .expect_err("pending future cannot complete")
-    }
-    // Timeout polls its inner future first. Guard both the factory and a ready
-    // result explicitly, including a result that wakes on the deadline tick.
-    if tokio::time::Instant::now() >= deadline {
-        return Err(elapsed(deadline).await.into());
-    }
-    let result = tokio::time::timeout_at(deadline, prepare()).await?;
-    if result.is_ok() && tokio::time::Instant::now() >= deadline {
-        drop(result);
-        return Err(elapsed(deadline).await.into());
-    }
-    result
+    use std::{future::Future, task::Poll};
+    // Defer even the factory until the budget gate is polled before deadline.
+    let candidate = async { prepare().await };
+    tokio::pin!(candidate);
+    let gated = std::future::poll_fn(|cx| {
+        if tokio::time::Instant::now() >= deadline {
+            return Poll::Pending;
+        }
+        match Future::poll(candidate.as_mut(), cx) {
+            Poll::Ready(Ok(value)) if tokio::time::Instant::now() >= deadline => {
+                drop(value);
+                Poll::Pending
+            }
+            // A refusal observed by a poll begun before deadline stays the
+            // original refusal, even if that poll used its final scheduling slice.
+            result => result,
+        }
+    });
+    // The single original timer supplies Elapsed. No past-deadline poll may
+    // advance the candidate, and no replacement timer or budget is allocated.
+    tokio::time::timeout_at(deadline, gated).await?
 }
 
 // Keep the observation and candidate future independently injectable so the
@@ -796,6 +801,45 @@ mod tests {
         assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
         assert_eq!(attempts, 1);
         assert_eq!(tokio::time::Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_candidate_is_not_polled_again_at_the_deadline() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let polls = AtomicUsize::new(0);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let result = candidate_within_deadline(deadline, || {
+            std::future::poll_fn(|_| {
+                polls.fetch_add(1, Ordering::SeqCst);
+                std::task::Poll::<Result<u8>>::Pending
+            })
+        })
+        .await;
+        assert!(result.is_err_and(|error| error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(tokio::time::Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn candidate_refusal_before_deadline_retains_its_original_error() {
+        let started = tokio::time::Instant::now();
+        let result = candidate_within_deadline(started + Duration::from_millis(10), || async {
+            tokio::time::sleep(Duration::from_millis(9)).await;
+            Err::<u8, _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into())
+        })
+        .await;
+        assert_eq!(
+            result
+                .unwrap_err()
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            tokio::time::Instant::now(),
+            started + Duration::from_millis(9)
+        );
     }
 
     #[tokio::test(start_paused = true)]
