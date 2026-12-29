@@ -1,23 +1,23 @@
 # Ordinary Android reference copy: staged acceptance
 
-Base: `02f6b32d3`. The failure in hosted run `52496729633` occurred in the
-copy-ordinary-reference stage while `press` was searching for the copy control;
-workbench.py:88 is the existing expected-control timeout. No copy tap or clipboard
-callback success is established by that failure. The scalar summary showed a
-focused EditText, keyboard shown, one two-character input and a Continue control.
-An empty goal dialog exposing its two-character hint is consistent with that
-snapshot, but it does not prove which tap, lifecycle or rendering step caused it.
-This patch does not claim independent device reproduction of that root cause.
+Base: `02f6b32d3`. Hosted run `52496729633` failed within the broad
+copy-ordinary-reference stage. workbench.py:88 is a shared visible-control timeout
+used by several operations in that stage, including navigation and paste. It
+cannot establish whether the copy control was missing, Copy had already been
+tapped, or a later paste/navigation check failed. Neither copy failure nor copy
+success is proven. The scalar summary is consistent with an empty goal dialog
+exposing its hint, but does not locate the preceding failure.
 
-Two separately verifiable fixture problems were found:
+The old test lacked separate creation/copy/navigation/paste observations and an
+explicit copy acknowledgment. Copy revalidation is asynchronous, while
+WorkbenchActivity.onBackPressed ignores Back when busy; immediate Back therefore
+must not be assumed to navigate or cancel the callback. The new acknowledgment
+orders the test without asserting which behavior occurred in that run.
 
-1. The test did not distinguish task creation completion from finding Copy.
-   Copy itself uses asynchronous task revalidation; immediately navigating back
-   can retire the callback before it writes anything.
-2. Two 61-second sleeps consumed more than the 120000ms file grant before later
-   preview checks, and consumed over half the original outer four-minute budget.
-   An EditText hint can also look nonempty in accessibility; testing `not text`
-   is not a sound clipboard-expiry check.
+Separately, two 61-second sleeps preceded preview under a 120000ms file grant and
+consumed over half the original four-minute budget. An accessibility hint also
+makes `not text` unsuitable for checking clipboard expiry. These test-order and
+verification issues do not identify the original device failure's root cause.
 
 ## Narrow change and authority boundary
 
@@ -41,8 +41,7 @@ MobileTask.inspect rechecks the saved actor/node/session/generation and calls
 Task inspect; it does not reacquire terminal control. The dedicated fixture
 first binds the original terminal through its normal confirmation (without
 opening it or sending input), then explicitly revokes terminal access, refreshes
-the Task, and requires the existing
-"task still viewable" state, and only then tests copy. This does not grant access
+the Task, and requires its existing "task still viewable" state before copy. This does not grant access
 or assume that a withdrawn Task itself remains readable.
 
 ## Two independent bounded CI portions
@@ -68,8 +67,7 @@ provider fixture, fresh identities, and uninstall in finally. Failure in the
 first portion still stops CI before the second; the second cannot rescue it.
 
 The copy portion uses direct pairing, task creation and the original-terminal
-binding confirmation; the invalid public-origin
-negative remains mandatory in the first portion. Its six-minute budget includes
+binding confirmation; the invalid public-origin negative remains mandatory in the first portion. Its six-minute budget includes
 122 seconds of fixed expiry waits plus independent UI setup, system input,
 UiAutomator round trips and cleanup. It introduces no retry, larger UI polling
 window, longer clipboard lifetime or refreshed resource TTL. Every existing UI
@@ -126,6 +124,6 @@ and the user's recopy to remain after cleanup. Neither an acknowledgment-only
 pass nor a later rerun replaces the original failed evidence.
 
 No local Java/APK/Rust build, emulator, SSH, push or merge was performed for this
-change. The original missing-copy-control root cause remains bounded by the
+change. The original copy-stage root cause remains unresolved by the
 available snapshot; the added stages make a repeated failure attributable to
 creation, source readiness, copy completion or paste rather than guessing.
