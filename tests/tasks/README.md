@@ -149,3 +149,31 @@ actual native debug stack overflow is retained as RED evidence; the type-bound
 control and native debug/release comparison must be checked independently.
 No process-stack increase, new timeout, request retry, permission change or
 removed Windows assertion is part of this change.
+
+
+Native validation of the single thin-entry candidate `03942c5c6` then measured
+entry8 bytes with the other four future sizes unchanged, and passed the original
+MSVC dev cross-network gate three times (`wan41d` through `wan41f`), retaining all
+seven original scenarios. This is the runtime evidence; the8-byte carrier alone
+cannot establish a peak-stack bound or prove which debug temporary caused the
+old overflow. Tokio's own size-based boxing may already protect an outer future.
+The fix therefore makes this process boundary explicit without increasing the
+stack or changing any nested operation. Additional inner boxing is unnecessary
+for this accepted candidate and is not part of this branch.
+
+Cargo feature declarations are unchanged: the Task binary still requires
+`tasks`, and the ordinary default package does not gain Windows coordination or
+administration. On an authorized Unix acceptance host, validate both the default
+package and the ordinary tasks configuration without peer-relay, in addition to
+the existing peer-relay/tasks Windows matrix:
+
+```sh
+cargo check --locked -p khor-cli
+cargo clippy --locked -p khor-cli --all-targets -- -D warnings
+cargo test --locked -p khor-cli --features tasks --bin khor-task future_layout_tests -- --nocapture
+cargo clippy --locked -p khor-cli --features tasks --bin khor-task --tests -- -D warnings
+```
+
+These are acceptance-host commands; the source-only Mac does not compile them.
+The platform cfg guards, restricted Windows parser and all Task/terminal code
+inside the dispatcher remain unchanged.
