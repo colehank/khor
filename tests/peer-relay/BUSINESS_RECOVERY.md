@@ -201,7 +201,7 @@ Use these with the existing input-preparation and barrier errors to distinguish
 no candidate start, pending setup phase, progress cancellation and primary wins.
 No business, observation or 1.8-second barrier deadline was increased.
 
-Source review confirms two existing primary-only branches: if preparation is
+Before the bounded preparation repair, source review confirmed two primary-only branches: if preparation is
 cancelled by progress (or setup fails), it returns `operation.await`; after Ready,
 progress cancellation drops the candidate and also returns `operation.await`.
 Neither branch re-enters preparation within that operation if the primary stalls
@@ -212,3 +212,50 @@ The new `cancelled_progress` / `primary_only_after_prepare` and
 `ready_cancelled_progress` / `primary_only_after_ready` events allow those samples
 to establish whether that branch was actually entered. This patch changes only
 diagnostics; candidate policy and limits remain unchanged pending that evidence.
+
+
+## Bounded replacement after failed or cancelled preparation
+
+The `dbdfb92ed` regression ran red independently on Turing: a first typed
+ConnectionReset abandoned preparation although the original foreground operation
+was still outstanding. Preparation now has at most two sequential starts per
+`act_once`, shared across progress cancellation both before and after Ready.
+The original operation future, original deadline, binding and action remain the
+same. Input is never retried: a successful eventual handoff may only look up its
+original Receipt. WriteReady that changes carriers still refuses to dispatch
+Input, following the existing user-confirmation boundary.
+
+The retry decision uses an explicit typed whitelist. Only connection Reset or
+TimedOut, specific standard-I/O connection-unavailable kinds, and local lock
+WouldBlock are eligible. Application closure, stream reset/stop, protocol errors,
+policy mismatch, invalid/missing grants, malformed Ready and all unclassified
+errors are not eligible. A Tokio/grant deadline does not grant another attempt.
+The decision does not match error text or reuse the broader transport-failure
+predicate. Each fresh attempt performs the existing authorization checks;
+restoring the original view still verifies its original binding and writer epoch.
+Failed/refused preparation is logged and never relabeled as successful recovery.
+
+Between attempts the helper yields so the biased original operation is polled
+first. A ready original reply or refusal wins without starting another candidate.
+Progress cancels the prior candidate and its revision; another attempt must wait
+for a **new** stalled revision. The two-start limit is per foreground segment,
+not per revision. Preparation and waiting are bounded by the unchanged original
+request deadline. No new handoff grace or extension of the 1.8-second fixture
+barrier is introduced. Old carrier cleanup retains its existing slots until real
+cleanup, rather than silently freeing capacity for the second attempt.
+
+Candidate trace includes a fixed failure category with the existing setup phase.
+The four Ready scenarios also enable opt-in tracing on their owned peer servers.
+`candidate-server-trace.json` records fixed failure stages such as grant check,
+slot admission, middle connect, target Ready, grant recheck and target terminal
+check. These stages identify where refusal occurred; `protocol_or_policy` is a
+conservative unknown/refusal category, not proof of a specific authorization
+failure. Raw error strings and identifiers remain excluded. These diagnostics
+are needed because the 14–35ms upstream-Ready failures alone do not establish
+whether a transient connection failure or a genuine denial caused the close.
+
+Controls cover transient failure then success, total two-attempt exhaustion,
+permission/protocol refusal with no retry, original completion priority, progress
+cancellation followed by a new stalled revision, Ready cancellation's spent
+budget/old revision, and the original deadline. Existing exact Input, revoke,
+cancel, receipt identity and four real-UDP competitors remain required.

@@ -34,9 +34,10 @@ class LocalTrace:
                         stage=value.get('peer_fallback',{}).get('stage') if isinstance(value,dict) else None
                         candidate=value.get('peer_candidate') if isinstance(value,dict) else None
                         if isinstance(candidate,dict):
-                            allowed={'candidate_started','cancelled_primary_or_drop','cancelled_progress','setup_completed','setup_failed','primary_priority_during_prepare','primary_only_after_prepare','primary_priority_after_ready','ready_cancelled_progress','primary_only_after_ready','binding_restore_started','peer_business_started','peer_business_completed'}
+                            allowed={'candidate_started','cancelled_primary_or_drop','cancelled_progress','setup_completed','setup_failed','primary_priority_during_prepare','primary_only_after_prepare','primary_priority_after_ready','ready_cancelled_progress','primary_only_after_ready','binding_restore_started','peer_business_started','peer_business_completed','candidate_budget_exhausted','prepare_rearmed_after_progress'}
                             if candidate.get('stage') not in allowed:raise ValueError('unknown candidate diagnostic stage')
-                            self.events.append(dict(offset=self.offset,stage=candidate['stage'],at=time.monotonic(),**({'setup':candidate['setup']} if 'setup' in candidate else {})))
+                            if candidate.get('failure') not in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy'):raise ValueError('unknown candidate failure category')
+                            self.events.append(dict(offset=self.offset,stage=candidate['stage'],at=time.monotonic(),**({'setup':candidate['setup']} if 'setup' in candidate else {}),**({'failure':candidate['failure']} if 'failure' in candidate else {})))
 
                         if isinstance(value,dict) and 'business_handoff' in value:stage='handoff_decided'
                         if isinstance(value,dict) and value.get('business_recovery',{}).get('path_report')=='accepted':stage='ip_retired'

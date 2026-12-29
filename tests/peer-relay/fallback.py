@@ -41,6 +41,8 @@ traces={};business_observation=None;business_reply=None;original_entered=None
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
 def launch(argv,env=None,capture=False):
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and str(argv[0])==peer:
+        env=dict(os.environ if env is None else env,KHOR_DIAG_TRACE='1')
     path=root/f'process-{len(children)}.stderr'
     if capture:
         p=subprocess.Popen(list(map(str,argv)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
@@ -533,7 +535,7 @@ finally:
         business_observation['fixture_prerequisites']=dict(input_confirmed=input_confirmed,original_read_buffered='node_read_buffered' in race_times,barrier_valid=not runtime_gate.errors,candidate_ready=business_observation['candidate_ready_before_release'])
         business_observation['preparation_reads']=preparation_reads
         business_observation['timing_ms']={name:round((at-race_started)*1000,3) for name,at in race_times.items()}
-        business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {})) for e in trace.events if e['offset']>=offset]
+        business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {}),**({'failure':e['failure']} if 'failure' in e else {})) for e in trace.events if e['offset']>=offset]
         business_observation['handoff_observed_before_business']=any(e['stage']=='handoff_decided' and e['at']<race_times.get('business_received',0) for e in trace.events if e['offset']>=offset)
         (root/'business-observation.json').write_text(json.dumps(business_observation,indent=2)+'\n')
     if case in ['native-return','native-unblock-observe']:
@@ -557,4 +559,15 @@ finally:
     for path,trace in traces.items():
         path.write_bytes(trace.finish())
         if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
-            (root/'candidate-trace.json').write_text(json.dumps([dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {})) for e in trace.events],indent=2)+'\n')
+            (root/'candidate-trace.json').write_text(json.dumps([dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3),**({'setup':e['setup']} if 'setup' in e else {}),**({'failure':e['failure']} if 'failure' in e else {})) for e in trace.events],indent=2)+'\n')
+
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
+        server=[]
+        for path in root.glob('process-*.stderr'):
+            for line in path.read_bytes().splitlines():
+                if b'peer_candidate_server' not in line:continue
+                event=json.loads(line)['peer_candidate_server']
+                assert event.get('stage') in ('accept_stream','hello_header','grant_check','slot_admission','middle_connect','target_ready','middle_grant_recheck','serving','target_terminal_check','target_inner_handshake')
+                assert event.get('failure') in ('connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy')
+                server.append(dict(stage=event['stage'],failure=event['failure']))
+        (root/'candidate-server-trace.json').write_text(json.dumps(server,indent=2)+'\n')
