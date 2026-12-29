@@ -20,6 +20,13 @@ import org.json.JSONObject;
 /** Test-only persistent observation. Never injects input or changes IME/settings. */
 public final class SystemImeAutomation extends Instrumentation {
     private String keyboard;
+    private GboardLayout.Result observed;
+    private final List<GboardLayout.Key> observedKeys = new ArrayList<>();
+    private int recognizedLabels, unknownClickLabels;
+    private final List<Rect> otherClickBounds = new ArrayList<>();
+
+    private boolean gboard() { return keyboard.equals("com.google.android.inputmethod.latin"); }
+    private String family() { return gboard() ? "gboard-package" : keyboard.equals("com.android.inputmethod.latin") ? "aosp-latin-package" : "other-preinstalled"; }
     private UiAutomation automation;
     private long deadline;
     private int sequence, budget;
@@ -39,13 +46,26 @@ public final class SystemImeAutomation extends Instrumentation {
     }
 
     private JSONObject result(String request, String status) throws Exception {
-        return new JSONObject().put("request", request).put("status", status).put("sequence", sequence++)
+        JSONObject result = new JSONObject().put("ime_family", family())
+                .put("geometry_mode", gboard() && !request.startsWith("editor") ? "gboard-observed-qwerty" : "public-text-entry")
+                .put("recognized_labels", recognizedLabels).put("unknown_click_labels", unknownClickLabels)
+                .put("request", request).put("status", status).put("sequence", sequence++)
                 .put("accessibility_enabled", enabled).put("include_unimportant", includeUnimportant)
                 .put("interactive_windows", interactiveWindows).put("nodes", nodes)
                 .put("virtual_keys", virtualKeys).put("generic_views", genericViews).put("buttons", buttons)
                 .put("literal_class_keys", literalClassKeys).put("text_entry_keys", textEntryKeys)
                 .put("text_entry_without_click", textEntryWithoutClick)
                 .put("non_entry_click_actions", nonEntryClickActions).put("clickable_without_action", clickableWithoutAction);
+        if (observed != null) {
+            result.put("row_matches", new JSONArray(observed.matched)).put("row_layouts", new JSONArray(observed.rows))
+                    .put("layout_count", observed.layouts).put("space_kind", observed.space).put("letter_case", observed.letterCase);
+            if (observed.status.equals("qwerty-ready")) {
+                JSONArray layout = new JSONArray();
+                for (GboardLayout.Key key : observed.keys) layout.put(bounds(key));
+                result.put("layout", layout);
+            }
+        }
+        return result;
     }
 
     private void report(String request, String status, Rect key, Rect window, int rotation) throws Exception {
@@ -53,7 +73,7 @@ public final class SystemImeAutomation extends Instrumentation {
         if (key != null && window != null) {
             result.put("key", new JSONArray(new int[]{key.left, key.top, key.right, key.bottom}));
             result.put("window", new JSONArray(new int[]{window.left, window.top, window.right, window.bottom}));
-            result.put("provider", request.startsWith("editor") ? "terminal-view" : "latin-key");
+            result.put("provider", request.startsWith("editor") ? "terminal-view" : gboard() ? "gboard-qwerty-key" : "latin-key");
             result.put("rotation", rotation).put("display", 0).put("touch_exploration", false);
         }
         write(result);
@@ -100,6 +120,25 @@ public final class SystemImeAutomation extends Instrumentation {
             if (!entry && click) nonEntryClickActions++;
             if (node.isClickable() && !click) clickableWithoutAction++;
             if (textEntryKeys > 256) throw new IllegalStateException("entry-limit");
+            if (gboard() && !request.startsWith("editor") && click && node.isEnabled() && node.isVisibleToUser()) {
+                // Only this selected IME's actionable nodes. Immediately reduce
+                // public labels to a fixed token; never retain arbitrary text.
+                CharSequence description = node.getContentDescription();
+                if (description == null || description.length() == 0) description = node.getText();
+                int token = GboardLayout.token(description);
+                if (token < 0) {
+                    unknownClickLabels++;
+                    Rect bounds = new Rect();
+                    node.getBoundsInScreen(bounds);
+                    otherClickBounds.add(bounds);
+                } else {
+                    recognizedLabels++;
+                    Rect bounds = new Rect();
+                    node.getBoundsInScreen(bounds);
+                    observedKeys.add(new GboardLayout.Key(token, GboardLayout.upper(description),
+                            bounds.left, bounds.top, bounds.right, bounds.bottom));
+                }
+            }
             boolean realKey = entry && click;
             if (realKey) {
                 remaining[1]++;
@@ -144,6 +183,10 @@ public final class SystemImeAutomation extends Instrumentation {
         includeUnimportant = service != null && (service.flags & AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0;
         interactiveWindows = service != null && (service.flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0;
         nodes = virtualKeys = genericViews = buttons = 0;
+        recognizedLabels = unknownClickLabels = 0;
+        observed = gboard() && !request.startsWith("editor") ? new GboardLayout.Result() : null;
+        observedKeys.clear();
+        otherClickBounds.clear();
         literalClassKeys = textEntryKeys = textEntryWithoutClick = nonEntryClickActions = clickableWithoutAction = 0;
         if (!enabled || !includeUnimportant || !interactiveWindows) {
             report(request, "observer-not-enabled", null, null, 0); return;
@@ -175,6 +218,40 @@ public final class SystemImeAutomation extends Instrumentation {
                 collect(root, owner, request, matches, remaining, keyboardKeys);
             }
             if (selected == null) { report(request, editor ? "editor-window-missing" : "window-missing", null, null, 0); return; }
+            if (gboard() && !editor) {
+                observed = GboardLayout.find(observedKeys);
+                if (!observed.status.equals("qwerty-ready")) { report(request, observed.status, null, null, 0); return; }
+                Rect frame = new Rect();
+                selected.getBoundsInScreen(frame);
+                if (!GboardLayout.fitsWindow(observed, frame.left, frame.top, frame.right, frame.bottom)) {
+                    report(request, "qwerty-window-shape", null, null, 0); return;
+                }
+                for (GboardLayout.Key key : observed.keys) {
+                    Rect bounds = rect(key);
+                    String failure = keyFailure(bounds, frame, selected, windows);
+                    if (failure != null) { report(request, failure, null, null, 0); return; }
+                    for (Rect covering : otherClickBounds)
+                        if (Rect.intersects(bounds, covering)) { report(request, "qwerty-key-covered", null, null, 0); return; }
+                    // Reject partial coverage too: all 27 actual keys must be
+                    // exposed, not only the three eventual tap centers.
+                    for (AccessibilityWindowInfo window : windows) {
+                        if (window.getDisplayId() != 0 || window.getLayer() <= selected.getLayer()) continue;
+                        Rect covering = new Rect();
+                        window.getBoundsInScreen(covering);
+                        if (Rect.intersects(bounds, covering)) { report(request, "key-occluded", null, null, 0); return; }
+                    }
+                }
+                if (request.equals("keyboard")) {
+                    JSONArray keys = new JSONArray().put(bounds(observed.keys[0])).put(bounds(observed.keys[1])).put(bounds(observed.keys[26]));
+                    write(result(request, "tree-ready").put("keys", keys)
+                            .put("window", new JSONArray(new int[]{frame.left, frame.top, frame.right, frame.bottom}))
+                            .put("display", 0).put("rotation", rotation()).put("touch_exploration", false));
+                } else {
+                    int index = request.equals("a") ? 0 : request.equals("b") ? 1 : 26;
+                    report(request, "key-ready", rect(observed.keys[index]), frame, rotation());
+                }
+                return;
+            }
             if (request.equals("keyboard")) {
                 Rect frame = new Rect();
                 selected.getBoundsInScreen(frame);
@@ -210,6 +287,12 @@ public final class SystemImeAutomation extends Instrumentation {
             report(request, "key-ready", key, frame, rotation());
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
     }
+
+    private static JSONArray bounds(GboardLayout.Key key) {
+        return new JSONArray(new int[]{key.left, key.top, key.right, key.bottom});
+    }
+
+    private static Rect rect(GboardLayout.Key key) { return new Rect(key.left, key.top, key.right, key.bottom); }
 
     private int rotation() {
         return getTargetContext().getSystemService(android.view.WindowManager.class)

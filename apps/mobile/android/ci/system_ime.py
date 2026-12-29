@@ -126,11 +126,14 @@ class KeyboardGeometryGuard:
     def __init__(self, prepared=None):
         self.original = prepared[:3] if prepared is not None else None
         self.keys = dict(zip(('a', 'b', 'space'), prepared[3])) if prepared is not None else None
+        self.proof = prepared[4] if prepared is not None else None
 
     def check(self, row):
         value = (tuple(row['window']), row['display'], row['rotation'])
         if self.original is None: self.original = value
         elif self.original != value: fail('keyboard-geometry-changed')
+        if self.proof is not None and geometry_proof(row) != self.proof:
+            fail('keyboard-geometry-changed')
         if self.keys is not None and tuple(row['key']) != self.keys.get(row['request']):
             fail('keyboard-geometry-changed')
 
@@ -142,12 +145,15 @@ def automation_target(row, request, *, emit=True):
                 'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed',
                 'editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
                 'editor-node-ambiguous', 'editor-node-disabled-or-invisible',
-                'observer-not-enabled', 'observer-cache-unavailable'}
+                'observer-not-enabled', 'observer-cache-unavailable', 'qwerty-incomplete',
+                'qwerty-ambiguous', 'qwerty-invalid-bounds', 'qwerty-case-unsupported', 'qwerty-key-covered', 'qwerty-window-shape'}
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
     if row.get('status') != 'key-ready':
         fail(row['status'] if row.get('status') in statuses else 'observer-protocol')
-    if row.get('provider') != ('terminal-view' if request.startswith('editor') else 'latin-key'):
+    mode, _ = geometry_proof(row) if not request.startswith('editor') else ('public-text-entry', ())
+    provider = 'terminal-view' if request.startswith('editor') else 'gboard-qwerty-key' if mode == 'gboard-observed-qwerty' else 'latin-key'
+    if row.get('provider') != provider:
         fail('virtual-keys-missing')
     def rectangle(value):
         return isinstance(value, list) and len(value) == 4 and all(type(v) is int and 0 <= v <= 16384 for v in value) and value[0] < value[2] and value[1] < value[3]
@@ -167,35 +173,93 @@ def automation_target(row, request, *, emit=True):
     return ((key[0] + key[2]) // 2, (key[1] + key[3]) // 2)
 
 
+def geometry_proof(row):
+    mode = row.get('geometry_mode', 'public-text-entry')
+    if mode == 'public-text-entry':
+        if row.get('ime_family') == 'gboard-package': fail('observer-protocol')
+        return (mode, ())
+    if mode != 'gboard-observed-qwerty' or row.get('ime_family') != 'gboard-package': fail('observer-protocol')
+    if any(not isinstance(row.get(name), list) or len(row[name]) != 3 or any(type(v) is not int for v in row[name])
+           for name in ('row_matches', 'row_layouts')): fail('observer-protocol')
+    if (row.get('row_matches') != [10, 9, 7] or row.get('row_layouts') != [1, 1, 1] or
+            type(row.get('layout_count')) is not int or row['layout_count'] != 1 or
+            row.get('space_kind') not in ('space-token', 'english-us-token') or row.get('letter_case') != 'lower'):
+        fail('observer-protocol')
+    layout, frame = row.get('layout'), row.get('window')
+    if not isinstance(layout, list) or len(layout) != 27 or not isinstance(frame, list) or len(frame) != 4:
+        fail('observer-protocol')
+    for key in layout:
+        if not (isinstance(key, list) and len(key) == 4 and
+                all(type(v) is int and 0 <= v <= 16384 for v in key) and
+                all(type(v) is int and 0 <= v <= 16384 for v in frame) and
+                frame[0] <= key[0] < key[2] <= frame[2] and frame[1] <= key[1] < key[3] <= frame[3]):
+            fail('key-bounds')
+    for index, first in enumerate(layout):
+        for second in layout[index + 1:]:
+            if max(first[0], second[0]) < min(first[2], second[2]) and max(first[1], second[1]) < min(first[3], second[3]):
+                fail('keyboard-geometry-changed')
+    if layout[ord('p') - ord('a')][2] - layout[ord('q') - ord('a')][0] < (frame[2] - frame[0]) * .75:
+        fail('qwerty-window-shape')
+    if row.get('request') in ('a', 'b', 'space'):
+        index = {'a': 0, 'b': 1, 'space': 26}[row['request']]
+        if row.get('key') != layout[index]: fail('keyboard-geometry-changed')
+    return (mode, tuple(tuple(key) for key in layout))
+
+
 def tree_signature(row):
     if row.get('request') != 'keyboard' or row.get('status') != 'tree-ready': fail('observer-protocol')
     keys = row.get('keys')
-    if type(row.get('virtual_keys')) is not int or not 3 <= row['virtual_keys'] <= 256: fail('observer-protocol')
+    proof = geometry_proof(row)
+    if type(row.get('virtual_keys')) is not int or not 0 <= row['virtual_keys'] <= 256: fail('observer-protocol')
+    if proof[0] == 'public-text-entry' and row['virtual_keys'] < 3: fail('observer-protocol')
     if not isinstance(keys, list) or len(keys) != 3: fail('observer-protocol')
+    if proof[0] == 'gboard-observed-qwerty' and keys != [row['layout'][0], row['layout'][1], row['layout'][26]]:
+        fail('keyboard-geometry-changed')
+    provider = 'gboard-qwerty-key' if proof[0] == 'gboard-observed-qwerty' else 'latin-key'
     for name, bounds in zip(('a', 'b', 'space'), keys):
-        automation_target(dict(row, request=name, status='key-ready', provider='latin-key', key=bounds), name, emit=False)
+        automation_target(dict(row, request=name, status='key-ready', provider=provider, key=bounds), name, emit=False)
     for index, first in enumerate(keys):
         for second in keys[index + 1:]:
             if max(first[0], second[0]) < min(first[2], second[2]) and max(first[1], second[1]) < min(first[3], second[3]):
                 fail('keyboard-geometry-changed')
-    return (tuple(row['window']), row['display'], row['rotation'], tuple(tuple(key) for key in keys))
+    return (tuple(row['window']), row['display'], row['rotation'], tuple(tuple(key) for key in keys), proof)
 
 
-def prepare_keyboard(query, deadline, *, clock=time.monotonic, pause=time.sleep):
+def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, pause=time.sleep):
     """Observe two fresh whole-keyboard trees; never type or reset a deadline."""
     previous, last_metrics, last_status, reports = None, None, None, 0
     pending = {'window-missing': 'virtual-tree-window-timeout',
                'virtual-keys-missing': 'virtual-tree-keys-timeout',
-               'key-description-unsupported': 'virtual-tree-description-timeout'}
+               'key-description-unsupported': 'virtual-tree-description-timeout',
+               'qwerty-incomplete': 'qwerty-layout-timeout'}
     while clock() < deadline:
         row = query('keyboard')
         if clock() >= deadline: fail('virtual-tree-late')
         if not isinstance(row, dict) or row.get('request') != 'keyboard': fail('observer-protocol')
         status = row.get('status')
         known = set(pending) | {'tree-ready', 'key-ambiguous', 'key-outside-window', 'key-occluded',
-                              'touch-exploration-enabled', 'observer-not-enabled', 'observer-cache-unavailable'}
+                              'touch-exploration-enabled', 'observer-not-enabled', 'observer-cache-unavailable',
+                              'qwerty-ambiguous', 'qwerty-invalid-bounds', 'qwerty-case-unsupported', 'qwerty-key-covered', 'qwerty-window-shape'}
         if not isinstance(status, str) or status not in known: fail('observer-protocol')
         metrics = dict(status=status)
+        if family is not None and row.get('ime_family') != family: fail('ime-family-changed')
+        if row.get('geometry_mode', 'public-text-entry') == 'gboard-observed-qwerty':
+            if row.get('ime_family') != 'gboard-package': fail('observer-protocol')
+            metrics.update(geometry_mode='gboard-observed-qwerty', ime_family='gboard-package')
+            for name, maximum in (('recognized_labels', 2048), ('unknown_click_labels', 2048), ('layout_count', 4096)):
+                value = row.get(name)
+                if type(value) is not int or not 0 <= value <= maximum: fail('observer-protocol')
+                metrics[name] = value
+            for name, limits in (('row_matches', (10, 9, 7)), ('row_layouts', (9, 9, 9))):
+                value = row.get(name)
+                if not isinstance(value, list) or len(value) != 3 or any(type(v) is not int or not 0 <= v <= limit for v, limit in zip(value, limits)):
+                    fail('observer-protocol')
+                metrics[name] = value
+            for name, allowed in (('space_kind', {'unknown', 'space-token', 'english-us-token'}),
+                                  ('letter_case', {'unknown', 'lower', 'upper', 'mixed'})):
+                if not isinstance(row.get(name), str) or row[name] not in allowed: fail('observer-protocol')
+                metrics[name] = row[name]
+        elif row.get('geometry_mode', 'public-text-entry') != 'public-text-entry': fail('observer-protocol')
         for name in ('accessibility_enabled', 'include_unimportant', 'interactive_windows'):
             if type(row.get(name)) is not bool: fail('observer-protocol')
             metrics[name] = row[name]
@@ -414,8 +478,11 @@ def main():
     paths = adb('shell', 'pm', 'path', keyboard_package).splitlines()
     if not paths or not all(p.startswith(('package:/system/', 'package:/product/', 'package:/system_ext/', 'package:/apex/')) for p in paths):
         fail('system-ime-not-preinstalled')
-    print(json.dumps(dict(scope='system-latin-input-only', evidence='ime-family',
-                          family='aosp-latin-package' if keyboard_package == 'com.android.inputmethod.latin' else 'other-preinstalled')), flush=True)
+    family = ('gboard-package' if keyboard_package == 'com.google.android.inputmethod.latin' else
+              'aosp-latin-package' if keyboard_package == 'com.android.inputmethod.latin' else 'other-preinstalled')
+    print(json.dumps(dict(scope='system-latin-input-only', evidence='ime-family', family=family,
+                          gboard=family == 'gboard-package', aosp_latin=family == 'aosp-latin-package',
+                          preinstalled=True)), flush=True)
     def snapshot(): return json.loads(adb('shell', 'run-as', PACKAGE, 'cat', 'files/system-ime.json'))
     def wait(predicate, seconds=15, failure='stage-evidence-timeout'):
         return wait_state(snapshot, predicate, seconds, failure)
@@ -446,7 +513,7 @@ def main():
             require_ime_owner(method, keyboard)
             connection.check(method)
             mark('keyboard-tree-ready')
-            prepared = prepare_keyboard(observer, focus_until)
+            prepared = prepare_keyboard(observer, focus_until, family=family)
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):
                 mark('tap-' + key)

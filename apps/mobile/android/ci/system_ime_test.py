@@ -324,6 +324,55 @@ class SystemImeControls(unittest.TestCase):
         prepared = tree_signature(row)
         self.assertEqual(prepared[3], tuple(tuple(key) for key in row['keys']))
 
+    def test_gboard_proof_cannot_be_borrowed_by_other_ime_or_incomplete_geometry(self):
+        row = self.gboard_tree()
+        for change in (dict(ime_family='other-preinstalled'), dict(geometry_mode='public-text-entry'),
+                       dict(row_matches=[10, 8, 7]), dict(row_layouts=[1, 2, 1]),
+                       dict(layout_count=2), dict(space_kind='unobserved'), dict(letter_case='upper'),
+                       dict(row_layouts=[True, 1, 1]), dict(layout=row['layout'][:-1])):
+            with self.subTest(change=tuple(change)), self.assertRaises(EvidenceFailure):
+                value = dict(row, **change)
+                tree_signature(value)
+        with self.assertRaises(EvidenceFailure):
+            # A generic clickable provider cannot masquerade as a Gboard key.
+            automation_target(dict(row, request='a', status='key-ready', key=row['keys'][0], provider='latin-key'), 'a')
+
+    def test_gboard_full_layout_stability_includes_keys_that_are_never_tapped(self):
+        row = self.gboard_tree()
+        guard = KeyboardGeometryGuard(tree_signature(row))
+        target = dict(row, request='a', status='key-ready', key=row['keys'][0], provider='gboard-qwerty-key')
+        guard.check(target)
+        target['layout'] = [key[:] for key in row['layout']]
+        target['layout'][2][0] += 1  # c is not a/b/space, but the full layout is pinned.
+        with self.assertRaises(EvidenceFailure) as caught: guard.check(target)
+        self.assertEqual(caught.exception.label, 'keyboard-geometry-changed')
+
+    def test_gboard_failed_layout_or_coverage_never_reaches_a_touch(self):
+        for status in ('qwerty-incomplete', 'qwerty-ambiguous', 'qwerty-case-unsupported',
+                       'qwerty-key-covered', 'key-occluded'):
+            adb = Mock()
+            row = self.gboard_tree()
+            target = dict(row, request='a', status=status)
+            with self.subTest(status=status), self.assertRaises(EvidenceFailure) as caught:
+                tap_ime_key(adb, Mock(), lambda _: True, Mock(), target, 'synthetic/.Ime', 'a')
+            self.assertEqual(caught.exception.label, status)
+            adb.assert_not_called()
+
+    def test_gboard_family_and_bounded_counts_are_reported_without_raw_labels(self):
+        row = self.gboard_tree()
+        row.update(recognized_labels=27, unknown_click_labels=15, raw_label='private-negative-control')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            prepared = prepare_keyboard(lambda _: row, 1, family='gboard-package', clock=lambda: 0, pause=lambda _: None)
+        self.assertEqual(prepared, tree_signature(row))
+        self.assertNotIn('private-negative-control', output.getvalue())
+        report = json.loads(output.getvalue())['state']
+        self.assertEqual(report['row_matches'], [10, 9, 7])
+        self.assertEqual(report['geometry_mode'], 'gboard-observed-qwerty')
+        with self.assertRaises(EvidenceFailure) as caught:
+            prepare_keyboard(lambda _: row, 1, family='aosp-latin-package', clock=lambda: 0, pause=lambda _: None)
+        self.assertEqual(caught.exception.label, 'ime-family-changed')
+
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]
         rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0, text_entry_keys=0),

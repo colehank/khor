@@ -619,3 +619,74 @@ version, identifier or APK contents. Unknown class strings, labels and terminal
 content remain excluded. No bitmap, OCR, screenshot, keyboard restart, system
 setting change or touch-exploration activation is introduced. The next hosted
 run must establish the actual semantic-role counts and real input outcome.
+
+### V9 observed Gboard layout, separate from the AOSP key-role path
+
+V8's hosted `google_apis_ps16k` image reported `other-preinstalled`, 152 nodes,
+42 non-entry click actions, and zero public text-entry keys. This does not prove
+that AOSP requires touch exploration: that image is running a different
+preinstalled IME. The next gate reports only fixed `gboard-package`,
+`aosp-latin-package` or `other-preinstalled` categories and corresponding booleans,
+after the existing current-selection and system-install checks. Neither raw
+package/component names nor raw labels are logged. The actual Gboard labels
+and layout on this API36 image still require the hosted run; the earlier failure
+alone does not establish which keys are exposed.
+
+Only the exact currently selected, system-preinstalled Gboard package uses
+`gboard-observed-qwerty`. AOSP and all other packages retain the public
+`isTextEntryKey` plus ACTION_CLICK requirement above; failure never changes mode.
+For Gboard, the observer examines public descriptions (or text when the
+description is absent) only on visible enabled ACTION_CLICK nodes belonging to
+the one selected IME window. It immediately reduces those values to fixed
+ASCII a-z tokens, space/spacebar/blank, or explicitly supported English (US) /
+English (United States). Unknown values are discarded, never retained or
+serialized. Class names do not qualify keys.
+
+The Gboard proof requires a unique complete observed 10/9/7 QWERTY layout,
+coherent measured spacing/heights, ordinary row indents, no overlapping keys,
+and a unique observed wide space bar immediately below the bottom letter row.
+The top row must cover at least three quarters of the selected window width;
+floating, one-handed, other languages and unknown labels are unsupported and
+fail. Candidate/toolbar letters above the rows cannot substitute for keys.
+Duplicated rows/keys/bars, a narrow language switch, uppercase/mixed-case layout,
+covered keys, incomplete rows and ambiguous layouts fail. All 27 observed
+rectangles must fit the same window and be clear of higher windows and other
+actionable overlays. No coordinates are guessed: the selected tap center comes
+from the actual node rectangle, never from the row-spacing model.
+
+The same observer must return two identical full 27-key layouts within the
+original shared 15s readiness budget. Every later a/b/space selection rebuilds
+the entire proof and must match all prepared rectangles, window, display and
+orientation; it cannot wait for or accept a replacement layout after typing
+starts. Focus, current IME and the original InputConnection checks still run
+immediately before each once-only real touchscreen tap. No ACTION_CLICK is
+invoked, no text is injected, no setting/IME is changed, and touch exploration
+remains disabled. Exact `ab ` (three bytes), actual HOME stop, and same-instance
+read-only return remain mandatory; Latin success still proves no Pinyin or
+physical-device behavior.
+
+At most eight changed readiness summaries include fixed mode/family, bounded
+recognized/unknown-action label counts, maximum matches per measured row,
+complete-row counts, layout count, space-token kind and lower/upper/mixed/unknown
+case. Zero row matches can mean no usable first-two-key spacing seed, not
+necessarily no letter nodes. Existing role/generic View/Button counts remain
+separate. New fixed failures distinguish incomplete layout timeout, ambiguous
+layout, unsupported case, incompatible window shape and covered keys. No raw
+labels, candidate text, arbitrary class names, XML, image, terminal content or
+credentials are retained. The private report contains only fixed tokens and
+synthetic key geometry and is removed with the owned package on exit.
+
+Independent controls (no device, SDK, or network for the selector):
+
+```sh
+python3 -BS apps/mobile/android/ci/system_ime_test.py
+bash apps/mobile/android/ci/system_ime_labels.sh "$FRESH_CONTROL_OUTPUT"
+```
+
+The latter is also wired into the existing test APK build. Its synthetic
+translated/scaled layouts test observed-rectangle identity, complete rows,
+candidate exclusion, missing/duplicate keys, multiple layouts, wrong order,
+spacing, space ambiguity/location/width, unknown/localized labels, case and
+window coverage. These controls do not replace the real hosted gate:
+`KHOR_SYSTEM_IME_QA=1` continues to use the existing isolated API36 16KiB AVD
+entry point with the same global deadline and no missing-key fallback.
