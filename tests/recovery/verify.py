@@ -133,6 +133,7 @@ try:
         assert startup_receipt and runtime_gate is not None
         notify_fd,release_fd=map(int,revoke_fds[0].split(','))
         startup_hold=receipt_captured(notify_fd,release_fd,session['generation'],hashlib.sha256(command).hexdigest())
+        (root/'revocation-target.json').write_text(json.dumps(dict(caller=aid,session=session['id'],generation=session['generation']))+'\n')
     initial_started=time.monotonic();initial_deadline=initial_started+5
     startup_input_submissions=1;initial_receipt_queries=0
     before,_=act(client,{'op':'input','request':'1','bytes':list(command)},within=max(0,initial_deadline-time.monotonic()))
@@ -147,7 +148,7 @@ try:
         if revoke_fds and initial_receipt_queries==1:
             # The real receipt has reached this client. Do not block local
             # Runtime IPC: the server serializes its reply with revocation.
-            startup_hold(reply,request,min(initial_deadline,time.monotonic()+1.8))
+            startup_hold(reply,request,initial_deadline)
         return reply
     if initial_input_ok and initial_input_state=='unknown':phase='input_confirmation'
     try:
