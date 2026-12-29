@@ -72,6 +72,7 @@ function fixture(row = {}, preview = false) {
   const bindings = {
     window: new EventTarget(), historyReadAuthorityChanged,
     readHistoryWithRetry: (read, signal) => readHistoryWithRetry(read, signal, async () => {}),
+    SessionPreviewLoading: 'preview-loading',
     isImportApplying:()=>false,
     sessionImport:async(home,action)=>{
       previews.push([home,action]);
@@ -253,7 +254,7 @@ const cases = [
     assert.equal(view.props.category, 'custom-acp-agent'); assert.equal(view.props.watch, true); assert.deepEqual(f.calls, [['tui/session', 'locator:local']]);
   }],
   ['a live preview refreshes only its own source without saving or taking execution',async()=>{
-    const f=fixture({},true);f.render();f.requests[0].resolve({kind:'available',binding:'preview-bound',following:true,read_refresh:true});await flush();
+    const f=fixture({},true);assert.equal(f.render().type,'preview-loading');f.requests[0].resolve({kind:'available',binding:'preview-bound',following:true,read_refresh:true});await flush();
     const view=findReader(f.render());assert.equal(view.props.still,true);assert.equal(view.props.watch,true);assert.equal(view.props.hideComposer,true);
     const tick=f.tick();await flush();
     assert.deepEqual(f.previews,[['local',{kind:'preview',agent:'custom-acp-agent',native_id:'native-id'}]]);

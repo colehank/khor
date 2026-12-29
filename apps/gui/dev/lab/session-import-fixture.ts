@@ -4,6 +4,13 @@ import type {ImportRow} from '../../src/gen/bindings/ImportRow';
 import type {SessionImportAction} from '../../src/gen/bindings/SessionImportAction';
 import type {SessionImportReply} from '../../src/gen/bindings/SessionImportReply';
 
+// ts-rs models u64 as bigint. The fixture is sent by Response.json just
+// like native wire data, so these small, exact amounts must stay numbers.
+function wireCount(value:number):bigint{
+  if(!Number.isSafeInteger(value)||value<0)throw new RangeError('Invalid fixture count');
+  return value as unknown as bigint;
+}
+
 /** Closed protocol data only. DSH does not claim archive/fork capabilities. */
 export function sessionImportFixture(homes:readonly string[],storage?:Storage,missingDirectory=false){
   const managed=new Map<string,{home:string;id:string;agent:string;native_id:string;title:string;intent:ImportIntent}>();
@@ -20,13 +27,13 @@ export function sessionImportFixture(homes:readonly string[],storage?:Storage,mi
       {agent:'generic-acp',native_id:'generic-history',title:'自定义智能体历史',cwd:'/preview/project',updated_at:null,intent:'import',reason:null},
       // Packed or oversized histories expose exact bytes but deliberately do
       // not expose a message count during directory discovery.
-      {agent:'codex-acp',native_id:'packed-history',preview_on_demand:true,title:'压缩历史（仅大小）',cwd:'/preview/project',updated_at:'2026-11-16T08:00:00Z',intent:'import',reason:null,message_count:undefined,size_bytes:5*1024*1024},
+      {agent:'codex-acp',native_id:'packed-history',preview_on_demand:true,title:'压缩历史（仅大小）',cwd:'/preview/project',updated_at:'2026-11-16T08:00:00Z',intent:'import',reason:null,message_count:undefined,size_bytes:wireCount(5*1024*1024)},
       {agent:'generic-acp',native_id:'unknown-owner',archived:true,title:'占用状态未知',cwd:'/preview/project',updated_at:null,intent:null,reason:'owner_unknown'},
     ] as const).map((row,index):ImportRow=>({execution:row.native_id==='external-running'?'live':row.intent==='import'?'ended':'unknown',existing_id:null,legacy_readonly:false,takeover:row.intent==='import',preview:row.agent==='claude-acp'||row.agent==='codex-acp',
       // The Lab fixture is deliberately concrete so the directory's metadata
       // layout is testable without pretending a generic ACP source exposed it.
-      message_count:row.native_id==='external-running'?undefined:(index+1)*7 as unknown as bigint,
-      size_bytes:row.native_id==='external-running'?undefined:(24*1024+index*4096) as unknown as bigint,
+      message_count:row.native_id==='external-running'?undefined:wireCount((index+1)*7),
+      size_bytes:row.native_id==='external-running'?undefined:wireCount(24*1024+index*4096),
       ...row}))
   } satisfies ImportCatalog]));
   if(missingDirectory)for(const catalog of catalogs.values()){
