@@ -7,7 +7,10 @@ final class SystemImeLabels {
     static boolean provider(CharSequence value, String request) {
         if (value == null || request == null) return false;
         if (request.equals("editor") || request.equals("editor-readonly"))
-            return "dev.khor.rebuild.terminal.TerminalView".contentEquals(value);
+            // TerminalView inherits View.getAccessibilityClassName() unchanged.
+            // Its owning package/window and unique fixed description are
+            // separately pinned by the observer; this is not an IME key rule.
+            return "android.view.View".contentEquals(value);
         return (request.equals("a") || request.equals("b") || request.equals("space")) &&
                 "com.android.inputmethod.keyboard.Key".contentEquals(value);
     }

@@ -507,3 +507,33 @@ installation. Fixed observer-connect/configure/query and geometry/connection
 failures replace raw exception details. No emulator settings or workflow budget
 changes are required. Hosted acceptance must still establish the real result;
 source-only controls are not a physical-keyboard success claim.
+
+
+### V6 first-editor accessibility-class correction
+
+V6 stopped in `focus-and-ime` before **any** `a`/`b`/space tap. The test runner
+incorrectly required the editor's Java subclass name as its accessibility class.
+AOSP Android 16 `View.getAccessibilityClassName()` returns `View.class.getName()`;
+production TerminalView inherits it unchanged. The owned editor therefore
+correctly reports `android.view.View`. The test-only matcher now requires that
+public class plus the unique fixed terminal description, only inside the owned
+focused test application's window. IME nodes remain strictly LatinIME Key and
+can never qualify through this editor rule. No production View override is added.
+
+The runner filters the provider **before** reading its description, so candidate,
+onboarding and unrelated system controls have no text inspected. Missing or
+ambiguous editor windows/nodes now have fixed `editor-*` labels distinct from
+IME key-description failures. `SystemImeLabelsTest` exercises the exact matcher
+used by the runner: owned default View/readonly editor, real a/b/English space,
+wrong editor label/provider, candidate Button, generic View as IME key, null and
+unknown request controls. `apk.sh` runs these pure-Java controls for the test APK
+before SDK compilation, while app APK/source lists are unchanged. On an isolated
+JDK validation host the independent command is:
+
+```sh
+bash apps/mobile/android/ci/system_ime_labels.sh "$FRESH_CONTROL_OUTPUT"
+```
+
+The source-only host did not compile Java or operate the emulator. Persistent
+observer lifecycle, one real tap per key, same connection, exact three bytes,
+HOME stop/readonly return and existing deadlines are unchanged.

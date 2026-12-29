@@ -135,7 +135,9 @@ def automation_target(row, request):
     statuses = {'window-missing', 'window-ambiguous', 'key-missing', 'key-ambiguous',
                 'key-outside-window', 'key-occluded', 'touch-exploration-enabled', 'observer-failed',
                 'virtual-keys-missing', 'key-description-unsupported', 'key-disabled-or-invisible',
-                'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed'}
+                'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed',
+                'editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
+                'editor-node-ambiguous', 'editor-node-disabled-or-invisible'}
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
     if row.get('status') != 'key-ready':

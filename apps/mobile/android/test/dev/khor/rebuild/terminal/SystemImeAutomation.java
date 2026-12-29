@@ -67,8 +67,9 @@ public final class SystemImeAutomation extends Instrumentation {
             if (node.getPackageName() == null || !owner.contentEquals(node.getPackageName())) return;
             boolean realKey = node.getClassName() != null && "com.android.inputmethod.keyboard.Key".contentEquals(node.getClassName());
             if (realKey) remaining[1]++;
-            if (label(node, request)) remaining[2]++;
-            if (label(node, request) && node.isEnabled() && node.isVisibleToUser()) {
+            boolean matched = label(node, request);
+            if (matched) remaining[2]++;
+            if (matched && node.isEnabled() && node.isVisibleToUser()) {
                 Rect bounds = new Rect();
                 node.getBoundsInScreen(bounds);
                 matches.add(bounds);
@@ -97,15 +98,17 @@ public final class SystemImeAutomation extends Instrumentation {
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null) continue;
                 if (root.getPackageName() == null || !owner.contentEquals(root.getPackageName())) { root.recycle(); continue; }
-                if (selected != null) { root.recycle(); report(request, "window-ambiguous", null, null, 0); return; }
+                if (selected != null) { root.recycle(); report(request, editor ? "editor-window-ambiguous" : "window-ambiguous", null, null, 0); return; }
                 selected = window;
                 collect(root, owner, request, matches, remaining);
             }
-            if (selected == null) { report(request, "window-missing", null, null, 0); return; }
+            if (selected == null) { report(request, editor ? "editor-window-missing" : "window-missing", null, null, 0); return; }
             if (matches.size() != 1) {
-                String missing = !editor && remaining[1] == 0 ? "virtual-keys-missing" :
+                String missing = editor ? (remaining[2] == 0 ? "editor-node-missing" : "editor-node-disabled-or-invisible") :
+                        remaining[1] == 0 ? "virtual-keys-missing" :
                         remaining[2] == 0 ? "key-description-unsupported" : "key-disabled-or-invisible";
-                report(request, matches.isEmpty() ? missing : "key-ambiguous", null, null, 0); return;
+                String ambiguous = editor ? "editor-node-ambiguous" : "key-ambiguous";
+                report(request, matches.isEmpty() ? missing : ambiguous, null, null, 0); return;
             }
             Rect key = matches.get(0), frame = new Rect();
             selected.getBoundsInScreen(frame);

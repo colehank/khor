@@ -277,6 +277,20 @@ class SystemImeControls(unittest.TestCase):
                 automation_target(self.target(status=status), 'a')
             self.assertEqual(caught.exception.label, status)
 
+    def test_editor_target_provider_is_separate_from_real_ime_keys_and_has_fixed_failures(self):
+        for request in ('editor', 'editor-readonly'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(automation_target(self.target(request=request, provider='terminal-view'), request), (20, 30))
+            with self.assertRaises(EvidenceFailure):
+                automation_target(self.target(request=request), request)
+            for status in ('editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
+                           'editor-node-ambiguous', 'editor-node-disabled-or-invisible'):
+                with self.subTest(status=status), self.assertRaises(EvidenceFailure) as caught:
+                    automation_target(self.target(request=request, status=status), request)
+                self.assertEqual(caught.exception.label, status)
+        with self.assertRaises(EvidenceFailure):
+            automation_target(self.target(provider='terminal-view'), 'a')
+
     def test_orientation_or_ime_window_change_never_reuses_an_old_key_position(self):
         guard = KeyboardGeometryGuard()
         guard.check(self.target())

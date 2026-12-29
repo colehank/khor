@@ -11,6 +11,8 @@ public final class SystemImeLabelsTest {
         require(SystemImeLabels.matches("android.view.View", "终端", "editor"),
                 "default View accessibility class rejected the owned editor");
         require(SystemImeLabels.matches("android.view.View", "终端", "editor-readonly"), "readonly editor");
+        require(!SystemImeLabels.matches("dev.khor.rebuild.terminal.TerminalView", "终端", "editor"),
+                "Java subclass name substituted for public accessibility class");
         require(!SystemImeLabels.matches("android.widget.Button", "终端", "editor"), "editor button accepted");
         require(!SystemImeLabels.matches("android.view.View", "other", "editor"), "other editor label accepted");
         require(!SystemImeLabels.matches("android.view.View", "a", "a"), "generic view accepted as IME key");
