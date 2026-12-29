@@ -7,8 +7,37 @@ import Network
 enum DeviceQA {
     enum Event: String, Codable, Sendable { case pathChanged, inactive, foreground, opening, attached,
         reconnecting, recovered, inputDispatch, receiptChecking, receiptConfirmed, receiptUnknown,
-        fileStarted, fileCompleted, revoked }
-    struct Row: Codable, Sendable { let event: Event; let elapsed_ms: UInt64 }
+        fileStarted, fileCompleted, revoked, response }
+    enum Operation: String, Codable, Sendable { case read, input, receipt, file, reconnect, suspend, detach }
+    struct ReadTracker: Sendable {
+        private var waiting = true
+        mutating func completed(_ operation: Operation) -> Bool {
+            let first = operation == .read && waiting
+            if operation == .reconnect { waiting = true }
+            if operation == .read { waiting = false }
+            return first
+        }
+    }
+    struct Evidence: Decodable, Sendable {
+        enum Path: String, Decodable, Sendable { case ip, relay, peer, unknown }
+        let selected_path_after_response: Path
+        let successful_response_ms: UInt64
+    }
+    struct Row: Codable, Sendable {
+        let event: Event; let elapsed_ms: UInt64
+        var operation: Operation? = nil
+        var selected_path_after_response: String? = nil
+        var successful_response_ms: UInt64? = nil
+        var first_read: Bool? = nil
+    }
+    static func recordResponse(_ operation: Operation, evidence: Evidence?, firstRead: Bool) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        append(Row(event: .response, elapsed_ms: (now >= origin ? now - origin : 0) / 1_000_000,
+                   operation: operation, selected_path_after_response: evidence?.selected_path_after_response.rawValue ?? "unknown",
+                   successful_response_ms: evidence?.successful_response_ms, first_read: firstRead), to: &rows)
+        dirty = true
+        flush()
+    }
     struct Document: Encodable, Sendable {
         let schema = 1
         let actual_route = "unavailable"
@@ -50,12 +79,25 @@ enum DeviceQA {
     }
 #if KHOR_REMOTE_TEST && targetEnvironment(simulator)
     static func checkSchemaAndRotation() throws {
+        var tracker = ReadTracker()
+        guard !tracker.completed(.receipt), tracker.completed(.read), !tracker.completed(.read),
+              !tracker.completed(.reconnect), !tracker.completed(.file), tracker.completed(.read)
+        else { throw TerminalError.invalidFrame }
         var sample: [Row] = []
         for index in 0..<300 {
             append(Row(event: index == 299 ? .recovered : .opening, elapsed_ms: UInt64(index)), to: &sample)
         }
         guard sample.count == 256, sample.first?.elapsed_ms == 44,
               sample.last?.event == .recovered else { throw TerminalError.invalidFrame }
+        let responseRows = (0..<256).map { index in
+            Row(event: .response, elapsed_ms: UInt64.max, operation: .reconnect,
+                selected_path_after_response: "unknown", successful_response_ms: UInt64.max, first_read: index == 255)
+        }
+        guard try JSONEncoder().encode(Document(events: responseRows)).count < 65536 else { throw TerminalError.invalidFrame }
+        let known = Data("{\"selected_path_after_response\":\"ip\",\"successful_response_ms\":12}".utf8)
+        guard try JSONDecoder().decode(Evidence.self, from: known).selected_path_after_response == .ip else { throw TerminalError.invalidFrame }
+        let forbidden = Data("{\"selected_path_after_response\":\"address\",\"successful_response_ms\":12}".utf8)
+        if let _ = try? JSONDecoder().decode(Evidence.self, from: forbidden) { throw TerminalError.invalidFrame }
         let data = try JSONEncoder().encode(Document(events: sample))
         let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard decoded?["actual_route"] as? String == "unavailable",

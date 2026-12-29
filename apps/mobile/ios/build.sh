@@ -3,11 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 case "${1:-test}" in
+  device-qa) sdk=iphoneos; rust=aarch64-apple-ios; swift=arm64-apple-ios18.0; extra=(-D KHOR_DEVICE_QA) ;;
   device) sdk=iphoneos; rust=aarch64-apple-ios; swift=arm64-apple-ios18.0; extra=() ;;
   simulator) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
              extra=() ;;
   test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
+  remote-device-qa-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
+        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift) ;;
   approval-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
@@ -20,11 +23,15 @@ case "${1:-test}" in
         extra=(-D KHOR_DETACHED_TEST apps/mobile/ios/Tests/DetachedTests.swift) ;;
   task-test|task-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_TASK_TEST apps/mobile/ios/Tests/TaskTests.swift) ;;
-  *) echo "Usage: $0 [test|remote-test|enroll-test|enroll-relay-fixture|approval-test|detached-test|detached-blocked-test|detached-fixture|task-test|task-fixture|simulator|device]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [test|remote-test|remote-device-qa-test|enroll-test|enroll-relay-fixture|approval-test|detached-test|detached-blocked-test|detached-fixture|task-test|task-fixture|simulator|device|device-qa]" >&2; exit 2 ;;
 esac
 root="${CARGO_TARGET_DIR:-$PWD/target}"
 app="$root/khor-ios/$sdk/KhorTerminal.app"
-if [[ "${1:-test}" == simulator ]]; then
+if [[ "${1:-test}" == device-qa ]]; then
+  app="$root/khor-ios/device-qa/KhorTerminal.app"
+elif [[ "${1:-test}" == remote-device-qa-test ]]; then
+  app="$root/khor-ios/remote-device-qa-test/KhorTerminal.app"
+elif [[ "${1:-test}" == simulator ]]; then
   app="$root/khor-ios/manual-simulator/KhorTerminal.app"
 elif [[ "${1:-test}" == enroll-relay-fixture ]]; then
   app="$root/khor-ios/enroll-relay-fixture/KhorTerminal.app"
@@ -35,7 +42,9 @@ elif [[ "${1:-test}" == task-fixture ]]; then
 fi
 mkdir -p "$app"
 export IPHONEOS_DEPLOYMENT_TARGET=18.0
-cargo build --locked --target "$rust" -p khor-mobile-transport --features native
+features=native
+if [[ "${1:-test}" == device-qa || "${1:-test}" == remote-device-qa-test ]]; then features=native,device-qa; fi
+cargo build --locked --target "$rust" -p khor-mobile-transport --features "$features"
 header=apps/mobile/ios/Bridge.h
 sdkroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
 xcrun --sdk "$sdk" clang -x c -fsyntax-only -isysroot "$sdkroot" -target "$swift" -include "$header" - <<'C'
@@ -93,7 +102,7 @@ elif [[ "${1:-test}" == detached-test || "${1:-test}" == detached-blocked-test ]
 elif [[ "${1:-test}" == task-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
   python3 apps/mobile/ios/Tests/task_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
-elif [[ "${1:-test}" == remote-test ]]; then
+elif [[ "${1:-test}" == remote-test || "${1:-test}" == remote-device-qa-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/p2p
   python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
 else

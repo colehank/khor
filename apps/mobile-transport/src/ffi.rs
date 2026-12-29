@@ -16,6 +16,32 @@ use std::{
 };
 use tokio::runtime::{Builder, Runtime};
 
+#[cfg(feature = "device-qa")]
+fn append_device_qa(original: Vec<u8>, path: &str, elapsed_ms: u64) -> Vec<u8> {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&original) else {
+        return original;
+    };
+    let Some(object) = value.as_object_mut() else {
+        return original;
+    };
+    let selected = match path {
+        "ip" | "relay" | "peer" => path,
+        _ => "unknown",
+    };
+    object.insert(
+        "_device_qa".into(),
+        serde_json::json!({
+            "selected_path_after_response": selected,
+            "successful_response_ms": elapsed_ms,
+            "first_network_packet_ms": null
+        }),
+    );
+    match serde_json::to_vec(&value) {
+        Ok(bytes) if bytes.len() <= MAX_REPLY => bytes,
+        _ => original,
+    }
+}
+
 const MAX_CLIENTS: usize = 8;
 const MAX_REPLY: usize = 128 * 1024;
 const REJECTED: i32 = -1;
@@ -377,6 +403,16 @@ pub extern "C" fn khor_transport_call(
             return Err(STALE);
         }
         let command: Command = request.parse()?;
+        #[cfg(feature = "device-qa")]
+        let qa_terminal = matches!(
+            &command,
+            Command::Read { .. }
+                | Command::Input { .. }
+                | Command::Receipt { .. }
+                | Command::Reconnect { .. }
+        );
+        #[cfg(feature = "device-qa")]
+        let qa_started = std::time::Instant::now();
         client.sequence = client.sequence.checked_add(1).ok_or(REJECTED)?;
         client.reply.clear();
         let mut peer = client.peer.take().ok_or(REJECTED)?;
@@ -391,6 +427,10 @@ pub extern "C" fn khor_transport_call(
             (peer, result)
         });
         let (peer, result) = client.runtime.block_on(worker).map_err(|_| REJECTED)?;
+        #[cfg(feature = "device-qa")]
+        let qa_path = peer.device_qa_path(qa_terminal);
+        #[cfg(feature = "device-qa")]
+        let qa_elapsed_ms = qa_started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         client.peer = Some(peer);
         let response = match result {
             Ok(response) => response,
@@ -409,6 +449,8 @@ pub extern "C" fn khor_transport_call(
         else {
             return client.metadata(handle, REJECTED);
         };
+        #[cfg(feature = "device-qa")]
+        let reply = append_device_qa(reply, qa_path, qa_elapsed_ms);
         client.reply = reply;
         client.metadata(handle, 0)
     })
@@ -470,6 +512,27 @@ pub extern "C" fn khor_transport_close(handle: u64) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "device-qa")]
+    #[test]
+    fn device_qa_is_allowlisted_and_cannot_overflow_business_reply() {
+        let original = br#"{"kind":"suspended"}"#.to_vec();
+        let augmented = append_device_qa(original.clone(), "untrusted-address-or-id", 12);
+        let parsed: serde_json::Value = serde_json::from_slice(&augmented).unwrap();
+        assert_eq!(parsed["kind"], "suspended");
+        assert_eq!(
+            parsed["_device_qa"]["selected_path_after_response"],
+            "unknown"
+        );
+        assert_eq!(parsed["_device_qa"]["successful_response_ms"], 12);
+        assert!(parsed["_device_qa"]["first_network_packet_ms"].is_null());
+        assert!(!String::from_utf8(augmented).unwrap().contains("untrusted"));
+        let full =
+            serde_json::to_vec(&serde_json::json!({"value":"x".repeat(MAX_REPLY - 12)})).unwrap();
+        assert_eq!(full.len(), MAX_REPLY);
+        assert_eq!(append_device_qa(full.clone(), "ip", 1), full);
+        assert_eq!(append_device_qa(b"invalid".to_vec(), "ip", 1), b"invalid");
+    }
+
     use super::*;
     #[test]
     fn fresh_install_never_substitutes_a_public_relay_for_private_policy() {
