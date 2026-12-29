@@ -68,6 +68,20 @@ impl SelectedTerminal {
     pub async fn keep_alive(&mut self) -> Result<bool> {
         self.client.keep_alive().await
     }
+    pub async fn keep_alive_with_ack(&mut self, ack: &super::super::RequestAck) -> Result<bool> {
+        self.client.keep_alive_with_ack(ack).await
+    }
+    pub async fn act_before(
+        &mut self,
+        action: terminal::Action,
+        foreground: bool,
+        deadline: std::time::Instant,
+    ) -> Result<terminal::Reply> {
+        if matches!(action, terminal::Action::Attach { .. }) {
+            return error("reattach must retain the original selection");
+        }
+        self.client.act_before(action, foreground, deadline).await
+    }
     pub fn selection(&self) -> &Selection {
         &self.selection
     }

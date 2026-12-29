@@ -1,6 +1,10 @@
 //! Explicit identity/status CLI and a narrow trusted gateway to an existing local PTY.
 #[cfg(all(unix, feature = "peer-relay"))]
 mod peer_forward;
+#[cfg(all(unix, any(feature = "peer-relay", feature = "ssh-carrier")))]
+mod peer_local_read;
+#[cfg(all(unix, feature = "ssh-carrier"))]
+mod peer_ssh;
 #[cfg(unix)]
 mod peer_terminal;
 #[cfg(unix)]
@@ -17,10 +21,64 @@ fn print_json(value: serde_json::Value) -> Result<()> {
 }
 
 #[cfg(unix)]
+fn read_choice_shutdown(stage: &'static str, started: std::time::Instant, enabled: bool) {
+    if enabled && std::env::var("KHOR_DIAG_TRACE").is_ok_and(|v| v == "1") {
+        eprintln!(
+            "{}",
+            serde_json::json!({"read_choice_shutdown": {
+                "stage": stage,
+                "elapsed_us": started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
+            }})
+        );
+    }
+}
+
+#[cfg(unix)]
+fn validate_read_candidate_lease_flag(enabled: bool, command: &str) -> Result<()> {
+    if enabled && (!cfg!(feature = "peer-relay") || command != "serve-terminal-relay") {
+        return Err("--allow-read-candidate-lease only accepts short readonly leases on an explicit peer-relay terminal target; source selection uses --foreground-read-choice".into());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn validate_ssh_gateway_flag(enabled: bool, command: &str) -> Result<()> {
+    if enabled
+        && (!cfg!(feature = "ssh-carrier")
+            || !(command == "serve-terminal"
+                || (command == "serve-terminal-relay" && cfg!(feature = "peer-relay"))))
+    {
+        return Err("--allow-ssh-carrier requires an existing Unix serve-terminal Gateway and ssh-carrier feature".into());
+    }
+    Ok(())
+}
+#[cfg(unix)]
+fn enable_ssh_gateway(host: PeerHost, enabled: bool) -> Result<PeerHost> {
+    if !enabled {
+        return Ok(host);
+    }
+    #[cfg(feature = "ssh-carrier")]
+    {
+        host.with_ssh_carrier()
+    }
+    #[cfg(not(feature = "ssh-carrier"))]
+    {
+        Err("SSH carrier feature is disabled".into())
+    }
+}
+#[cfg(unix)]
+fn validate_fixed_stdio(args: &[String]) -> Result<()> {
+    if args.len() != 1 || args[0] != "ssh-carrier-stdio" {
+        return Err("fixed SSH stdio service accepts no arguments or options".into());
+    }
+    Ok(())
+}
+#[cfg(unix)]
 fn display_mode(mode: &str) -> &str {
     match mode {
         "relay_only" => "relay-only",
         "auto_direct_relay" => "auto-direct-relay",
+        "native_auto_relay_pool" => "native-auto-relay-pool",
         _ => "direct-private",
     }
 }
@@ -32,13 +90,44 @@ async fn main() -> Result<()> {
     use std::{path::Path, time::Duration};
     let process_started = std::time::Instant::now();
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "ssh-carrier-stdio") {
+        validate_fixed_stdio(&args)?;
+        #[cfg(feature = "ssh-carrier")]
+        {
+            return khor_host::peer::ssh_carrier::stdio().await;
+        }
+        #[cfg(not(feature = "ssh-carrier"))]
+        {
+            return Err("SSH carrier feature is disabled".into());
+        }
+    }
     let mut network = None;
     let mut observe = false;
     let mut prefetch_peer_initial = false;
     let mut active_reprobe = false;
     let mut fallback_path = None;
+    let mut foreground_read_choice = false;
+    let mut allow_read_candidate_lease = false;
+    let mut allow_ssh_carrier = false;
+    let mut local_read_outcome_v1 = false;
     loop {
         match args.first().map(String::as_str) {
+            Some("--allow-ssh-carrier") => {
+                allow_ssh_carrier = true;
+                args.remove(0);
+            }
+            Some("--local-read-outcome-v1") => {
+                local_read_outcome_v1 = true;
+                args.remove(0);
+            }
+            Some("--allow-read-candidate-lease") => {
+                allow_read_candidate_lease = true;
+                args.remove(0);
+            }
+            Some("--foreground-read-choice") => {
+                foreground_read_choice = true;
+                args.remove(0);
+            }
             Some("--peer-relay-fallback") => {
                 if fallback_path.is_some() || args.len() < 3 {
                     return Err(
@@ -72,11 +161,25 @@ async fn main() -> Result<()> {
             _ => break,
         }
     }
+    if args.first().is_some_and(|arg| arg == "ssh-carrier-stdio") {
+        return Err("fixed SSH stdio service accepts no options".into());
+    }
     let mut diagnostic = NetworkDiagnostic::new(process_started, network.as_ref());
     diagnostic.enabled |= observe;
     let usage = "khor-peer init|id DATA; pair|revoke DATA PEER_ID; serve DATA BIND_IP:PORT; probe|catalog DATA BIND_IP:PORT PEER_ID PEER_IP:PORT [COUNT INTERVAL_MS]; probe-hints DATA BIND_IP:PORT PEER_ID (one IP:PORT per stdin line); serve-terminal DATA BIND RUNTIME; grant-terminal DATA RUNTIME PEER_ID SESSION read|write; revoke-terminal DATA PEER_ID SESSION; terminal DATA BIND SERVER_ID HINT SESSION GENERATION ATTACHMENT read|write|resume (JSON lines on stdin); publish-resource DATA file|agent|quota ID SOURCE; grant-resource DATA KIND ID SUBJECT TTL_MS (0 revokes); publish-inbox DATA ID; publish-exit DATA ID IP:PORT; share-session DATA RUNTIME SUBJECT SESSION view[,export] TTL --raw-output; share-machine DATA SUBJECT IDS RIGHTS TTL; revoke-share DATA GRANT; serve-sharing DATA BIND RUNTIME; guest DATA BIND SERVER_ID HINT GRANT; inbox|unpublish DATA ID";
     if args.len() < 2 {
         return Err(usage.into());
+    }
+    validate_read_candidate_lease_flag(allow_read_candidate_lease, &args[0])?;
+    validate_ssh_gateway_flag(allow_ssh_carrier, &args[0])?;
+    if args[0] == "terminal-ssh" && (!cfg!(feature = "ssh-carrier") || network.is_some()) {
+        return Err("terminal-ssh requires ssh-carrier and one explicit SSH host, without IP/Relay policy overrides".into());
+    }
+    if local_read_outcome_v1
+        && !((cfg!(feature = "peer-relay") && args[0] == "terminal-via")
+            || (cfg!(feature = "ssh-carrier") && args[0] == "terminal-ssh"))
+    {
+        return Err("--local-read-outcome-v1 requires explicit terminal-via or terminal-ssh; local safe Read only".into());
     }
     if prefetch_peer_initial && (!cfg!(feature = "peer-relay") || args[0] != "terminal-via") {
         return Err("--prefetch-peer-initial requires peer-relay terminal-via".into());
@@ -96,6 +199,9 @@ async fn main() -> Result<()> {
     {
         return Err("--peer-relay-fallback requires an explicit auto_direct_relay terminal without other experimental selection flags".into());
     }
+    if foreground_read_choice && fallback_path.is_none() {
+        return Err("--foreground-read-choice requires --peer-relay-fallback".into());
+    }
     let fallback_plan: Option<serde_json::Value> = {
         #[cfg(feature = "peer-relay")]
         {
@@ -108,6 +214,13 @@ async fn main() -> Result<()> {
         {
             None
         }
+    };
+    #[cfg(feature = "ssh-carrier")]
+    let ssh_stdio = if args[0] == "terminal-ssh" {
+        peer_ssh::validate_args(&args)?;
+        Some(khor_host::peer::ssh_carrier::command_stdio()?)
+    } else {
+        None
     };
     let data = Path::new(&args[1]);
     let host = if args[0] == "init" {
@@ -131,8 +244,23 @@ async fn main() -> Result<()> {
     };
     #[cfg(feature = "peer-relay")]
     if peer_forward::handles(&args[0]) {
-        return peer_forward::run(host, &args, observe, process_started, prefetch_peer_initial)
-            .await;
+        return peer_forward::run(
+            host,
+            &args,
+            peer_forward::Options {
+                observe,
+                process_started,
+                prefetch_initial: prefetch_peer_initial,
+                allow_read_candidate_lease,
+                local_read_outcome_v1,
+                allow_ssh_carrier,
+            },
+        )
+        .await;
+    }
+    #[cfg(feature = "ssh-carrier")]
+    if let Some((input, output)) = ssh_stdio {
+        return peer_ssh::run(host, &args, local_read_outcome_v1, input, output).await;
     }
     match args[0].as_str() {
         "init" | "id" if args.len() == 2 => print_json(json!({"id": host.id().to_string()})),
@@ -248,7 +376,8 @@ async fn main() -> Result<()> {
             result
         }
         "serve-terminal" if args.len() == 4 => {
-            let host = host.with_terminal(Path::new(&args[3]))?;
+            let host =
+                enable_ssh_gateway(host.with_terminal(Path::new(&args[3]))?, allow_ssh_carrier)?;
             let ready_started = std::time::Instant::now();
             let endpoint = host.bind_address(args[2].parse()?).await?;
             diagnostic.endpoint_ready = ready_started.elapsed();
@@ -324,8 +453,12 @@ async fn main() -> Result<()> {
                 if !reply.ok {
                     return Err("terminal attachment denied or busy".into());
                 }
-                let mut client =
-                    peer_terminal::Client::new(client, endpoint.clone(), fallback_plan)?;
+                let mut client = peer_terminal::Client::new(
+                    client,
+                    endpoint.clone(),
+                    fallback_plan,
+                    foreground_read_choice,
+                )?;
                 let mut input = terminal_input::Input::new(8192, false);
                 loop {
                     let line = match input
@@ -334,10 +467,26 @@ async fn main() -> Result<()> {
                     {
                         terminal_input::Event::Command(line) => line,
                         terminal_input::Event::Renew => {
-                            if !client.keep_alive().await? {
-                                eprintln!("terminal view renewal denied; current view retained");
+                            let ack = khor_host::peer::RequestAck::default();
+                            match input
+                                .during_renewal(
+                                    client.supports_renewal(),
+                                    &ack,
+                                    client.keep_alive_with_ack(&ack),
+                                )
+                                .await?
+                            {
+                                terminal_input::Renewal::Command(line) => line,
+                                terminal_input::Renewal::Eof => break,
+                                terminal_input::Renewal::Completed(alive) => {
+                                    if !alive {
+                                        eprintln!(
+                                            "terminal view renewal denied; current view retained"
+                                        );
+                                    }
+                                    continue;
+                                }
                             }
-                            continue;
                         }
                         terminal_input::Event::Eof => break,
                     };
@@ -346,8 +495,10 @@ async fn main() -> Result<()> {
                         diagnostic.snapshot(|| serde_json::to_value(client.diagnostics()))?,
                         serde_json::to_value(client.route_evidence())?,
                     )?;
-                    let response_started = std::time::Instant::now();
-                    let outcome = client.act(action, active_reprobe).await;
+                    let response_started = line.admitted();
+                    let outcome = client
+                        .act_before(action, active_reprobe, line.deadline())
+                        .await;
                     let reply = match outcome {
                         Ok(reply) => reply,
                         Err(error) => {
@@ -375,12 +526,26 @@ async fn main() -> Result<()> {
                 tokio::select! {
                     biased;
                     result=terminal_run => result,
-                    stopped=tokio::signal::ctrl_c() => { stopped?; Ok(()) },
+                    stopped=tokio::signal::ctrl_c() => {
+                        stopped?;
+                        read_choice_shutdown("signal_received", process_started, foreground_read_choice);
+                        Ok(())
+                    },
                 }
             } else {
                 terminal_run.await
             };
+            read_choice_shutdown(
+                "foreground_dropped_endpoint_close_started",
+                process_started,
+                foreground_read_choice,
+            );
             endpoint.close().await;
+            read_choice_shutdown(
+                "endpoint_close_finished",
+                process_started,
+                foreground_read_choice,
+            );
             result
         }
         "probe" | "catalog" if args.len() == 5 || args.len() == 7 => {
@@ -621,5 +786,63 @@ impl NetworkDiagnostic {
         after: serde_json::Value,
     ) -> serde_json::Value {
         serde_json::json!({"mode":self.mode,"relay_url":self.relay,"udp_bound":after["local_addresses"].as_array().is_some_and(|v|!v.is_empty()),"timing_ms":{"endpoint_ready":self.endpoint_ready.as_secs_f64()*1000.0,"dial":self.dial.as_secs_f64()*1000.0,"response":response.as_secs_f64()*1000.0,"first_response":self.first_response.map(|d|d.as_secs_f64()*1000.0),"overall":self.started.elapsed().as_secs_f64()*1000.0},"before":before,"after":after})
+    }
+}
+
+#[cfg(all(test, unix))]
+mod read_candidate_policy_tests {
+    use super::*;
+    #[test]
+    fn lease_acceptance_flag_does_not_enable_source_or_ordinary_service() {
+        assert!(validate_read_candidate_lease_flag(false, "terminal").is_ok());
+        assert_eq!(
+            validate_read_candidate_lease_flag(true, "serve-terminal-relay").is_ok(),
+            cfg!(feature = "peer-relay")
+        );
+        for command in [
+            "terminal",
+            "terminal-via",
+            "serve-peer-relay",
+            "serve-terminal",
+            "serve",
+            "init",
+        ] {
+            assert!(validate_read_candidate_lease_flag(true, command).is_err());
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod ssh_role_tests {
+    use super::*;
+    #[test]
+    fn fixed_stdio_has_no_path_or_option_role_and_gateway_is_explicit() {
+        assert!(validate_fixed_stdio(&["ssh-carrier-stdio".into()]).is_ok());
+        for args in [
+            vec!["ssh-carrier-stdio".into(), "DATA".into()],
+            vec!["--allow-ssh-carrier".into(), "ssh-carrier-stdio".into()],
+            vec!["terminal-ssh".into()],
+        ] {
+            assert!(validate_fixed_stdio(&args).is_err());
+        }
+        assert!(validate_ssh_gateway_flag(false, "serve").is_ok());
+        assert_eq!(
+            validate_ssh_gateway_flag(true, "serve-terminal").is_ok(),
+            cfg!(feature = "ssh-carrier")
+        );
+        assert_eq!(
+            validate_ssh_gateway_flag(true, "serve-terminal-relay").is_ok(),
+            cfg!(all(feature = "ssh-carrier", feature = "peer-relay"))
+        );
+        for role in [
+            "terminal",
+            "terminal-via",
+            "terminal-ssh",
+            "ssh-carrier-stdio",
+            "serve-peer-relay",
+            "init",
+        ] {
+            assert!(validate_ssh_gateway_flag(true, role).is_err());
+        }
     }
 }

@@ -47,6 +47,9 @@ traces={};business_observation=None;business_reply=None;original_entered=None
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
 def launch(argv,env=None,capture=False):
+    # Diagnostic-only opt-in: every owned stderr drains to bounded memory;
+    # no new trace writes to the run's NFS directory during business timing.
+    if os.environ.get('KHOR_QA_RECOVERY_SPANS')=='1':capture=True
     if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and str(argv[0])==peer:
         env=dict(os.environ if env is None else env,KHOR_DIAG_TRACE='1')
     if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] and ('serve-peer-relay' in argv or 'serve-terminal-relay' in argv):capture=True

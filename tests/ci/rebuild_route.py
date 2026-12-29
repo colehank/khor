@@ -16,6 +16,22 @@ JOBS = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", WORKFLOW.split
 SHA = "f" * 40
 
 
+CID_PREREQUISITE = """      - name: Fetch locked published Noq CID fixture
+        run: cargo fetch --locked --manifest-path tools/architecture/upstream-audit/Cargo.toml
+"""
+
+
+def frozen_job(name, job):
+    if name == "business_recovery":
+        if job.count(CID_PREREQUISITE) != 1:
+            raise ValueError("exact locked CID prerequisite required once")
+        anchor = "      - name: Exercise the real published Noq remote CID exhaustion branch\n"
+        if CID_PREREQUISITE + anchor not in job:
+            raise ValueError("CID prerequisite must immediately precede published fixture")
+        return job.replace(CID_PREREQUISITE, "", 1)
+    return job
+
+
 def run_steps(job):
     result=[]
     for name,block in re.findall(r"^      - name: ([^\n]+)\n(.*?)(?=^      - |\Z)",job,re.M|re.S):
@@ -201,7 +217,7 @@ class RoutingTests(unittest.TestCase):
         expected={step['name']:sorted((job,step['sha256']) for job in step['jobs']) for step in inventory['steps']}
         self.assertEqual({name:sorted(values) for name,values in actual.items()},expected)
         for job,digest in inventory['unchanged_jobs'].items():
-            self.assertEqual(hashlib.sha256(JOBS[job].encode()).hexdigest(),digest,job)
+            self.assertEqual(hashlib.sha256(frozen_job(job, JOBS[job]).encode()).hexdigest(),digest,job)
         allowed={'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
                  'mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29'}
         for job in ('linux_contracts','rust'):
@@ -216,6 +232,22 @@ class RoutingTests(unittest.TestCase):
         for ref in ('9c0093ae50797511aa825dbd513e0f04351a02dd','46bc8f4998aff8d00392ac157bb84f23c5086bae'):
             self.assertIn('ref: '+ref,JOBS['linux_contracts'])
         self.assertIn('\npermissions:\n  contents: read\n',WORKFLOW)
+
+    def test_cid_prerequisite_negative_controls(self):
+        job = JOBS['business_recovery']
+        inventory = json.loads((ROOT/'tests/ci/linux_budget_inventory.json').read_text())
+        digest = inventory['unchanged_jobs']['business_recovery']
+        for changed in (job.replace(CID_PREREQUISITE, ''),
+                        job.replace(CID_PREREQUISITE, CID_PREREQUISITE * 2),
+                        job.replace('cargo fetch --locked', 'cargo fetch'),
+                        job.replace(CID_PREREQUISITE, '') + CID_PREREQUISITE):
+            with self.assertRaises(ValueError):
+                frozen_job('business_recovery', changed)
+        for changed in (job.replace('--exact', '--ignored'),
+                        job.replace('--fetch', ''),
+                        job.replace('timeout-minutes: 25', 'timeout-minutes: 26')):
+            if changed != job:
+                self.assertNotEqual(hashlib.sha256(frozen_job('business_recovery', changed).encode()).hexdigest(), digest)
 
     def test_actual_change_classifier_preserves_document_only_skip(self):
         script=re.search(r"- id: classify\n.*?        run: \|\n(.*)",JOBS['changes'],re.S)[1]

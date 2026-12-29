@@ -287,3 +287,56 @@ A reversed external wall timestamp is supporting evidence, not a substitute for
 the new in-process relative observation. The new observer also cannot distinguish
 wall-clock adjustment from an abnormal monotonic source by itself; independent
 BOOTTIME evidence remains useful. It never infers a whole-system outage.
+
+### QA.1/G8 catalog and quiet observations
+
+Each alone/coexist sample additionally performs one real authorized resource
+catalog request and checks the published file's identity/generation and absence
+of a second published but ungranted file. `catalog_ms` reports its nearest-rank
+latency separately; the existing numeric gate still applies only to the original
+three terminal latency metrics. This is resource discovery, **not filesystem
+directory listing**, which remains uncovered by this CLI. The catalog precedes
+each terminal transaction while the same fixed bulk workers continue running.
+It does not claim the catalog operation itself overlaps validated bulk progress.
+
+Two fixed one-second quiet windows (before workload and after cancellation/drain)
+issue zero protocol requests and measure the same owned processes. CPU/FD/thread/
+PSS observations are retained, without an invented idle threshold, return-to-
+baseline, packet, wakeup, power or remote cancellation claim. Missing/replaced
+process samples, decreasing CPU counters or invalid elapsed durations now fail
+resource acceptance; missing PSS remains explicitly unknown. Linux is required.
+
+Minimal Linux rerun (fresh private root each time):
+
+```sh
+python3 -BS tests/coexistence/verify.py --bins /explicit/release-bins \
+  --root /short/new-private-root --source-commit EXACT40HEX \
+  --storage-label local-disk --samples 20 --bulk-workers 1 --bulk-chunks 2048
+```
+
+For several simultaneous cold file request clients, preselect `--bulk-workers 3`
+(or at most4) with a new root. These workers share one authenticated client
+identity; they are not multiple guest-sharing identities or physical devices.
+Cold subprocess gaps, exhausted fixed capacity, grant expiry, clock rollback,
+and a natural-completion cancellation race remain possible hard failures.
+
+### Separate controlled client cancellation
+
+Default `--cancellation-mode natural` preserves the original race-sensitive
+single-SIGINT check and natural-completion failure. Preserve those runs as-is.
+Explicit `--cancellation-mode controlled-output` instead drains the measured bulk
+workers, then launches one additional real file CLI request outside measurement.
+Its private Linux stdout pipe must have verified capacity4096 bytes. Within a
+fixed five-second preparation budget, the harness requires a full pipe, a live
+owned child, sleeping state and Linux `pipe_write` wait channel. Only then does
+it send one SIGINT and require actual returncode `-SIGINT` within five seconds.
+No alternate child, second signal or request retry is used. Failure cleanup may
+kill the child but never counts that as successful cancellation.
+
+This intervention proves only cancellation of a real client blocked emitting an
+already-started reply. It does not validate the incomplete reply, prove remote
+work interruption/permit release, or change the unmodified coexistence timing.
+Evidence labels the mode, capacity, pending byte count, wait state, signal count
+and returncode, retaining partial evidence on failure. Run each mode in its own
+fresh root and retain both results; unavailable Linux wait-channel visibility is
+a failure rather than an inferred blocked state.

@@ -35,7 +35,7 @@ class RuntimeGate:
         operation=self.operation(kind,session,cursor)
         if self.timeline is not None:self.timeline.emit('barrier_created',operation)
         entered,release=threading.Event(),Release(self.timeline,operation)
-        entered.reply=None;entered.hits=0
+        entered.reply=None;entered.hits=0;entered.armed_at=None;entered.deadline=None
         self.barriers[(session,kind,request,cursor)]=(entered,release)
         return entered,release
 
@@ -122,7 +122,8 @@ class RuntimeGate:
             if barrier is not None:
                 if barrier[0].hits==0:barrier[0].reply=reply
                 barrier[0].hits+=1
-                deadline=time.monotonic()+1.8
+                armed_at=time.monotonic();deadline=armed_at+1.8
+                if barrier[0].hits==1:barrier[0].armed_at=armed_at;barrier[0].deadline=deadline
                 barrier[0].set()
                 if self.timeline is not None:self.timeline.emit('barrier_armed',operation)
                 if not barrier[1].wait(max(0,deadline-time.monotonic())):

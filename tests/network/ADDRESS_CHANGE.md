@@ -1,6 +1,6 @@
 # G6: owned-process address change, and the remaining G4/G7 work
 
-This test increment is based on `7708a4b21`. It changes no product, dependency,
+The original loopback-only test increment is based on `7708a4b21`. It changes no product, dependency,
 CI gate, timeout, permission, system interface, route or public service. The
 actual process run is Linux-only. The source-only Mac runs lightweight Python
 controls, never product binaries or builds.
@@ -104,3 +104,295 @@ IDs, paths, credentials or untrusted stderr text are exported. Child stderr and
 the existing cleanup receipt stay beneath the private run. Unsupported dimensions
 are explicitly unmeasured. The Mac can run the Python controls and `--help` only;
 the Linux-only actual second IPv4 address control is a reported skip there.
+
+
+## Separate fresh-namespace documentation-address extension
+
+The `842f7002f`-based extension adds **only** `isolated_prefix.py`, an explicitly
+separate Linux entry. It does not weaken `AddressFlow` or the original six
+loopback cases. The common opaque forwarder and business runner are reused;
+normal `address_change.py` still accepts only same-family literal loopback.
+No product, C interposer, permission, default feature, CI or recovery timer changes.
+
+The ordinary-user controller owns the child created by `unshare -Urn`. Before
+any mutation, both sides compare the inherited original user/net namespace
+references with the child's actual namespaces and require the exact one-user
+root mapping. The parent separately verifies its **Popen-owned child's** procfs
+namespaces and UID map and approves that exact child on an inherited Unix
+control socket. The child requires that socket's kernel peer PID to be its
+controller parent. Direct child flags without this handshake are rejected.
+No unrelated process is enumerated or signalled.
+
+The child then requires only `lo`, the expected loopback addresses, no default,
+gateway, multipath or other-interface route, and no unexpected address. Both
+IPv4 and IPv6 route tables are checked. It changes only that new namespace's
+`lo` link state and adds the two fixed documentation addresses with host masks;
+IPv6 `nodad` applies only to those two synthetic lo addresses. It changes no
+host interface, host route, sysctl, TUN, resolver, user data or named persistent
+namespace, and never invokes sudo. Each mutation rechecks the namespace and lo
+scope. Both added addresses and their masks must really be present afterwards,
+and ordinary UDP binds to each must succeed. Missing unshare/ip permission,
+IPv6 capability, controller access or namespace prerequisite is a named
+preparation failure, not a skip or success.
+
+The controller validates root-owned, executable, non-writable, non-setuid system
+unshare/ip tools before namespace creation. The child pins the approved ip path
+and inode/mode, rather than requiring its owner to look like UID 0 inside the
+mapped namespace: actual host-root files are unmapped there. No arbitrary
+command/address/interface is accepted. Initial proxy/preload/gate environment
+is cleared before the controller launches the child; the existing UDP gate is
+then applied only to the owned Khor children as before.
+
+| Change enum | Fixed isolated source bindings | Evidence scope |
+| --- | --- | --- |
+| `ipv6-identifier` | `2001:db8:aa::2/128` → `2001:db8:aa::3/128` | Same /64, different interface identifier, same UDP source port. This is a controlled privacy-style source tuple, **not** proof of kernel-generated temporary addresses or OS source selection. |
+| `ipv6-prefix` | `2001:db8:aa::2/128` → `2001:db8:bb::3/128` | Different /64 source prefixes, same UDP source port, entirely within the new lo-only namespace. |
+| `ipv4-address` | `192.0.2.2/32` → `192.0.2.3/32` | Different IPv4 source address with the **same** UDP source port. |
+
+The native client/server still bind loopback in that same new namespace. Only
+the forwarding egress source changes. One numeric-port reservation on the native
+loopback address protects **both** same-port documentation egresses from the
+existing destination-port bypass gate. No reuse/wildcard bind is introduced.
+The retired egress remains bound but cannot forward after the atomic switch;
+foreign-client/target and retired-packet rules are unchanged.
+
+For each change, run the existing `stable`, `rebind`, `blackhole` cases in a
+**different new private root**. They retain one original PTY, client Endpoint,
+Node/Host, shell PID, admitted Input/digest/generation/receipt and exact effect.
+Rebind timing still begins before handoff and the one original Read has its
+original five seconds. Its actual selected primary IP path must keep zero
+authenticated reconnections/isolated owners, and both directions must really
+traverse the new egress with no retired forwarding. The blackhole must receive
+fault traffic but no business reply; a refusal is not the negative. Stable and
+rebind also retain the separately counted post-revocation denied Input/Read and
+no second effect. Cleanup still uses the reviewed authenticated End receipt.
+
+```sh
+python3 -BS tests/network/isolated_prefix_test.py
+python3 -B tests/network/address_flow_test.py
+# Existing, independently built Linux tools and the unchanged PRIVATE_UDP_GATE:
+python3 -BS tests/network/isolated_prefix.py --peer PEER --node NODE --host HOST --gate PRIVATE_UDP_GATE --change ipv6-identifier --case rebind --root NEW_PRIVATE_ROOT
+```
+
+Repeat that last entry separately for all three change enums and all three cases;
+keep all nine receipts and the original loopback matrix. Do not rerun/filter a
+failed result into success. The source-only Mac runs the pure isolation controls,
+original lightweight loopback controls and `--help`; it never runs unshare, ip,
+product binaries or builds. The original controls remain seven ordinary passes
+plus the existing Linux-only second-loopback-address control on Mac, not a new
+IPv6 preparation skip.
+
+The wrapper's public output contains only fixed change/case/phase/failure enums.
+Private `result.json` adds bounded counters and booleans, never addresses,
+namespace identifiers, raw tool output, payloads, grants or peer IDs. It explicitly
+separates configured distinct sources/port/prefix relation from actual new-source
+bidirectional forwarding. Stable and blackhole cannot claim an observed prefix
+change from their prebound configuration; only real rebind counters plus the
+original business reply establish it. Product child stderr and the existing private
+cleanup evidence remain in the owned run; raw tool/controller stderr is not exported. Controller interruption forwards to
+the child for owned cleanup; forced cleanup timeout fails and never passes.
+The unnamed namespace disappears once all owned children and sockets close.
+
+This proves source-address/prefix tuple migration in controlled real processes;
+it is **not** a physical NIC, mobile notification, SLAAC/temporary-address policy,
+TUN, real NAT, cold discovery or power result. Dual-stack is still unmeasured:
+this CLI fixture binds a single family, so two independent single-family runs
+cannot establish simultaneous migration of one dual-stack Endpoint. Cross-family
+forwarding and real NAT64 remain outside this increment.
+
+
+## Same native Endpoint: isolated authenticated dual-stack streams
+
+The single-family PTY matrix above remains independent and unchanged. This
+additional opt-in test uses `khor-network`'s existing `cfg(test)` native-auto
+fixture and local HTTP Relay, without introducing a public mode, custom TLS
+exception, vendor modification or production feature. The public production
+native-auto constructor requires HTTPS and offers no public controlled local-CA
+combination; the test does not evade that boundary. It disables public discovery
+through the existing fixture policy. No public service or host interface is used.
+
+`--change native-dual` uses the same parent-confirmed fresh user/network namespace
+and lo-only inventory checks before adding four fixed documentation host addresses
+(two v4 `/32`, two v6 `/128`). It launches only the explicitly supplied prebuilt
+network lib-test executable with one exact ignored test, not Peer/Node/Host or a
+second Shell. Missing prerequisites, zero selected tests, missing/duplicate result
+markers or failed preparation are failures, never skips. Each run owns a new
+private root and one child process; interruption kills and reaps that child, and
+its local Relay and sockets disappear with the process/unnamed namespace.
+
+The existing native iroh caller and receiver both retain their original Endpoint.
+The test requires native wildcard v4/v6 sockets, the original authenticated peer,
+and **both open IP-family paths in one snapshot of that same connection**. An
+initial bootstrap echo may use the local Relay and is reported separately. The
+Relay server is then actually shut down. The UDP interposer's new explicit mode5
+blocks the unwanted semantic destination family (including v4-mapped v6), per
+datagram even in mixed `sendmmsg` batches. Modes0–4 and the 24-byte ABI remain
+unchanged. A first single authenticated request must reply using the required
+family in five seconds; only then does the test flip the blocked family.
+
+- `v4-v6`: first real direct business uses v4, then one new request must reply on
+  selected v6 within its original five seconds measured before fault injection.
+- `v6-v4`: the symmetric original-connection case.
+- `no-path`: first real direct business uses v4, then both UDP families are blocked
+  with Relay still closed. The one new request must reach its original five-second
+  `Elapsed`, with no new application receipt. A refusal/early closure is not the
+  expected network negative.
+
+All three require actual post-fault dropped UDP, unchanged connection stable ID
+and cryptographic peer identity, zero authenticated redials/isolated channels,
+exact echo bytes, one dispatch of the first request and exact application receive
+counts. Nothing retries or replays a request. Successful selected-family evidence
+is sampled only after the real response, never inferred from configuration or RTT.
+Fixed stage names plus bounded timings/counts/booleans are retained privately;
+no addresses, Node IDs, text, grants or payloads enter the result. A controller
+resource ceiling of 90 seconds is not a new business deadline.
+
+Independent Linux executor (ordinary user; no sudo, external NIC or route):
+
+```sh
+# Build on the independent executor, never the source-only Mac:
+cargo test --locked --offline -p khor-network --features p2p --lib --no-run
+cc -shared -fPIC -O2 -Wall -Wextra -Werror tests/recovery/udp_gate.c -ldl -o PRIVATE_UDP_GATE
+python3 -BS tests/network/isolated_prefix_test.py
+# NETWORK_LIB_TEST_BIN is the exact executable reported by --no-run above.
+python3 -BS tests/network/isolated_prefix.py --network-test-bin NETWORK_LIB_TEST_BIN --gate PRIVATE_UDP_GATE --change native-dual --case v4-v6 --root NEW_DUAL_V4_V6_ROOT
+python3 -BS tests/network/isolated_prefix.py --network-test-bin NETWORK_LIB_TEST_BIN --gate PRIVATE_UDP_GATE --change native-dual --case v6-v4 --root NEW_DUAL_V6_V4_ROOT
+python3 -BS tests/network/isolated_prefix.py --network-test-bin NETWORK_LIB_TEST_BIN --gate PRIVATE_UDP_GATE --change native-dual --case no-path --root NEW_DUAL_NO_PATH_ROOT
+```
+
+Keep all three unfiltered receipts and the original single-family/loopback cases,
+source/build/features and interposer hashes. Run the ordinary network lib tests
+with both `p2p` and `peer-relay` independently to preserve existing policy coverage.
+No automatic CI or product gate changes are made.
+
+Scope is `isolated_native_authenticated_network_stream`: this **does not prove
+PTY, Host grant/revocation, original terminal Input/receipt or mobile routing**.
+The network exchange's permission callback guards recovery, not ordinary Host
+business authorization, so no local callback is presented as a revoked-grant
+proof. The prior PTY/authorization matrix supplies its own separate evidence.
+This first dual increment changes family availability, not source address pairs
+simultaneously; simultaneous renumbering, physical multihoming and NAT64 remain
+unmeasured. Two independent single-stack connections never count as this proof.
+
+
+### Dual-family timeout diagnosis (strict failure retained)
+
+The first Turing run passed `no-path` but failed both positive cases: `v4-v6`
+at `first_direct_business`, `v6-v4` at `changed_family_business`. Thus both failed
+when a real response had to use v4. This is evidence to investigate, not an accepted
+migration result. Mode5 affects **both** endpoints because the interposer is loaded
+in their one test process; it drops every UDP datagram of the selected semantic
+destination family. No local interface or route is removed. The bootstrap can
+therefore leave an already selected v6 path blackholed while v4 is merely open.
+An open PathList entry is not a new reachability/response guarantee.
+
+The pinned default `BiasedRttPathSelector` gives v6 a 3ms RTT advantage and requires
+5ms improvement for a same-tier switch. Its decision uses RTT rather than loss
+counts. This is a plausible explanation for asymmetric v4 failure, not a proven
+root cause; path lifecycle/selection and actual bidirectional counters must be
+compared against the candidate dependency version (#770). No selector, transport,
+five-second deadline or required result is changed in this diagnostic increment.
+
+Private `network.stdout` now includes bounded numeric-only `G6_DUAL_TRACE` and
+`G6_DUAL_SERVER` records. All clocks share one monotonic epoch initialized before
+fixture startup. Trace phase codes: 0 setup, 1 bootstrap, 2 simultaneous paths,
+3 Relay closed, 4 first direct request, 5 changed-family/no-path request,
+6 after business completion. Event
+codes: 1 request call, 2 periodic snapshot, 3 exchange completion, 4 selected-path
+check completion, 5 phase boundary. `request_calls` counts application calls,
+not proven wire transmission; `application_received` and `held_dispatches` are
+actual server-side counters. Server events 1/2 mean received/finished reply.
+
+Each path row is `[family, open_count, selected_count, udp_rx_datagrams,
+udp_tx_datagrams, quic_lost_packets, min_rtt_us, max_rtt_us]`, with family0 meaning
+Relay. There are always three aggregate rows (0/4/6), no per-path identifier or
+address. Zero open_count distinguishes a disappeared path from a present path
+with zero traffic. Caller snapshots every 250ms run only inside the existing
+single request deadline, without new tasks, requests, retained payloads or extra
+waiting. All new records share one fixed 128-record memory buffer and flush only
+after business and owned cleanup; overflow is an explicit numeric counter. No
+request-time diagnostic file reads/writes are introduced on NFS. Mode is the last
+mode written by this test; `dropped_at_last_read` is explicitly a cached counter,
+refreshed by existing phase-boundary checks and once after business (phase6).
+Server snapshots occur only at actual existing request receipt/reply; no diagnostic
+connection survives that stream handler.
+
+`G6_DUAL_FAILURE` reports only numeric phase, part (0 setup, 1 exchange, 2 selected
+path, 3 simultaneous paths), and whether the original error is typed `Elapsed`.
+The original error still propagates. In the expected `no-path` case, phase5/part1
+Elapsed is required and followed by the normal passing result; a marker alone is
+never a pass. Examine whether v4 receives fresh packets, whether the selected v6
+path remains open and accumulates losses, and whether the original request
+actually reached the server before deciding a product or prerequisite cause.
+The controller uses Python3.8-compatible byte slicing for the exact result marker.
+
+
+### Separate native-monitor recovery with Relay retained
+
+The original three compound-loss scenarios and their strict failures remain
+unchanged. The following three **additional** enums use the production public
+`exchange_until(..., monitor=true, ...)` recovery on the original connection and
+original stream, without replaying application bytes. The controlled local Relay
+remains running. They do not require two IP paths to stay open: the locked native
+`apply_selected_path` deliberately closes redundant IP paths on the client.
+
+- `monitor-v4-v6`: before Endpoint creation block v6; bootstrap once, await the
+  actual selected v4 path at both ends of the original authenticated connection,
+  then one real direct warm-up request. Unblock v6 and
+  block v4 before one original monitored request.
+- `monitor-v6-v4`: the reverse, starting with v4 blocked.
+- `monitor-relay`: the same real initial v4 business, then block **all UDP** while
+  keeping the local Relay. A successful exact reply is physically Relay-carried;
+  this is not evidence of IP migration.
+
+The readiness barrier observes both original native connection handles within
+one existing five-second warm-up deadline before taking the STREAM baseline or
+releasing the held reply. It reads path updates only: no application requests,
+probes, endpoint recreation, deadline extension, or fallback are added. If either
+end cannot select the required family in that deadline, preparation still fails.
+This matters because selection is endpoint-local: a caller may already select
+IPv6 while its peer still has only Relay selected. The earlier 2026-12-29
+`both38c` evidence retained that asymmetry and correctly failed the unchanged
+exclusive-STREAM criterion; adjacent `both38b`/`both38d` had both ends on IPv6 at
+warm-up and passed that preparation. This fixture correction alone establishes
+no production recovery defect and makes no claim that later fault recovery
+passes; the original real-business and exclusion assertions remain authoritative.
+Numeric-only readiness records use server event 3 and caller phase 7 event 6.
+
+Initial direct evidence requires the desired family selected, actual new received
+QUIC STREAM frames on it, **no new Relay STREAM frames**, unchanged Relay path
+identities (internal comparison only), and the server's original request/reply
+acknowledgement. Warm-up consumes one existing `held` request; exactly three
+application requests total (bootstrap, warm-up, post-fault), one held dispatch,
+unchanged peer/connection and zero authenticated redials/isolated channels are
+required. No extra Shell or application retry is created. The existing permission
+callback stays within this network fixture's existing authority model; this still
+does not exercise or replace Host grants/revocation or PTY checks.
+
+Native recovery may validate another path, use Relay, or both. For the two family
+cases, successful reply is deliberately reported as `business_carrier:
+mixed_or_unknown`, with `target_ip_delivery_proven:false`. Per-family aggregate
+`frame_rx.stream` snapshots before/after the monitored exchange are evidence for
+investigation, **not** a per-stream receive-path API or proof of a particular
+reply's IP family. A selected target family alone never upgrades this result.
+The all-UDP-blocked control reports `relay` because an IP reply cannot pass its
+actual physical gate. Missing initial direct evidence, native failure, an early
+Unresponsive outcome, late reply or wrong receive count remains a failed run;
+there is no skip, retry, enlarged budget or acceptance of a business refusal.
+
+Phase7 is direct warm-up, phase8 the original monitored request; their deadline
+includes all native preparation and permission callbacks. The warm-up's ACK wait
+shares its original five-second deadline. Fault timing starts before the gate
+mode write, and the one monitored request has only its original five seconds.
+
+With the same independently rebuilt network lib-test executable and gate:
+
+```sh
+python3 -BS tests/network/isolated_prefix.py --network-test-bin NETWORK_LIB_TEST_BIN --gate PRIVATE_UDP_GATE --change native-dual --case monitor-v4-v6 --root NEW_MONITOR_V4_V6_ROOT
+python3 -BS tests/network/isolated_prefix.py --network-test-bin NETWORK_LIB_TEST_BIN --gate PRIVATE_UDP_GATE --change native-dual --case monitor-v6-v4 --root NEW_MONITOR_V6_V4_ROOT
+python3 -BS tests/network/isolated_prefix.py --network-test-bin NETWORK_LIB_TEST_BIN --gate PRIVATE_UDP_GATE --change native-dual --case monitor-relay --root NEW_MONITOR_RELAY_ROOT
+```
+
+Retain all six dual results separately, including the original compound-loss red
+samples. These new scopes prove monitored original-stream recovery if they pass;
+they do not complete the stricter target-IP migration obligation or NAT64.

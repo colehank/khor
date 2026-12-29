@@ -21,13 +21,17 @@ impl Client {
         client: TerminalClient,
         _endpoint: Arc<DirectEndpoint>,
         _plan: Option<serde_json::Value>,
+        _read_choice: bool,
     ) -> Result<Self> {
         #[cfg(feature = "peer-relay")]
         if let Some(value) = _plan {
-            return Ok(Self::Fallback(Box::new(client.with_single_peer_fallback(
-                _endpoint,
-                serde_json::from_value(value)?,
-            )?)));
+            let fallback =
+                client.with_single_peer_fallback(_endpoint, serde_json::from_value(value)?)?;
+            return Ok(Self::Fallback(Box::new(if _read_choice {
+                fallback.with_foreground_read_choice()
+            } else {
+                fallback
+            })));
         }
         Ok(Self::Native(client))
     }
@@ -66,24 +70,23 @@ impl Client {
             Self::Fallback(c) => c.keep_alive_at(),
         }
     }
-    pub async fn keep_alive(&mut self) -> Result<bool> {
+    pub async fn keep_alive_with_ack(&mut self, ack: &khor_host::peer::RequestAck) -> Result<bool> {
         match self {
-            Self::Native(c) => c.keep_alive().await,
+            Self::Native(c) => c.keep_alive_with_ack(ack).await,
             #[cfg(feature = "peer-relay")]
-            Self::Fallback(c) => c.keep_alive().await,
+            Self::Fallback(c) => c.keep_alive_with_ack(ack).await,
         }
     }
-    pub async fn act(&mut self, action: Action, foreground: bool) -> Result<Reply> {
+    pub async fn act_before(
+        &mut self,
+        action: Action,
+        foreground: bool,
+        deadline: std::time::Instant,
+    ) -> Result<Reply> {
         match self {
-            Self::Native(c) => {
-                if foreground {
-                    c.act_foreground(action).await
-                } else {
-                    c.act(action).await
-                }
-            }
+            Self::Native(c) => c.act_before(action, foreground, deadline).await,
             #[cfg(feature = "peer-relay")]
-            Self::Fallback(c) => c.act_foreground(action).await,
+            Self::Fallback(c) => c.act_before(action, deadline).await,
         }
     }
     pub async fn close(self) -> Result<()> {

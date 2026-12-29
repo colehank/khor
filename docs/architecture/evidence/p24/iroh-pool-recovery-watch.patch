@@ -1,0 +1,7 @@
+diff --git a/src/socket.rs b/src/socket.rs
+index e1f6e83ae..79d4d8981 100644
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -1681 +1681 @@ impl Actor {
+-            .as_ref()
++            .as_mut()

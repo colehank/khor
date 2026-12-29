@@ -48,6 +48,19 @@ static int should_drop(int fd,const struct msghdr *msg) {
     int type=0;socklen_t size=sizeof(type);
     if(getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&size) || type!=SOCK_DGRAM)return 0;
     if(mode==1)return 1;
+    // Opt-in native dual-stack fixture: semantic destination family only.
+    // Mode 5 is never selected by existing mode 0/1/2/3/4 files.
+    if((mode&65535)==5) {
+        uint64_t family=mode>>16;
+        if(family!=4 && family!=6)_exit(93);
+        const struct sockaddr *address=msg->msg_name;
+        if(!address)return 0;
+        int actual=0;
+        if(address->sa_family==AF_INET && msg->msg_namelen>=sizeof(struct sockaddr_in))actual=4;
+        else if(address->sa_family==AF_INET6 && msg->msg_namelen>=sizeof(struct sockaddr_in6))
+            actual=IN6_IS_ADDR_V4MAPPED(&((const struct sockaddr_in6 *)address)->sin6_addr) ? 4 : 6;
+        return actual==(int)family;
+    }
     // Destination-specific loss for the isolated single-fallback fixture.
     // The middle's distinct explicit UDP port remains reachable.
     if((mode&65535)==4) {
@@ -113,7 +126,8 @@ ssize_t sendmsg(int fd,const struct msghdr *msg,int flags) {
     return real_sendmsg(fd,msg,flags);
 }
 int sendmmsg(int fd,struct mmsghdr *msgs,unsigned int count,int flags) {
-    if(gate && (atomic_load_explicit(&gate->blocked,memory_order_acquire)&65535)==4) {
+    uint64_t selected=gate ? atomic_load_explicit(&gate->blocked,memory_order_acquire)&65535 : 0;
+    if(selected==4 || selected==5) {
         for(unsigned int i=0;i<count;i++) {
             if(dropped(fd,&msgs[i].msg_hdr))msgs[i].msg_len=(unsigned int)length(&msgs[i].msg_hdr);
             else {

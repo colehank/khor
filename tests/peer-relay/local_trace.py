@@ -21,10 +21,10 @@ def refusal_rows(data, origin):
 
 
 class LocalTrace:
-    def __init__(self, stream, limit=128*1024, *, timeline=None, origin=None):
+    def __init__(self, stream, limit=128*1024, observer=None, *, timeline=None, origin=None):
         self.timeline=timeline;self.origin=origin
-        self.stream=stream;self.limit=limit;self.data=bytearray();self.closed=False;self.error=None
-        self.events=[];self.pending=b'';self.offset=0
+        self.stream=stream;self.limit=limit;self.observer=observer;self.data=bytearray();self.closed=False;self.error=None
+        self.events=[];self.lifecycle_observations=[];self.lifecycle_incomplete=False;self.pending=b'';self.offset=0
         self.changed=threading.Condition()
         self.reader=threading.Thread(target=self._read,daemon=True);self.reader.start()
 
@@ -41,6 +41,7 @@ class LocalTrace:
                         line,self.pending=self.pending.split(b'\n',1)
                         try:value=json.loads(line)
                         except (ValueError,UnicodeDecodeError):
+                            if b'terminal_via_lifecycle' in line:self.lifecycle_incomplete=True
                             if any(key in line for key in (b'peer_fallback',b'business_handoff',b'business_recovery',b'peer_candidate')):
                                 raise ValueError('malformed local diagnostic event')
                             value={}
@@ -59,6 +60,15 @@ class LocalTrace:
                                 if failure not in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy'):raise ValueError('unknown server observation failure')
                                 event={'target_terminal_check':'server_terminal_check_returned','target_ready':'server_target_ready_returned'}.get(check,'server_check_returned')
                                 self.timeline.emit(event,self.origin,failure or 'ok')
+                        lifecycle=value.get('terminal_via_lifecycle') if isinstance(value,dict) else None
+                        if isinstance(lifecycle,dict):
+                            if lifecycle.get('incomplete') is True or len(self.lifecycle_observations)>=64:self.lifecycle_incomplete=True
+                            elif (set(lifecycle)=={'stage','operation','error_class','elapsed_us'} and type(lifecycle['elapsed_us']) is int and lifecycle['elapsed_us']>=0
+                                  and lifecycle['stage'] in {'action_started','action_reply','action_failed','response_published','carrier_close_started','carrier_close_finished','endpoint_close_started','endpoint_close_finished'}
+                                  and lifecycle['operation'] in {'none','attach','read','input','receipt','detach','write_ready','keep_alive'}
+                                  and lifecycle['error_class'] in {None,'deadline','operation_failed'}):
+                                self.lifecycle_observations.append(dict(lifecycle,observed_at=time.monotonic()))
+                            else:self.lifecycle_incomplete=True
                         stage=value.get('peer_fallback',{}).get('stage') if isinstance(value,dict) else None
                         candidate=value.get('peer_candidate') if isinstance(value,dict) else None
                         if isinstance(candidate,dict):
@@ -75,6 +85,7 @@ class LocalTrace:
                         if stage in ('candidate_ready','restored_original_binding','handoff_decided','ip_retired'):
                             if self.timeline is not None:self.timeline.emit('binding_restored' if stage=='restored_original_binding' else stage)
                             self.events.append(dict(offset=self.offset,stage=stage,at=time.monotonic()))
+                        if self.observer is not None:self.observer(value,self.offset)
                         self.offset+=len(line)+1
                     self.changed.notify_all()
         except Exception as error:

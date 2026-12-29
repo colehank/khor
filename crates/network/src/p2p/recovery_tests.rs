@@ -1,5 +1,10 @@
 //! Deterministic races over real QUIC streams, without transport fault guesses.
+#[cfg(target_os = "linux")]
+mod single_relay_cause;
+
 use super::*;
+mod dual_pool;
+mod dual_stack;
 use iroh_relay::server::{
     Access, AccessControl, ClientRequest, RelayConfig, RelayUrls, Server, ServerConfig,
 };
@@ -50,6 +55,7 @@ impl AccessControl for Registrations {
 struct Fixture {
     _directory: tempfile::TempDir,
     relay: Server,
+    extra_relays: Vec<Server>,
     registrations: Arc<Registrations>,
     caller: DirectEndpoint,
     serving: Arc<DirectEndpoint>,
@@ -57,6 +63,8 @@ struct Fixture {
     held: Arc<Notify>,
     delivered: Arc<Notify>,
     dispatches: Arc<AtomicU64>,
+    received: Arc<AtomicU64>,
+    server_connection: Arc<std::sync::Mutex<Option<iroh::endpoint::Connection>>>,
 }
 
 impl Fixture {
@@ -74,6 +82,14 @@ impl Fixture {
         strict_server: bool,
         events: bool,
     ) -> Result<(Self, OpenedConnection)> {
+        Self::start_events_pool(mode, strict_server, events, false).await
+    }
+    async fn start_events_pool(
+        mode: &str,
+        strict_server: bool,
+        events: bool,
+        pool: bool,
+    ) -> Result<(Self, OpenedConnection)> {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
@@ -87,6 +103,19 @@ impl Fixture {
         let mut config = ServerConfig::default();
         config.relay = Some(relay);
         let relay = Server::spawn(config).await?;
+        let mut extra_relays = Vec::new();
+        let mut urls = vec![url.clone()];
+        if pool {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            let second = format!("http://{}/", listener.local_addr()?);
+            let mut relay_config = RelayConfig::from_http_listener(listener)?;
+            relay_config.relay_urls = Some(RelayUrls::new([second.parse()?])?);
+            relay_config.access = registrations.clone();
+            let mut config = ServerConfig::default();
+            config.relay = Some(relay_config);
+            extra_relays.push(Server::spawn(config).await?);
+            urls.push(second);
+        }
         let profile = directory.path().join("network.json");
         let load = |mode| -> Result<NetworkConfig> {
             std::fs::write(
@@ -98,7 +127,20 @@ impl Fixture {
             std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o600))?;
             NetworkConfig::load(&profile)
         };
-        let config = if mode == "native_auto_direct_relay" {
+        let config = if pool {
+            std::fs::write(
+                &profile,
+                serde_json::to_vec(&serde_json::json!({
+                    "mode":"infrastructure_v1", "enabled":true,
+                    "source":{"kind":"self_hosted_auto_pool", "selection":"automatic",
+                        "relays":urls.iter().map(|url|serde_json::json!({"relay_url":url})).collect::<Vec<_>>()}
+                }))?,
+            )?;
+            std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o600))?;
+            let config = NetworkConfig::load(&profile)?;
+            assert!(config.relay_pool() && config.relay_map().is_some_and(|map| map.len() == 2));
+            config
+        } else if mode == "native_auto_direct_relay" {
             NetworkConfig::native_auto_fixture(&url)?
         } else {
             load(mode)?
@@ -136,14 +178,20 @@ impl Fixture {
                 TERMINAL_ALPN.to_vec(),
             ]);
         }
+        let server_connection = Arc::new(std::sync::Mutex::new(None));
         let held = Arc::new(Notify::new());
         let delivered = Arc::new(Notify::new());
         let dispatches = Arc::new(AtomicU64::new(0));
+        let received = Arc::new(AtomicU64::new(0));
+        let dual_trace =
+            mode == "native_auto_direct_relay" && std::env::var_os("KHOR_G6_DUAL_CASE").is_some();
         let task = {
             let serving = serving.clone();
+            let server_connection = server_connection.clone();
             let held = held.clone();
             let delivered = delivered.clone();
             let dispatches = dispatches.clone();
+            let received = received.clone();
             tokio::spawn(async move {
                 let mut connections = tokio::task::JoinSet::new();
                 while let Some(incoming) = serving.incoming().await {
@@ -152,10 +200,22 @@ impl Fixture {
                     let held = held.clone();
                     let delivered = delivered.clone();
                     let dispatches = dispatches.clone();
+                    let received = received.clone();
+                    let server_connection = server_connection.clone();
                     connections.spawn(async move {
                         let Ok(connection) = DirectEndpoint::handshake(incoming).await else {
                             return;
                         };
+                        if dual_trace {
+                            let mut original = server_connection
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            // Keep the first accepted native handle. A later
+                            // connection must never stand in for the original.
+                            if original.is_none() {
+                                *original = Some(connection.clone());
+                            }
+                        }
                         let mut streams = tokio::task::JoinSet::new();
                         while let Ok((mut send, mut recv)) = connection.accept_bi().await {
                             while streams.try_join_next().is_some() {}
@@ -163,9 +223,15 @@ impl Fixture {
                             let held = held.clone();
                             let delivered = delivered.clone();
                             let dispatches = dispatches.clone();
+                            let received = received.clone();
+                            let diagnostic_connection = dual_trace.then(|| connection.clone());
                             streams.spawn(async move {
                                 let result: Result<()> = async {
                                     let bytes = recv.read_to_end(128).await?;
+                                    let count = received.fetch_add(1, Ordering::AcqRel) + 1;
+                                    if let Some(connection) = &diagnostic_connection {
+                                        dual_stack::server_sample(connection, 1, count);
+                                    }
                                     if bytes == b"held" {
                                         dispatches.fetch_add(1, Ordering::Release);
                                         held.notified().await;
@@ -173,6 +239,9 @@ impl Fixture {
                                     send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
                                     send.write_all(&bytes).await?;
                                     send.finish()?;
+                                    if let Some(connection) = &diagnostic_connection {
+                                        dual_stack::server_sample(connection, 2, count);
+                                    }
                                     if bytes == b"held" {
                                         assert!(
                                             tokio::time::timeout(
@@ -209,6 +278,7 @@ impl Fixture {
         let fixture = Self {
             _directory: directory,
             relay,
+            extra_relays,
             registrations,
             caller,
             serving,
@@ -216,6 +286,8 @@ impl Fixture {
             held,
             delivered,
             dispatches,
+            received,
+            server_connection,
         };
         Ok((fixture, connection))
     }
@@ -225,8 +297,14 @@ impl Fixture {
         self.caller.close().await;
         self.serving.close().await;
         self.task.await?;
-        self.relay.shutdown().await?;
-        Ok(())
+        let mut result: Result<()> = self.relay.shutdown().await.map_err(Into::into);
+        for relay in self.extra_relays {
+            let shutdown = relay.shutdown().await.map_err(Into::into);
+            if result.is_ok() {
+                result = shutdown;
+            }
+        }
+        result
     }
 }
 

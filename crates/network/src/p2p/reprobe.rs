@@ -37,7 +37,7 @@ impl OpenedConnection {
             return;
         }
         let carrier=self.connection.paths().iter().find_map(|path| {
-            (path.is_selected() && matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if Some(url)==self.config.relay_url()))
+            (path.is_selected() && matches!(path.remote_addr(),iroh::TransportAddr::Relay(url) if self.config.allows_relay(url)))
                 .then_some(path.id())
         });
         let Some(carrier) = carrier else {

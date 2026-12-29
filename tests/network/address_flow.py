@@ -1,4 +1,4 @@
-"""QA-only opaque UDP forwarding between fixed owned loopback sockets."""
+"""QA-only opaque UDP core; AddressFlow remains a literal-loopback-only entry."""
 import ipaddress
 import select
 import socket
@@ -14,34 +14,39 @@ def loopback(address, family):
     return host,port
 
 
-class AddressFlow:
-    """One fixed client/target, two prebound egresses; no inspection or queues."""
-    def __init__(self,family,client,target,*,second_host=None):
-        assert family in (socket.AF_INET,socket.AF_INET6)
-        self.family=family
-        self.client=loopback(client,family);self.target=loopback(target,family)
+def _bind_routes(family,base,hosts,*,same_port=False):
+    sockets=[];reservations=[]
+    try:
+        shared=0
+        for index,host in enumerate((base,*hosts)):
+            owned=socket.socket(family,socket.SOCK_DGRAM);sockets.append(owned)
+            if family==socket.AF_INET6:owned.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
+            port=0
+            if index and same_port:
+                if not shared:
+                    held=socket.socket(family,socket.SOCK_DGRAM);reservations.append(held)
+                    if family==socket.AF_INET6:held.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
+                    held.bind((base,0));shared=held.getsockname()[1]
+                port=shared
+            elif index and host!=base:
+                held=socket.socket(family,socket.SOCK_DGRAM);reservations.append(held)
+                if family==socket.AF_INET6:held.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
+                held.bind((base,0));port=held.getsockname()[1]
+            owned.bind((host,port));owned.setblocking(False)
+        return sockets,reservations
+    except BaseException:
+        for owned in sockets+reservations:owned.close()
+        raise
+
+
+class _Forwarder:
+    """Common opaque forwarding after a wrapper has validated/bound its sockets."""
+    def _start(self,family,client,target,sockets,reservations):
+        self.family=family;self.client=client;self.target=target
         self.lock=threading.Lock();self.closed=threading.Event();self.errors=[]
         self.active=0;self.blocked=False
         self.counts=[dict(sent=0,received=0,retired=0) for _ in range(2)]
-        self.foreign=0;self.discarded=0;self.sockets=[];self.reservations=[]
-        host='127.0.0.1' if family==socket.AF_INET else '::1'
-        hosts=[host,host if second_host is None else second_host]
-        loopback((hosts[1],1),family)
-        try:
-            for host in [hosts[0],*hosts]:
-                owned=socket.socket(family,socket.SOCK_DGRAM);self.sockets.append(owned)
-                if family==socket.AF_INET6:owned.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
-                port=0
-                if host!=hosts[0]:
-                    # Hold this numeric port on the native endpoint's loopback
-                    # address too: a port-only bypass gate must not hit the new
-                    # route because an unrelated native port was reused.
-                    held=socket.socket(family,socket.SOCK_DGRAM);self.reservations.append(held)
-                    held.bind((hosts[0],0));port=held.getsockname()[1]
-                owned.bind((host,port));owned.setblocking(False)
-        except BaseException:
-            for owned in self.sockets+self.reservations:owned.close()
-            raise
+        self.foreign=0;self.discarded=0;self.sockets=sockets;self.reservations=reservations
         self.front,*self.routes=self.sockets
         self.thread=threading.Thread(target=self._run,daemon=True);self.thread.start()
 
@@ -96,6 +101,18 @@ class AddressFlow:
         assert not self.thread.is_alive(),'owned forwarding thread did not stop'
         for owned in self.sockets+self.reservations:owned.close()
         assert not self.errors,'owned forwarding failed'
+
+
+class AddressFlow(_Forwarder):
+    """Original loopback-only entry. No documentation/private address opt-in."""
+    def __init__(self,family,client,target,*,second_host=None):
+        assert family in (socket.AF_INET,socket.AF_INET6)
+        client=loopback(client,family);target=loopback(target,family)
+        host='127.0.0.1' if family==socket.AF_INET else '::1'
+        hosts=[host,host if second_host is None else second_host]
+        loopback((hosts[1],1),family)
+        sockets,reservations=_bind_routes(family,host,hosts)
+        self._start(family,client,target,sockets,reservations)
 
 
 def migration_proof(before,after,*,blackhole=False):

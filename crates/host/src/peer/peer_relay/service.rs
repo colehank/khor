@@ -6,6 +6,7 @@ use std::{
 
 mod check_io;
 mod clock;
+pub(in crate::peer) mod read_lease;
 
 // A draining admission worker must retain both locks. Otherwise the admin
 // process could mistake orderly shutdown for a legacy gateway.
@@ -47,10 +48,12 @@ pub(in crate::peer) struct Proof {
     epoch: String,
     terminal_grant: String,
     deadline: Instant,
+    candidate: read_lease::CandidateLease,
     live: Arc<AtomicBool>,
 }
 #[derive(Clone)]
 pub(in crate::peer) struct Enforcement {
+    read_candidate_leases: bool,
     proof: Arc<Proof>,
     clock: Arc<clock::Guard>,
 }
@@ -67,6 +70,43 @@ impl Enforcement {
     pub(in crate::peer) fn check_terminal(&self, id: &str) -> Result<()> {
         self.proof.check_terminal(id)
     }
+    pub(in crate::peer) fn candidate_request(
+        &self,
+        connection: usize,
+        scope: &terminal::Scope,
+        grant: &str,
+        action: &terminal::Action,
+        requested: Option<u64>,
+    ) -> Result<Option<read_lease::Ack>> {
+        if requested.is_some() && !self.read_candidate_leases {
+            return error("read candidate lease unsupported");
+        }
+        self.proof.candidate.request(
+            connection,
+            scope,
+            grant,
+            action,
+            requested,
+            self.proof.deadline,
+        )
+    }
+    pub(in crate::peer) fn publish_candidate(
+        &self,
+        connection: usize,
+        scope: &terminal::Scope,
+        grant: &str,
+        requested: Option<u64>,
+        publish_view: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<read_lease::Ack>> {
+        self.proof.candidate.publish(
+            connection,
+            scope,
+            grant,
+            requested,
+            self.proof.deadline,
+            publish_view,
+        )
+    }
 }
 impl Proof {
     pub(super) fn check(
@@ -78,6 +118,10 @@ impl Proof {
     ) -> Result<()> {
         if !self.live.load(Ordering::Acquire)
             || Instant::now() >= self.deadline
+            || self
+                .candidate
+                .until()
+                .is_some_and(|until| Instant::now() >= until)
             || peer.to_string() != self.scope.source
             || scope.session != self.scope.session
             || scope.generation != self.scope.generation
@@ -156,6 +200,20 @@ impl PeerHost {
             clock,
         }));
         Ok(self)
+    }
+
+    /// Accept explicitly negotiated short readonly carriers on this target instance.
+    /// This grants no access and performs no work until an authorized Attach.
+    /// Source-side foreground selection remains a separate explicit opt-in.
+    pub fn with_read_candidate_leases(mut self) -> Result<Self> {
+        if self.forwarding.is_none() || self.terminal.is_none() {
+            return error("read candidate leases require an explicit terminal relay target");
+        }
+        self.read_candidate_leases = true;
+        Ok(self)
+    }
+    pub(in crate::peer) fn read_candidate_leases_enabled(&self) -> bool {
+        self.read_candidate_leases && self.forwarding.is_some() && self.terminal.is_some()
     }
 
     fn edit_forwarding<T>(&self, edit: impl FnOnce(&mut PairRecord) -> Result<T>) -> Result<T> {
@@ -338,7 +396,11 @@ impl PeerHost {
         Ok(())
     }
     pub(in crate::peer) fn forward_deadline(&self) -> Option<Instant> {
-        self.forward_context.as_ref().map(|p| p.deadline)
+        self.forward_context.as_ref().map(|p| {
+            p.candidate
+                .until()
+                .map_or(p.deadline, |until| until.min(p.deadline))
+        })
     }
     pub(in crate::peer) fn forward_enforcement(&self) -> Result<Option<Enforcement>> {
         let Some(proof) = &self.forward_context else {
@@ -351,6 +413,7 @@ impl PeerHost {
         Ok(Some(Enforcement {
             proof: proof.clone(),
             clock: gateway.clock.clone(),
+            read_candidate_leases: self.read_candidate_leases_enabled(),
         }))
     }
     pub(in crate::peer) fn check_forward_scope(
@@ -406,6 +469,30 @@ pub use wire::RelayedTerminal;
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn read_candidate_policy_is_explicit_instance_local_and_terminal_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let host = PeerHost::initialize(&directory.path().join("peer")).unwrap();
+        assert!(!host.read_candidate_leases_enabled());
+        assert!(host.clone().with_read_candidate_leases().is_err());
+        let host = host.with_peer_relay().unwrap();
+        assert!(host.clone().with_read_candidate_leases().is_err());
+        let runtime = directory.path().join("runtime");
+        PrivateStore::initialize(&runtime).unwrap();
+        let target = host.with_terminal(&runtime).unwrap();
+        assert!(!target.read_candidate_leases_enabled());
+        let ordinary = target.clone();
+        let enabled = target.with_read_candidate_leases().unwrap();
+        assert!(enabled.read_candidate_leases_enabled());
+        assert!(enabled.clone().read_candidate_leases_enabled());
+        assert!(!ordinary.read_candidate_leases_enabled());
+        assert!(
+            enabled
+                .with_read_candidate_leases()
+                .unwrap()
+                .read_candidate_leases_enabled()
+        );
+    }
     #[test]
     fn wake_requires_new_epoch_without_restarting_gateway_or_pairing() {
         let directory = tempfile::tempdir().unwrap();

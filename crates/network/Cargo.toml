@@ -10,7 +10,9 @@ workspace = true
 
 [features]
 p2p = ["dep:khor-private-files", "dep:iroh", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rustix", "dep:getrandom", "dep:zeroize"]
-peer-relay = ["p2p", "iroh/unstable-custom-transports", "tokio/io-util", "dep:iroh-base", "dep:n0-watcher", "dep:noq-udp"]
+carrier = ["p2p", "iroh/unstable-custom-transports", "tokio/io-util", "dep:iroh-base", "dep:n0-watcher", "dep:noq-udp"]
+peer-relay = ["carrier"]
+ssh-carrier = ["carrier"]
 
 [dependencies]
 iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "fast-apple-datapath", "unstable-net-report"], optional = true }
@@ -30,6 +32,7 @@ rustix = { version = "1", features = ["fs", "process"], optional = true }
 khor-private-files = { package = "khor-protocol", path = "../protocol", optional = true, default-features = false }
 
 [dev-dependencies]
+futures-lite = "=2.7.0"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "test-util"] }
 

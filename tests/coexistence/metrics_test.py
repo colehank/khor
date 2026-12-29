@@ -42,7 +42,7 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(result['cpu_percent_one_core'],25)
         self.assertEqual(result['sampled_peak_pss_kib'],123)
         self.assertFalse(resource_summary([row,dict(end,start_ticks=2)],100,2)['observed'])
-        self.assertIsNone(resource_summary([row],100,1)['sampled_peak_pss_kib'])
+        self.assertIsNone(resource_summary([row,row],100,1)['sampled_peak_pss_kib'])
 
     def test_effect_command_and_rpc_are_single_line(self):
         tree=ast.parse(Path(__file__).with_name('verify.py').read_text())
@@ -310,6 +310,17 @@ class CancellationControls(unittest.TestCase):
             self.assertEqual(raised.exception.check,'cancel_worker_failed' if failed else 'cancel_no_active')
             self.assertFalse(process.send_signal.called)
             self.assertFalse(bulk.stop.is_set())
+
+
+class StrictResources(unittest.TestCase):
+    def test_missing_middle_sample_is_invalid(self):
+        row=dict(start_ticks=1,cpu_ticks=2,pss_kib=3,fd_count=4,threads=1)
+        self.assertFalse(resource_summary([row,None,row],100,1)['observed'])
+
+    def test_negative_cpu_and_invalid_duration_are_invalid(self):
+        row=dict(start_ticks=1,cpu_ticks=2,pss_kib=3,fd_count=4,threads=1)
+        for rows,elapsed in (([row,dict(row,cpu_ticks=1)],1),([row,row],0),([row,row],float('nan'))):
+            self.assertFalse(resource_summary(rows,100,elapsed)['observed'])
 
 
 if __name__=='__main__':unittest.main()

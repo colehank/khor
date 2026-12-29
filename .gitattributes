@@ -2,3 +2,5 @@
 /vendor/iroh/** -text
 third_party/** -text
 docs/architecture/evidence/**/*.patch -text
+
+/vendor/noq-proto/** -text

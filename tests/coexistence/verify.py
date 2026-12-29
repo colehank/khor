@@ -146,6 +146,50 @@ class Bulk:
         self.counters()
 
 
+def controlled_cancel(command, evidence):
+    """Linux-only client-output backpressure; no claim about remote work."""
+    import array
+    import fcntl
+    import termios
+    read_fd,write_fd=os.pipe()
+    child=None
+    evidence.update(mode='controlled_client_output_backpressure',signal_attempts=0,passed=False)
+    try:
+        fcntl.fcntl(write_fd,fcntl.F_SETPIPE_SZ,4096)
+        capacity=fcntl.fcntl(write_fd,fcntl.F_GETPIPE_SZ)
+        assert capacity==4096, 'private pipe capacity mismatch'
+        child=subprocess.Popen(command,stdout=write_fd,stderr=subprocess.DEVNULL)
+        os.close(write_fd);write_fd=None
+        deadline=time.monotonic()+5
+        while True:
+            pending=array.array('i',[0])
+            fcntl.ioctl(read_fd,termios.FIONREAD,pending,True)
+            state=proc(child.pid)
+            waiting=Path('/proc',str(child.pid),'wchan').read_text().strip()
+            assert child.poll() is None, 'controlled request completed before cancellation'
+            if pending[0]==capacity and state and state['state']=='S' and waiting=='pipe_write':break
+            assert time.monotonic()<deadline, 'controlled output backpressure deadline'
+            time.sleep(.001)
+        evidence.update(pipe_capacity=capacity,pending_reply_bytes=pending[0],waiting_state=state['state'],wait_channel=waiting,owned_start_ticks=state['start_ticks'])
+        at=time.monotonic()
+        evidence['signal_attempts']=1
+        child.send_signal(signal.SIGINT)  # Exactly one signal; never reselect.
+        child.wait(timeout=5)
+        evidence['returncode']=child.returncode
+        assert child.returncode==-signal.SIGINT, 'controlled request did not exit by SIGINT'
+        evidence['passed']=True
+        evidence.update(dict(mode='controlled_client_output_backpressure',pipe_capacity=capacity,
+                    pending_reply_bytes=pending[0],waiting_state=state['state'],wait_channel=waiting,
+                    signal_attempts=1,returncode=child.returncode,client_exit_ms=(time.monotonic()-at)*1000,
+                    remote_completion=None,remote_completion_reason='reply_already_started_not_remote_abort_proof'))
+        return evidence
+    finally:
+        os.close(read_fd)
+        if write_fd is not None:os.close(write_fd)
+        if child is not None and child.poll() is None:
+            child.kill();child.wait(timeout=5)
+
+
 def rpc(client, action, deadline):
     client.stdin.write(json.dumps(action)+'\n'); client.stdin.flush()
     left = deadline-time.monotonic()
@@ -159,11 +203,11 @@ def verify(args):
     root, bins = args.root, args.bins
     route, peer = bins/'khor-route', bins/'khor-peer'
     result = dict(passed=False,functional_passed=False, source_commit_declared=args.source_commit, storage_label_declared=args.storage_label,
-        mode=args.mode, frozen_limits=dict(max_p95_ms=args.max_p95_ms,max_p95_ratio=args.max_p95_ratio,min_bulk_bps=args.min_bulk_bps,max_p99_ms=args.max_p99_ms),
+        mode=args.mode,cancellation_mode=args.cancellation_mode, frozen_limits=dict(max_p95_ms=args.max_p95_ms,max_p95_ratio=args.max_p95_ratio,min_bulk_bps=args.min_bulk_bps,max_p99_ms=args.max_p99_ms),
         workload=dict(samples_per_phase=args.samples, bulk_workers=args.bulk_workers,overlap_wait_limit_ms=50,overlap_observation_limit=64,overlap_poll_ms=1,
                       bulk_chunk_limit_per_worker=args.bulk_chunks, total_bulk_chunk_limit=args.bulk_workers*args.bulk_chunks, file_bytes=1048576, chunk_bytes=16384),
         scope=dict(loopback=True, same_server_process=True, separate_connections=True,
-                   same_quic_connection=False, client_model='persistent_terminal_and_cold_file_cli',
+                   same_quic_connection=False, client_model='persistent_terminal_and_cold_file_cli', filesystem_directory_listing=False,
                    pools=dict(terminal_general_io=4, routing_io=8, routing_files=4),
                    pool_counts_are_static_capacities=True, all_network_gate=False),
         unknown=dict(server_queue_occupancy=None, transport_queue_occupancy=None,
@@ -196,7 +240,9 @@ def verify(args):
         source = root/'synthetic-file'; source.write_bytes(content)
         run(peer, 'publish-resource', b, 'file', 'document', source)
         run(peer, 'grant-resource', b, 'file', 'document', aid, 120000)
+        run(peer, 'publish-resource', b, 'file', 'hidden-document', source)
         entries = run(route, 'catalog', a, '127.0.0.1:0', bid, address)['entries']
+        assert not any(row['resource']=='hidden-document' for row in entries), 'ungranted resource visible'
         generation = next(row['generation'] for row in entries if row['resource']=='document' and row['kind']=='file')
         with (root/'terminal.stderr').open('w') as log:
             client = subprocess.Popen([str(route), 'terminal', str(a), '127.0.0.1:0', bid, address,
@@ -215,6 +261,19 @@ def verify(args):
         assert first['node']==bid and first['offset']==0 and first['length']==len(content) and bytes(first['bytes'])==content[:16384]
         revision = first['revision']
         def command(offset): return file_command(offset)+[revision]
+        def owned_window(label):
+            # Fixed quiet observation: no protocol requests or background observer.
+            before={role:proc(pid) for role,pid in roles.items()}
+            started=time.monotonic()
+            time.sleep(1)
+            elapsed=time.monotonic()-started
+            observed={role:resource_summary([before[role],proc(pid)],os.sysconf('SC_CLK_TCK'),elapsed)
+                      for role,pid in roles.items()}
+            result.setdefault('quiet_windows',[]).append(dict(label=label,elapsed_seconds=elapsed,resources=observed,
+                protocol_requests=0,remote_work_quiescence=None,packets=None,wakeups=None))
+            assert all(row['observed'] for row in observed.values()), 'invalid quiet resource measurement'
+        assert sys.platform.startswith('linux'), 'owned resource acceptance requires Linux proc'
+        owned_window('before_workload')
         seq = 0
         cursor = 0
         expected = b''
@@ -235,6 +294,11 @@ def verify(args):
             for _ in range(args.samples):
                 mark('phase_deadline')
                 assert time.monotonic()<phase_deadline, 'finite phase deadline'
+                catalog_at=time.monotonic()
+                catalog=run(route,'catalog',a,'127.0.0.1:0',bid,address)
+                assert not any(row['resource']=='hidden-document' for row in catalog['entries']), 'ungranted resource visible'
+                assert any(row['resource']=='document' and row['generation']==generation and row['kind']=='file' for row in catalog['entries']), 'authorized file absent'
+                catalog_ms=(time.monotonic()-catalog_at)*1000
                 at=time.monotonic();deadline=min(at+5,phase_deadline)
                 mark('bulk_overlap_prepare')
                 overlap=wait_for_overlap(load.snapshot,deadline) if load else dict(counters=counters,overlap_wait_ms=0,observations=0)
@@ -289,7 +353,7 @@ def verify(args):
                 cursor=output['value']['next']
                 mark('bulk_counters_after_read')
                 after = load.counters() if load else counters
-                record['samples'].append(dict(request=seq,input_reply_ms=reply_ms,receipt_ms=confirmed_ms,
+                record['samples'].append(dict(request=seq,catalog_ms=catalog_ms,input_reply_ms=reply_ms,receipt_ms=confirmed_ms,
                     read_ms=(time.monotonic()-read_at)*1000,receipt_queries=queries,
                     overlap_wait_ms=overlap['overlap_wait_ms'],overlap_observations=overlap['observations'],
                     input_send_reply_ms=transport_reply_ms,bulk_active_before=before['active'],bulk_active_at_send=send_counters['active'],
@@ -305,9 +369,10 @@ def verify(args):
             last = load.counters() if load else counters
             record.update(elapsed_seconds=elapsed, bulk_after=last,
                 effective_payload_bytes_per_second=(last['bytes']-counters['bytes'])/elapsed if load else None,
-                latency={key:summary([row[key] for row in record['samples']]) for key in ('input_reply_ms','receipt_ms','read_ms')})
+                latency={key:summary([row[key] for row in record['samples']]) for key in ('input_reply_ms','receipt_ms','read_ms','catalog_ms')})
             record['resources'] = {role:resource_summary(rows,os.sysconf('SC_CLK_TCK'),elapsed)
                 for role,rows in samples.items()} if sys.platform.startswith('linux') else dict(unknown='Linux proc metrics unavailable')
+            assert all(row['observed'] for row in record['resources'].values()), 'invalid phase resource measurement'
             if load:
                 chunk_deltas=[after-before for before,after in zip(counters['worker_chunks'],last['worker_chunks'])]
                 record['bulk_worker_payload_bps']=[count*16384/elapsed for count in chunk_deltas]
@@ -316,7 +381,13 @@ def verify(args):
                 assert last['bytes']>counters['bytes'], 'no bulk progress during coexistence'
                 stage = 'cancel'
                 mark('bulk_cancel_and_close')
-                result['cancellation'] = load.cancel_and_close(phase_deadline); load = None
+                if args.cancellation_mode=='natural':
+                    result['cancellation'] = load.cancel_and_close(phase_deadline); load = None
+                else:
+                    load.close();load=None
+                    result['cancellation']={}
+                    controlled_cancel(command(0),result['cancellation'])
+                owned_window('after_cancellation')
         stage = 'revoke'
         mark('withdrawal_checks')
         run(*command(0))  # Prove the file grant is live before explicit withdrawal.
@@ -400,6 +471,7 @@ def main():
     parser.add_argument('--samples',type=int,default=20)
     parser.add_argument('--bulk-workers',type=int,default=2)
     parser.add_argument('--bulk-chunks',type=int,default=256)
+    parser.add_argument('--cancellation-mode',choices=('natural','controlled-output'),default='natural')
     parser.add_argument('--mode',choices=('measure','gate'),default='measure')
     parser.add_argument('--max-p95-ms',type=float)
     parser.add_argument('--max-p95-ratio',type=float)

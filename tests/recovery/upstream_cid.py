@@ -23,13 +23,15 @@ def main():
     parser.add_argument('--fetch', action='store_true', help='fetch the published lockfile dependencies first')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    lock = (root / 'Cargo.lock').read_text()
+    lock = (root / 'tools/architecture/upstream-audit/Cargo.lock').read_text()
     rows = [row for row in lock.split('[[package]]')
             if re.search(r'^name = "noq-proto"$', row, re.M)
             and re.search(r'^version = "1.7.0"$', row, re.M)]
     require(len(rows) == 1, 'review the CID fixture before changing Noq version')
     expected = re.search(r'^checksum = "([a-f0-9]{64})"$', rows[0], re.M)
-    require(expected is not None, 'Noq must remain a registry dependency')
+    require('source = "registry+https://github.com/rust-lang/crates.io-index"' in rows[0],
+            'CID audit fixture must remain the published registry dependency')
+    require(expected is not None, 'CID audit fixture requires a registry checksum')
     archive = args.crate.read_bytes()
     checksum = hashlib.sha256(archive).hexdigest()
     require(checksum == expected[1], 'standard Noq archive checksum mismatch')
@@ -80,6 +82,8 @@ def main():
     require('running 1 test' in output and '1 passed; 0 failed' in output,
             'the exact upstream regression did not execute')
     record = {'crate': 'noq-proto', 'version': '1.7.0', 'checksum': checksum,
+              'lockfile': 'tools/architecture/upstream-audit/Cargo.lock',
+              'source': 'registry+https://github.com/rust-lang/crates.io-index',
               'test': name, 'exact_error': 'RemoteCidsExhausted',
               'implementation_changed': False, 'tests_passed': 1,
               'scope': 'real Noq protocol handshake/datagram-loss fixture; not a PTY test'}

@@ -490,6 +490,8 @@ jobs:
       - name: Test both auto controllers across operation and lifetime boundaries
         run: |
           python3 tests/terminal/lifetime_suite.py target/debug/khor-peer target/debug/khor-node target/debug/khor-session-host target/debug/examples/private-relay target/debug/khor-route "$RUNNER_TEMP/auto-controller-logs" "$RUNNER_TEMP/auto-controller-runtime" auto
+      - name: Fetch locked published Noq CID fixture
+        run: cargo fetch --locked --manifest-path tools/architecture/upstream-audit/Cargo.toml
       - name: Exercise the real published Noq remote CID exhaustion branch
         run: |
           crate=$(python3 -c 'import os,pathlib; home=pathlib.Path(os.environ.get("CARGO_HOME",pathlib.Path.home()/".cargo")); paths=list(home.glob("registry/cache/*/noq-proto-1.7.0.crate")); print(next(iter(paths)))')

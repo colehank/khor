@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 [features]
 linux-sandbox = ["khor-host/linux-sandbox"]
 peer-relay = ["p2p", "khor-host/peer-relay", "dep:libc"]
+ssh-carrier = ["p2p", "khor-host/ssh-carrier"]
 task-fixture = ["tasks", "khor-host/task-fixture"]
 p2p = ["khor-host/p2p", "dep:tokio"]
 tasks = ["p2p", "khor-host/tasks", "dep:libc"]
@@ -47,4 +48,5 @@ version = "0.2"
 optional = true
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
