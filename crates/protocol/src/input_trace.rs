@@ -111,10 +111,23 @@ mod enabled {
     static USED: AtomicUsize = AtomicUsize::new(0);
 
     fn reserve(used: &AtomicUsize) -> bool {
-        used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            (n < LIMIT).then_some(n + 1)
-        })
-        .is_ok()
+        let mut current = used.load(Ordering::Relaxed);
+        loop {
+            if current >= LIMIT {
+                return false;
+            }
+            // Only values below LIMIT reach the addition, including after a
+            // failed CAS. Never increment a saturated or arbitrary high value.
+            match used.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(observed) => current = observed,
+            }
+        }
     }
     fn line(operation: Operation, event: Event, elapsed: u128) -> Option<String> {
         let operation = match operation {
@@ -185,6 +198,35 @@ mod enabled {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn budget_handles_extremes_and_concurrent_reservations() {
+            for initial in [LIMIT, LIMIT + 1, usize::MAX] {
+                let used = AtomicUsize::new(initial);
+                assert!(!reserve(&used));
+                assert_eq!(used.load(Ordering::Relaxed), initial);
+            }
+            let boundary = AtomicUsize::new(LIMIT - 1);
+            assert!(reserve(&boundary));
+            assert!(!reserve(&boundary));
+            assert_eq!(boundary.load(Ordering::Relaxed), LIMIT);
+
+            let used = AtomicUsize::new(0);
+            let accepted = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        for _ in 0..LIMIT {
+                            if reserve(&used) {
+                                accepted.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    });
+                }
+            });
+            assert_eq!(used.load(Ordering::Relaxed), LIMIT);
+            assert_eq!(accepted.load(Ordering::Relaxed), LIMIT);
+        }
+
         #[test]
         fn bounded_fixed_schema_and_budget() {
             assert!(!requested(None));
