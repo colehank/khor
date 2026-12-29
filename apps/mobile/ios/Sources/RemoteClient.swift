@@ -106,6 +106,10 @@ protocol RemoteOperations: Actor {
 }
 
 actor RemoteClient: RemoteOperations {
+#if KHOR_DEVICE_QA
+    private var qaReadTracker = DeviceQA.ReadTracker()
+    private var qaReadSampler = DeviceQA.ReadSampler()
+#endif
     private var handle: UInt64 = 0
     private var route: UInt64 = 0
     private var pending: UInt64 = 0
@@ -133,6 +137,9 @@ actor RemoteClient: RemoteOperations {
         let reply = khor_transport_open(try packet(launch))
         guard reply.code == 0, reply.handle != 0 else { throw TerminalError.rejected(reply.code) }
         handle = reply.handle
+#if KHOR_DEVICE_QA
+        qaReadTracker = DeviceQA.ReadTracker()
+#endif
         pending = 0
         suspended = false
         revoked = false
@@ -168,6 +175,18 @@ actor RemoteClient: RemoteOperations {
             withUnsafeBytes(of: &page) { body.append(contentsOf: $0.dropFirst(prefix).prefix(count)) }
             pageIndex += 1
         }
+#if KHOR_DEVICE_QA
+        struct QAEnvelope: Decodable { let _device_qa: DeviceQA.Evidence? }
+        let visible = ["read", "input", "receipt", "reconnect"].contains(command.op)
+        let evidence = visible ? (try? JSONDecoder().decode(QAEnvelope.self, from: body))?._device_qa : nil
+        if let operation = DeviceQA.Operation(rawValue: command.op) {
+            let firstRead = qaReadTracker.completed(operation)
+            let now = DispatchTime.now().uptimeNanoseconds / 1_000_000
+            if let skipped = qaReadSampler.accept(operation, path: evidence?.selected_path_after_response.rawValue ?? "unknown", first: firstRead, now: now) {
+                DeviceQA.inbox.submit(DeviceQA.ResponseSample(operation: operation, evidence: evidence, firstRead: firstRead, skipped: skipped))
+            }
+        }
+#endif
         return body
     }
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 package=dev.khor.rebuild.terminal
 probe_summary() {
-    local report prior launch
+    local report prior launch lifecycle
     launch=$(adb shell run-as "$package" cat files/launch 2>/dev/null | tr -d '\r' || true)
     if [[ "$launch" =~ ^event=(create|intent|rotate|cold)[[:space:]]flags=[0-9a-f]{1,8}[[:space:]]saved=[01][[:space:]]changed=[01][[:space:]]exit=-?[0-9]+[[:space:]]orientation=[0-9]+$ ]]; then
         echo "Terminal launch: $launch"
@@ -15,6 +15,26 @@ probe_summary() {
     if [[ "$report" =~ ^focus=[01][[:space:]]frames=[0-9]+[[:space:]]width=[0-9]+[[:space:]]height=[0-9]+[[:space:]]range=[01][[:space:]]changed=[01][[:space:]]down=[0-9]+[[:space:]]move=[0-9]+[[:space:]]up=[0-9]+[[:space:]]cancel=[0-9]+[[:space:]]resume=[0-9]+[[:space:]]pause=[0-9]+[[:space:]]stop=[0-9]+$ ]]; then
         echo "Terminal window: $report"
     fi
+    lifecycle=$(adb shell run-as "$package" cat files/lifecycle 2>/dev/null | tr -d '\r' || true)
+    case "$lifecycle" in
+        pause-enter|suspend-begin|suspend-complete|hidden-begin|hidden-complete|pause-exit|stop-enter|stop-exit|resume-enter)
+            echo "Terminal lifecycle: $lifecycle" ;;
+    esac
+}
+
+home_context() {
+    local window home_component focus=unknown
+    window=$(timeout 3 adb shell dumpsys window 2>/dev/null | grep -F 'mCurrentFocus=' || true)
+    home_component=$(timeout 3 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tr -d '\r' | tail -1 || true)
+    if [[ -n "$window" && "$window" != *null* ]]; then
+        focus=unmatched
+        if [[ "$window" == *"$package/.ProbeActivity"* ]]; then
+            focus=probe
+        elif [[ "$home_component" =~ ^[A-Za-z0-9_.]+/[A-Za-z0-9_.]+$ && "$window" == *"$home_component"* ]]; then
+            focus=home
+        fi
+    fi
+    echo "Terminal HOME context: focus=$focus"
 }
 
 await_phase() {
@@ -188,6 +208,7 @@ if ! timeout 30 adb shell "
     exit 1
 "; then
     probe_summary
+    home_context
     die "HOME did not verify suspension and return"
 fi
 await_phase passed

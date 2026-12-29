@@ -1,4 +1,6 @@
 #[cfg(any(unix, windows))]
+mod task_result;
+#[cfg(any(unix, windows))]
 mod terminal_input;
 // Explicit durable commands; private operation files are never echoed or retried.
 #[cfg(any(unix, windows))]
@@ -20,10 +22,8 @@ async fn main() -> khor_host::peer::Result<()> {
         Default::default()
     };
     #[cfg(windows)]
-    if !matches!(args.first().map(String::as_str), Some("terminal") if args.len()==8)
-        && !matches!(args.first().map(String::as_str), Some("call") if args.len()==6)
-    {
-        return Err("Windows client supports call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE or terminal DATA BIND DEVICE HINT TASK_JSON ATTACHMENT read|write|resume".into());
+    if !task_result::windows_command(&args) {
+        return Err("Windows client supports restricted call, terminal, or result DATA BIND DEVICE HINT TASK_JSON RUN [ARTIFACT_INDEX]".into());
     }
     if args.len() < 2 {
         return Err("khor-task init DATA; serve DATA BIND [RUNTIME]; admin DATA PRIVATE_ACTION_FILE; call DATA BIND DEVICE HINT PRIVATE_ACTION_FILE; result DATA BIND DEVICE HINT TASK_JSON RUN [ARTIFACT_INDEX]; takeover DATA BIND DEVICE HINT TASK_JSON RUN; terminal DATA BIND DEVICE HINT TASK_JSON ATTACHMENT read|write|resume".into());
@@ -176,44 +176,8 @@ async fn main() -> khor_host::peer::Result<()> {
         endpoint.close().await;
         return Ok(());
     }
-    // Cross-device result viewing is intentionally read-only. The run summary is
-    // fetched first and an optional artifact body is fetched by its exact returned
-    // reference, so a caller cannot substitute a newer result or an arbitrary ID.
-    #[cfg(unix)]
-    if args[0] == "result" && (7..=8).contains(&args.len()) {
-        let task: khor_host::peer::routing::tasks::durable::TaskRef =
-            serde_json::from_str(&args[5]).map_err(|_| "invalid task reference JSON")?;
-        task.validate().map_err(|_| "invalid task reference")?;
-        let endpoint = host.bind_address(args[2].parse()?).await?;
-        let client = host
-            .routing_connect_address(&endpoint, args[3].parse()?, args[4].parse()?)
-            .await?;
-        let run_reply = client
-            .task(&TaskAction::Run {
-                task,
-                run: args[6].clone(),
-            })
-            .await;
-        let mut output = serde_json::json!({"run":run_reply});
-        if args.len() == 8 && run_reply.state == "confirmed" {
-            let run = run_reply.value.clone().ok_or("missing run reply")?;
-            let run: khor_host::peer::routing::tasks::durable::Run =
-                serde_json::from_value(run).map_err(|_| "invalid run reply")?;
-            let index: usize = args[7].parse().map_err(|_| "invalid artifact index")?;
-            let artifact = run
-                .artifacts
-                .get(index)
-                .ok_or("artifact index out of range")?;
-            let body = client
-                .task(&TaskAction::Body {
-                    reference: artifact.reference.clone(),
-                })
-                .await;
-            output["body"] = serde_json::to_value(body)?;
-        }
-        println!("{}", output);
-        client.close();
-        endpoint.close().await;
+    if args[0] == "result" {
+        println!("{}", task_result::read(&host, &args).await?);
         return Ok(());
     }
 

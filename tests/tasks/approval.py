@@ -160,6 +160,12 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None, alt
         assert ok({'op':'manifest_lookup','request':'original-manifest'})['manifest']==manifest
         if client_bin == task_bin:
             assert confirmed({'op':'info'})['approval_inbox']==1
+            run_id = confirmed({'op':'inspect','task':task1})['latest_run']['id']
+            def related(mid):
+                ctx = confirmed({'op':'activity','task':task1,'run':run_id})
+                assert 0 < ctx['display_ms'] <= 5000
+                assert all(k not in json.dumps(ctx) for k in ('admission','authority','bytes_base64','/artifact'))
+                return next(h for h in ctx['handoffs'] if h['operation']==mid)
             inbox = {'op':'approval_inbox'}
             assert ok(inbox)=={'entry':None}
             for review_choice in (False, True):
@@ -177,6 +183,8 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None, alt
                 assert entry['artifact']==artifact and entry['target']['node']==cid
                 assert 'admission' not in json.dumps(entry) and entry['applicable']
                 assert entry['outcome']=={'state':'pending'}
+                op = review['binding']['operation']
+                assert related(op)['review']=='pending'
                 assert ok({'op':'approval_inbox','after':mid})=={'entry':None}
                 answer = {'op':'resolve_review','manifest':mid,'request':rid,'approve':review_choice}
                 assert coord(answer,True)['state']=='denied'
@@ -186,6 +194,7 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None, alt
                 saved = ok(status)
                 assert saved['outcome']['state']==('approved' if review_choice else 'declined')
                 assert saved['applicable']==review_choice
+                assert related(op)['review']==('approved' if review_choice else 'declined')
                 assert ok(dict(status, device=aid),True)['outcome']==saved['outcome']
                 assert coord(dict(status, device=aid))['state']=='denied'
                 assert coord(answer)['state']=='rejected'
@@ -195,6 +204,7 @@ def verify(route_bin, task_bin, parent, client_bin=None, inspect_inbox=None, alt
                     assert ok({'op':'approval','decision':saved['outcome']['decision']})['applicable']
                 ok(dict(grant,ttl_seconds=0),True)
                 assert ok(inbox)=={'entry':None} and coord(status)['state']=='denied'
+                assert related(op)['review'] is None
                 ok(grant,True)
                 assert ok(issue,True)['request']!=rid
                 assert coord(answer)['state']=='rejected'

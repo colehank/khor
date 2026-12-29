@@ -4,7 +4,6 @@ import android.app.AlertDialog;
 import android.os.SystemClock;
 import android.view.WindowManager;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -18,7 +17,15 @@ final class ShellScreen {
     private final MobileTask store;
     private final MobileTask.State task;
     private final Executor worker = WorkbenchActivity.WORKER;
-    private final ArrayBlockingQueue<byte[]> writes = new ArrayBlockingQueue<>(16);
+    private final InputFlow writes = new InputFlow();
+    private final TerminalView.InputSink inputSink = new TerminalView.InputSink() {
+        @Override public boolean enqueue(TerminalView.Binding binding, byte[] bytes) {
+            return ShellScreen.this.enqueue(binding, bytes);
+        }
+        @Override public void boundary(TerminalView.Binding binding) {
+            if (binding == owner && ready && showing) writes.boundary();
+        }
+    };
     private volatile long generation;
     // Main thread only.
     private TerminalView.Binding owner;
@@ -86,7 +93,7 @@ final class ShellScreen {
                 long authority = handle;
                 screen.main.post(() -> {
                     if (ticket != generation) return;
-                    owner = owner == null ? terminal.attach(authority, control, this::enqueue)
+                    owner = owner == null ? terminal.attach(authority, control, inputSink)
                             : terminal.resume(owner, control);
                     if (owner == null) { failed(ticket, MobileClient.STALE); return; }
                     ready = true;
@@ -100,7 +107,7 @@ final class ShellScreen {
 
     private boolean enqueue(TerminalView.Binding binding, byte[] data) {
         if (binding != owner || !ready || !showing) return false;
-        if (!writes.offer(data)) {
+        if (!writes.offer(binding, generation, data)) {
             long ticket = generation;
             screen.main.post(() -> failed(ticket, MobileClient.BUSY));
             return false;
@@ -133,10 +140,9 @@ final class ShellScreen {
         worker.execute(() -> {
             if (ticket != generation) return;
             try {
-                byte[] next;
-                while (ticket == generation && (next = writes.poll()) != null) {
+                writes.writeTurn(binding, ticket, () -> ticket == generation, next -> {
                     if (!client.input(next)) reconcile(ticket);
-                }
+                });
                 if (ticket != generation) return;
                 JSONObject output = client.read(from);
                 byte[] bytes = decode(output);

@@ -122,6 +122,25 @@ func runDetachedTests(_ list: TaskListController) async {
                   current.receipt?.id == prior.run, current.receipt?.phase == (interrupted ? .reconcile : .completed),
                   current.receipt?.artifacts == (interrupted ? 0 : 2)
             else { throw TerminalError.staleBinding }
+            step = "copy verified Run reference"
+            picker.copyReference(current)
+            try await waitUntil { picker.idle }
+            guard let copied = UIPasteboard.general.string else { throw TerminalError.invalidFrame }
+            let lines = copied.components(separatedBy: "\n")
+            guard lines.count == 2, lines[1] == current.receipt?.id,
+                  try JSONDecoder().decode(TaskRef.self, from: Data(lines[0].utf8)) == current.entry.reference,
+                  let fields = try JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: String],
+                  Set(fields.keys) == Set(["node", "store", "task"])
+            else { throw TerminalError.staleBinding }
+            step = "retire pending reference verification"
+            UIPasteboard.general.string = "synthetic-new-clipboard"
+            picker.copyReference(current)
+            // Invalidate the actual in-flight permission lookup before its
+            // MainActor continuation can publish a historical reference.
+            picker.setActive(false)
+            try await Task.sleep(for: .milliseconds(500))
+            guard UIPasteboard.general.string == "synthetic-new-clipboard", picker.delivery == nil
+            else { throw TerminalError.staleBinding }
         default:
             throw TerminalError.staleBinding
         }

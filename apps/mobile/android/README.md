@@ -159,3 +159,99 @@ accessibility and key input. No production data or real device is used.
 The test does not establish physical lock-screen, WAN, installed IME,
 power or ARM64 behavior. Android currently uses a manual address form,
 one bounded text preview and a local Task index.
+
+### HOME failure evidence
+
+The 16KiB first-boot CI failure with `pause=1 stop=0` only proves entry into
+`onPause`: that summary is written before suspension and its frame/IME checks.
+It does not prove that callback returned, nor that Android covered the window
+and delivered `onStop`. Android distinguishes paused from no-longer-visible
+activities ([Activity lifecycle](https://developer.android.com/guide/components/activities/activity-lifecycle)).
+No timeout or acceptance condition is changed based on this incomplete sample.
+
+The test-only APK now records fixed stages around pause entry, terminal
+suspension, hidden-frame verification, pause exit, stop entry/exit and resume.
+Failure summaries print only this allowlisted stage and coarse input focus:
+probe, resolved Home, unmatched or unknown. Unmatched is not proof that Home
+failed; component aliases or unavailable diagnostics can prevent a match.
+Raw window text, component names, process identifiers and terminal data are
+never printed. Focus sampling happens only after the original HOME gate has
+already failed and cannot turn the result into a pass.
+
+A last `suspend-begin` points inside the adapter/IME suspension path;
+`hidden-begin` points inside the test's blank-frame check; `pause-exit` with no
+stop isolates the wait for the platform visibility transition. `stop-enter`
+without stop exit identifies work in that callback. These are observation
+boundaries, not conclusions that a specific system or application component is
+faulty. Retain the exact failure and rerun the real 16KiB AVD on the same source
+before making any behavior or timing change.
+
+The read-only parser controls in `ci/boot_guard_test.py` run without Android and
+verify stage retention and rejection of arbitrary/private diagnostic text. They
+do not simulate or replace lifecycle acceptance. The real harness still sends
+one HOME, requires actual `onStop` from the original Activity before returning,
+uses the same 100×50ms on-device observation and 30-second outer bound, and then
+requires real warm foreground entry, stale-callback rejection, explicit read-only
+restoration and revocation. Rotation/cold-start checks remain separate. No system
+settings, test authority or lifecycle callbacks are changed by this diagnostic.
+
+### Bounded pending input and output turns
+
+`InputFlow` is shared source in `src/`, so app, native Probe and remote APK
+compilation all include it. The ordinary app's ShellScreen uses this exact queue
+and dispatch turn; the native Probe additionally verifies that stale and revoked
+output callbacks cannot emit an ordering boundary into the current view.
+
+Capacity remains **16 original UI events**, not 16 merged packets. Enqueue keeps
+an owned copy of each event and never frees capacity by merging. Only worker
+removal freezes adjacent events into one packet, with the same Binding object,
+generation and ordering segment, valid UTF-8, and a combined byte size <=1024.
+Cc and Cf control/format scalars, CR/LF, Zl/Zp line/paragraph separators and
+malformed UTF-8 remain independent events and are still sent unchanged. They
+cannot bridge surrounding text. Resize and remote-feed boundaries fence the
+queue too. Android has no remote device-reply output channel in this adapter;
+all nonempty remote feeds conservatively fence text rather than translating a
+reply into Shell input. No new debounce or batch-wait timer is introduced.
+
+A turn dispatches at most eight Input requests, or ends when the queue drains,
+then performs its existing Read. A single ordinary key still goes directly to
+Input followed by that original Read; no extra preflight or per-key Read is
+added. Replenishing the queue cannot indefinitely extend a worker turn. This is
+a request-count fairness bound, not a wall-time promise during slow NFS or
+network calls. An already running synchronous Read cannot safely be preempted
+on MobileClient's existing thread-affine FFI; this change does not introduce
+another client, alter request deadlines, or claim to fix that separate limit.
+
+Removed packets are immutable and never requeued. Unknown input still queries
+only its original receipt and uses the original failure/reconnect flow. A pause,
+withdrawal or close increments generation and clears only unsent events. Late
+output/error callbacks retain ShellScreen's generation/Binding guards; the View
+rejects stale output before invoking the new boundary callback. Reconnect cannot
+merge new events with the preceding binding or generation.
+
+The production queue/turn has a standalone Java 8 regression, also run beside
+the existing clipboard controls when packaging the ordinary app. It does not
+use Android stubs, ADB, a network or a second model of the queue. On an authorized
+validation machine with a JDK, from a clean checkout at red commit `0470c627a`:
+
+```sh
+bash apps/mobile/android/ci/input_flow.sh /absolute/new/flow-red-fair fairness
+bash apps/mobile/android/ci/input_flow.sh /absolute/new/flow-red-merge merge
+```
+
+Both failed independently on WSL2/JDK 17: continuous replenishment reached a
+ninth dispatch without a Read turn, and queued adjacent text remained separate.
+The red commit extracts the preceding production behavior into the test seam.
+From the repaired checkout, use fresh output directories and the same commands,
+then run all controls:
+
+```sh
+bash apps/mobile/android/ci/input_flow.sh /absolute/new/flow-green all
+```
+
+Controls retain exact bytes, original-event capacity, UTF-8 byte limits, all
+control/format/newline boundaries, unknown/inflight immutability, generation and
+binding changes, withdrawal and eight-write fairness. Full hosted API 36/16KiB
+Probe and authenticated remote/workbench acceptance remain required; the pure
+queue regression does not replace real lifecycle, input or remote authorization
+checks. These JDK/SDK builds are not run in the source-only MacLab checkout.

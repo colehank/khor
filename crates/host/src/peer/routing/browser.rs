@@ -103,14 +103,19 @@ impl PeerHost {
         if !policy::valid_exit(&exit) || exit.node == self.id.to_string() {
             return error("invalid independent browser exit");
         }
+        let mut timing = BrowserTiming::new(BrowserStage::Permit);
         let peer: DeviceId = exit.node.parse()?;
+        timing.step(BrowserStage::Authorize);
         self.authorize(peer).await?;
+        timing.step(BrowserStage::Admission);
         let admission = self.browser_admission(peer).await?;
         let endpoint = self
             .routing_endpoint
             .as_ref()
             .ok_or("browser needs an existing routing Endpoint")?;
+        timing.step(BrowserStage::Dial);
         let client = self.routing_connect_address(endpoint, peer, hint).await?;
+        timing.step(BrowserStage::PermitReply);
         // This read-only request does not dial the published TCP destination.
         let bytes = client
             .request("/browser/permit", serde_json::to_vec(&exit)?)
@@ -122,6 +127,7 @@ impl PeerHost {
         {
             return error("browser authority changed or unsupported");
         }
+        timing.complete();
         Ok(BrowserBinding {
             host: self.clone(),
             exit,
@@ -200,6 +206,7 @@ impl BrowserBinding {
     /// Each caller explicitly starts a new connection; application bytes are never replayed.
     pub async fn connect(&self) -> Result<BrowserStream> {
         tokio::time::timeout(REQUEST, async {
+            let mut timing = BrowserTiming::new(BrowserStage::ProxyConnect);
             let peer = self.current().await?;
             self.host.authorize(peer).await?;
             let permit = self
@@ -213,7 +220,9 @@ impl BrowserBinding {
                 .routing_endpoint
                 .as_ref()
                 .ok_or("browser routing Endpoint unavailable")?;
+            timing.step(BrowserStage::Dial);
             let connection = endpoint.connect_routing_address(peer, self.hint).await?;
+            timing.step(BrowserStage::OpenStream);
             let guard = ScopedConnection((*connection).clone());
             let (send, recv) = connection.open_bi().await?;
             let (mut sender, driver) =
@@ -230,7 +239,9 @@ impl BrowserBinding {
                 .header(VERSION, "1")
                 .header(SCOPE, &self.scope)
                 .body(Full::new(Bytes::new()))?;
+            timing.step(BrowserStage::ConnectReply);
             let mut reply = sender.send_request(connect).await?;
+            timing.complete();
             if reply.status() != StatusCode::OK {
                 return error("browser exit denied or authority changed");
             }

@@ -1,6 +1,6 @@
 use super::*;
 
-fn fetch(definition: &Definition, operation: u64, home: DeviceId) -> Result<Fetch> {
+pub(super) fn fetch(definition: &Definition, operation: u64, home: DeviceId) -> Result<Fetch> {
     if operation == 0
         || definition
             .execution
@@ -293,6 +293,34 @@ impl PeerHost {
         };
         Ok(proof())
     }
+    /// A visibility check is inert. It neither fetches body bytes nor
+    /// provides a token that another operation can use for authorization.
+    pub(super) fn task_body_check(
+        &self,
+        store: &Store,
+        principal: &Principal,
+        reference: &ArtifactRef,
+    ) -> Result<Value> {
+        let before = self.task_body_authority(store, principal, reference)?;
+        store.body_display_ms(
+            principal,
+            reference,
+            before.as_deref(),
+            self.catalog_minimum()?,
+        )?;
+        let after = self.task_body_authority(store, principal, reference)?;
+        if before != after {
+            return Err(durable::Error::NotVisible.into());
+        }
+        let remaining = store.body_display_ms(
+            principal,
+            reference,
+            after.as_deref(),
+            self.catalog_minimum()?,
+        )?;
+        Ok(json!({"reference":reference,"display_ms":remaining}))
+    }
+
     pub(super) fn task_body(
         &self,
         store: &Store,

@@ -261,6 +261,22 @@ impl MobilePeer {
         })
     }
 
+    #[cfg(feature = "device-qa")]
+    pub(crate) fn device_qa_path(&self, terminal_operation: bool) -> &'static str {
+        if !terminal_operation {
+            return "unknown";
+        }
+        match &self.link {
+            Link::Ready(link) => match link.terminal.route_evidence().selected_egress {
+                "direct" => "ip",
+                "configured_relay" | "relay" => "relay",
+                "peer_relay" => "peer",
+                _ => "unknown",
+            },
+            _ => "unknown",
+        }
+    }
+
     pub fn route(&self) -> u64 {
         self.route
     }

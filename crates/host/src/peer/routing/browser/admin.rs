@@ -234,7 +234,9 @@ async fn serve_lease(host: PeerHost, stream: UnixStream, discovery: Arc<Semaphor
                 let preparing: Pin<
                     Box<dyn std::future::Future<Output = Result<BrowserBinding>> + Send + '_>,
                 > = Box::pin(host.prepare_browser_exit(selected.exit, selected.hint.parse()?));
+                let mut timing = BrowserTiming::new(BrowserStage::Preparing);
                 let binding = preparing.await?;
+                timing.step(BrowserStage::ScopeCheck);
                 let scope = binding.origin_scope(&selected.authority)?;
                 if selected
                     .original_scope
@@ -244,6 +246,7 @@ async fn serve_lease(host: PeerHost, stream: UnixStream, discovery: Arc<Semaphor
                     return error("original browser selection no longer current");
                 }
                 let proxy = binding.proxy_for_authority(selected.authority).await?;
+                timing.step(BrowserStage::ProxyReady);
                 let upgraded = hyper::upgrade::on(&mut request);
                 let lease: Lease = Box::pin(async move {
                     let mut io = TokioIo::new(upgraded.await?);
@@ -263,8 +266,11 @@ async fn serve_lease(host: PeerHost, stream: UnixStream, discovery: Arc<Semaphor
                         ),
                     )
                     .await??;
+                    timing.step(BrowserStage::Watching);
                     watch_states(io, proxy.observe()).await;
+                    timing.step(BrowserStage::ProxyClosing);
                     proxy.close().await;
+                    timing.complete();
                     Ok(())
                 });
                 send.lock()

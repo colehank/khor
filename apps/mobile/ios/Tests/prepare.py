@@ -123,7 +123,23 @@ def capture_screens(device, directory):
         deadline = time.monotonic() + 90
         while not (docs / (name + ".ready")).exists():
             if (docs / "task-result").exists():
-                raise RuntimeError("fixture ended before " + name)
+                # Only fixed failure taxonomy and bounded phase names are exposed.
+                kind_file = docs / "task-failure-kind"
+                kind = kind_file.read_text().strip() if kind_file.exists() else "unknown"
+                if kind not in {"decode", "encode", "cancelled", "terminal", "fixture"}:
+                    kind = "unknown"
+                phase = "unknown"
+                try:
+                    candidate = json.loads((docs / "task-phase.json").read_text()).get("phase", "")
+                    if candidate in {"reference controls", "profiles", "fixture authorization", "blank image rejection",
+                                     "transient file control", "create", "bind", "terminal", "input", "withdraw",
+                                     "recover missing reply", "file request", "file response", "background",
+                                     "gateway restart", "reopen", "same shell", "expired file ready",
+                                     "expired file request", "expired file response"}:
+                        phase = candidate
+                except (OSError, ValueError, AttributeError):
+                    pass
+                raise RuntimeError("fixture ended before " + name + "; phase=" + phase + "; failure=" + kind)
             if time.monotonic() >= deadline:
                 raise RuntimeError("missing ready marker for " + name)
             time.sleep(0.05)

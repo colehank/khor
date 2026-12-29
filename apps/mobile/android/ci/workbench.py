@@ -1,5 +1,6 @@
 """Exercise only the disposable Android UI variant. No app storage access."""
 import os
+import json
 from pathlib import Path
 import re
 import sys
@@ -170,6 +171,55 @@ def exercise(binary, root):
         mark("create-and-bind")
         press("新建任务")
         enter("task-title", [("目标", "android-ui-test")])
+        mark("copy-ordinary-reference")
+        press("复制任务引用")
+        # Read through a foreground system paste, not privileged clipboard APIs.
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        press("新建任务")
+        field = visible(lambda n: n["class"] == "android.widget.EditText")[0]
+        tap(field)
+        adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+        pasted = visible(lambda n: n["class"] == "android.widget.EditText" and n["text"].startswith("{"))[0]["text"]
+        reference = json.loads(pasted)
+        assert set(reference) == {"node", "store", "task"}
+        assert reference["node"] == selection["node"]
+        assert all(isinstance(value, str) and value for value in reference.values())
+        if keyboard_visible():
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        press("取消")
+        mark("reference-expiration")
+        time.sleep(61)
+        press("新建任务")
+        tap(visible(lambda n: n["class"] == "android.widget.EditText")[0])
+        adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+        assert all(not item["text"] for item in edits(snapshot()))
+        if keyboard_visible():
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        press("取消")
+        press("android-ui-test")
+        press("复制任务引用")
+        press("复制任务引用")  # Replaces the process's one pending cleanup.
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        press("新建任务")
+        tap(visible(lambda n: n["class"] == "android.widget.EditText")[0])
+        # Recopy the same text through a user edit control. It must lose the
+        # app's private descriptor marker even though the body is identical.
+        adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+        visible(lambda n: n["class"] == "android.widget.EditText" and n["text"] == pasted)
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_C")
+        if keyboard_visible():
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        press("取消")
+        time.sleep(61)
+        press("新建任务")
+        tap(visible(lambda n: n["class"] == "android.widget.EditText")[0])
+        adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+        visible(lambda n: n["class"] == "android.widget.EditText" and n["text"] == pasted)
+        if keyboard_visible():
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        press("取消")
+        press("android-ui-test")
         press("绑定当前终端")
         press("绑定")
         press("打开终端")

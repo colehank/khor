@@ -130,7 +130,7 @@ actor TaskDirectory {
 
     func deliveries(actor: String, route: DeviceRoute) throws -> [TaskEntry] {
         try entries().filter { $0.actor == actor && $0.node == route.node
-            && $0.attempt != nil && $0.reference?.node == route.node }
+            && $0.reference?.node == route.node }
     }
 
     /// A historical session locator cannot open a terminal or confer control.

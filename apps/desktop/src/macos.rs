@@ -1,6 +1,8 @@
 mod creation;
 #[cfg(feature = "editor")]
 mod editing;
+#[cfg(feature = "task-results")]
+mod receipts;
 use crate::appearance::*;
 use crate::session_view::SessionView;
 use gpui::{
@@ -42,6 +44,8 @@ impl SessionAttention {
     }
 }
 pub struct Options {
+    #[cfg(feature = "task-results")]
+    pub results: Option<khor_desktop::receipt_client::Settings>,
     pub node_root: PathBuf,
     pub open_text: Vec<PathBuf>,
     pub session: Option<(String, String)>,
@@ -61,6 +65,10 @@ pub struct Options {
     pub window_size: Option<(f32, f32)>,
 }
 struct Desktop {
+    #[cfg(feature = "task-results")]
+    results: Option<khor_desktop::receipt_client::Settings>,
+    #[cfg(feature = "task-results")]
+    receipt: Option<gpui::Entity<receipts::Pane>>,
     #[cfg(feature = "editor")]
     editor_settings: Option<khor_desktop::editor_client::Settings>,
     #[cfg(feature = "editor")]
@@ -201,6 +209,10 @@ impl Desktop {
         })
         .detach();
         let mut this = Self {
+            #[cfg(feature = "task-results")]
+            results: options.results,
+            #[cfg(feature = "task-results")]
+            receipt: None,
             #[cfg(feature = "editor")]
             editor_settings: options.editor,
             #[cfg(feature = "editor")]
@@ -302,6 +314,12 @@ impl Desktop {
                                         this.retry_requested(window, cx);
                                         this.refresh_sessions(window, cx);
                                         this.command_serial = serial;
+                                        cx.notify();
+                                    } else if command.get("receipt").is_some() {
+                                        // Consume once even if focus or the expected version was lost.
+                                        this.command_serial = serial;
+                                        #[cfg(feature = "task-results")]
+                                        this.receipt_qa(&command["receipt"], window, cx);
                                         cx.notify();
                                     } else if command.get("browser_action").is_some() {
                                         #[cfg(feature = "browser")]
@@ -561,6 +579,9 @@ impl Desktop {
         if !self.state.tasks.iter().any(|task| task.id == id) {
             return;
         }
+        self.select_content(Some(id), window, cx);
+    }
+    fn select_content(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         self.close_creation(window, cx);
         self.creation_returning = None;
         if let Some(view) = self
@@ -575,7 +596,7 @@ impl Desktop {
         self.session_notice = None;
         self.selection_epoch = self.selection_epoch.saturating_add(1);
         self.selecting_epoch = None;
-        self.state.active_task = Some(id);
+        self.state.active_task = id;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -835,6 +856,16 @@ impl Desktop {
                 snapshot["browser_opening"] = self.browser_opening.into();
                 snapshot
             };
+            #[cfg(feature = "task-results")]
+            let snapshot = {
+                let mut snapshot = snapshot;
+                snapshot["receipt"] = self
+                    .receipt
+                    .as_ref()
+                    .map(|p| p.read(cx).qa_snapshot())
+                    .unwrap_or(serde_json::Value::Null);
+                snapshot
+            };
             report.publish(snapshot);
         }
     }
@@ -919,13 +950,19 @@ impl Render for Desktop {
             f32::from(window.viewport_size().width) < LIST_WIDTH + LIST_MIN + GAP_ROW * 4.;
         #[cfg(feature = "qa")]
         self.publish_report(window, cx);
+        #[cfg(all(feature = "qa", feature = "task-results"))]
+        let receipt_visible =
+            self.receipt.is_some() && window.is_window_active() && window.is_visible();
+        #[cfg(all(feature = "qa", not(feature = "task-results")))]
+        let receipt_visible = false;
         #[cfg(feature = "qa")]
         if self.state.connection != Connection::Loading
             && !self.state.refreshing
-            && (self
-                .launch_open
-                .and_then(|kind| self.launchers.get(&kind))
-                .is_some_and(|view| view.read(cx).snapshot()["painted"] == true)
+            && (receipt_visible
+                || self
+                    .launch_open
+                    .and_then(|kind| self.launchers.get(&kind))
+                    .is_some_and(|view| view.read(cx).snapshot()["painted"] == true)
                 || self
                     .active_session
                     .as_ref()
@@ -982,14 +1019,22 @@ impl Render for Desktop {
             });
             cx.notify();
         }
+        #[cfg(feature = "task-results")]
+        let task_title = if self.receipt.is_some() {
+            "远程任务"
+        } else {
+            "任务"
+        };
+        #[cfg(not(feature = "task-results"))]
+        let task_title = "任务";
         let status = if self.state.refreshing {
-            "正在刷新节点"
+            "正在刷新本机节点"
         } else {
             match self.state.connection {
-                Connection::Loading => "正在读取节点",
-                Connection::Online => "节点已连接",
-                Connection::Disconnected => "节点未连接",
-                Connection::Unknown => "节点状态未知",
+                Connection::Loading => "正在读取本机节点",
+                Connection::Online => "本机节点已连接",
+                Connection::Disconnected => "本机节点未连接",
+                Connection::Unknown => "本机节点状态未知",
             }
         };
         let mut list = div()
@@ -1143,6 +1188,20 @@ impl Render for Desktop {
                         .child("选择文本文件，创建文本统计任务。"),
                 )
         };
+        #[cfg(feature = "task-results")]
+        let body = if self.state.active_task.is_some()
+            || self.active_session.is_some()
+            || self.launch_open.is_some()
+        {
+            if let Some(pane) = self.receipt.take() {
+                pane.update(cx, |pane, _| pane.hide());
+            }
+            body
+        } else if let Some(pane) = &self.receipt {
+            div().min_w_0().child(pane.clone())
+        } else {
+            body
+        };
         let mut node_details = div()
             .flex()
             .flex_col()
@@ -1162,9 +1221,9 @@ impl Render for Desktop {
             div()
                 .text_size(px(CAPTION))
                 .child(match self.state.connection {
-                    Connection::Online => "在线",
-                    Connection::Disconnected => "离线",
-                    _ => "未知",
+                    Connection::Online => "本机\n在线",
+                    Connection::Disconnected => "本机\n离线",
+                    _ => "本机\n未知",
                 })
         } else {
             node_details
@@ -1179,7 +1238,7 @@ impl Render for Desktop {
                     .child(if compact {
                         format!("会话\n{}", attention.short())
                     } else {
-                        attention.message().to_owned()
+                        format!("本机 · {}", attention.message())
                     })
                     .on_mouse_down(
                         gpui::MouseButton::Left,
@@ -1341,6 +1400,16 @@ impl Render for Desktop {
                         .min_h_0()
                         .when(self.order.is_empty(), |view| view.flex_none().h(px(0.))),
                     )
+                    .children({
+                        #[cfg(feature = "task-results")]
+                        {
+                            self.results.as_ref().map(|_| self.receipt_link(colors,compact,cx))
+                        }
+                        #[cfg(not(feature = "task-results"))]
+                        {
+                            None::<gpui::AnyElement>
+                        }
+                    })
                     .when(!self.state.tasks.is_empty(), |view| {
                         view.child(
                             div()
@@ -1389,7 +1458,7 @@ impl Render for Desktop {
                                     } else if self.active_session.is_some() {
                                         "Shell"
                                     } else {
-                                        "任务"
+                                        task_title
                                     },
                                 ),
                             )
