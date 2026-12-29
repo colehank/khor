@@ -52,6 +52,12 @@ export async function checkSentAttachments(browser,{port,report,engine,width=390
    const file=details.locator('[data-chat-file]').first(),source=await file.getAttribute('data-chat-file');assert.match(source,/first-note.txt$/);
    await file.click();
    const opened=page.locator(scene==='gui'?'[data-content-visible="true"] .cm-content':'[data-file-preview] .cm-content').filter({hasText:'Original attachment content'}).first();await opened.waitFor();assert.match(await opened.textContent(),/Original attachment content/,'Sent files still open through their original source controller');
+   // The mobile sheet animates its height. Sample the reading viewport only
+   // once the panel has reached its detent, including with reduced motion.
+   await opened.evaluate(async node=>{
+    const panel=node.closest('.mobile-content-sheet');
+    if(panel)await Promise.all(panel.getAnimations().filter(a=>a.transitionProperty==='height'||a.animationName==='sheet-up').map(a=>a.finished.catch(()=>{})));
+   });
    const heights=[];
    for(let i=0;i<4;i++){await page.waitForTimeout(200);heights.push(await opened.evaluate(node=>node.closest('.cm-scroller').scrollHeight));}
    assert(Math.max(...heights)-Math.min(...heights)<=1,'Opening sent text retains a stable reading viewport');
