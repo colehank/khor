@@ -690,3 +690,51 @@ spacing, space ambiguity/location/width, unknown/localized labels, case and
 window coverage. These controls do not replace the real hosted gate:
 `KHOR_SYSTEM_IME_QA=1` continues to use the existing isolated API36 16KiB AVD
 entry point with the same global deadline and no missing-key fallback.
+
+### V10 interior spacing and fixed-key geometry evidence
+
+V9 established the current system Gboard family and recognized 27 supported
+labels, with 15 other click actions. It found complete top/bottom rows but only
+2 middle-row matches under the first-pair spacing model. Those counts do not
+prove the precise rectangles: expanded A/L edge hit regions are a plausible
+explanation, verified by a separate synthetic failing control, not yet an
+observed diagnosis of the hosted keyboard.
+
+The row model now derives the horizontal step from the median of all adjacent
+**interior** key centers and fits its origin from those interior positions.
+It validates every observed interior center/width/height and all actual key
+rectangles. Edge regions may extend outward, but must contain their fitted key
+center, have the correct inner boundary, remain in the current IME window and
+not overlap their neighbor. Cross-row spacing, fitted indents, row heights and
+vertical gaps still have explicit checks. A missing or duplicate fixed label,
+ambiguous band, wrong order, irregular interior spacing, overlapping/incorrect
+edge, wrong row gap or incompatible window cannot pass. Tap centers still come
+only from the original node bounds; no fitted rectangle is substituted.
+
+Bounded readiness/failure evidence now includes `fixed_keys` with normalized
+fixed a-z/space names, fixed kind/case and original rectangles. Letter rectangles
+are retained only for complete observed row bands; isolated candidate/toolbar
+letters are excluded. A space diagnostic requires a recognized wide bar below
+the bottom row. Unknown labels and candidate text are never retained. A report
+has at most 128 such fixed-token rectangles and an explicit truncation boolean;
+an over-limit proof itself still fails. Readiness logging remains at most eight
+changed reports, and a failed actual key selection emits one current report.
+
+`row_geometry` is three fixed arrays, ordered top/middle/bottom:
+`[fitted_origin_x, center_y, interior_step, interior_height, left, top, right,
+bottom, first_edge_width, last_edge_width]`, rounded/bounded to screen units.
+`row_rejections` and `layout_rejection` contain only fixed causes, separating
+missing/duplicate labels, interior spacing/width, edge inner boundary, overlap,
+row height, cross-row step/indent/gap, space shape, case and multiplicity. The
+selected synthetic IME window rectangle is included when observed. These
+records contain no unknown class/label, other-window contents, credentials,
+terminal text or arbitrary metadata. They establish the actual API36 geometry
+on the next hosted run rather than guessing why a key was rejected.
+
+The existing Java selector control now includes expanded edge regions whose
+centers are not equally spaced, interior rounding, row-gap deviation, edge
+overlap, and the original missing/duplicate/order/space/language negative cases.
+Python controls verify that expanded real targets remain pinned, inferred
+replacement targets fail, and only bounded fixed-key geometry/rejection enums
+can reach diagnostics. No readiness, request, exact-submit, HOME or global
+budget is extended and no touch is retried.

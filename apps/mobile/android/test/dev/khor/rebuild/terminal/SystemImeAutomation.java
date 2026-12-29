@@ -21,6 +21,7 @@ import org.json.JSONObject;
 public final class SystemImeAutomation extends Instrumentation {
     private String keyboard;
     private GboardLayout.Result observed;
+    private Rect observedWindow;
     private final List<GboardLayout.Key> observedKeys = new ArrayList<>();
     private int recognizedLabels, unknownClickLabels;
     private final List<Rect> otherClickBounds = new ArrayList<>();
@@ -57,8 +58,22 @@ public final class SystemImeAutomation extends Instrumentation {
                 .put("text_entry_without_click", textEntryWithoutClick)
                 .put("non_entry_click_actions", nonEntryClickActions).put("clickable_without_action", clickableWithoutAction);
         if (observed != null) {
+            JSONArray geometry = new JSONArray(), fixed = new JSONArray();
+            for (int[] row : observed.rowGeometry) geometry.put(new JSONArray(row));
+            for (int i = 0; i < Math.min(128, observed.diagnosticKeys.size()); i++) {
+                GboardLayout.Key key = observed.diagnosticKeys.get(i);
+                fixed.put(new JSONObject().put("name", key.token < 26 ? String.valueOf((char)('a' + key.token)) : "space")
+                        .put("kind", key.token < 26 ? "letter" : key.token == 26 ? "space-token" : "english-us-token")
+                        .put("case", key.token < 26 ? key.upper ? "upper" : "lower" : "not-letter")
+                        .put("bounds", bounds(key)));
+            }
             result.put("row_matches", new JSONArray(observed.matched)).put("row_layouts", new JSONArray(observed.rows))
-                    .put("layout_count", observed.layouts).put("space_kind", observed.space).put("letter_case", observed.letterCase);
+                    .put("layout_count", observed.layouts).put("space_kind", observed.space).put("letter_case", observed.letterCase)
+                    .put("row_geometry", geometry).put("row_rejections", new JSONArray(observed.rowReasons))
+                    .put("layout_rejection", observed.rejection).put("fixed_keys", fixed)
+                    .put("fixed_keys_truncated", observed.diagnosticKeys.size() > 128);
+            if (observedWindow != null) result.put("observed_window", new JSONArray(new int[]{
+                    observedWindow.left, observedWindow.top, observedWindow.right, observedWindow.bottom}));
             if (observed.status.equals("qwerty-ready")) {
                 JSONArray layout = new JSONArray();
                 for (GboardLayout.Key key : observed.keys) layout.put(bounds(key));
@@ -185,6 +200,7 @@ public final class SystemImeAutomation extends Instrumentation {
         nodes = virtualKeys = genericViews = buttons = 0;
         recognizedLabels = unknownClickLabels = 0;
         observed = gboard() && !request.startsWith("editor") ? new GboardLayout.Result() : null;
+        observedWindow = null;
         observedKeys.clear();
         otherClickBounds.clear();
         literalClassKeys = textEntryKeys = textEntryWithoutClick = nonEntryClickActions = clickableWithoutAction = 0;
@@ -219,10 +235,11 @@ public final class SystemImeAutomation extends Instrumentation {
             }
             if (selected == null) { report(request, editor ? "editor-window-missing" : "window-missing", null, null, 0); return; }
             if (gboard() && !editor) {
-                observed = GboardLayout.find(observedKeys);
-                if (!observed.status.equals("qwerty-ready")) { report(request, observed.status, null, null, 0); return; }
                 Rect frame = new Rect();
                 selected.getBoundsInScreen(frame);
+                observedWindow = frame;
+                observed = GboardLayout.find(observedKeys);
+                if (!observed.status.equals("qwerty-ready")) { report(request, observed.status, null, null, 0); return; }
                 if (!GboardLayout.fitsWindow(observed, frame.left, frame.top, frame.right, frame.bottom)) {
                     report(request, "qwerty-window-shape", null, null, 0); return;
                 }

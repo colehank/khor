@@ -51,6 +51,21 @@ public final class GboardLayoutTest {
         GboardLayout.Result edgeResult = GboardLayout.find(expanded);
         require(edgeResult.status.equals("qwerty-ready"), "real expanded edge hit regions rejected");
         require(edgeResult.keys[0] == expanded.get(10), "edge hit region was replaced by an inferred rectangle");
+        require(edgeResult.rowGeometry[1][2] == 100 && edgeResult.rowGeometry[1][0] == 100,
+                "edge bounds biased the observed interior grid");
+        require(edgeResult.diagnosticKeys.size() == 27, "complete fixed-key geometry omitted from diagnostics");
+        List<GboardLayout.Key> jitter = layout(0, 0, 1);
+        for (int index : new int[]{1, 3, 5, 7, 11, 13, 15, 17, 20, 22, 24})
+            jitter.set(index, replace(jitter.get(index), jitter.get(index).token, false, 3, 0));
+        require(GboardLayout.find(jitter).status.equals("qwerty-ready"), "small interior rounding rejected");
+        List<GboardLayout.Key> rowGap = layout(0, 0, 1);
+        for (int index = 10; index < 19; index++) rowGap.set(index, replace(rowGap.get(index), rowGap.get(index).token, false, 0, 30));
+        GboardLayout.Result badGap = GboardLayout.find(rowGap);
+        require(!badGap.status.equals("qwerty-ready") && badGap.rejection.equals("cross-row-gap"), "row gap deviation accepted or undiagnosed");
+        List<GboardLayout.Key> edgeOverlap = layout(0, 0, 1);
+        edgeOverlap.set(10, new GboardLayout.Key(0, false, 0, 200, 170, 280));
+        GboardLayout.Result badEdge = GboardLayout.find(edgeOverlap);
+        require(!badEdge.status.equals("qwerty-ready") && badEdge.rowReasons[1].equals("overlap"), "overlapping expanded edge accepted");
         require(GboardLayout.token("a") == 0 && GboardLayout.token("A") == 0 && GboardLayout.upper("A"), "fixed alphabet tokens");
         require(GboardLayout.token("Space") == 26 && GboardLayout.token(" ") == 26 &&
                 GboardLayout.token("English (US)") == 27, "supported space tokens");
@@ -60,7 +75,9 @@ public final class GboardLayoutTest {
         // Candidate/toolbar letters above complete rows cannot replace a key.
         keys.add(new GboardLayout.Key(0, false, 100, 0, 180, 60));
         keys.add(new GboardLayout.Key(1, false, 300, 0, 380, 60));
-        require(GboardLayout.find(keys).keys[0].top == 200, "candidate selected instead of keyboard letter");
+        GboardLayout.Result candidates = GboardLayout.find(keys);
+        require(candidates.keys[0].top == 200, "candidate selected instead of keyboard letter");
+        require(candidates.diagnosticKeys.size() == 27, "isolated candidate tokens leaked into fixed-key report");
         for (int missing = 0; missing < 27; missing++) {
             keys = layout(0, 0, 1); keys.remove(missing);
             rejected(keys, "incomplete keyboard accepted");

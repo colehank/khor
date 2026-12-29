@@ -8,7 +8,7 @@ import io
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_keyboard, tree_signature
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_keyboard, tree_signature, gboard_diagnostics
 
 
 class SystemImeControls(unittest.TestCase):
@@ -315,6 +315,14 @@ class SystemImeControls(unittest.TestCase):
                         geometry_mode='gboard-observed-qwerty', ime_family='gboard-package',
                         layout=layout, row_matches=[10, 9, 7], row_layouts=[1, 1, 1],
                         layout_count=1, space_kind='space-token', letter_case='lower',
+                        row_rejections=['none'] * 3, layout_rejection='none',
+                        row_geometry=[[50, 140, 100, 80, 10, 100, 990, 180, 80, 80],
+                                      [100, 240, 100, 80, 60, 200, 940, 280, 80, 80],
+                                      [200, 340, 100, 80, 160, 300, 840, 380, 80, 80]],
+                        observed_window=[0, 0, 1080, 600], fixed_keys_truncated=False,
+                        fixed_keys=[dict(name=chr(97 + i) if i < 26 else 'space',
+                                         kind='letter' if i < 26 else 'space-token',
+                                         case='lower' if i < 26 else 'not-letter', bounds=key) for i, key in enumerate(layout)],
                         keys=[layout[0], layout[1], layout[26]], **changes)
 
     def test_gboard_complete_observed_layout_does_not_require_missing_text_entry_role(self):
@@ -353,7 +361,7 @@ class SystemImeControls(unittest.TestCase):
             adb = Mock()
             row = self.gboard_tree()
             target = dict(row, request='a', status=status)
-            with self.subTest(status=status), self.assertRaises(EvidenceFailure) as caught:
+            with contextlib.redirect_stdout(io.StringIO()), self.subTest(status=status), self.assertRaises(EvidenceFailure) as caught:
                 tap_ime_key(adb, Mock(), lambda _: True, Mock(), target, 'synthetic/.Ime', 'a')
             self.assertEqual(caught.exception.label, status)
             adb.assert_not_called()
@@ -372,6 +380,37 @@ class SystemImeControls(unittest.TestCase):
         with self.assertRaises(EvidenceFailure) as caught:
             prepare_keyboard(lambda _: row, 1, family='aosp-latin-package', clock=lambda: 0, pause=lambda _: None)
         self.assertEqual(caught.exception.label, 'ime-family-changed')
+
+    def test_expanded_real_edge_rectangles_remain_the_pinned_touch_targets(self):
+        row = self.gboard_tree()
+        row['layout'][0][0] = 0  # a's IME hit region extends left; do not synthesize its center.
+        row['layout'][11][2] += 60  # l extends right.
+        row['fixed_keys'][0]['bounds'] = row['layout'][0]
+        row['fixed_keys'][11]['bounds'] = row['layout'][11]
+        row['keys'] = [row['layout'][0], row['layout'][1], row['layout'][26]]
+        guard = KeyboardGeometryGuard(tree_signature(row))
+        target = dict(row, request='a', status='key-ready', key=row['layout'][0], provider='gboard-qwerty-key')
+        self.assertEqual(automation_target(target, 'a', emit=False), (70, 240))
+        guard.check(target)
+        target['key'] = [60, 200, 140, 280]  # Never replace it with the interior-grid rectangle.
+        with self.assertRaises(EvidenceFailure): guard.check(target)
+
+    def test_fixed_geometry_diagnostics_retain_only_supported_tokens_and_bounded_causes(self):
+        row = self.gboard_tree()
+        secret = 'private-negative-control'
+        row.update(raw_label=secret, candidate=secret)
+        row['fixed_keys'][0]['raw_description'] = secret
+        safe = gboard_diagnostics(row)
+        self.assertEqual(len(safe['fixed_keys']), 27)
+        self.assertEqual(safe['row_geometry'][1][2], 100)
+        self.assertNotIn(secret, json.dumps(safe))
+        for change in (dict(row_rejections=['none', secret, 'none']), dict(layout_rejection=secret),
+                       dict(fixed_keys=[dict(name=secret, kind='letter', case='lower', bounds=[0, 0, 1, 1])]),
+                       dict(row_geometry=[[100000] * 10] * 3), dict(fixed_keys_truncated=1)):
+            with self.subTest(change=tuple(change)), self.assertRaises(EvidenceFailure):
+                gboard_diagnostics(dict(row, **change))
+        row['fixed_keys'][-1]['kind'] = 'english-us-token'
+        self.assertEqual(gboard_diagnostics(row)['fixed_keys'][-1]['kind'], 'english-us-token')
 
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]

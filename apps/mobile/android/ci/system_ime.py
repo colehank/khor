@@ -150,6 +150,9 @@ def automation_target(row, request, *, emit=True):
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
     if row.get('status') != 'key-ready':
+        if row.get('geometry_mode') == 'gboard-observed-qwerty' and emit:
+            print(json.dumps(dict(scope='system-latin-input-only', evidence='gboard-selection-failed',
+                                  state=gboard_diagnostics(row))), flush=True)
         fail(row['status'] if row.get('status') in statuses else 'observer-protocol')
     mode, _ = geometry_proof(row) if not request.startswith('editor') else ('public-text-entry', ())
     provider = 'terminal-view' if request.startswith('editor') else 'gboard-qwerty-key' if mode == 'gboard-observed-qwerty' else 'latin-key'
@@ -225,6 +228,49 @@ def tree_signature(row):
     return (tuple(row['window']), row['display'], row['rotation'], tuple(tuple(key) for key in keys), proof)
 
 
+def gboard_diagnostics(row):
+    """Only fixed recognized key tokens and bounded synthetic IME geometry."""
+    result = {}
+    reasons = {'missing-label', 'duplicate-label', 'inner-spacing', 'row-height', 'inner-width',
+               'edge-inner-boundary', 'overlap', 'none'}
+    values = row.get('row_rejections')
+    if not isinstance(values, list) or len(values) != 3 or any(not isinstance(v, str) or v not in reasons for v in values):
+        fail('observer-protocol')
+    result['row_rejections'] = values
+    value = row.get('layout_rejection')
+    if not isinstance(value, str) or value not in {'rows-incomplete', 'cross-row-step', 'cross-row-indent',
+                                                 'cross-row-gap', 'space-shape', 'multiple-layouts', 'multiple-rows', 'duplicate-label',
+                                                 'token-limit', 'invalid-bounds', 'overlap', 'letter-case', 'none'}:
+        fail('observer-protocol')
+    result['layout_rejection'] = value
+    geometry = row.get('row_geometry')
+    if (not isinstance(geometry, list) or len(geometry) != 3 or any(not isinstance(v, list) or len(v) != 10 or
+            any(type(n) is not int or not -16384 <= n <= 16384 for n in v) for v in geometry)):
+        fail('observer-protocol')
+    result['row_geometry'] = geometry
+    keys = row.get('fixed_keys')
+    if not isinstance(keys, list) or len(keys) > 128 or type(row.get('fixed_keys_truncated')) is not bool:
+        fail('observer-protocol')
+    safe = []
+    for key in keys:
+        if not isinstance(key, dict): fail('observer-protocol')
+        name, kind, case, bounds = (key.get(field) for field in ('name', 'kind', 'case', 'bounds'))
+        if name == 'space':
+            if kind not in ('space-token', 'english-us-token') or case != 'not-letter': fail('observer-protocol')
+        elif not (isinstance(name, str) and len(name) == 1 and 'a' <= name <= 'z' and kind == 'letter' and case in ('lower', 'upper')):
+            fail('observer-protocol')
+        if not (isinstance(bounds, list) and len(bounds) == 4 and all(type(v) is int and 0 <= v <= 16384 for v in bounds)
+                and bounds[0] < bounds[2] and bounds[1] < bounds[3]): fail('observer-protocol')
+        safe.append(dict(name=name, kind=kind, case=case, bounds=bounds))
+    result.update(fixed_keys=safe, fixed_keys_truncated=row['fixed_keys_truncated'])
+    if 'observed_window' in row:
+        window = row['observed_window']
+        if not (isinstance(window, list) and len(window) == 4 and all(type(v) is int and 0 <= v <= 16384 for v in window)
+                and window[0] < window[2] and window[1] < window[3]): fail('observer-protocol')
+        result['observed_window'] = window
+    return result
+
+
 def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, pause=time.sleep):
     """Observe two fresh whole-keyboard trees; never type or reset a deadline."""
     previous, last_metrics, last_status, reports = None, None, None, 0
@@ -246,6 +292,7 @@ def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, paus
         if row.get('geometry_mode', 'public-text-entry') == 'gboard-observed-qwerty':
             if row.get('ime_family') != 'gboard-package': fail('observer-protocol')
             metrics.update(geometry_mode='gboard-observed-qwerty', ime_family='gboard-package')
+            metrics.update(gboard_diagnostics(row))
             for name, maximum in (('recognized_labels', 2048), ('unknown_click_labels', 2048), ('layout_count', 4096)):
                 value = row.get(name)
                 if type(value) is not int or not 0 <= value <= maximum: fail('observer-protocol')
