@@ -11,13 +11,12 @@ import re
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from hosted import require_hosted
 
 PACKAGE = 'dev.khor.rebuild.terminal'
 ACTIVITY = PACKAGE + '/.SystemImeActivity'
-TREE = '/data/local/tmp/khor-system-ime.xml'
+AUTOMATION_REPORT = 'files/ime-automation.json'
 STAGE = 'initial'
 
 
@@ -74,27 +73,6 @@ def owned_probe(adb, apk):
         if not clean and not failing: fail('owned-package-cleanup')
 
 
-def key_node(xml, keyboard, label):
-    aliases = {'a': {'a'}, 'b': {'b'}, 'space': {'space', 'spacebar', ' '}}
-    nodes = [n for n in ET.fromstring(xml).iter('node') if n.get('package') == keyboard]
-    if not nodes: fail('ime-window-missing')
-    # LatinIME exposes ACTION_CLICK virtual keys without setting clickable.
-    # This exact provider class has real per-key hit boxes; never guess a grid.
-    keys = [n for n in nodes if n.get('clickable') == 'true' or
-            n.get('class') == 'com.android.inputmethod.keyboard.Key']
-    if not keys: fail('virtual-keys-missing')
-    matches = [n for n in keys if (n.get('content-desc') or n.get('text', '')).lower() in aliases[label]]
-    if not matches: fail('key-description-unsupported')
-    if len(matches) != 1: fail('key-ambiguous')
-    node = matches[0]
-    if node.get('enabled') != 'true': fail('key-disabled')
-    bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
-    if not bounds: fail('key-bounds')
-    l, t, r, b = map(int, bounds.groups())
-    if r <= l or b <= t: fail('key-bounds')
-    return ((l + r) // 2, (t + b) // 2)
-
-
 def require_ime_owner(method, keyboard):
     # Android 16 dumps per-user BindingController state. Selected is settings,
     # mCurId is the actual bound IME; never substitute one for the other or
@@ -128,8 +106,109 @@ def require_ime_owner(method, keyboard):
         fail('ime-ownership')
 
 
-def tap_ime_key(adb, focused, live, snapshot, xml, keyboard, label):
-    x, y = key_node(xml, keyboard.split('/')[0], label)
+class InputConnectionGuard:
+    """Compare opaque client connection identity only in memory; never report it."""
+    def __init__(self): self.original = None
+
+    def check(self, method):
+        rows = re.findall(r'^  mServedInputConnection=(.+)$', method, re.MULTILINE)
+        if len(rows) != 1 or len(rows[0]) > 2048: fail('input-connection-unconfirmed')
+        # Android 16 RemoteInputConnectionImpl.toString identifies the actual
+        # TerminalInput. Ignore mutable View geometry/flags in its suffix.
+        match = re.fullmatch(r'RemoteInputConnectionImpl\{connection=dev\.khor\.rebuild\.terminal\.TerminalInput@([0-9a-f]+) mDeactivateRequested=false mServedView=dev\.khor\.rebuild\.terminal\.TerminalView\{[^\r\n]+\}\}', rows[0])
+        if match is None: fail('input-connection-unconfirmed')
+        identity = match.group(1)
+        if self.original is None: self.original = identity
+        elif self.original != identity: fail('input-connection-changed')
+
+
+class KeyboardGeometryGuard:
+    def __init__(self): self.original = None
+
+    def check(self, row):
+        value = (tuple(row['window']), row['display'], row['rotation'])
+        if self.original is None: self.original = value
+        elif self.original != value: fail('keyboard-geometry-changed')
+
+
+def automation_target(row, request):
+    statuses = {'window-missing', 'window-ambiguous', 'key-missing', 'key-ambiguous',
+                'key-outside-window', 'key-occluded', 'touch-exploration-enabled', 'observer-failed',
+                'virtual-keys-missing', 'key-description-unsupported', 'key-disabled-or-invisible',
+                'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed'}
+    if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
+    if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
+    if row.get('status') != 'key-ready':
+        fail(row['status'] if row.get('status') in statuses else 'observer-protocol')
+    if row.get('provider') != ('terminal-view' if request.startswith('editor') else 'latin-key'):
+        fail('virtual-keys-missing')
+    def rectangle(value):
+        return isinstance(value, list) and len(value) == 4 and all(type(v) is int and 0 <= v <= 16384 for v in value) and value[0] < value[2] and value[1] < value[3]
+    key, window = row.get('key'), row.get('window')
+    if not rectangle(key) or not rectangle(window): fail('key-bounds')
+    if not (window[0] <= key[0] < key[2] <= window[2] and window[1] <= key[1] < key[3] <= window[3]):
+        fail('key-outside-window')
+    if type(row.get('display')) is not int or row['display'] != 0 or type(row.get('rotation')) is not int or row['rotation'] not in (0, 1, 2, 3):
+        fail('key-display')
+    if row.get('touch_exploration') is not False: fail('touch-exploration-enabled')
+    # Print only the fixed requested key and bounded geometry of this synthetic
+    # IME/test window. Never retain XML, arbitrary labels or other UI content.
+    print(json.dumps(dict(scope='system-latin-input-only', evidence='key-geometry', key=request,
+                          bounds=key, window=window, display=0, rotation=row['rotation'],
+                          touch_exploration=False)), flush=True)
+    return ((key[0] + key[2]) // 2, (key[1] + key[3]) // 2)
+
+
+@contextmanager
+def continuous_automation(adb, serial, keyboard, deadline):
+    if time.monotonic() >= deadline: fail('observer-deadline')
+    adb('shell', 'run-as', PACKAGE, 'mkdir', '-p', 'files')
+    process = subprocess.Popen(['adb', '-s', serial, 'shell', 'am', 'instrument', '-w',
+                                '-e', 'keyboard', keyboard.split('/')[0], '-e', 'budget', str(max(0, int((deadline - time.monotonic()) * 1000))),
+                                PACKAGE + '/.SystemImeAutomation'],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    last_sequence = -1
+    def read(request):
+        nonlocal last_sequence
+        while time.monotonic() < deadline:
+            files = adb('shell', 'run-as', PACKAGE, 'ls', 'files').splitlines()
+            if 'ime-automation.json' in files:
+                row = json.loads(adb('shell', 'run-as', PACKAGE, 'cat', AUTOMATION_REPORT))
+                status = row.get('status')
+                if status in ('observer-connect-failed', 'observer-configure-failed', 'observer-query-failed'): fail(status)
+                sequence = row.get('sequence')
+                if type(sequence) is not int or not 0 <= sequence <= 16: fail('observer-protocol')
+                if time.monotonic() >= deadline: fail('observer-deadline')
+                if row.get('request') == request and sequence > last_sequence:
+                    last_sequence = sequence
+                    return row
+            if process.poll() is not None: fail('observer-exited')
+            time.sleep(.05)
+        fail('observer-deadline')
+    def query(request):
+        if request not in ('editor', 'a', 'b', 'space', 'editor-readonly'): fail('observer-protocol')
+        if time.monotonic() >= deadline: fail('observer-deadline')
+        adb('shell', 'run-as', PACKAGE, 'touch', 'files/ime-request-' + request)
+        return read(request)
+    try:
+        row = read('startup')
+        if row.get('status') != 'ready': fail('observer-protocol')
+        yield query
+    finally:
+        # This connection and package are owned by the gate. Never touch a
+        # pre-existing package or leave an automation service alive on failure.
+        try: adb('shell', 'run-as', PACKAGE, 'touch', 'files/ime-request-stop')
+        except (EvidenceFailure, subprocess.TimeoutExpired, OSError): pass
+        try: process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try: process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connection=None, geometry=None):
     # Window enumeration can take time. Recheck the actual host/connection and
     # bound IME after selecting a hit box and immediately before its real tap.
     focus_error, owner_error, row = None, None, None
@@ -142,7 +221,9 @@ def tap_ime_key(adb, focused, live, snapshot, xml, keyboard, label):
         except EvidenceFailure as error: focus_error = error
         row = snapshot()
         try:
-            require_ime_owner(adb('shell', 'dumpsys', 'input_method'), keyboard)
+            method = adb('shell', 'dumpsys', 'input_method')
+            require_ime_owner(method, keyboard)
+            if connection is not None: connection.check(method)
             ownership = {'verified': True, 'status': 'confirmed'}
         except EvidenceFailure as error:
             owner_error = error
@@ -154,6 +235,9 @@ def tap_ime_key(adb, focused, live, snapshot, xml, keyboard, label):
     if focus_error is not None: raise focus_error
     if not live(row): fail('ime-connection-changed')
     if owner_error is not None: raise owner_error
+    target = target() if callable(target) else target
+    x, y = automation_target(target, label)
+    if geometry is not None: geometry.check(target)
     adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
 
 
@@ -183,7 +267,7 @@ def report_evidence(point, row, *, focus_verified=None, ownership=None):
     if type(focus_verified) is bool: report['host_focus_verified'] = focus_verified
     if isinstance(ownership, dict):
         statuses = {'unobserved', 'confirmed', 'ime-user-unconfirmed', 'ime-binding-unconfirmed',
-                    'ime-binding-ambiguous', 'ime-ownership'}
+                    'ime-binding-ambiguous', 'ime-ownership', 'input-connection-unconfirmed', 'input-connection-changed'}
         status = ownership.get('status')
         report['ownership'] = dict(verified=ownership.get('verified') is True and status == 'confirmed',
                                    status=status if isinstance(status, str) and status in statuses else 'unobserved')
@@ -238,6 +322,7 @@ def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout'
 
 
 def main():
+    deadline = time.monotonic() + 120  # Same single outer two-minute gate; never reset.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
     parser.add_argument('--apk', required=True, type=Path)
@@ -268,82 +353,58 @@ def main():
     def snapshot(): return json.loads(adb('shell', 'run-as', PACKAGE, 'cat', 'files/system-ime.json'))
     def wait(predicate, seconds=15, failure='stage-evidence-timeout'):
         return wait_state(snapshot, predicate, seconds, failure)
-    def hierarchy():
-        try:
-            # API 36 supports --windows. Remove stale results before querying.
-            adb('shell', 'rm', '-f', TREE)
-            adb('shell', 'uiautomator', 'dump', '--windows', TREE)
-            try: raw = adb('exec-out', 'cat', TREE)
-            except EvidenceFailure as error:
-                if error.label == 'adb-command': fail('windows-unavailable')
-                raise
-            try: root = ET.fromstring(raw)
-            except ET.ParseError: fail('windows-xml-malformed')
-            nodes = list(root.iter('node'))
-            if not nodes: fail('windows-empty')
-            # Only these synthetic test/system-IME nodes may reach selectors.
-            selected = ET.Element('hierarchy')
-            for node in nodes:
-                if node.get('package') in (PACKAGE, keyboard_package):
-                    selected.append(ET.Element('node', {k: node.get(k, '') for k in
-                        ('package', 'class', 'content-desc', 'text', 'enabled', 'clickable', 'bounds')}))
-            return ET.tostring(selected, encoding='unicode')
-        except subprocess.TimeoutExpired: fail('windows-query-timeout')
-        finally:
-            failed = sys.exc_info()[0] is not None
-            try: adb('shell', 'rm', '-f', TREE)
-            except (EvidenceFailure, subprocess.TimeoutExpired):
-                if not failed: fail('windows-cleanup')
     def focused():
         window = adb('shell', 'dumpsys', 'window')
         if not any('mCurrentFocus=' in line and PACKAGE in line and 'SystemImeActivity' in line for line in window.splitlines()):
             fail('activity-focus')
-    def tap_editor():
+    def tap_editor(request='editor'):
         focused()
-        rows = [n for n in ET.fromstring(hierarchy()).iter('node') if n.get('package') == PACKAGE and n.get('content-desc') == '终端']
-        if len(rows) != 1: fail('terminal-node-missing')
-        values = list(map(int, re.findall(r'\d+', rows[0].get('bounds', ''))))
-        if len(values) != 4: fail('terminal-bounds')
-        l, t, r, b = values
-        if r <= l or b <= t: fail('terminal-touch-area')
-        adb('shell', 'input', 'touchscreen', 'tap', str((l+r)//2), str((t+b)//2))
+        x, y = automation_target(observer(request), request)
+        focused()
+        adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
     mark('install-owned-probe')
     with owned_probe(adb, args.apk):
         adb('shell', 'am', 'force-stop', PACKAGE)
-        adb('shell', 'am', 'start', '-W', '-n', ACTIVITY)
-        mark('focus-and-ime')
-        wait(lambda r: r['stage'] == 'tap-editor')
-        tap_editor()
-        live = lambda r: r['focused'] and r['ime_active'] and r['accepting'] and r['ime_visible']
-        wait(live, failure='focus-ime-connection-timeout')
-        before_separator = None
-        for key in ('a', 'b', 'space'):
-            mark('tap-' + key)
-            focused()
-            before_windows = wait(live, failure='focus-ime-connection-timeout')
-            method = adb('shell', 'dumpsys', 'input_method')
-            require_ime_owner(method, keyboard)
-            report_evidence('before-windows-' + key, before_windows, focus_verified=True,
-                            ownership={'verified': True, 'status': 'confirmed'})
-            if key == 'space': before_separator = snapshot()['bytes']
-            tap_ime_key(adb, focused, live, snapshot, hierarchy(), keyboard, key)
-            report_evidence('after-' + key, snapshot())
-        mark('exact-submission')
-        committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
-        mark('home-stop')
-        adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
-        wait(lambda r: r['stage'] == 'stopped' and r['pause'] >= 1 and r['stop'] >= 1, failure='actual-stop-timeout')
-        mark('readonly-return')
-        adb('shell', 'am', 'start', '-W', '-f', '0x10200000', '-n', ACTIVITY)
-        wait(lambda r: r['stage'] == 'returned-readonly' and r['resume'] == 2 and r['readonly'] and r['focused'] and not r['ime_visible'] and not r['accepting'], failure='readonly-return-timeout')
-        tap_editor()
-        time.sleep(.3)
-        final = snapshot()
-        if final['stage'] != 'returned-readonly' or not final['readonly'] or not final['focused'] or final['accepting'] or final['ime_visible'] or final['bytes'] != committed['bytes'] or final['events'] != committed['events']:
-            fail('readonly-return-input')
-        result = dict(scope='system-latin-input-only', system_latin_keyboard=True, exact_submission=True, before_separator_bytes=before_separator,
-                              actual_stop=True, same_instance_readonly_return=True, candidate_selection='manual_required',
-                              pinyin='manual_required')
+        mark('observer-connect')
+        with continuous_automation(adb, args.serial, keyboard, deadline) as observer:
+            adb('shell', 'am', 'start', '-W', '-n', ACTIVITY)
+            mark('focus-and-ime')
+            wait(lambda r: r['stage'] == 'tap-editor')
+            tap_editor()
+            live = lambda r: r['focused'] and r['ime_active'] and r['accepting'] and r['ime_visible']
+            wait(live, failure='focus-ime-connection-timeout')
+            before_separator = None
+            connection = InputConnectionGuard()
+            geometry = KeyboardGeometryGuard()
+            for key in ('a', 'b', 'space'):
+                mark('tap-' + key)
+                focused()
+                before_windows = wait(live, failure='focus-ime-connection-timeout')
+                method = adb('shell', 'dumpsys', 'input_method')
+                require_ime_owner(method, keyboard)
+                connection.check(method)
+                report_evidence('before-windows-' + key, before_windows, focus_verified=True,
+                                ownership={'verified': True, 'status': 'confirmed'})
+                if key == 'space': before_separator = snapshot()['bytes']
+                tap_ime_key(adb, focused, live, snapshot, lambda: observer(key), keyboard, key, connection, geometry)
+                report_evidence('after-' + key, snapshot())
+            mark('exact-submission')
+            committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
+            connection.check(adb('shell', 'dumpsys', 'input_method'))
+            mark('home-stop')
+            adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+            wait(lambda r: r['stage'] == 'stopped' and r['pause'] >= 1 and r['stop'] >= 1, failure='actual-stop-timeout')
+            mark('readonly-return')
+            adb('shell', 'am', 'start', '-W', '-f', '0x10200000', '-n', ACTIVITY)
+            wait(lambda r: r['stage'] == 'returned-readonly' and r['resume'] == 2 and r['readonly'] and r['focused'] and not r['ime_visible'] and not r['accepting'], failure='readonly-return-timeout')
+            tap_editor('editor-readonly')
+            time.sleep(.3)
+            final = snapshot()
+            if final['stage'] != 'returned-readonly' or not final['readonly'] or not final['focused'] or final['accepting'] or final['ime_visible'] or final['bytes'] != committed['bytes'] or final['events'] != committed['events']:
+                fail('readonly-return-input')
+            result = dict(scope='system-latin-input-only', system_latin_keyboard=True, exact_submission=True, before_separator_bytes=before_separator,
+                                  actual_stop=True, same_instance_readonly_return=True, candidate_selection='manual_required',
+                                  pinyin='manual_required')
     print(json.dumps(result))
 
 

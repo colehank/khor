@@ -302,8 +302,11 @@ by serial. Physical devices, multiple attached devices, non-emulator serials,
 non-system IMEs and absent/ambiguous key nodes fail. There is no fallback to
 `input text`, guessed keyboard coordinates, paste, direct commit or synthetic
 composition. No keyboard is installed or selected, no system setting is changed,
-and no network service is used by the harness. Hierarchies are kept in memory
-and removed from the owned temporary path; unrelated UI/IME names are not logged.
+and no network service is used by the harness. One test-only public-API
+`SystemImeAutomation` Instrumentation connection stays alive from before the
+editor's first entry through HOME and read-only return. It observes only the
+owned focused application window and the selected system IME window. No full
+hierarchy/XML, screenshot, arbitrary UI label or unrelated IME name is retained.
 The script never sends touches to a physical device.
 
 ```sh
@@ -335,43 +338,35 @@ Record the actual candidate UI and exact-once result separately using synthetic
 session data. Existing synthetic Chinese tests, Latin key taps, pasted Chinese
 text and prefilled strings cannot satisfy that requirement.
 
-API 36 multi-window reachability is intentional: AOSP Android 16's
-[DumpCommand](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java)
-implements `dump --windows` using `FLAG_RETRIEVE_INTERACTIVE_WINDOWS` and
-`getWindowsOnAllDisplays()`. Plain `dump` only queries the active window, so it
-cannot establish absence of a separate IME window. The all-window XML exists
-briefly only in this newly created, synthetic-data hosted AVD, is size bounded
-when read, and is removed even on parse/selection failure. Selectors receive only
-this test package and the selected, verified preinstalled IME package. Neither XML
-nor other window information is printed or saved as an artifact.
+API 36 multi-window reachability is required: plain active-window dumps cannot
+establish absence of a separate IME window. The earlier AOSP `dump --windows`
+experiment is replaced by the persistent test-only observer below, without
+writing an all-window XML file. The observer uses the same public interactive
+window retrieval capability but returns only verified synthetic key geometry.
 
 AOSP LatinIME's
 [KeyboardAccessibilityNodeProvider](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/refs/heads/main/java/src/com/android/inputmethod/accessibility/KeyboardAccessibilityNodeProvider.java)
 exposes virtual `com.android.inputmethod.keyboard.Key` nodes with exact key hit
 boxes, descriptions and `ACTION_CLICK`, without setting `clickable=true`.
-The selector accepts this precise provider class within the verified current
-system IME; all other keys must be clickable. No accessibility service or touch
-exploration setting is enabled. An image with different inaccessible keys still
-fails and needs inspection; these source facts do not claim the hosted image has
-already passed the real keyboard gate.
+Only this precise provider class in the verified current system IME qualifies;
+a clickable candidate/button is insufficient. No system accessibility or touch
+exploration setting is changed. An image with inaccessible or differently named
+keys still fails; source facts do not establish hosted acceptance.
 
-Failures contain fixed stage/label pairs only. Labels distinguish window-query
-timeout/unavailability/empty XML, missing IME window, missing virtual keys,
-unsupported description, ambiguity, disabled/bad-bounds keys, Activity focus,
-inactive/nonaccepting/hidden IME connection, changed IME ownership, ADB permission,
-exact submission, actual stop and read-only return. Unexpected errors report only
-`harness-error`; raw exceptions, keyboard descriptions, window names and terminal
-text are excluded. The private Activity report is atomically replaced so polling
-cannot observe a half-written report. Missing evidence remains a nonzero exit.
+Failures contain fixed stage/label pairs only: observer connect/configure/query,
+missing/ambiguous window, virtual keys, unsupported description, disabled or
+invisible keys, invalid/out-of-window geometry, occlusion, changed orientation,
+Activity focus, inactive/nonaccepting/hidden IME connection, changed IME owner or
+InputConnection, ADB permission, exact submission, actual stop and read-only
+return. Unexpected errors report only `harness-error`; raw exceptions,
+non-fixture descriptions, window names and terminal text are excluded. Private
+reports are atomically replaced; missing evidence remains a nonzero exit.
 
-LatinIME also creates its keyboard accessibility delegate conditionally when
-laying out the keyboard with accessibility enabled. A short-lived dump connection
-may therefore expose no virtual keys on some image builds even with `--windows`.
-This revision observes and fails that case; it does not change system settings,
-restart the IME or claim universal virtual-key reachability. If the hosted image
-reports this failure, the next controlled experiment needs a separate test-only
-UiAutomation connection established before showing the keyboard and held for the
-input sequence, independently of the Activity under test.
+LatinIME constructs its keyboard accessibility delegate conditionally when
+laying out the keyboard with accessibility enabled. Establishing one public
+UiAutomation connection before showing the keyboard and retaining it through
+input removes the former per-dump accessibility connect/disconnect cycle. It
+neither restarts the IME nor claims universal virtual-key reachability.
 
 
 The real-IME gate additionally verifies the emulator's console name is exactly
@@ -449,12 +444,10 @@ longer live. The gate now pairs `before-windows-*` and `pre-touch-*` evidence,
 including the failing current counters/live flags, verified host focus and
 current bound-IME verification (fixed status only). Even an inactive connection
 is observed alongside its current owner before refusal; no failed state reaches
-touch. This can distinguish changes across a UIAutomator window dump without
-printing components or reopening/closing the keyboard. SystemImeActivity has no
-20/30s internal timeout; its 100ms observer publishes state changes. Nineteen
-synthetic controls pass. Reusing one keyboard hierarchy or a persistent public
-UiAutomation connection remains a separate controlled design, not a fallback
-that weakens this evidence or repeats a typed key.
+touch. These fixed states continue around the persistent observer queries,
+without printing components or reopening/closing the keyboard. SystemImeActivity
+has no 20/30s internal timeout; its 100ms observer publishes state changes. The
+subsequent persistent observer keeps every failed-state and single-touch gate.
 
 
 ### Native system-network hints
@@ -465,3 +458,52 @@ connection, permission or route policy is created by that signal. See the
 [mobile G4/G6/G7 subset and real roaming checklist](../../../tests/mobile/ROAMING.md) for source evidence,
 callback/cleanup controls, build-host commands and the real-device gaps. This is
 not a claim that physical 5G/Wi-Fi, IPv4/IPv6 or VPN acceptance has already passed.
+
+
+### Persistent real-key observation (#167 v4 follow-up)
+
+The former `uiautomator dump --windows` command connected and disconnected an
+accessibility automation service for each observation. That also left a proven
+selector hole: an IME-owned clickable candidate/onboarding button labeled `a`
+could qualify as a keyboard key. The isolated negative control fails that old
+behavior. V4's no-submission receipt establishes that active/accepting/visible
+alone is insufficient; it does **not** establish which of coordinates,
+accessibility reconnect or composition caused the missed taps.
+
+The gate now declares a test-only Instrumentation runner, compiled by the
+existing `apk.sh` test-source glob and the same D8 class glob. It uses the public
+`UiAutomation.getWindows`, `AccessibilityWindowInfo` and `AccessibilityNodeInfo`
+APIs, not hidden APIs or a new product dependency. A fresh query before each
+single touchscreen tap must find exactly one visible, enabled LatinIME
+`com.android.inputmethod.keyboard.Key` with the requested supported English
+label in the bound package's actual `TYPE_INPUT_METHOD` window on display 0.
+Candidate/onboarding buttons cannot qualify. Out-of-window, higher-layer
+occlusion, ambiguous windows/keys, unsupported descriptions, changed window or
+rotation all fail. Only the fixed requested `a`/`b`/`space` and bounded key/window
+rectangles, orientation and display may be printed, never the keyboard's other
+labels, terminal contents, XML or screenshot. Editor geometry is likewise only
+for this synthetic test's actual TerminalView.
+
+The runner explicitly removes `FLAG_REQUEST_TOUCH_EXPLORATION_MODE` from its
+own service flags, preserves other accessibility services, and requires global
+`isTouchExplorationEnabled()` to be false before every query. It never changes a
+system setting or converts a tap into an accessibility ACTION_CLICK. The caller
+still issues exactly one real `input touchscreen tap` for each key. The exact
+three-byte sink, event checks, first-entry, actual HOME stop and same-instance
+read-only return gates remain required. Pinyin/candidate selection is still
+manual; Latin `ab ` is not evidence of that workflow.
+
+The existing current-user IME ownership and live host focus checks remain.
+Android 16's actual `mServedInputConnection` TerminalInput identity is compared
+in memory before every key and after commit; any change/deactivation fails.
+Neither that opaque identity nor its enclosing dump is logged or persisted.
+Replies have monotonic bounded sequence numbers so even the post-HOME editor
+query cannot reuse a stale reply. All observer queries share the original
+single two-minute gate deadline; no per-key budget is added or reset, and the
+15s exact/HOME/return observations retain their existing limits. The owned
+runner gets only the remaining outer budget and is stopped in `finally`; the
+existing package owner still force-stops/uninstalls only its own successful
+installation. Fixed observer-connect/configure/query and geometry/connection
+failures replace raw exception details. No emulator settings or workflow budget
+changes are required. Hosted acceptance must still establish the real result;
+source-only controls are not a physical-keyboard success claim.

@@ -7,7 +7,8 @@ import contextlib
 import io
 import json
 from pathlib import Path
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, key_node, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state
+from unittest.mock import Mock, patch
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation
 
 
 class SystemImeControls(unittest.TestCase):
@@ -120,7 +121,7 @@ class SystemImeControls(unittest.TestCase):
                           'system.keyboard/.LatinIME')
 
     def test_last_moment_focus_connection_or_bound_ime_change_prevents_touch(self):
-        xml = '<hierarchy>' + self.node() + '</hierarchy>'
+        xml = self.target()
         for changed in ('none', 'focus', 'connection', 'binding'):
             calls = []
             def adb(*args):
@@ -148,7 +149,7 @@ class SystemImeControls(unittest.TestCase):
                                          ('shell', 'input', 'touchscreen', 'tap', '20', '30')])
 
     def test_failed_post_dump_connection_reports_current_state_and_current_owner_without_tap(self):
-        xml = '<hierarchy>' + self.node(label='Space') + '</hierarchy>'
+        xml = self.target(request='space')
         calls, output = [], io.StringIO()
         def adb(*args):
             calls.append(args)
@@ -158,7 +159,7 @@ class SystemImeControls(unittest.TestCase):
             tap_ime_key(adb, lambda: None, lambda state: state['ime_visible'], lambda: row,
                         xml, 'system.keyboard/.LatinIME', 'space')
         self.assertEqual(caught.exception.label, 'ime-connection-changed')
-        report = json.loads(output.getvalue())
+        report = json.loads(output.getvalue().splitlines()[0])
         self.assertEqual(report['evidence'], 'pre-touch-space')
         self.assertEqual(report['state']['bytes'], 2)
         self.assertFalse(report['state']['ime_visible'])
@@ -256,36 +257,95 @@ class SystemImeControls(unittest.TestCase):
             self.assertIn(('uninstall', PACKAGE), calls)
 
     @staticmethod
-    def node(package='system.keyboard', label='a', enabled='true', clickable='true', bounds='[10,20][30,40]', cls='ordinary.Button'):
-        return '<node class="' + cls + '" package="' + package + '" content-desc="' + label + '" enabled="' + enabled + '" clickable="' + clickable + '" bounds="' + bounds + '"/>'
+    def target(request='a', **changes):
+        value = dict(request=request, status='key-ready', provider='latin-key', key=[10, 20, 30, 40],
+                     window=[0, 0, 100, 100], display=0, rotation=0, touch_exploration=False)
+        value.update(changes)
+        return value
+
+    def test_geometry_is_bounded_owned_visible_and_never_permits_touch_exploration(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(automation_target(self.target(), 'a'), (20, 30))
+        for changes in (dict(request='b'), dict(status='key-occluded'), dict(key=[-1, 20, 30, 40]),
+                        dict(key=[10, 20, 10, 40]), dict(key=[10, 20, 101, 40]), dict(display=1),
+                        dict(rotation=True), dict(touch_exploration=True), dict(status='private-label')):
+            with self.subTest(changes=changes), self.assertRaises(EvidenceFailure):
+                automation_target(self.target(**changes), 'a')
+        for status in ('window-missing', 'window-ambiguous', 'key-missing', 'key-ambiguous',
+                       'key-outside-window', 'key-occluded', 'touch-exploration-enabled', 'observer-failed'):
+            with self.subTest(status=status), self.assertRaises(EvidenceFailure) as caught:
+                automation_target(self.target(status=status), 'a')
+            self.assertEqual(caught.exception.label, status)
+
+    def test_orientation_or_ime_window_change_never_reuses_an_old_key_position(self):
+        guard = KeyboardGeometryGuard()
+        guard.check(self.target())
+        guard.check(self.target(request='b', key=[40, 20, 60, 40]))
+        for changes in (dict(window=[0, 1, 100, 101]), dict(rotation=1), dict(display=1)):
+            with self.subTest(changes=changes), self.assertRaises(EvidenceFailure):
+                guard.check(self.target(**changes))
+
+    def test_input_connection_identity_is_required_stable_and_never_logged(self):
+        guard = InputConnectionGuard()
+        original = '  mServedInputConnection=RemoteInputConnectionImpl{connection=dev.khor.rebuild.terminal.TerminalInput@abc123 mDeactivateRequested=false mServedView=dev.khor.rebuild.terminal.TerminalView{view-flags}}\n'
+        guard.check(original)
+        guard.check(original.replace('view-flags', 'updated-view-flags'))
+        for state in ('', original + original, '  mServedInputConnection=null\n', original.replace('false', 'true'),
+                      original.replace('@abc123', '@def456')):
+            with self.subTest(state=state), self.assertRaises(EvidenceFailure) as caught:
+                guard.check(state)
+            self.assertIn(caught.exception.label, ('input-connection-unconfirmed', 'input-connection-changed'))
+            self.assertNotIn('abc123', str(caught.exception))
+
+    def test_one_observer_connection_serves_fresh_queries_and_cleans_up_on_failure(self):
+        process = Mock()
+        process.poll.return_value = None
+        reports = iter((dict(request='startup', status='ready', sequence=0),
+                        dict(self.target(), sequence=1),
+                        dict(self.target(), sequence=1),  # stale reply is not reused
+                        dict(self.target(), sequence=2)))
+        calls = []
+        def adb(*args):
+            calls.append(args)
+            if args[-2:] == ('ls', 'files'): return 'ime-automation.json'
+            if args[-2:] == ('cat', 'files/ime-automation.json'): return json.dumps(next(reports))
+            return ''
+        with patch('system_ime.subprocess.Popen', return_value=process) as launch, \
+                patch('system_ime.time.monotonic', return_value=0), patch('system_ime.time.sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'controlled-body-failure'):
+                with continuous_automation(adb, 'emulator-5554', 'system.keyboard/.LatinIME', 10) as query:
+                    self.assertEqual(query('a')['sequence'], 1)
+                    self.assertEqual(query('a')['sequence'], 2)
+                    raise RuntimeError('controlled-body-failure')
+        launch.assert_called_once()
+        command = launch.call_args.args[0]
+        self.assertIn('instrument', command)
+        self.assertIn('10000', command)  # one original deadline, not per-key timers
+        self.assertNotIn('uiautomator', command)
+        self.assertIn(('shell', 'run-as', PACKAGE, 'touch', 'files/ime-request-stop'), calls)
+        self.assertFalse(any('touchscreen' in call for call in calls))
+        process.wait.assert_called_once_with(timeout=2)
+
+    def test_late_observer_startup_reply_never_extends_original_deadline(self):
+        process = Mock()
+        def adb(*args):
+            if args[-2:] == ('ls', 'files'): return 'ime-automation.json'
+            if args[-2:] == ('cat', 'files/ime-automation.json'):
+                return json.dumps(dict(request='startup', status='ready', sequence=0))
+            return ''
+        with patch('system_ime.subprocess.Popen', return_value=process), \
+                patch('system_ime.time.monotonic', side_effect=(0, 0, 0, 11)):
+            with self.assertRaises(EvidenceFailure) as caught:
+                with continuous_automation(adb, 'emulator-5554', 'system.keyboard/.LatinIME', 10):
+                    self.fail('late observer was accepted')
+        self.assertEqual(caught.exception.label, 'observer-deadline')
+        process.wait.assert_called_once_with(timeout=2)
 
     def test_candidate_or_onboarding_button_is_not_a_real_latin_key(self):
-        # The same IME owns candidate/onboarding UI; package+clickable is
-        # insufficient evidence that this target is a physical keyboard key.
-        with self.assertRaises(EvidenceFailure):
-            key_node('<hierarchy>' + self.node(cls='android.widget.Button') + '</hierarchy>',
-                     'system.keyboard', 'a')
+        for provider in ('android.widget.Button', 'candidate', None):
+            with self.subTest(provider=provider), self.assertRaises(EvidenceFailure):
+                automation_target(self.target(provider=provider), 'a')
 
-    def test_only_actual_interactive_keyboard_nodes_supply_coordinates(self):
-        node = self.node()
-        self.assertEqual(key_node('<hierarchy>' + node + '</hierarchy>', 'system.keyboard', 'a'), (20, 30))
-        self.assertEqual(key_node('<hierarchy>' + self.node(label='Space') + '</hierarchy>', 'system.keyboard', 'space'), (20, 30))
-        self.assertEqual(key_node('<hierarchy>' + self.node(clickable='false', cls='com.android.inputmethod.keyboard.Key') + '</hierarchy>', 'system.keyboard', 'a'), (20, 30))
-        for bad in (self.node(package='owned.app'), self.node(enabled='false'),
-                    self.node(clickable='false'), self.node(package='owned.app', clickable='false', cls='com.android.inputmethod.keyboard.Key'), self.node(bounds='[0,0][0,0]'),
-                    self.node(label='English (US)'), self.node(label='prefilled text'), node + node):
-            with self.subTest(node=bad), self.assertRaises(EvidenceFailure):
-                key_node('<hierarchy>' + bad + '</hierarchy>', 'system.keyboard', 'a')
-
-    def test_failure_labels_are_fixed_and_distinct(self):
-        for xml, expected in (
-                ('<hierarchy/>', 'ime-window-missing'),
-                ('<hierarchy>' + self.node(clickable='false') + '</hierarchy>', 'virtual-keys-missing'),
-                ('<hierarchy>' + self.node(label='English (US)') + '</hierarchy>', 'key-description-unsupported'),
-                ('<hierarchy>' + self.node(label='Space') * 2 + '</hierarchy>', 'key-ambiguous')):
-            with self.subTest(expected=expected), self.assertRaises(EvidenceFailure) as caught:
-                key_node(xml, 'system.keyboard', 'space')
-            self.assertEqual(caught.exception.label, expected)
 
 
 if __name__ == '__main__': unittest.main()
