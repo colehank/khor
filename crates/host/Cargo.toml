@@ -17,7 +17,7 @@ khor-workbench.workspace = true
 
 [features]
 linux-sandbox = ["khor-runtime/linux-sandbox"]
-peer-relay = ["p2p", "khor-network/peer-relay"]
+peer-relay = ["p2p", "khor-network/peer-relay", "dep:rustix"]
 task-fixture = ["tasks"]
 tasks = ["p2p", "dep:khor-task-store"]
 p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]
@@ -71,4 +71,9 @@ optional = true
 
 [dependencies.base64]
 version = "0.22"
+optional = true
+
+[target.'cfg(unix)'.dependencies.rustix]
+version = "1"
+features = ["time"]
 optional = true

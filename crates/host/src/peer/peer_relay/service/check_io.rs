@@ -6,7 +6,7 @@ use tokio::{runtime::Runtime, task::JoinHandle};
 pub(in crate::peer) struct CheckIo {
     runtime: Option<Runtime>,
     admission: Arc<Semaphore>,
-    owner: Arc<File>,
+    owner: Arc<GatewayOwner>,
 }
 struct Pending<T>(JoinHandle<T>);
 impl<T> Drop for Pending<T> {
@@ -17,7 +17,7 @@ impl<T> Drop for Pending<T> {
     }
 }
 impl CheckIo {
-    pub(in crate::peer) fn new(owner: Arc<File>) -> Result<Self> {
+    pub(super) fn new(owner: Arc<GatewayOwner>) -> Result<Self> {
         let anchor = owner.clone();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .max_blocking_threads(2)
@@ -77,14 +77,14 @@ mod tests {
     fn make() -> (tempfile::TempDir, PrivateStore, Arc<CheckIo>) {
         let directory = tempfile::tempdir().unwrap();
         let store = PrivateStore::initialize(&directory.path().join("peer")).unwrap();
-        let owner = Arc::new(store.peer_relay_gateway_lock().unwrap());
+        let owner = Arc::new(GatewayOwner::acquire(&store).unwrap());
         let io = Arc::new(CheckIo::new(owner).unwrap());
         (directory, store, io)
     }
     async fn owner_released(store: &PrivateStore) {
         tokio::time::timeout(Duration::from_secs(1), async {
             loop {
-                if store.peer_relay_gateway_lock().is_ok() {
+                if GatewayOwner::acquire(store).is_ok() {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -338,6 +338,10 @@ mod tests {
         assert!(
             store.peer_relay_gateway_lock().is_err(),
             "shutdown freed an active owner"
+        );
+        assert!(
+            store.peer_relay_clock_lock().is_err(),
+            "shutdown freed the clock owner before the worker"
         );
         release.send(()).unwrap();
         owner_released(&store).await;

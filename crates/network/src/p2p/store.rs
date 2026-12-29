@@ -177,6 +177,35 @@ impl PrivateStore {
         self.record_lock("peer-relay-gateway.lock")
     }
 
+    /// Separate from the gateway lock so administration can distinguish
+    /// a running legacy service from one that checks clock continuity.
+    pub fn peer_relay_clock_lock(&self) -> Result<File> {
+        self.record_lock("peer-relay-clock.lock")
+    }
+
+    /// Clock evidence belongs to this private peer store, outside peers.json.
+    pub fn read_relay_clock<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        self.read_bytes("peer-relay-clock.json")?
+            .map(|bytes| Ok(serde_json::from_slice(&bytes)?))
+            .transpose()
+    }
+
+    /// Change epoch under the same admin lock as grants. Retire previous grants
+    /// in the legacy-readable record *first*. A crash before the second rename
+    /// leaves a new, empty epoch with no matching evidence.
+    pub fn update_relay_epoch<T: Serialize + DeserializeOwned + Default, C: Serialize>(
+        &self,
+        edit: impl FnOnce(&mut T) -> Result<Option<C>>,
+    ) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut record = self.read_record()?.unwrap_or_default();
+        let Some(evidence) = edit(&mut record)? else {
+            return Ok(());
+        };
+        self.write_bytes("peers.json", &serde_json::to_vec(&record)?)?;
+        self.write_bytes("peer-relay-clock.json", &serde_json::to_vec(&evidence)?)
+    }
+
     /// Eight fixed per-device slots shared by sessions and processes using this
     /// data directory. No remote identifier becomes a lock filename.
     pub fn peer_relay_slot(&self) -> Result<File> {
