@@ -85,7 +85,7 @@ impl LineInput {
         input.field_offset = Some(px(0.));
         input
     }
-    #[cfg(any(feature = "browser", all(feature = "task-results", feature = "qa")))]
+    #[cfg(any(feature = "browser", feature = "task-results"))]
     pub fn replace_if_revision(
         &mut self,
         revision: u64,

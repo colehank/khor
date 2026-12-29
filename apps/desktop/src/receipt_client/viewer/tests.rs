@@ -53,12 +53,12 @@ impl Lab {
         }
     }
     fn answer(&self, request: Request, display: Option<Result<Display, Failure>>) {
-        assert_eq!(request.query.locator.run, self.run.id);
+        assert_eq!(request.query.locator.run.as_ref(), Some(&self.run.id));
         assert!(
             request
                 .response
                 .send(Ok(Readout {
-                    run: self.run.clone(),
+                    status: Status::Run(self.run.clone()),
                     progress_until: self.now + BUDGET,
                     activity: None,
                     display
@@ -116,7 +116,7 @@ fn mobile_handoff_is_a_locator_only() {
     assert!(lab.rx.try_recv().is_err());
     let mut forged = lab.run.clone();
     forged.artifacts[0].reference.task.task = "another".into();
-    assert!(!forged.matches(&key.task, &key.run));
+    assert!(!forged.matches(&key.task, key.run.as_ref().unwrap()));
     assert!(!lab.run.matches(&key.task, "r-2"));
     assert!(!preview_text(b"\x1b[0m").contains('\x1b'));
     assert_eq!(preview_text("A\u{202e}B".as_bytes()), "AB");
@@ -347,3 +347,4 @@ fn re_pairing_does_not_inherit_a_pinned_view() {
 }
 
 mod activity;
+mod context;

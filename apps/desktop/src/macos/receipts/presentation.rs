@@ -1,4 +1,5 @@
 use super::readout::*;
+mod task;
 use super::*;
 use khor_workbench::durable::{Run, TaskActivity};
 
@@ -113,7 +114,7 @@ impl Pane {
         if window.is_window_active()
             && window.is_visible()
             && let Ok(view) = &self.viewer
-            && view.progress(Instant::now()).is_some()
+            && (view.progress(Instant::now()).is_some() || view.task_view(Instant::now()).is_some())
         {
             self.expanded_ids = !self.expanded_ids;
             cx.notify();
@@ -265,11 +266,18 @@ impl Render for Pane {
                     "仅读取，不会重新执行"
                 })),
         );
-        if run.is_none() {
+        if run.is_none() && view.task_view(now).is_none() {
+            pane = pane.child(div().whitespace_normal().child(
+                "粘贴任务引用可查看当前进度与会话。要查看某次结果，请在引用后加空格和运行编号。",
+            ));
+        }
+        let active_id = view
+            .task_view(now)
+            .map(|t| t.context.progress.task.task.as_str())
+            .or_else(|| view.reference(now).map(|t| t.task.as_str()));
+        if let Some(id) = active_id {
             pane = pane.child(
-                div()
-                    .whitespace_normal()
-                    .child("粘贴手机复制的两行内容，或输入任务引用和运行编号，以空格分隔。"),
+                caption(colors).child(format!("当前任务  {} · 编辑引用可切换任务", short(id))),
             );
         }
         pane = pane.child(self.input.clone());
@@ -310,15 +318,16 @@ impl Render for Pane {
         if !view.notice().is_empty() {
             pane = pane.child(caption(colors).child(view.notice()));
         }
+        if let Some(task) = view.task_view(now) {
+            return pane
+                .child(self.task_summary(task, colors, blocked, cx))
+                .child(self.proofs(view, now, colors, cx));
+        }
         let Some(run) = run else { return pane };
         let mut progress = section(colors)
             .child(div().whitespace_normal().child(description(run.phase)))
             .child(
                 row()
-                    .child(
-                        caption(colors)
-                            .child(format!("任务  {}", short(view.task().unwrap_or_default()))),
-                    )
                     .child(caption(colors).child(format!("运行  {}", short(&run.id))))
                     .child(caption(colors).child(format!("第 {} 版", run.task_revision))),
             );

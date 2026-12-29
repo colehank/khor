@@ -1,7 +1,7 @@
 //! Read-only receipt viewer. No task creation, reconciliation, execution or grants.
 mod channel;
 mod viewer;
-use durable::{Artifact, Run, TaskActivity, TaskRef};
+use durable::{Artifact, Run, TaskActivity, TaskContext, TaskRef};
 use khor_host::peer::{
     Address, DeviceId, DirectEndpoint, NetworkConfig, PeerHost,
     routing::{
@@ -123,7 +123,7 @@ enum Failure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Locator {
     task: TaskRef,
-    run: String,
+    run: Option<String>,
 }
 
 impl Locator {
@@ -133,12 +133,16 @@ impl Locator {
         if input.len() > 2048 {
             return None;
         }
+        if let Ok(task) = serde_json::from_str::<TaskRef>(input.trim()) {
+            task.validate().ok()?;
+            return (task.node == target.to_string()).then_some(Self { task, run: None });
+        }
         let (task, run) = input.trim().rsplit_once(char::is_whitespace)?;
         let task: TaskRef = serde_json::from_str(task).ok()?;
         task.validate().ok()?;
         (task.node == target.to_string() && durable::valid_id(run)).then(|| Self {
             task,
-            run: run.into(),
+            run: Some(run.into()),
         })
     }
 }
@@ -160,8 +164,28 @@ struct Query {
     body: Option<Body>,
     activity: bool,
 }
+#[derive(PartialEq, Eq)]
+enum Status {
+    Run(Run),
+    Task(Box<OpenTask>),
+}
+impl Status {
+    fn run(&self) -> Option<&Run> {
+        if let Self::Run(run) = self {
+            Some(run)
+        } else {
+            None
+        }
+    }
+}
+#[derive(PartialEq, Eq)]
+pub struct OpenTask {
+    pub context: TaskContext,
+    pub supported: bool,
+}
+
 struct Readout {
-    run: Run,
+    status: Status,
     progress_until: Instant,
     activity: Option<(TaskActivity, Instant)>,
     display: Option<Result<Display, Failure>>,
@@ -177,6 +201,7 @@ struct Channel {
     client: RoutingClient,
     // Capability negotiation only. Every display requires fresh authorization.
     activity: Option<(String, bool)>,
+    context: Option<(String, bool)>,
 }
 impl Channel {
     async fn close(self) {
@@ -268,4 +293,32 @@ fn preview_text(bytes: &[u8]) -> String {
         }
         _ => "已核验二进制内容，不显示正文".into(),
     }
+}
+
+// A missing capability always uses the pre-existing strict Progress shape.
+// A malformed or refused Context is never retried as a weaker request.
+fn context_action(task: &TaskRef, supported: bool) -> TaskAction {
+    let task = task.clone();
+    if supported {
+        TaskAction::Context { task }
+    } else {
+        TaskAction::Inspect { task }
+    }
+}
+fn read_context(reply: TaskReply, task: &TaskRef, supported: bool) -> Result<OpenTask, Failure> {
+    confirmed(&reply)?;
+    let value = reply.value.ok_or(Failure::Invalid)?;
+    let context: TaskContext = if supported {
+        serde_json::from_value(value).map_err(|_| Failure::Invalid)?
+    } else {
+        TaskContext {
+            progress: serde_json::from_value(value).map_err(|_| Failure::Invalid)?,
+            plan: None,
+            sessions: vec![],
+        }
+    };
+    if !context.matches(task) {
+        return Err(Failure::Invalid);
+    }
+    Ok(OpenTask { context, supported })
 }

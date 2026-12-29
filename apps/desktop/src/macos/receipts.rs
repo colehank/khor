@@ -85,7 +85,7 @@ pub(super) struct Pane {
 }
 impl Pane {
     fn new(settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| LineInput::field("任务引用和运行编号", cx));
+        let input = cx.new(|cx| LineInput::field("任务引用，运行编号可选", cx));
         let edits = cx.observe(&input, |this, input, cx| {
             if let Ok(view) = &mut this.viewer {
                 view.edited(input.read(cx).revision());
@@ -177,7 +177,12 @@ impl Pane {
         };
         let now = Instant::now();
         let run = view.progress(now);
+        let task = view.task_view(now);
         serde_json::json!({
+            "task_phase":task.map(|t|t.context.progress.phase),
+            "supports_context":task.is_some_and(|t|t.supported),
+            "has_current":task.is_some_and(|t|t.context.current().is_some()),
+            "can_request_input":task.is_some_and(|t|t.context.current().is_some_and(|s|s.writable)),
             "phase":run.map(|r|r.phase),
             "artifacts":run.map_or(0,|r|r.artifacts.len()),
             "preview":run.is_some_and(|r|r.artifacts.iter().any(|a|view.preview(a,now).is_some())),
@@ -185,11 +190,11 @@ impl Pane {
             "following":view.observing(),
             "notice":!view.notice().is_empty(),
             "activity":view.activity(now).is_some(),
-            "plan":view.activity(now).is_some_and(|a|a.plan.is_some()),
-            "sessions":view.activity(now).map_or(0,|a|a.sessions.len()),
+            "plan":view.activity(now).is_some_and(|a|a.plan.is_some()) || task.is_some_and(|t|t.context.plan.is_some()),
+            "sessions":view.activity(now).map_or_else(||task.map_or(0,|t|t.context.sessions.len()),|a|a.sessions.len()),
             "handoffs":view.activity(now).map_or(0,|a|a.handoffs.len()),
             "historical":view.activity(now).is_some_and(readout::historical),
-            "details":run.is_some()&&self.expanded_ids,
+            "details":(run.is_some() || task.is_some())&&self.expanded_ids,
         })
     }
 
@@ -223,7 +228,9 @@ impl Pane {
                                 return false;
                             }
                             if view.tick(this.input.read(cx).revision(), Instant::now()) {
-                                if view.progress(Instant::now()).is_none() {
+                                if view.progress(Instant::now()).is_none()
+                                    && view.task_view(Instant::now()).is_none()
+                                {
                                     this.expanded_ids = false;
                                 }
                                 cx.notify();

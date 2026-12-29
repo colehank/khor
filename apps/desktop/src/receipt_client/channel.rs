@@ -22,12 +22,40 @@ impl Settings {
                 endpoint,
                 client,
                 activity: None,
+                context: None,
             });
         }
         let connection = channel.as_mut().ok_or(Failure::Unavailable)?;
         let client = &connection.client;
         self.check()?;
         let locator = &query.locator;
+        if locator.run.is_none() {
+            if query.body.is_some() || query.activity {
+                return Err(Failure::Invalid);
+            }
+            let task = &locator.task;
+            let supported = if let Some((generation, supported)) = &connection.context
+                && generation == &task.store
+            {
+                *supported
+            } else {
+                let supported =
+                    supports(client.task(&TaskAction::Info).await, task, "task_context")?;
+                self.check()?;
+                connection.context = Some((task.store.clone(), supported));
+                supported
+            };
+            let action = context_action(task, supported);
+            let sent = Instant::now();
+            let reply = client.task(&action).await;
+            self.check()?;
+            return Ok(Readout {
+                status: Status::Task(Box::new(read_context(reply, task, supported)?)),
+                progress_until: sent + BUDGET,
+                activity: None,
+                display: None,
+            });
+        }
         let activity = if query.activity {
             if let Some((generation, enabled)) = &connection.activity
                 && generation == &locator.task.store
@@ -53,7 +81,11 @@ impl Settings {
         }
         let mut status = self.progress(client, locator, activity).await?;
         if let Some(Body::Open(artifact)) = &query.body {
-            if !status.run.artifacts.contains(artifact) {
+            if !status
+                .status
+                .run()
+                .is_some_and(|r| r.artifacts.contains(artifact))
+            {
                 return Err(Failure::Invalid);
             }
             // Fetch at most once after explicit selection. Changing a grant,
@@ -83,7 +115,8 @@ impl Settings {
         activity: bool,
     ) -> Response {
         let task = locator.task.clone();
-        let run = locator.run.clone();
+        let id = locator.run.as_deref().ok_or(Failure::Invalid)?;
+        let run = id.to_owned();
         let action = if activity {
             TaskAction::Activity { task, run }
         } else {
@@ -96,7 +129,7 @@ impl Settings {
         let value = reply.value.ok_or(Failure::Invalid)?;
         let (run, details) = if activity {
             let info: TaskActivity = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
-            if !info.matches(&locator.task, &locator.run) {
+            if !info.matches(&locator.task, id) {
                 return Err(Failure::Invalid);
             }
             let deadline = sent + Duration::from_millis(info.display_ms);
@@ -107,11 +140,11 @@ impl Settings {
                 None,
             )
         };
-        if !run.matches(&locator.task, &locator.run) {
+        if !run.matches(&locator.task, id) {
             return Err(Failure::Invalid);
         }
         Ok(Readout {
-            run,
+            status: Status::Run(run),
             progress_until: sent + BUDGET,
             activity: details,
             display: None,
@@ -141,7 +174,11 @@ impl Settings {
         let (mut status, until) =
             tokio::try_join!(self.progress(client, locator, activity), check)?;
         self.check()?;
-        if !status.run.artifacts.contains(artifact) {
+        if !status
+            .status
+            .run()
+            .is_some_and(|r| r.artifacts.contains(artifact))
+        {
             return Err(Failure::Invalid);
         }
         status.display = Some(until.map(|deadline| match text {

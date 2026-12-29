@@ -18,20 +18,24 @@ pub(super) fn historical(info: &TaskActivity) -> bool {
 }
 
 pub(super) fn current(info: &TaskActivity) -> String {
-    let phase = match info.phase {
-        TaskPhase::Draft => "草稿",
-        TaskPhase::Ready => "待执行",
-        TaskPhase::Running => "执行中",
-        TaskPhase::NeedsReconciliation => "结果待核实",
-        TaskPhase::ResultsAvailable => "已产生结果",
-        TaskPhase::Blocked => "任务受阻，请在原任务核实",
-    };
+    let phase = phase_label(info.phase);
     let prefix = if historical(info) {
         "当前显示历史运行。"
     } else {
         ""
     };
     format!("{prefix}任务现为第 {} 版 · {phase}", info.revision)
+}
+
+pub(super) fn phase_label(phase: TaskPhase) -> &'static str {
+    match phase {
+        TaskPhase::Draft => "草稿",
+        TaskPhase::Ready => "待执行",
+        TaskPhase::Running => "执行中",
+        TaskPhase::NeedsReconciliation => "结果待核实",
+        TaskPhase::ResultsAvailable => "已产生结果",
+        TaskPhase::Blocked => "任务受阻，请在原任务核实",
+    }
 }
 
 pub(super) fn dispatch(item: &Handoff) -> String {
@@ -100,6 +104,26 @@ pub(super) fn readable(text: &str) -> String {
 // Separately assemble an exact list of public identifiers from the *current*
 // verified result. Never include free text, admission proofs or body bytes.
 pub(super) fn identifiers(view: &Viewer, now: Instant) -> Option<Vec<(String, String)>> {
+    if let Some(task) = view.task_view(now) {
+        let p = &task.context.progress;
+        let mut ids = vec![
+            ("执行设备".into(), p.task.node.clone()),
+            ("任务存储代次".into(), p.task.store.clone()),
+            ("任务".into(), p.task.task.clone()),
+        ];
+        for s in &task.context.sessions {
+            let b = &s.binding;
+            ids.push((format!("第 {} 版会话", b.revision), b.session.clone()));
+            ids.push((
+                format!("第 {} 版会话代次", b.revision),
+                b.generation.clone(),
+            ));
+        }
+        if let Some(latest) = &p.latest_run {
+            ids.push(("最近运行".into(), latest.id.clone()));
+        }
+        return Some(ids);
+    }
     let task = view.reference(now)?;
     let run = view.progress(now)?;
     let mut ids = vec![

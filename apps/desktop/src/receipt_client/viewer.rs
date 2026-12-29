@@ -32,7 +32,7 @@ pub struct Viewer {
     revision: u64,
     pending: Option<Pending>,
     follow: Option<Follow>,
-    progress: Option<(Run, Instant)>,
+    progress: Option<(Status, Instant)>,
     preview: Option<Preview>,
     details: Details,
     notice: &'static str,
@@ -106,7 +106,16 @@ impl Viewer {
     pub fn task(&self) -> Option<&str> {
         self.follow.as_ref().map(|f| f.locator.task.task.as_str())
     }
+    pub fn task_view(&self, now: Instant) -> Option<&OpenTask> {
+        match self.status(now)? {
+            Status::Task(ctx) => Some(ctx),
+            _ => None,
+        }
+    }
     pub fn progress(&self, now: Instant) -> Option<&Run> {
+        self.status(now)?.run()
+    }
+    fn status(&self, now: Instant) -> Option<&Status> {
         self.progress
             .as_ref()
             .filter(|(_, until)| now < *until)
@@ -126,7 +135,7 @@ impl Viewer {
         }
         let Some(locator) = Locator::parse(input, self.target) else {
             self.clear();
-            self.notice = "请核对执行设备、任务引用和运行编号";
+            self.notice = "请核对执行设备与任务引用，运行编号可选";
             return;
         };
         if self
@@ -240,7 +249,7 @@ impl Viewer {
                         .ok()
                         .and_then(|r| r.activity.as_ref().map(|(a, _)| a))
                 || self.progress.as_ref().map(|(run, _)| run)
-                    != response.as_ref().ok().map(|read| &read.run)
+                    != response.as_ref().ok().map(|read| &read.status)
                 || !matches!(
                     &response,
                     Ok(Readout {
@@ -272,7 +281,7 @@ impl Viewer {
                 };
             }
             Ok(Readout {
-                run,
+                status,
                 progress_until,
                 activity,
                 display,
@@ -280,13 +289,13 @@ impl Viewer {
                 if self
                     .progress
                     .as_ref()
-                    .is_none_or(|(prior, _)| prior != &run)
+                    .is_none_or(|(prior, _)| prior != &status)
                 {
                     self.preview = None;
                 }
                 self.notice = "";
                 self.details.accept(activity, now);
-                self.progress = Some((run, progress_until));
+                self.progress = Some((status, progress_until));
                 if let Some(body) = pending.body {
                     match (body, display) {
                         (

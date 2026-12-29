@@ -30,7 +30,7 @@ fn send(query: Request, info: TaskActivity, now: Instant) {
         query
             .response
             .send(Ok(Readout {
-                run: info.run.clone(),
+                status: Status::Run(info.run.clone()),
                 progress_until: now + BUDGET,
                 activity: Some((info, now + BUDGET)),
                 display: None
@@ -82,7 +82,7 @@ fn old_host_or_expired_renewal_preserves_progress_only() {
         request
             .response
             .send(Ok(Readout {
-                run: data.run.clone(),
+                status: Status::Run(data.run.clone()),
                 progress_until: lab.now + BUDGET,
                 activity: Some((data.clone(), lab.now + Duration::from_secs(3))),
                 display: None

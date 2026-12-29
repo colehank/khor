@@ -19,11 +19,17 @@ cannot fall back to another device. Each read checks the pinned identity,
 pairing and policy. A failed connection is retired. An idle channel closes
 after seven seconds.
 
-1. On the phone copy the Task reference and Run ID. These two lines identify
-   an existing execution. No credential or permission is included.
+1. The Task reference alone identifies an existing task, including a task
+   without any Run. To select an exact result add the original Run ID on
+   a second line. Neither identifier contains credentials or permissions.
 2. Choose **查看远程任务** in the desktop sidebar. Paste the two lines into
-   the editable field, or type the Task JSON followed by a space and the
-   Run ID. Verify the execution device and choose **查询进度**.
+   the editable field, or type the Task JSON optionally followed by a space
+   and the Run ID. Verify the execution device and choose **查询进度**.
+   A Task-only lookup uses `Context` after the selected store advertises
+   `task_context: 1`. It shows current progress and any separately authorized
+   Shell bindings. Older peers return `Inspect` progress only. Select
+   **查看这次运行** to pin a visible Run. A subsequent revision cannot
+   silently switch the selected Run.
 3. Check the selected run's status, revision and results. **核对完整编号与摘要**
    expands full identifiers and digests. Compact labels are hints only.
    The optional copy button uses unabridged values from a still visible
