@@ -295,3 +295,25 @@ keeps the same strict handoff assertions and time limits. Use the precise check
 and role to establish whether the 30ms grant-check failure is true expiry,
 clock fencing, pairing/terminal withdrawal, missing authority or another record
 failure before proposing a behavioral repair.
+
+## Deterministic deadline entry and same-tick readiness
+
+The former pending-candidate test used a real 10ms deadline. If scheduling paused
+its task before helper entry, the correct no-start path returned None, rather
+than the Elapsed that the test assumed. The paused-clock replacement explicitly
+polls until the candidate has started, advances exactly 10ms, and still requires
+Elapsed and one attempt. Already-expired entry separately requires zero starts.
+The helper uses Tokio Instant consistently; production converts the same original
+standard-clock deadline once. Test-util is a development-only dependency.
+
+The additional `89cec6101` same-tick test ran red independently in both bare and
+input-trace configurations: Timeout polls its inner future first, so readiness on
+the deadline tick could escape the total-budget guard. The factory wrapper now
+checks the original deadline before invoking setup and checks successful results
+again before accepting them. Late candidates are dropped. Rejections remain
+unchanged. It obtains Elapsed from a permanently pending future timed against
+that **same already expired instant**; it cannot allocate another five seconds,
+advance the deadline, or wait for a candidate. Under a running timer this is an
+already-due timer poll, not another observation window. Paused controls also
+assert the clock remains exactly at the original deadline and that an expired
+factory is never called.
