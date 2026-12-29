@@ -47,6 +47,9 @@ public final class InputFlowTest {
         require(Arrays.equals(flow.poll(owner, 1), text("b")), "boundary lost input");
         flow.offer(owner, 1, new byte[]{(byte)0xC0, (byte)0xAF}); flow.offer(owner, 1, text("x"));
         require(flow.poll(owner, 1).length == 2 && flow.poll(owner, 1).length == 1, "malformed UTF-8 merged");
+        char[] wide = new char[200]; Arrays.fill(wide, '界');
+        flow.offer(owner, 1, text(new String(wide))); flow.offer(owner, 1, text(new String(wide)));
+        require(flow.poll(owner, 1).length == 600 && flow.poll(owner, 1).length == 600, "UTF-8 byte bound used character count");
         byte[] full = new byte[1024]; Arrays.fill(full, (byte)'a');
         flow.offer(owner, 1, full); flow.offer(owner, 1, text("b"));
         require(flow.poll(owner, 1).length == 1024 && flow.poll(owner, 1).length == 1, "packet size exceeded");
@@ -66,12 +69,18 @@ public final class InputFlowTest {
         flow.offer(owner, 1, text("a")); flow.offer(owner, 1, text("b"));
         require(Arrays.equals(frozen, text("first")), "inflight payload changed");
         final int[] dispatched = {0};
+        final byte[][] unknown = {null};
         try {
-            flow.writeTurn(owner, 1, () -> true, bytes -> { dispatched[0]++; throw new Exception("synthetic unknown"); });
+            flow.writeTurn(owner, 1, () -> true, bytes -> {
+                dispatched[0]++; unknown[0] = bytes;
+                flow.offer(owner, 1, text("later"));
+                throw new Exception("synthetic unknown");
+            });
             throw new AssertionError("unknown input was silently continued");
         } catch (Exception expected) { require(dispatched[0] == 1, "unknown input replayed"); }
         flow.clear();
         require(flow.isEmpty() && Arrays.equals(frozen, text("first")), "withdrawal changed inflight bytes");
+        require(Arrays.equals(unknown[0], text("ab")), "enqueue or withdrawal changed unknown payload");
     }
     private static void generations() throws Exception {
         InputFlow flow = new InputFlow(); Object a = new Object(), b = new Object();
@@ -79,6 +88,9 @@ public final class InputFlowTest {
         require(Arrays.equals(flow.poll(a, 1), text("a")), "cross-binding merge");
         require(flow.poll(a, 1) == null && flow.size() == 1, "old binding consumed replacement");
         require(Arrays.equals(flow.poll(b, 1), text("b")), "replacement lost");
+        flow.offer(a, 1, text("a")); flow.offer(a, 2, text("b"));
+        require(Arrays.equals(flow.poll(a, 1), text("a")), "same binding crossed generation boundary");
+        require(Arrays.equals(flow.poll(a, 2), text("b")), "new generation lost");
         flow.offer(a, 1, text("old")); flow.clear(); flow.offer(a, 2, text("new"));
         require(flow.poll(a, 1) == null && flow.size() == 1, "old generation consumed new input");
         require(Arrays.equals(flow.poll(a, 2), text("new")), "reconnect lost new input");

@@ -23,6 +23,8 @@ final class TerminalView extends View {
     interface InputSink {
         // Only enqueue on the selected, already authenticated route. Never block or retry here.
         boolean enqueue(Binding binding, byte[] bytes);
+        // Ordering fence only; never translate resize or a device reply into input.
+        default void boundary(Binding binding) {}
     }
 
     static final class Binding {
@@ -149,6 +151,9 @@ final class TerminalView extends View {
 
     boolean receive(Binding current, byte[] bytes) {
         if (!ready || held || current != binding) return false;
+        // There is no device-reply output channel in this adapter. Conservatively
+        // fence every remote feed so generated replies cannot bridge queued text.
+        if (bytes != null && bytes.length > 0 && sink != null) sink.boundary(binding);
         if (Ghostty.feed(handle, binding.authority, bytes) != 0) {
             revoke(current);
             return false;
@@ -197,6 +202,7 @@ final class TerminalView extends View {
         int cols = Math.max(2, Math.min(512, (int)(getWidth() / advance)));
         int lines = Math.max(1, Math.min(256, (int)(getHeight() / line)));
         if (columns == cols && rows == lines) return true;
+        if (sink != null) sink.boundary(binding);
         if (Ghostty.resize(handle, binding.authority, cols, lines) != 0) {
             revoke(binding);
             return false;

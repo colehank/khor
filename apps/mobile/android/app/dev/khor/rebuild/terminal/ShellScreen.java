@@ -18,6 +18,14 @@ final class ShellScreen {
     private final MobileTask.State task;
     private final Executor worker = WorkbenchActivity.WORKER;
     private final InputFlow writes = new InputFlow();
+    private final TerminalView.InputSink inputSink = new TerminalView.InputSink() {
+        @Override public boolean enqueue(TerminalView.Binding binding, byte[] bytes) {
+            return ShellScreen.this.enqueue(binding, bytes);
+        }
+        @Override public void boundary(TerminalView.Binding binding) {
+            if (binding == owner && ready && showing) writes.boundary();
+        }
+    };
     private volatile long generation;
     // Main thread only.
     private TerminalView.Binding owner;
@@ -85,7 +93,7 @@ final class ShellScreen {
                 long authority = handle;
                 screen.main.post(() -> {
                     if (ticket != generation) return;
-                    owner = owner == null ? terminal.attach(authority, control, this::enqueue)
+                    owner = owner == null ? terminal.attach(authority, control, inputSink)
                             : terminal.resume(owner, control);
                     if (owner == null) { failed(ticket, MobileClient.STALE); return; }
                     ready = true;

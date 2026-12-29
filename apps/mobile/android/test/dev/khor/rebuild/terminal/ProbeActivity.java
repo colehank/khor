@@ -29,6 +29,7 @@ public final class ProbeActivity extends Activity {
     private boolean scrolled, pauseVerified, stopped, complete;
 
     private int resumes, pauses, stops, frames, down, move, up, cancel;
+    private int orderingBoundaries;
     private boolean foreground, armed, rangeChecked, changed;
     private final Rect viewport = new Rect();
     private long stableSince;
@@ -196,7 +197,12 @@ public final class ProbeActivity extends Activity {
         started = true;
         phase("binding");
         blank = draw();
-        owner = terminal.attach(1, true, (ticket, bytes) -> ticket == owner && input.add(bytes));
+        owner = terminal.attach(1, true, new TerminalView.InputSink() {
+            @Override public boolean enqueue(TerminalView.Binding ticket, byte[] bytes) {
+                return ticket == owner && input.add(bytes);
+            }
+            @Override public void boundary(TerminalView.Binding ticket) { orderingBoundaries++; }
+        });
         check(owner != null, "attach");
         phase("ime");
         stale = terminal.onCreateInputConnection(new EditorInfo());
@@ -290,10 +296,14 @@ public final class ProbeActivity extends Activity {
         check(terminal.resume(owner, true) == null, "stale-grant");
         TerminalView.Binding reader = terminal.resume(paused, false);
         check(reader != null && terminal.onCreateInputConnection(new EditorInfo()) == null, "readonly");
+        int boundaries = orderingBoundaries;
         check(!stale.commitText("x", 1) && !terminal.receive(owner, new byte[]{65}), "late-callback");
+        check(orderingBoundaries == boundaries, "late-boundary");
         check(terminal.receive(reader, new byte[]{66}) && !matchesFrame(blank), "reader-output");
         terminal.revoke(reader);
+        boundaries = orderingBoundaries;
         check(!terminal.receive(reader, new byte[]{67}) && matchesFrame(blank) && input.size() == 1, "revoke");
+        check(orderingBoundaries == boundaries, "revoked-boundary");
         complete = true;
         owner = paused = null;
         blank.recycle();
