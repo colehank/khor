@@ -82,7 +82,7 @@ adb shell "$start" >/dev/null
 # CONFIG_ASSETS_PATHS. Wait for the API 36 SystemUI palette transaction
 # against android, then drain its notifications to apps before binding.
 await_assets() {
-    local generation phase enabled palette samples=0 prior="" current assets
+    local generation phase enabled palette samples=0 prior="" current assets overlay_status overlay_rows overlay_output
     for _ in $(seq 1 60); do
         phase=$(adb shell run-as "$package" cat files/phase 2>/dev/null | tr -d '\r' || true)
         if [[ "$phase" == FAIL-* ]]; then
@@ -90,8 +90,10 @@ await_assets() {
             die "Probe failed before terminal binding"
         fi
         generation=$(adb shell run-as "$package" cat files/ready 2>/dev/null | tr -d '\r' || true)
-        enabled=$(adb shell cmd overlay list --user 0 android | tr -d '\r' |
-            awk '$1 == "[x]" {print $2}' | sort)
+        overlay_status=0
+        overlay_output=$(adb shell cmd overlay list --user 0 android 2>/dev/null) || overlay_status=$?
+        enabled=$(tr -d '\r' <<<"$overlay_output" | awk '$1 == "[x]" {print $2}' | sort)
+        overlay_rows=$(awk '$1 == "[x]" || $1 == "[ ]" || $1 == "---" || ($1 == "[" && $2 == "]") {n++} END {print n+0}' <<<"$overlay_output")
         palette=$(awk '/^com.android.systemui:(accent|neutral|dynamic)$/ {n++} END { print n+0 }' <<<"$enabled")
         assets=$(adb shell run-as "$package" cat files/assets 2>/dev/null | tr -d '\r' || true)
         current="$generation|$assets|$enabled"
@@ -117,7 +119,13 @@ await_assets() {
         fi
         sleep 1
     done
-    echo "AVD startup palette count=$palette"
+    echo "AVD startup palette count=$palette overlay_status=$overlay_status overlay_rows=$overlay_rows"
+    # Output only constrained counters/states. Never dump global device logs,
+    # overlay names, configuration text or app contents.
+    if [[ "$generation" =~ ^[0-9]{1,10}$ && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+        echo "AVD startup observed generation=$generation assets=$assets stable_samples=$samples"
+    fi
+    case "$phase" in waiting|create|binding|ime|render|swipe) echo "AVD startup probe_phase=$phase";; esac
     probe_summary
     die "First-boot assets or probe window did not stabilize"
 }
