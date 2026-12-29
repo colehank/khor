@@ -841,3 +841,49 @@ python3 -BS apps/mobile/android/ci/system_ime.py --serial "$ANDROID_SERIAL" --ap
 
 The script still refuses physical devices, pre-existing packages, non-hosted
 contexts and AVD homes outside the dedicated disposable runner directory.
+
+
+### InputConnection candidates and authorized editing generations
+
+The retained #170 `afail3` run reached two fresh initial keyboard trees and two
+fresh trees before each a/b/space touch. The same actual connection and owner
+remained focused, visible, active and accepting throughout. Real commit callbacks
+increased1→2→3, but no accepted sink event or byte appeared. A callback-entry
+counter alone cannot distinguish a retired object, empty commit, context refusal
+or native/sink rejection. The test now records only bounded fixed counters for
+these outcomes, connection creation/retirement/close and accepted delivery. No
+text, key code, object identity or authority is recorded.
+
+The product previously retired its prior object on every
+`onCreateInputConnection` and accepted input only from the latest returned object.
+[AOSP InputMethodManager](https://android.googlesource.com/platform/frameworks/base/+/e2a980fcfbb411bd4c2f6b6001e62ab3bf0d2d43/core/java/android/view/inputmethod/InputMethodManager.java)
+creates a candidate before reacquiring its lock and revalidating the served view;
+it only later deactivates the old wrapper. Thus another candidate query is not
+proof of either a new served connection or a changed business authorization.
+Reusing a single cached object also conflicts with that old-wrapper close order.
+
+Each candidate now retains its own pre-edit and close state in one unforgeable
+editing generation. Merely asking for another candidate does not revoke a live
+keyboard object in the same authorized generation. Explicit hold, reset,
+background, binding replacement and revocation first invalidate that whole
+generation and clear all surviving candidate pre-edits through weak references.
+Every callback and submit still checks active/ready/write, the live binding and
+that exact generation. Closed, retired and older-generation objects cannot
+write or regain rights. No old object is restored on reconnect or regrant.
+
+[AOSP BaseInputConnection](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/master/core/java/android/view/inputmethod/BaseInputConnection.java)
+closes through `finishComposingText`. The adapter explicitly retires and clears
+that individual object before the superclass close, so an abandoned or closing
+candidate never commits pre-edit. A live explicit finish still commits once.
+`commitText` also copies its argument before clearing its own editable buffer,
+so passing that editable cannot turn a nonempty commit into empty success.
+
+The actual native ProbeActivity gate adds an independent TerminalView control:
+two different candidate objects under the same binding, delivery through the
+original once, close without commit/replay, clearing and refusal of **all** old
+objects on hold and replacement, alias-safe single commit, and post-revocation
+refusal. Existing terminal, lifecycle, read-only, sink-pressure, stale-callback
+and real-system-IME gates retain every original input, payload, callback, two-tree,
+identity, geometry and deadline condition. The test-only RED commit is
+`2b4a84f15`; it intentionally fails the original product at
+`ime-generation-original-delivery` and must not be accepted as a passing build.

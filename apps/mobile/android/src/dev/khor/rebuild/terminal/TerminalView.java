@@ -43,6 +43,7 @@ final class TerminalView extends View {
     private InputSink sink;
     private boolean active, ready, write, held;
     private TerminalInput editor;
+    private TerminalInput.Generation inputGeneration = new TerminalInput.Generation();
     private float anchorY;
     private boolean dragged;
 
@@ -144,7 +145,9 @@ final class TerminalView extends View {
     }
 
     private void resetEditor() {
-        if (editor != null) editor.retire();
+        TerminalInput.Generation previous = inputGeneration;
+        inputGeneration = new TerminalInput.Generation();
+        previous.retire();
         editor = null;
         if (isAttachedToWindow()) getContext().getSystemService(InputMethodManager.class).restartInput(this);
     }
@@ -168,8 +171,13 @@ final class TerminalView extends View {
         if (inputObserver != null) inputObserver.accept(kind);
     }
 
+    boolean acceptsInput(TerminalInput caller) {
+        return active && ready && write && !held && binding != null && caller != null
+                && caller.current(inputGeneration);
+    }
+
     boolean submit(TerminalInput caller, String value) {
-        if (!write || caller == null || caller != editor || value.length() > 1024) {
+        if (!acceptsInput(caller) || value.length() > 1024) {
             observeInput(6); return false;
         }
         if (value.isEmpty()) { observeInput(7); return true; }
@@ -189,18 +197,20 @@ final class TerminalView extends View {
     @Override public boolean onCheckIsTextEditor() { return write; }
 
     @Override public InputConnection onCreateInputConnection(EditorInfo info) {
-        if (!write) return null;
+        if (!active || !ready || !write || held || binding == null) return null;
+        info.initialSelStart = info.initialSelEnd = 0;
         info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         info.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
-        if (editor != null) editor.retire();
-        editor = new TerminalInput(this);
+        // IMM may query a candidate and then abandon it. Only an explicit
+        // scope boundary retires the keyboard's still-served connection.
+        editor = new TerminalInput(this, inputGeneration);
         return editor;
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if (!write) return super.onKeyDown(code, event);
-        if (editor == null) editor = new TerminalInput(this);
+        if (editor == null || !editor.current(inputGeneration)) editor = new TerminalInput(this, inputGeneration);
         return editor.key(event) || super.onKeyDown(code, event);
     }
 
