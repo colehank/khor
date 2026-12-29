@@ -319,3 +319,75 @@ expiry. Paused controls assert the clock remains exactly at the original deadlin
 that an expired factory is never called, that a Pending candidate is polled only
 once before its timer expires, and that a refusal before deadline preserves its
 original error type.
+
+## Independent native-return proof
+
+The `native-return` fixture now also retains the business proof originally
+proposed in `f7aa9c985`, adapted to the current fixture. This is a separate
+condition from the Ready matrix above: the candidate's carrier Ready sentinel
+Read remains held while the **original** current Read must return.
+
+Before the current Read, an authorized healthy sibling performs WriteReady.
+Neither selected-session barrier may be entered or have any hits. The selected
+Node reply must then be successful and contain actual PTY data. The carrier
+preflight must independently reach its real Node reply while still held. These
+use the existing eight-second prerequisite wait, 1.5-second carrier-entry wait,
+and unchanged 1.8-second RuntimeGate barriers.
+
+Return traffic is faulted as before. Recovery explicitly restores both UDP gates
+**and the configured Relay** before releasing only the original reply. A retired
+IP does not become ready just because UDP toggles reopen. Restoration is merely
+a fixture prerequisite: success still requires the actual original Node snapshot
+(including cursor/output metadata), native `auto_direct_relay`, exactly one
+original Read and exactly one carrier preflight, within the existing five-second
+business budget. An equal snapshot delivered by Peer is a failure. The candidate
+must remain held and never have reached candidate_ready at confirmation.
+
+Only after that confirmation is its preflight released. Existing shared checks
+still require the original input receipt, exactly one Input/effect, immutable
+session metadata/PIDs, a healthy sibling and complete slot reclamation. Counts
+are checked again after the shared checks to reject late duplicate dispatches.
+No product, authorization, timeout, matrix case or recovery policy is changed.
+The first-reply/hits and session-scoped barrier mechanisms also cover the useful
+`dad470bd6` historical comparison requirements; its corrected Ready contracts
+remain untouched rather than reintroducing the old retired-UDP positive premise.
+
+`business-proof.json` adds only scalar evidence: stage, confirmation flags,
+dispatch counts, fixed mode and relative response duration. It never contains
+the actual snapshot, output bytes, IDs, cookies, grants, addresses or digests.
+It is finalized after owned cleanup and stderr collection, and `passed` becomes
+true only if the business checks, shared invariants and cleanup completed without
+an active exception. A business failure keeps passed=false. A cleanup failure
+may prevent this file being finalized at all; missing evidence is not a pass.
+Existing return-observations.json, per-process stderr and normal summary remain.
+
+Source-only lightweight controls (no service binaries):
+
+```sh
+python3 -B tests/peer-relay/native_return_proof_test.py
+python3 -B tests/recovery/runtime_gate_test.py
+```
+
+The pure controls reject missing/refused/changed snapshots, an equal Peer
+snapshot, zero/repeated/malformed dispatch counts, candidate release/Ready,
+barrier failure, sibling interference, incomplete restoration, and the exact
+5000ms boundary/non-finite durations. RuntimeGate separately checks real local
+fixture IPC with sibling and legacy/WriteOffer negative controls.
+
+Independent Linux acceptance, with aligned frozen binaries and a **new private
+root** for every run:
+
+```sh
+python3 -B tests/peer-relay/fallback.py "$BIN/khor-peer" "$BIN/khor-node" \
+  "$BIN/khor-session-host" "$BIN/private-relay" "$BIN/peer-relay-udp.so" \
+  "$LAB/new-native-proof" native-return
+python3 -B tests/peer-relay/fallback.py "$BIN/khor-peer" "$BIN/khor-node" \
+  "$BIN/khor-session-host" "$BIN/private-relay" "$BIN/peer-relay-udp.so" \
+  "$LAB/new-ready-matrix" ready-race
+```
+
+Require exit zero and business-proof.json passed=true for native-return. The
+existing Ready matrix must also pass independently; this enhancement cannot
+substitute for its positive/negative carrier assertions. Record binary/source
+hashes with the evidence. Neither acceptance command was run on the source-only
+Mac checkout.
