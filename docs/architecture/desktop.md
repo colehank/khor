@@ -191,3 +191,58 @@ The raw harness uses two owned windows and one real Vim/Shell, window-local IME
 and focused actions, a bounded controlled channel that drops actual business
 replies, capacity failures, early release, protected drafts and confirmed resource
 replacement. It checks real file effects and decodes owned PNGs after cleanup.
+
+## QA.2 · explicit libghostty-vt native acceptance
+
+Run in a logged-in macOS desktop on the designated acceptance machine. This
+source-only checkout does not run these builds. The single entry point builds
+with explicit `khor-desktop/qa,khor-desktop/ghostty-vt`, uses a new isolated target
+directory, compiles the existing owned-process memory helper, and runs the existing
+`grids.py`, `raw.py`, and `grid_performance.py` sequentially:
+
+```sh
+python3 tests/desktop/vt_native.py /absolute/new/private/qa2-vt
+```
+
+For an already built acceptance artifact, the shortest equivalent is:
+
+```sh
+cargo build --locked -p khor-desktop -p khor-node -p khor-session-host --features khor-desktop/qa,khor-desktop/ghostty-vt
+python3 tests/desktop/vt_native.py /absolute/new/private/qa2-vt --bin-dir /absolute/target/debug
+```
+
+The pinned Zig/toolchain requirements from decision 0016 still apply. The wrapper
+verifies actual native window reports say `libghostty-vt`, including with supplied
+binaries; a requested feature or passing default-backend run is insufficient.
+`vt-native.json` records completion only after each existing harness passes and
+engine evidence exists. A failed run retains partial evidence and exits nonzero.
+No default features are changed. Normal application builds contain no QA reporter.
+
+The existing grid harness owns a real Node/SessionHost/PTY and Vim subprocess,
+checks alternate screen, Unicode/wide cells, two observer windows, viewport
+scrolling, real controller resize, and confirmed withdrawal. Raw acceptance uses
+the normal window-local input handler and Host write path, verifies actual Vim
+and Shell file effects, denies a second controller, injects dropped business
+replies through an owned bounded proxy, reconciles original receipts without
+replaying input, and checks handoff, expiry, retained queued input and withdrawal.
+Single-line committed input and whole multiline-paste refusal are covered; this
+does not claim unrestricted bracketed paste or mouse/function-key support.
+The performance harness reports physical footprint and resize/scroll timings at
+80×24 and 512×256. Its existing 256MiB safety ceiling is a fixture stop condition,
+not a new product budget or a claim that every rendering budget passed. Review
+`grid_performance/measurements.json` and owned-window images against the platform
+budget and visual acceptance criteria. These same-Host proxy recovery cases do
+not establish remote network-switch recovery or application-relaunch recovery.
+
+Manual acceptance remains required. With a synthetic session only, enable the
+system Chinese IME, acquire control, compose and edit Chinese text with candidate
+selection, cancel composition, then commit exactly once and verify the PTY echo.
+Repeat after resize and controller handoff; composition must remain local until
+commit and the observing/lost-control view must not write. Check selection and
+single-line paste from the real system clipboard, multiline rejection, focus,
+font/cursor appearance, narrow-window scrolling and alternate-screen redraw.
+Record macOS version, input method, display scale and observed results separately.
+Automated EntityInputHandler calls exercise the native input seam but never count
+as true OS IME or clipboard acceptance. `native.py` remains the ACP fixture and
+is not evidence that a VT backend rendered these cases. Mobile platforms and
+switching the default backend remain outside this desktop acceptance.
