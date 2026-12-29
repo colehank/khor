@@ -386,6 +386,30 @@ mod tests {
     }
 
     #[test]
+    fn logical_owner_release_does_not_wait_for_an_inherited_description() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PrivateStore::initialize(root.path()).unwrap();
+        // try_clone shares the same open file description as a descriptor
+        // inherited by fork, without needing timing or an actual child process.
+        let owner = store.lock().unwrap();
+        let inherited = owner.try_clone().unwrap();
+        let error = store.lock().err().expect("second owner admitted");
+        assert!(lock_contended(error.as_ref()));
+        drop(owner);
+        let successor = store.lock().unwrap_or_else(|error| {
+            panic!("inherited descriptor retained the released owner lock: {error}")
+        });
+        drop(inherited);
+        let error = store
+            .lock()
+            .err()
+            .expect("old descriptor released successor");
+        assert!(lock_contended(error.as_ref()));
+        drop(successor);
+        assert!(store.lock().is_ok());
+    }
+
+    #[test]
     fn update_record_retry_waits_for_transient_admin_lock_contention() {
         let root = tempfile::tempdir().unwrap();
         std::fs::set_permissions(
