@@ -21,11 +21,7 @@ fn fenced_body(input: &str) -> String {
     // Use a longer fence than any run in the input so exporting arbitrary text
     // cannot terminate the generated block early. The selected content is
     // preserved byte-for-byte inside the fence.
-    let max_run = input
-        .lines()
-        .map(|line| line.chars().take_while(|&ch| ch == '`').count())
-        .max()
-        .unwrap_or(0);
+    let max_run = input.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
     let fence_len = max_run.max(3) + 1;
     let fence = "`".repeat(fence_len);
     format!("{fence}\n{input}\n{fence}")
@@ -52,6 +48,12 @@ mod tests {
         assert!(output.contains("`````\n"));
         assert!(output.contains(input));
         assert!(output.ends_with("`````\n"));
+    }
+
+    #[test]
+    fn indented_backticks_cannot_escape_the_export() {
+        let input = "   `````\n# still selected";
+        assert!(MarkdownExport.run(input).ends_with("\n``````\n"));
     }
 
     #[test]

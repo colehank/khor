@@ -14,6 +14,9 @@ mod qa;
 mod session_create;
 #[cfg(target_os = "macos")]
 mod session_view;
+#[cfg(all(target_os = "macos", feature = "markdown-export"))]
+static MARKDOWN: std::sync::OnceLock<khor_desktop::local_sessions::markdown::Package> =
+    std::sync::OnceLock::new();
 #[cfg(target_os = "macos")]
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -35,6 +38,8 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature = "markdown-export")]
+    let (mut markdown_root, mut markdown_hash) = (None, None);
     let mut root = None;
     let mut open_text = Vec::new();
     let (mut session, mut session_generation) = (None, None);
@@ -53,6 +58,14 @@ fn main() {
             std::process::exit(2);
         };
         match flag.to_str() {
+            #[cfg(feature = "markdown-export")]
+            Some("--markdown-catalog") if markdown_root.is_none() => {
+                markdown_root = Some(std::path::PathBuf::from(value))
+            }
+            #[cfg(feature = "markdown-export")]
+            Some("--trust-markdown-sha256") if markdown_hash.is_none() => {
+                markdown_hash = Some(value)
+            }
             Some("--node-data") => root = Some(std::path::PathBuf::from(value)),
             Some("--session") => session = value.to_str().map(str::to_owned),
             Some("--session-generation") => session_generation = value.to_str().map(str::to_owned),
@@ -105,6 +118,18 @@ fn main() {
                 eprintln!("unknown option");
                 std::process::exit(2);
             }
+        }
+    }
+    #[cfg(feature = "markdown-export")]
+    if markdown_root.is_some() || markdown_hash.is_some() {
+        let package = markdown_root.zip(markdown_hash).and_then(|(path, hash)| {
+            khor_desktop::local_sessions::markdown::Package::trusted_local(path, hash.to_str()?)
+        });
+        if !package.is_some_and(|package| MARKDOWN.set(package).is_ok()) {
+            eprintln!(
+                "expected --markdown-catalog ABSOLUTE_PATH and --trust-markdown-sha256 REVIEWED_HASH"
+            );
+            std::process::exit(2);
         }
     }
     let Some(node_root) = root else {

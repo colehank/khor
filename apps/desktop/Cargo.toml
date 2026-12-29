@@ -32,6 +32,7 @@ tempfile = "3"
 
 [features]
 editor = ["khor-host/p2p", "dep:tokio", "dep:tempfile"]
+markdown-export = ["khor-host/markdown-export"]
 browser = ["khor-host/p2p", "dep:tokio", "dep:tempfile", "dep:url"]
 ghostty-vt = ["khor-terminal/ghostty-vt"]
 qa = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
