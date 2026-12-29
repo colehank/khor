@@ -8,7 +8,7 @@ from uuid import uuid4
 from pathlib import Path
 
 from detached import verify
-from transport import BIND, run
+from transport import BIND, Bridge, Request, run
 from file_ttl import clock_consistent, wait_expiry
 
 # Public khor_mobile_transport.h / ffi::Request::parse: unknown Intent is format failure.
@@ -118,13 +118,46 @@ def pin_review(row, manifest, request, outcome):
 
 class ReconnectedReview(ReaderBoundary):
     """Protocol counterpart only: creator prepare is explicitly CLI, not iOS UI."""
-    def __init__(self, binary):
+    def __init__(self, binary, *, mobile_creator=False):
         super().__init__()
         self.binary = binary
+        self.mobile_creator = mobile_creator
+        self.created_task, self.creator_origin = None, None
         self.clock_origin = time.time() * 1000, time.monotonic()
         self.finished = False
         self.reviewed = False
         self.source_step = 0
+
+    def created(self, task, origin):
+        if self.created_task is not None or not isinstance(origin, str) or not origin:
+            raise RuntimeError('creator origin must be recorded once after a real Task submission')
+        self.created_task, self.creator_origin = deepcopy(task), origin
+
+    def mobile_action(self, call, action):
+        operation = action.get('action', {})
+        kind = operation.get('op')
+        if action.get('op') != 'coordination' or kind not in ('prepare', 'manifest_lookup'):
+            raise RuntimeError('mobile creator fixture cannot forward generic coordination')
+        selected = deepcopy(self.mobile_selection)
+        if kind == 'prepare':
+            request = operation['request']
+            if request['task'] != selected['original']['task'] or request['revision'] != selected['original']['attempt']['revision']:
+                raise RuntimeError('mobile selection changed its original Task/version')
+            selected.update(artifact=deepcopy(request['artifact']), target=deepcopy(request['target']), request=request['request'])
+        else:
+            selected['request'] = operation['request']
+        command = dict(kind='prepare' if kind == 'prepare' else 'lookup', selection=selected)
+        if kind == 'prepare': command['confirmed'] = True
+        result = call('creator', command=command)
+        page = result.get('creator', {})
+        if result.get('task') != selected['original']['task'] or page.get('run') != selected['original']['run']:
+            raise RuntimeError('native creator reply substituted Task/Run')
+        status = page.get('manifest')
+        if kind == 'prepare':
+            if not isinstance(status, dict) or status.get('applicable') is not True or type(page.get('applied')) is not bool:
+                raise RuntimeError('native creator preparation was not confirmed')
+            return dict(state='confirmed', value=dict(applied=page['applied'], manifest=status['manifest']))
+        return dict(state='confirmed', value=status)
 
     def __call__(self, action, task, completed, artifact, choice):
         super().__call__(action, task, completed, artifact, choice)
@@ -140,6 +173,8 @@ class ReconnectedReview(ReaderBoundary):
         selection, directory = launch['selection'], source.parent
         viewer = run(self.binary / 'khor-route', 'id', directory / 'reader')['id']
         def creator(action):
+            if self.mobile_creator and action.get('op') == 'coordination' and action.get('action', {}).get('op') in ('prepare', 'manifest_lookup'):
+                return self.mobile_action(call, action)
             path = directory / (uuid4().hex + '.json')
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, 'w') as output: json.dump(action, output)
@@ -154,17 +189,50 @@ class ReconnectedReview(ReaderBoundary):
         request = dict(task=self.task, revision=2, artifact=reference,
                        request='creator-original-manifest', target=target)
         # No generic mobile coordination/admin tunnel exists. This is an ABI
-        # capability control; successful creator preparation below uses CLI.
+        # capability control; preparation below uses only its selected narrow entry.
         mark('creator-prepare-controls')
         unsupported_mobile_prepare(call, request)
-        wrong_revision = creator(dict(op='coordination', action=dict(op='prepare',
-            request=dict(request, revision=1, request='wrong-original-version'))))
-        require_stale_revision_rejected(wrong_revision)
-        changed = deepcopy(reference)
-        changed['artifact'] = 'not-the-original-artifact'
-        wrong_artifact = creator(dict(op='coordination', action=dict(op='prepare',
-            request=dict(request, artifact=changed, request='wrong-original-artifact'))))
-        require_unknown_artifact_denied(wrong_artifact)
+        if self.mobile_creator:
+            if self.created_task != self.task or self.creator_origin is None:
+                raise RuntimeError('mobile creator lacks its original creation receipt')
+            original = dict(task=deepcopy(self.task), origin=self.creator_origin, run=self.run['id'], attempt=deepcopy(query['attempt']))
+            self.mobile_selection = dict(original=original, artifact=deepcopy(reference), input_version=self.run['input_version'], target=deepcopy(target), request=request['request'])
+            choices = call('creator', command=dict(kind='choices', original=original, offset=0))
+            if choices.get('creator', {}).get('run') != self.run['id'] or choices['creator'].get('artifacts') != [self.artifact]:
+                raise RuntimeError('native creator choices did not select the original artifact')
+            call('creator', -1, command=dict(kind='prepare', selection=self.mobile_selection, confirmed=False))
+            absent = call('creator', command=dict(kind='lookup', selection=self.mobile_selection))
+            if absent.get('creator', {}).get('manifest') is not None:
+                raise RuntimeError('unconfirmed selection prepared a manifest')
+            wrong = deepcopy(original); wrong['origin'] = 'not-the-original-submit'
+            call('creator', -1, command=dict(kind='choices', original=wrong, offset=0))
+            wrong = deepcopy(original); wrong['run'] = 'not-the-original-run'
+            call('creator', -8, command=dict(kind='choices', original=wrong, offset=0))
+            wrong = deepcopy(self.mobile_selection); wrong['input_version'] = '0' * 64
+            call('creator', -8, command=dict(kind='prepare', selection=wrong, confirmed=True))
+            wrong = deepcopy(self.mobile_selection); wrong['artifact']['artifact'] = 'not-the-original-artifact'
+            call('creator', -1, command=dict(kind='prepare', selection=wrong, confirmed=True))
+            # The independently paired progress/body reader knows the original
+            # locator but still cannot pass the creator-scoped Submit lookup.
+            reader_bridge = Bridge(self.binary)
+            reader_bridge.task_reset()
+            reader_selection = dict(selection, actor=viewer, write=False)
+            reader_launch = dict(launch, store=str(directory / 'reader'), selection=reader_selection,
+                                 epoch=reader_bridge.task_epoch())
+            denied = reader_bridge.task(Request.packet(dict(launch=reader_launch,
+                action=dict(op='creator', command=dict(kind='choices', original=original, offset=0)))))
+            if denied.code != -1 or denied.length != 0 or any(denied.data):
+                raise RuntimeError('native reader was not explicitly refused creator preparation')
+            reader_bridge.task_reset()
+        else:
+            wrong_revision = creator(dict(op='coordination', action=dict(op='prepare',
+                request=dict(request, revision=1, request='wrong-original-version'))))
+            require_stale_revision_rejected(wrong_revision)
+            changed = deepcopy(reference)
+            changed['artifact'] = 'not-the-original-artifact'
+            wrong_artifact = creator(dict(op='coordination', action=dict(op='prepare',
+                request=dict(request, artifact=changed, request='wrong-original-artifact'))))
+            require_unknown_artifact_denied(wrong_artifact)
         mark('creator-original-manifest')
         prepared = confirmed(creator(dict(op='coordination', action=dict(op='prepare', request=request))))
         manifest = prepared['manifest']
@@ -263,23 +331,24 @@ class ReconnectedReview(ReaderBoundary):
                               original_receipt_recovered=True, natural_review_expiry=True,
                               creator_source_live_before_withdrawal=True, creator_body_withdrawn=True,
                               original_route_still_current=True,
-                              creator_prepare_transport='authenticated_cli', mobile_prepare_entry=False,
+                              creator_prepare_transport='shared_rust_abi' if self.mobile_creator else 'authenticated_cli', mobile_prepare_entry=self.mobile_creator,
                               other_reviewer_decision_not_inherited=True,
                               physical_phone=False, published=0)), flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["headless-boundary", "headless-review"])
+    parser.add_argument("mode", choices=["headless-boundary", "headless-review", "headless-mobile-creator"])
     parser.add_argument("--bins", required=True, type=Path)
     parser.add_argument("--root", required=True, type=Path)
     args = parser.parse_args()
     root = args.root.absolute()
     root.mkdir(mode=0o700)  # Never adopt an existing fixture or user store.
-    probe = ReconnectedReview(args.bins.resolve()) if args.mode == 'headless-review' else ReaderBoundary()
+    probe = ReconnectedReview(args.bins.resolve(), mobile_creator=args.mode == 'headless-mobile-creator') if args.mode != 'headless-boundary' else ReaderBoundary()
     verify(args.bins.resolve(), root, completed_probe=probe,
            recovered_probe=probe.recover if isinstance(probe, ReconnectedReview) else None,
-           source_probe=probe.source_authority if isinstance(probe, ReconnectedReview) else None)
+           source_probe=probe.source_authority if isinstance(probe, ReconnectedReview) else None,
+           created_probe=probe.created if isinstance(probe, ReconnectedReview) and probe.mobile_creator else None)
     if not probe.observed or isinstance(probe, ReconnectedReview) and not probe.finished:
         raise RuntimeError("original completed delivery was not observed")
     print(json.dumps(dict(scope="mobile-offline-delivery-boundary", passed=True,

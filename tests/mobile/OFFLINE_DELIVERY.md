@@ -74,11 +74,11 @@ the mobile-created GET is still working, or on its behalf while absent, would
 change existing rules and is excluded.
 
 The CLI already exposes authenticated `coordination.prepare` and explicit
-review grant/request/resolve/status actions. Mobile `tasks::Intent` currently
-only exposes info/submit/lookup/inspect/bind/detached; iOS TaskDirectory exposes
+review grant/request/resolve/status actions. The original mobile `tasks::Intent` exposed
+info/submit/lookup/inspect/bind/detached; iOS TaskDirectory exposes
 route selection, one Start and original receipt recovery. The mobile review
-directory is a reviewer inbox/status/answer client. None provides the creator's
-explicit artifact-to-manifest preparation. Therefore a complete phone chain
+directory is a reviewer inbox/status/answer client. The reviewer directory does not provide creator preparation. The narrow shared
+creator ABI below now provides that boundary; a complete phone chain
 needs a separately reviewed, narrow creator preparation entry after reconnect,
 with original TaskRef/Run/artifact/revision pins and current permission checks;
 it must never forward unrestricted coordination/admin actions. A same-Run CLI
@@ -199,3 +199,31 @@ identical. An already-denied creator, expired/changed route, alternate artifact,
 unknown response or absent positive control fails. No authorization TTL is
 extended, no new grant/Run/GET is issued, and original progress/terminal withdrawal
 and cleanup assertions still run after the continuation.
+
+
+## Original creator through the shared Rust ABI
+
+Use the same aligned binaries and a new private evidence root:
+
+```sh
+python3 -BS tests/mobile/offline_delivery.py headless-mobile-creator \
+  --bins "$QA_BINS" --root "$NEW_EVIDENCE/offline-mobile-creator-01"
+```
+
+This preserves the real Task submission, detached GET, offline reader, original
+receipt recovery and independent reviewer sequence above. After reconnect the
+same creator uses `khor_transport_task`'s narrow `creator` entry to list the
+original completed artifact, explicitly confirm its selection, prepare once and
+query only the same manifest request. No generic coordination action crosses
+the ABI. The fixture rejects an unconfirmed prepare without mutation, a wrong
+Submit origin, Run, input version and artifact, and an independently paired
+reader's attempt to use the creator entry. Error replies must be empty and zeroed.
+The original Run/Task/revision/artifact remain pinned through review expiry and
+body withdrawal; a later own-manifest lookup must report it no longer applicable.
+
+The creator's auxiliary read-only activity/body checks and the independent
+reviewer's grant/decision still use existing authenticated CLI counterparts.
+This is a headless shared-ABI integration gate, not native UI or physical-phone
+acceptance. It dispatches no publication and does not give the creator the
+reviewer's private status. The prior `headless-review` mode remains the CLI
+counterpart control. The same pure fixture unit-test command above covers both.

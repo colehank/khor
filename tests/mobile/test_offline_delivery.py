@@ -18,6 +18,37 @@ class OfflineBoundaryControls(unittest.TestCase):
         self.run = dict(id="original-run", task_revision=2, phase="completed", input_version="input",
                         artifacts=[self.artifact])
 
+    def test_mobile_creator_uses_only_narrow_explicit_prepare_and_original_lookup(self):
+        probe = ReconnectedReview(Path('/not-executed'), mobile_creator=True)
+        probe.mobile_selection = dict(original=dict(task=self.task, run=self.run['id'],
+            origin='original-submit', attempt=dict(revision=2, request='original-start', operation=42)),
+            artifact=self.artifact['reference'], input_version=self.run['input_version'],
+            target=dict(node='publisher'), request='original-manifest')
+        frozen = deepcopy(probe.mobile_selection)
+        calls = []
+        manifest = dict(id='manifest', binding=dict(task=self.task))
+        def call(op, **fields):
+            calls.append((op, deepcopy(fields)))
+            return dict(task=self.task, creator=dict(run=self.run['id'], applied=True,
+                manifest=dict(manifest=manifest, applicable=True)))
+        request = dict(task=self.task, revision=2, artifact=self.artifact['reference'],
+                       target=dict(node='publisher'), request='original-manifest')
+        prepared = probe.mobile_action(call, dict(op='coordination', action=dict(op='prepare', request=request)))
+        self.assertEqual(prepared['value']['manifest'], manifest)
+        self.assertEqual(calls[0][0], 'creator')
+        self.assertIs(calls[0][1]['command']['confirmed'], True)
+        probe.mobile_action(call, dict(op='coordination', action=dict(op='manifest_lookup', request='original-manifest')))
+        self.assertEqual(calls[1][1]['command']['kind'], 'lookup')
+        self.assertEqual(calls[1][1]['command']['selection']['request'], 'original-manifest')
+        self.assertEqual(probe.mobile_selection, frozen)
+        for action in (dict(op='coordination', action=dict(op='grant_approver')),
+                       dict(op='coordination', action=dict(op='dispatch')), dict(op='body_check')):
+            with self.assertRaises(RuntimeError): probe.mobile_action(call, action)
+        bad = deepcopy(request); bad['task']['task'] = 'replacement'
+        with self.assertRaises(RuntimeError):
+            probe.mobile_action(call, dict(op='coordination', action=dict(op='prepare', request=bad)))
+        self.assertEqual(len(calls), 2)
+
     def test_unknown_mobile_intent_requires_malformed_not_authorization_rejection(self):
         calls = []
         def native_call(op, expected=0, **fields):

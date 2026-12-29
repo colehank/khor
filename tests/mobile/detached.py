@@ -150,8 +150,8 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release, *
     action("progress_access", admin=True, task=task, allowed=True)
 
 
-def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered_probe=None, source_probe=None):
-    if interrupted and any(probe is not None for probe in (completed_probe, recovered_probe, source_probe)):
+def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered_probe=None, source_probe=None, created_probe=None):
+    if interrupted and any(probe is not None for probe in (completed_probe, recovered_probe, source_probe, created_probe)):
         raise ValueError("completed probe requires the successful-delivery scenario")
     bridge = Bridge(binary)
     with devices(binary, parent, tasks=True) as (launch, _, _, permit, source, _):
@@ -172,6 +172,7 @@ def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered
             origin = uuid4().hex
             goal = "isolated delivery"
             task = call("submit", request=origin, goal=goal, store=store)["task"]
+            if created_probe is not None: created_probe(task, origin)
             binding = call("bind", task=task, revision=1)["binding"]
             draft = dict(task=task, revision=1, origin=origin)
             options = dict(kind="choices", draft=draft, offset=0)
