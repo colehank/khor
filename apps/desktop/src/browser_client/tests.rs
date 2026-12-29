@@ -615,3 +615,26 @@ while True:
         }
     }
 }
+
+#[test]
+fn incomplete_notice_is_not_transport_loss_or_success() {
+    assert!(incomplete_notice_allowed(true, Content::Loading, false));
+    assert!(!incomplete_notice_allowed(false, Content::Loading, false));
+    for content in [
+        Content::Ready,
+        Content::Blank,
+        Content::Closed,
+        Content::SiteError(503),
+    ] {
+        assert!(!incomplete_notice_allowed(true, content, false));
+    }
+}
+
+#[test]
+fn incomplete_notice_cannot_cover_the_explicit_retry_hard_watchdog() {
+    // Even if the soft deadline is polled first by a few microseconds, the
+    // existing hard Retry budget remains authoritative until response_started.
+    assert!(!incomplete_notice_allowed(true, Content::Loading, true));
+    assert!(!incomplete_notice_allowed(false, Content::Loading, true));
+    assert!(incomplete_notice_allowed(true, Content::Loading, false));
+}

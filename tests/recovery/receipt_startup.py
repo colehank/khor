@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 from startup_barrier import read_ready, read_started, arm_receipt, release_receipt
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
+from fixture_cleanup import FixtureCleanup, require_cleanup
 
 if not __debug__:
     raise RuntimeError('run without Python -O; assertions are acceptance checks')
@@ -27,6 +29,8 @@ assert 20 <= args.hold_ms <= 4000
 os.umask(0o077)
 root = args.root.resolve(); root.mkdir(mode=0o700)
 gate = root/'publication'; release = Path(str(gate)+'.release')
+fixture_cleanup=FixtureCleanup(root/'runtime/runtime',args.node.resolve(),args.host.resolve(),anchor=root)
+fixture_cleanup.register(dict(request='recovery-session',cwd=str(root/'runtime'),program='/bin/sh',args=['-i']))
 wrapper = root/'host'
 wrapper.write_text('#!/bin/sh\nexport LD_PRELOAD='+shlex.quote(str(args.fsync_gate.resolve()))+
                    '\nexport KHOR_TEST_GATE='+shlex.quote(str(gate))+
@@ -115,12 +119,21 @@ with (root/'case.log').open('wb') as output:
     except Exception as error:
         fixture_error=error
     finally:
-        release.touch()
-        if process.poll() is None:
-            process.terminate()
-            try: process.wait(timeout=10)
-            except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=3)
-        for fd in parent_fds:os.close(fd)
+        outer_cleanup_errors=[]
+        try:release.touch()
+        except Exception as error:outer_cleanup_errors.append(type(error).__name__)
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:process.wait(timeout=10)
+                except subprocess.TimeoutExpired:process.kill();process.wait(timeout=3)
+        except Exception as error:outer_cleanup_errors.append(type(error).__name__)
+        for fd in parent_fds:
+            try:os.close(fd)
+            except OSError as error:outer_cleanup_errors.append(type(error).__name__)
+        cleanup_report=fixture_cleanup.cleanup()
+        cleanup_report['failures'].extend(outer_cleanup_errors)
+        fixture_cleanup.publish(cleanup_report,root/'fixture-cleanup.json')
     code=process.returncode
 # Preserve failed prerequisites too: a missing first reply, denied Input and
 # delivered Input are different outcomes, never synthetic unknown receipts.
@@ -203,5 +216,10 @@ else:
         report['actual_input_dispatches']=dispatch['input_dispatches']
     report.update(failure_phase=failure['phase'],failure_type=failure['error'])
 assert (root/'runtime/counter').read_bytes()==b'X'
+require_cleanup(cleanup_report)
+if not baseline:
+    try:inner_cleanup_report=json.loads((fixture_cleanup.root/'fixture-cleanup.json').read_text())
+    except (OSError,ValueError):raise RuntimeError('inner fixture cleanup report missing or invalid') from None
+    require_cleanup(inner_cleanup_report)
 (root/'result.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report))

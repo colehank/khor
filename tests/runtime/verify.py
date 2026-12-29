@@ -9,8 +9,10 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import time
 from write_receipt import controls, submit_once
+from fixture_cleanup import FixtureCleanup, require_cleanup
 
 
 def wire(endpoint, op, version=1, cookie=None, discard=False, deadline=None):
@@ -59,6 +61,7 @@ class Lab:
         self.root, self.node, self.host = root, str(node.resolve()), str(host.resolve())
         self.processes, self.sessions = [], []
         root.mkdir(mode=0o700)
+        self.fixture_cleanup=FixtureCleanup(root,self.node,self.host)
 
     def start(self, directory=None, binary=None):
         directory = directory or self.root
@@ -78,6 +81,7 @@ class Lab:
         return response['value']
 
     def write(self, op):
+        if 'Create' in op:self.fixture_cleanup.register(op['Create'])
         endpoint = self.endpoint()
         return submit_once(lambda action, end: wire(endpoint, action, deadline=end),
                            op, self.sessions.append)
@@ -118,20 +122,19 @@ class Lab:
         return wait_for(probe)
 
     def cleanup(self):
-        try:
-            for session in self.sessions:
-                wire(self.endpoint(), {'End':self.target(session)})
-        except OSError:
-            pass
-        for process in self.processes:
-            if process.poll() is None:
-                process.terminate()
+        primary=sys.exc_info()[0] is not None
+        failures=[]
+        # Always reap owned Node handles, even if the original Create/End failed.
         for process in self.processes:
             try:
-                process.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+                if process.poll() is None:process.terminate()
+                try:process.wait(timeout=4)
+                except subprocess.TimeoutExpired:process.kill();process.wait(timeout=2)
+            except Exception as error:failures.append(type(error).__name__)
+        report=self.fixture_cleanup.cleanup()
+        report['failures'].extend(failures)
+        self.fixture_cleanup.publish(report,self.root/'fixture-cleanup.json')
+        if not primary:require_cleanup(report)
 
 
 def check_session_lookup(lab, session):

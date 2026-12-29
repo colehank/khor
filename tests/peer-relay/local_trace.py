@@ -21,7 +21,8 @@ def refusal_rows(data, origin):
 
 
 class LocalTrace:
-    def __init__(self, stream, limit=128*1024):
+    def __init__(self, stream, limit=128*1024, *, timeline=None, origin=None):
+        self.timeline=timeline;self.origin=origin
         self.stream=stream;self.limit=limit;self.data=bytearray();self.closed=False;self.error=None
         self.events=[];self.pending=b'';self.offset=0
         self.changed=threading.Condition()
@@ -43,22 +44,45 @@ class LocalTrace:
                             if any(key in line for key in (b'peer_fallback',b'business_handoff',b'business_recovery',b'peer_candidate')):
                                 raise ValueError('malformed local diagnostic event')
                             value={}
+                        if self.timeline is not None and self.origin in ('middle','target') and isinstance(value,dict):
+                            refusal=value.get('peer_refusal')
+                            if isinstance(refusal,dict):
+                                check=refusal.get('check')
+                                if check not in REFUSAL_CHECKS:raise ValueError('unknown refusal observation')
+                                self.timeline.emit('server_refusal',self.origin,
+                                    check if check in ('node_refused','node_call','session_exited') else 'other')
+                            server=value.get('peer_candidate_server')
+                            if isinstance(server,dict):
+                                check=server.get('stage')
+                                if check not in ('accept_stream','hello_header','grant_check','slot_admission','middle_connect','target_ready','middle_grant_recheck','serving','target_terminal_check','target_inner_handshake'):raise ValueError('unknown server observation stage')
+                                failure=server.get('failure')
+                                if failure not in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy'):raise ValueError('unknown server observation failure')
+                                event={'target_terminal_check':'server_terminal_check_returned','target_ready':'server_target_ready_returned'}.get(check,'server_check_returned')
+                                self.timeline.emit(event,self.origin,failure or 'ok')
                         stage=value.get('peer_fallback',{}).get('stage') if isinstance(value,dict) else None
                         candidate=value.get('peer_candidate') if isinstance(value,dict) else None
                         if isinstance(candidate,dict):
                             allowed={'candidate_started','cancelled_primary_or_drop','cancelled_progress','setup_completed','setup_failed','primary_priority_during_prepare','primary_only_after_prepare','primary_priority_after_ready','ready_cancelled_progress','primary_only_after_ready','binding_restore_started','peer_business_started','peer_business_completed','candidate_budget_exhausted','prepare_rearmed_after_progress'}
                             if candidate.get('stage') not in allowed:raise ValueError('unknown candidate diagnostic stage')
                             if candidate.get('failure') not in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy'):raise ValueError('unknown candidate failure category')
+                            if self.timeline is not None:
+                                observed={'candidate_started':'candidate_started','setup_failed':'candidate_setup_failed','setup_completed':'candidate_setup_completed'}.get(candidate['stage'])
+                                if observed:self.timeline.emit(observed,result=candidate.get('failure') or 'none')
                             self.events.append(dict(offset=self.offset,stage=candidate['stage'],at=time.monotonic(),**({'setup':candidate['setup']} if 'setup' in candidate else {}),**({'failure':candidate['failure']} if 'failure' in candidate else {})))
 
                         if isinstance(value,dict) and 'business_handoff' in value:stage='handoff_decided'
                         if isinstance(value,dict) and value.get('business_recovery',{}).get('path_report')=='accepted':stage='ip_retired'
                         if stage in ('candidate_ready','restored_original_binding','handoff_decided','ip_retired'):
+                            if self.timeline is not None:self.timeline.emit('binding_restored' if stage=='restored_original_binding' else stage)
                             self.events.append(dict(offset=self.offset,stage=stage,at=time.monotonic()))
                         self.offset+=len(line)+1
                     self.changed.notify_all()
         except Exception as error:
             with self.changed:self.error=error
+            if self.timeline is not None:
+                result='scope_error' if isinstance(error,ValueError) else 'other'
+                self.timeline.emit('trace_error',self.origin if self.origin in ('middle','target') else 'fixture',result)
+                self.timeline.fail(result)
         finally:
             with self.changed:self.closed=True;self.changed.notify_all()
 

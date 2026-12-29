@@ -13,6 +13,8 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot, watch},
 };
+#[cfg(all(feature = "qa", target_os = "macos"))]
+pub mod native_proof;
 mod renderer;
 #[cfg(test)]
 mod tests;
@@ -40,6 +42,7 @@ pub enum Renderer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
     Starting,
+    LoadingUnconfirmed,
     ExitUnconfirmed,
     SiteUnavailable,
     RendererUnavailable,
@@ -60,6 +63,12 @@ pub enum Command {
     /// QA-only read fence: reports state after preceding commands, without I/O.
     #[cfg(feature = "qa")]
     Barrier(oneshot::Sender<State>),
+    #[cfg(all(feature = "qa", target_os = "macos"))]
+    NativeProof(
+        native_proof::Capability,
+        native_proof::Slot,
+        oneshot::Sender<Result<Value>>,
+    ),
 }
 struct Permit;
 impl Permit {
@@ -174,6 +183,11 @@ fn same_origin(url: &str, original: &url::Url, borrowed: bool) -> Result<()> {
     }
     Ok(())
 }
+fn incomplete_notice_allowed(current: bool, content: Content, hard_retry_pending: bool) -> bool {
+    // A soft timer may become ready just before the Retry hard timer. Never
+    // interpose an invitation to wait while its first-response budget runs.
+    current && content == Content::Loading && !hard_retry_pending
+}
 fn observe(page: &Page, state: &watch::Sender<State>, problem: Option<Problem>) {
     state.send_modify(|s| {
         s.url = page.url().into();
@@ -241,6 +255,11 @@ async fn run(
                     let _ = reply.send(state.borrow().clone());
                     continue;
                 }
+                #[cfg(all(feature = "qa", target_os = "macos"))]
+                Command::NativeProof(_, _, reply) => {
+                    let _ = reply.send(Err("proof renderer unavailable"));
+                    continue;
+                }
                 Command::Focus => continue,
                 Command::Retry => state.borrow().url.clone(),
                 Command::Navigate(url) => url,
@@ -260,6 +279,10 @@ async fn generation(
 ) -> Result<()> {
     khor_protocol::private_dir(&configuration.cache)
         .map_err(|_| "invalid private browser cache")?;
+    // Completion notice only: never cancels a healthy body or certifies exit
+    // failure. This budget is independent of explicit Retry's hard watchdog.
+    let mut loading_until = Some(tokio::time::Instant::now() + WAIT);
+    let mut loading_warned = false;
     let original = parsed(&configuration.url)?;
     let borrowed = matches!(configuration.selection, Selection::Borrowed(_));
     if let Selection::Borrowed(selected) = &configuration.selection {
@@ -317,6 +340,8 @@ async fn generation(
             selected.exit.node.chars().take(8).collect::<String>()
         ),
     };
+    #[cfg(all(feature = "qa", target_os = "macos"))]
+    let mut proof: Option<native_proof::Pending> = None;
     let outcome = async {
         send(
             &mut input,
@@ -333,6 +358,9 @@ async fn generation(
             Transport(std::result::Result<ProxyState, ()>),
             Closed,
             RetryDeadline,
+            #[cfg(all(feature = "qa", target_os = "macos"))]
+            ProofDeadline,
+            IncompleteNotice,
         }
         loop {
             let wake = {
@@ -348,13 +376,37 @@ async fn generation(
                         None => std::future::pending().await,
                     }
                 };
-                tokio::select! {
-                    biased;
-                    _ = &mut *done => Wake::Closed,
-                    _ = retry_timeout => Wake::RetryDeadline,
-                    command = commands.recv() => Wake::Command(command),
-                    status = transport => Wake::Transport(status),
-                    event = output.next() => Wake::Native(event),
+                let incomplete_notice = async {
+                    match loading_until {
+                        Some(until) => tokio::time::sleep_until(until).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                #[cfg(all(feature = "qa", target_os = "macos"))]
+                {
+                    let proof_timeout = async {match proof.as_ref(){Some(p)=>tokio::time::sleep_until(p.deadline).await,None=>std::future::pending().await}};
+                    tokio::select! {
+                        biased;
+                        _ = &mut *done => Wake::Closed,
+                        _ = proof_timeout => Wake::ProofDeadline,
+                        _ = retry_timeout => Wake::RetryDeadline,
+                        command = commands.recv() => Wake::Command(command),
+                        status = transport => Wake::Transport(status),
+                        event = output.next() => Wake::Native(event),
+                        _ = incomplete_notice => Wake::IncompleteNotice,
+                    }
+                }
+                #[cfg(not(all(feature = "qa", target_os = "macos")))]
+                {
+                    tokio::select! {
+                        biased;
+                        _ = &mut *done => Wake::Closed,
+                        _ = retry_timeout => Wake::RetryDeadline,
+                        command = commands.recv() => Wake::Command(command),
+                        status = transport => Wake::Transport(status),
+                        event = output.next() => Wake::Native(event),
+                        _ = incomplete_notice => Wake::IncompleteNotice,
+                    }
                 }
             };
             let wake = match wake {
@@ -368,7 +420,16 @@ async fn generation(
                 wake => wake,
             };
             match wake {
+                #[cfg(all(feature = "qa", target_os = "macos"))]
+                Wake::ProofDeadline => {if let Some(pending)=proof.take(){let _=pending.reply.send(Err("proof callback expired"));}},
                 Wake::Closed | Wake::Command(None) => break,
+                Wake::IncompleteNotice => {
+                    loading_until = None;
+                    if incomplete_notice_allowed(native_current, surface.page().content(), retry_until.is_some()) {
+                        loading_warned = true;
+                        observe(surface.page(), state, Some(Problem::LoadingUnconfirmed));
+                    }
+                }
                 Wake::RetryDeadline => {
                     let _timing = BrowserTiming::new(BrowserStage::Deadline);
                     retry_until = None;
@@ -404,6 +465,15 @@ async fn generation(
                     }
                 }
                 Wake::Native(Err(_)) => return Err("renderer protocol failed"),
+                #[cfg(all(feature = "qa", target_os = "macos"))]
+                Wake::Native(Ok(event)) if event["event"]=="qa_native_proof" => {
+                    if let Some(pending)=proof.take(){
+                        let current=event["ticket"]==pending.ticket && pending.ticket==ticket && pending.capability.permits(configuration,surface.page().url()) && tokio::time::Instant::now()<pending.deadline;
+                        let allowed=current && (pending.slot==native_proof::Slot::Revoked || (native_current && surface.page().content()==Content::Ready && state.borrow().problem.is_none()));
+                        let result=if allowed {pending.capability.publish(pending.slot,temporary.path(),&event)}else{Err("proof display changed or revoked")};
+                        let _=pending.reply.send(result);
+                    }
+                }
                 Wake::Native(Ok(event)) => {
                     if event.get("ticket").and_then(Value::as_str) != Some(&ticket) { continue; }
                     // Closing the current window remains valid after transport
@@ -413,6 +483,7 @@ async fn generation(
                     match event.get("event").and_then(Value::as_str) {
                         Some("response_started") => { let _timing = BrowserTiming::new(BrowserStage::ResponseStarted); retry_until = None; }
                         Some("loaded") | Some("empty_document") => {
+                            loading_until = None;
                             retry_until = None;
                             surface.observe_network(Network::Available);
                             let content = if event["event"] == "loaded" {Content::Ready} else {Content::Blank};
@@ -420,6 +491,7 @@ async fn generation(
                             observe(surface.page(), state, None);
                         }
                         Some("site_error") => {
+                            loading_until = None;
                             retry_until = None;
                             let code = event.get("code").and_then(Value::as_u64)
                                 .and_then(|n| u16::try_from(n).ok()).filter(|c| (400..=599).contains(c))
@@ -427,7 +499,10 @@ async fn generation(
                             surface.observe_content(Content::SiteError(code));
                             observe(surface.page(), state, None);
                         }
-                        Some("navigation_error") => observe(surface.page(), state, Some(Problem::SiteUnavailable)),
+                        Some("navigation_error") => {
+                            loading_until = None;
+                            observe(surface.page(), state, Some(Problem::SiteUnavailable));
+                        },
                         Some("exit_unconfirmed") => {
                             retry_until = None;
                             native_current = false;
@@ -439,7 +514,9 @@ async fn generation(
                             let url = event.get("url").and_then(Value::as_str).ok_or("invalid location")?;
                             if same_origin(url, &original, borrowed).is_err() { return Err("invalid native origin"); }
                             surface.observe_location(url.into());
-                            observe(surface.page(), state, None);
+                            let problem = (loading_warned && incomplete_notice_allowed(native_current, surface.page().content(), retry_until.is_some()))
+                                .then_some(Problem::LoadingUnconfirmed);
+                            observe(surface.page(), state, problem);
                         }
                         _ => {}
                     }
@@ -450,6 +527,16 @@ async fn generation(
                     let url = match command {
                         #[cfg(feature="qa")]
                         Command::Barrier(reply)=>{let _=reply.send(state.borrow().clone());continue;},
+                        #[cfg(all(feature="qa",target_os="macos"))]
+                        Command::NativeProof(capability, slot, reply) => {
+                            let eligible=proof.is_none() && capability.permits(configuration,surface.page().url()) && (slot==native_proof::Slot::Revoked || (native_current && surface.page().content()==Content::Ready && state.borrow().problem.is_none()));
+                            if !eligible {let _=reply.send(Err("proof unavailable"));continue;}
+                            let prepared=capability.claim(slot).and_then(|_|capability.prepare(temporary.path()));
+                            if let Err(error)=prepared {let _=reply.send(Err(error));continue;}
+                            send(&mut input,&capability.command(slot,&ticket),done).await?;
+                            proof=Some(native_proof::Pending{capability,slot,ticket:ticket.clone(),reply,deadline:tokio::time::Instant::now()+Duration::from_secs(2)});
+                            continue;
+                        },
                         Command::Focus => {
                             send(&mut input,&json!({"action":"focus","ticket":ticket}),done).await?;
                             continue;
@@ -459,6 +546,8 @@ async fn generation(
                         Command::Retry => surface.page().url().into(),
                     };
                     if same_origin(&url, &original, borrowed).is_err() { continue; }
+                    loading_until = Some(tokio::time::Instant::now() + WAIT);
+                    loading_warned = false;
                     if retrying {
                         let _timing = BrowserTiming::new(BrowserStage::Retry);
                         // Explicit intent cancels a silently stalled CONNECT too.

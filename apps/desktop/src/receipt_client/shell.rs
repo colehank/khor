@@ -5,6 +5,7 @@ use crate::terminal_grid::{GridSnapshot, TerminalEngine, new_engine};
 use durable::SessionBinding;
 use khor_protocol::Output;
 use std::{collections::VecDeque, sync::Mutex};
+mod fence;
 mod transport;
 pub(super) use transport::Connection;
 mod receipts;
@@ -180,11 +181,25 @@ impl Port {
         let result = if task.is_some_and(|t| matches(t, &screen.binding, screen.write)) {
             screen.advance(now)
         } else {
+            trace::event(
+                "terminal-port",
+                if task.is_none() {
+                    "no-current-context"
+                } else {
+                    "binding-mismatch"
+                },
+                Duration::ZERO,
+            );
             Err(Failure::Changed)
         };
         match result {
             Ok(changed) => changed,
             Err(error) => {
+                trace::event(
+                    "terminal-port",
+                    trace::result::<()>(&Err(error)),
+                    Duration::ZERO,
+                );
                 self.message = match error {
                     _ if screen.unresolved => "输入结果未确认，未重发。请在原终端接管后核实",
                     Failure::Changed | Failure::Denied => "绑定或权限需要重新核实，已停止查看",
@@ -199,6 +214,11 @@ impl Port {
 }
 
 impl Screen {
+    #[cfg(test)]
+    pub(in crate::receipt_client) fn test_visible_until(&self) -> Option<Instant> {
+        self.visible
+    }
+
     pub fn snapshot(&self, now: Instant) -> Option<GridSnapshot> {
         self.ready(now).then(|| self.grid.snapshot())
     }
@@ -253,6 +273,12 @@ impl Screen {
         Ok(())
     }
     fn advance(&mut self, now: Instant) -> Result<bool, Failure> {
+        if self.visible.is_some_and(|until| now >= until) {
+            trace::event("terminal-visible-expired", "expired", Duration::ZERO);
+        }
+        if self.queue.is_closed() && self.waiting.is_empty() {
+            trace::event("terminal-port", "closed", Duration::ZERO);
+        }
         if (self.queue.is_closed() && self.waiting.is_empty())
             || self.visible.is_some_and(|u| now >= u)
         {

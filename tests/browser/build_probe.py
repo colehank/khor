@@ -30,8 +30,8 @@ def build(root, entry="proxy"):
     main = root / 'main.swift'
     policy = Path(__file__).resolve().parents[2] / 'apps/desktop/native/browser/OriginPolicy.swift'
     view = policy.with_name('BrowserView.swift')
-    main.write_bytes((policy.with_name('main.swift') if entry == 'host' else Path(__file__).with_name({'view':'native_view.swift','data':'data_isolation.swift','retry':'retry_view.swift'}.get(entry,'webkit_proxy.swift'))).read_bytes())
-    subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-target', platform.machine() + '-apple-macos14.0',
+    main.write_bytes((policy.with_name('main.swift') if entry == 'host' else Path(__file__).with_name({'view':'native_view.swift','data':'data_isolation.swift','retry':'retry_view.swift','native-proof':'retry_view.swift'}.get(entry,'webkit_proxy.swift'))).read_bytes())
+    subprocess.run(['xcrun', 'swiftc', *(['-D','KHOR_NATIVE_PROOF'] if entry == 'native-proof' else []), '-swift-version', '5', '-target', platform.machine() + '-apple-macos14.0',
                     '-module-cache-path', str(root / 'module-cache'),
                     str(policy), str(view), str(main), '-o', str(binary)], check=True, env=env)
     print(binary)
@@ -40,6 +40,6 @@ def build(root, entry="proxy"):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--entry', choices=('proxy', 'view', 'host', 'data', 'retry'), default='proxy')
+    parser.add_argument('--entry', choices=('proxy', 'view', 'host', 'data', 'retry', 'native-proof'), default='proxy')
     args = parser.parse_args()
     build(args.root.resolve(), args.entry)

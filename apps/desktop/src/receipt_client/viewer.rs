@@ -93,6 +93,27 @@ impl Viewer {
             self.revision = revision;
         }
     }
+    #[cfg(test)]
+    pub(in crate::receipt_client) fn test_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+    #[cfg(test)]
+    pub(in crate::receipt_client) fn test_progress_until(&self) -> Option<Instant> {
+        self.progress.as_ref().map(|(_, until)| *until)
+    }
+
+    #[cfg(test)]
+    pub(in crate::receipt_client) fn test_terminal_setup_tick(&mut self, now: Instant) -> bool {
+        // The real-PTY fixture establishes its frames without dispatching an
+        // unrelated automatic Context. Do not edit follow/display timers or
+        // accept an expired Context; use the same active proof as normal tick.
+        let active = match &self.progress {
+            Some((Status::Task(task), until)) if now < *until => Some(&**task),
+            _ => None,
+        };
+        self.terminal.tick(active, now)
+    }
+
     pub fn reading(&self) -> bool {
         self.pending.as_ref().is_some_and(|p| p.explicit)
     }
@@ -246,7 +267,16 @@ impl Viewer {
             activity: self.details.requested,
         };
         let (response, reply) = oneshot::channel();
-        if self.queue.try_send(Request { query, response }).is_ok() {
+        if self
+            .queue
+            .try_send(Request {
+                query,
+                response,
+                deadline: now + BUDGET,
+            })
+            .is_ok()
+        {
+            trace::event("progress-queued", "started", Duration::ZERO);
             self.pending = Some(Pending {
                 reply,
                 started: now,
@@ -283,6 +313,7 @@ impl Viewer {
             .as_ref()
             .is_some_and(|(_, until)| now >= *until)
         {
+            trace::event("progress-visible-expired", "expired", Duration::ZERO);
             self.progress = None;
             self.details = Details::default();
             self.preview = None;
@@ -307,6 +338,7 @@ impl Viewer {
                     }
                 }
             };
+            trace::since("progress-result", trace::result(&response), pending.started);
             let prior_notice = self.notice();
             let redraw = pending.explicit
                 || self.details.value.as_ref().map(|(a, _)| a)

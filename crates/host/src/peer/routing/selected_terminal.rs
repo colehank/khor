@@ -78,6 +78,17 @@ impl SelectedTerminal {
     ) -> Result<terminal::Reply> {
         self.client.input_next(bytes, fence).await
     }
+    /// A bounded asynchronous observer before this original-number Input.
+    /// The supplied deadline can shorten, never extend, the host-client budget.
+    /// Existing synchronous observers retain input_next unchanged.
+    pub async fn input_next_within(
+        &mut self,
+        bytes: Vec<u8>,
+        deadline: std::time::Instant,
+        fence: impl std::ops::AsyncFnOnce(u64, &[u8]) -> Result<()>,
+    ) -> Result<terminal::Reply> {
+        self.client.input_next_within(bytes, deadline, fence).await
+    }
     pub async fn act(&mut self, action: terminal::Action) -> Result<terminal::Reply> {
         if matches!(action, terminal::Action::Attach { .. }) {
             return error("reattach must retain the original selection");
