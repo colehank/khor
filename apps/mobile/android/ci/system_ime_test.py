@@ -135,7 +135,8 @@ class SystemImeControls(unittest.TestCase):
                 calls.append(('connection',))
                 return changed != 'connection'
             try:
-                tap_ime_key(adb, focus, bool, snapshot, xml, 'system.keyboard/.LatinIME', 'a')
+                with contextlib.redirect_stdout(io.StringIO()):
+                    tap_ime_key(adb, focus, bool, snapshot, xml, 'system.keyboard/.LatinIME', 'a')
             except EvidenceFailure:
                 self.assertNotEqual(changed, 'none')
             else:
@@ -145,6 +146,26 @@ class SystemImeControls(unittest.TestCase):
             if taps:
                 self.assertEqual(calls, [('focus',), ('connection',), ('shell', 'dumpsys', 'input_method'),
                                          ('shell', 'input', 'touchscreen', 'tap', '20', '30')])
+
+    def test_failed_post_dump_connection_reports_current_state_and_current_owner_without_tap(self):
+        xml = '<hierarchy>' + self.node(label='Space') + '</hierarchy>'
+        calls, output = [], io.StringIO()
+        def adb(*args):
+            calls.append(args)
+            return self.ime_state()
+        row = self.activity_state(bytes=2, events=2, ime_visible=False)
+        with contextlib.redirect_stdout(output), self.assertRaises(EvidenceFailure) as caught:
+            tap_ime_key(adb, lambda: None, lambda state: state['ime_visible'], lambda: row,
+                        xml, 'system.keyboard/.LatinIME', 'space')
+        self.assertEqual(caught.exception.label, 'ime-connection-changed')
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['evidence'], 'pre-touch-space')
+        self.assertEqual(report['state']['bytes'], 2)
+        self.assertFalse(report['state']['ime_visible'])
+        self.assertTrue(report['host_focus_verified'])
+        self.assertEqual(report['ownership'], {'verified': True, 'status': 'confirmed'})
+        self.assertEqual(calls, [('shell', 'dumpsys', 'input_method')])
+        self.assertNotIn('system.keyboard', output.getvalue())
 
     def test_history_and_outside_fields_cannot_supply_missing_controller_data(self):
         state = self.ime_state().replace('      mCurId=system.keyboard/.LatinIME\n', '')

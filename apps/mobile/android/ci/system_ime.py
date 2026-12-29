@@ -132,9 +132,28 @@ def tap_ime_key(adb, focused, live, snapshot, xml, keyboard, label):
     x, y = key_node(xml, keyboard.split('/')[0], label)
     # Window enumeration can take time. Recheck the actual host/connection and
     # bound IME after selecting a hit box and immediately before its real tap.
-    focused()
-    if not live(snapshot()): fail('ime-connection-changed')
-    require_ime_owner(adb('shell', 'dumpsys', 'input_method'), keyboard)
+    focus_error, owner_error, row = None, None, None
+    focus_verified = False
+    ownership = {'verified': False, 'status': 'unobserved'}
+    try:
+        try:
+            focused()
+            focus_verified = True
+        except EvidenceFailure as error: focus_error = error
+        row = snapshot()
+        try:
+            require_ime_owner(adb('shell', 'dumpsys', 'input_method'), keyboard)
+            ownership = {'verified': True, 'status': 'confirmed'}
+        except EvidenceFailure as error:
+            owner_error = error
+            ownership = {'verified': False, 'status': error.label}
+    finally:
+        # Emit the failing current state too, not merely the preceding key's.
+        # All these operations are read-only; no failed condition reaches tap.
+        report_evidence('pre-touch-' + label, row, focus_verified=focus_verified, ownership=ownership)
+    if focus_error is not None: raise focus_error
+    if not live(row): fail('ime-connection-changed')
+    if owner_error is not None: raise owner_error
     adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
 
 
@@ -156,10 +175,19 @@ def evidence_summary(row):
     return result
 
 
-def report_evidence(point, row):
+def report_evidence(point, row, *, focus_verified=None, ownership=None):
     allowed = {'after-a', 'after-b', 'after-space', 'exact-timeout', 'activity-failed'}
-    print(json.dumps(dict(scope='system-latin-input-only', evidence=point if point in allowed else 'unknown',
-                          state=evidence_summary(row))), flush=True)
+    allowed |= {prefix + key for prefix in ('before-windows-', 'pre-touch-') for key in ('a', 'b', 'space')}
+    report = dict(scope='system-latin-input-only', evidence=point if point in allowed else 'unknown',
+                  state=evidence_summary(row))
+    if type(focus_verified) is bool: report['host_focus_verified'] = focus_verified
+    if isinstance(ownership, dict):
+        statuses = {'unobserved', 'confirmed', 'ime-user-unconfirmed', 'ime-binding-unconfirmed',
+                    'ime-binding-ambiguous', 'ime-ownership'}
+        status = ownership.get('status')
+        report['ownership'] = dict(verified=ownership.get('verified') is True and status == 'confirmed',
+                                   status=status if isinstance(status, str) and status in statuses else 'unobserved')
+    print(json.dumps(report), flush=True)
 
 
 def exact_failure(row):
@@ -292,9 +320,11 @@ def main():
         for key in ('a', 'b', 'space'):
             mark('tap-' + key)
             focused()
-            wait(live, failure='focus-ime-connection-timeout')
+            before_windows = wait(live, failure='focus-ime-connection-timeout')
             method = adb('shell', 'dumpsys', 'input_method')
             require_ime_owner(method, keyboard)
+            report_evidence('before-windows-' + key, before_windows, focus_verified=True,
+                            ownership={'verified': True, 'status': 'confirmed'})
             if key == 'space': before_separator = snapshot()['bytes']
             tap_ime_key(adb, focused, live, snapshot, hierarchy(), keyboard, key)
             report_evidence('after-' + key, snapshot())

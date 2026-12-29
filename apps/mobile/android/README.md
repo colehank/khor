@@ -443,6 +443,19 @@ host's read-only return remain mandatory. A blocking snapshot returning after
 the original 15s observation deadline cannot pass; the two-minute outer budget
 and number of real taps are unchanged. No tap or Input is retried or injected.
 
+The subsequent run confirmed one sink byte/event after `a` and two after `b`,
+but refused `space` before touching it because the latest connection was no
+longer live. The gate now pairs `before-windows-*` and `pre-touch-*` evidence,
+including the failing current counters/live flags, verified host focus and
+current bound-IME verification (fixed status only). Even an inactive connection
+is observed alongside its current owner before refusal; no failed state reaches
+touch. This can distinguish changes across a UIAutomator window dump without
+printing components or reopening/closing the keyboard. SystemImeActivity has no
+20/30s internal timeout; its 100ms observer publishes state changes. Nineteen
+synthetic controls pass. Reusing one keyboard hierarchy or a persistent public
+UiAutomation connection remains a separate controlled design, not a fallback
+that weakens this evidence or repeats a typed key.
+
 
 ### Native system-network hints
 
