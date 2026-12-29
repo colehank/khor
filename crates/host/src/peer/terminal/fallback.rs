@@ -395,7 +395,7 @@ impl FallbackTerminal {
                 result=&mut operation => { trace_stage("primary_priority_during_prepare"); return result; },
                 candidate=&mut prepare => candidate,
             };
-            let Ok(Some((mut candidate, revision))) = ready else {
+            let Ok(Some((candidate, revision))) = ready else {
                 trace_stage("primary_only_after_prepare");
                 return operation.await;
             };
