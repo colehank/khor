@@ -15,7 +15,7 @@ public final class SystemImeActivity extends Activity {
     private TerminalView.Binding owner, paused;
     private boolean foreground, readonly;
     private int bytes, events, resumes, pauses, stops;
-    private final int[] inputCalls = new int[4];
+    private final int[] inputCalls = new int[14];
     private String stage = "starting", lastReport = "";
     private static final byte[] EXPECTED = "ab ".getBytes(StandardCharsets.UTF_8);
 
@@ -36,7 +36,12 @@ public final class SystemImeActivity extends Activity {
                     .put("resume", resumes).put("pause", pauses).put("stop", stops)
                     .put("readonly", readonly)
                     .put("composing_calls", inputCalls[0]).put("commit_calls", inputCalls[1])
-                    .put("finish_calls", inputCalls[2]).put("key_calls", inputCalls[3]).toString();
+                    .put("finish_calls", inputCalls[2]).put("key_calls", inputCalls[3])
+                    .put("commit_retired_calls", inputCalls[4]).put("commit_invalid_calls", inputCalls[5])
+                    .put("submit_context_calls", inputCalls[6]).put("empty_calls", inputCalls[7])
+                    .put("native_rejected_calls", inputCalls[8]).put("sink_rejected_calls", inputCalls[9])
+                    .put("accepted_calls", inputCalls[10]).put("editor_created_calls", inputCalls[11])
+                    .put("editor_retired_calls", inputCalls[12]).put("close_calls", inputCalls[13]).toString();
             if (!value.equals(lastReport)) {
                 ProbeLaunch.write(this, "system-ime.tmp", value);
                 if (!getFileStreamPath("system-ime.tmp").renameTo(getFileStreamPath("system-ime.json")))

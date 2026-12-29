@@ -327,6 +327,16 @@ checks remain unchanged. This gate never substitutes for those checks. Some syst
 key nodes to UIAutomator, or remain hidden with a hardware keyboard; those cases
 remain failed/manual-required rather than being silently skipped or reconfigured.
 
+The persistent observer checks report existence only during startup. Once that
+same observer has returned a validated startup sequence, each poll reads its
+atomically replaced report directly instead of launching another ADB process
+just to list the same filename. Each observation still triggers a fresh dynamic
+whole-tree query with cache clearing, occlusion/state checks and increasing
+sequence; two fresh consistent observations remain required. Missing or unreadable
+reports fail, and all original deadlines and real InputConnection callback checks
+remain unchanged. Mock-only controls verify stale/late reports and cleanup; only
+the original hosted API 36 gate can establish real timing and input acceptance.
+
 The report's scope is **system-latin-input-only**. `candidate_selection` and
 `pinyin` remain `manual_required`, even when the Latin gate passes. The terminal's
 normal NO_SUGGESTIONS flag stays intact. Before-separator byte counts do not prove
@@ -787,3 +797,93 @@ owner/connection changes, ambiguity/occlusion, unconfirmed idle/cache, and a
 newly changed full geometry. These synthetic controls are not a claim that the
 hosted Gboard race has been diagnosed or resolved; the real system-IME exact
 three-byte and HOME/return gates still decide acceptance.
+
+
+### Initial system-IME observation alignment
+
+A retained #170 failure reached `keyboard-tree-ready` with zero typed bytes and
+zero events, one resume and no pause/stop. The first full-tree observation then
+found the still-focused editor's IME window hidden and binding unconfirmed;
+there had not yet been a key tap or two consistent initial trees. This is
+preparation evidence, not a failed letter or a successful input run. Removing a
+redundant report-file `ls` reduces sampling latency but does not itself establish
+why the system binding changed. The original failure remains evidence.
+
+Only before the first key, the original 15-second `focus_until` now coordinates
+fresh whole trees with the originally pinned `TerminalInput` connection, the
+focused Activity, zero bytes/events and unchanged lifecycle. A completely parsed
+selected original IME with a temporarily null/unbound method or hidden IME window
+is pending, never accepted. Missing, changed or unconfirmed input-connection
+identity, a different IME, malformed/ambiguous binding, Activity/lifecycle/input
+changes, covered/ambiguous keys and unsafe trees still fail. No connection is
+replaced. Pending clears the consistency candidate; two subsequent fresh complete
+and visible/bound trees are required before initial geometry is retained.
+
+The original 120-second outer gate, 15-second focus budget, dynamic complete tree
+and occlusion checks, final per-key ownership/connection checks, single a/b/space
+touches and real callback/payload evidence are unchanged. No extra delay, IME
+restart, settings change, post-key retry or CI step is introduced. Fixed pending
+and rejection diagnostics retain only bounded state and counts. If the system
+really loses or replaces the served connection, this gate must still fail.
+
+Source-only controls:
+
+```sh
+python3 -BS apps/mobile/android/ci/system_ime_test.py
+python3 -BS apps/mobile/android/ci/hierarchy_observation_test.py
+```
+
+Real API36 acceptance uses the existing isolated AVD command and original bounds:
+
+```sh
+python3 -BS apps/mobile/android/ci/system_ime.py --serial "$ANDROID_SERIAL" --apk "$TEST_APK"
+```
+
+The script still refuses physical devices, pre-existing packages, non-hosted
+contexts and AVD homes outside the dedicated disposable runner directory.
+
+
+### InputConnection candidates and authorized editing generations
+
+The retained #170 `afail3` run reached two fresh initial keyboard trees and two
+fresh trees before each a/b/space touch. The same actual connection and owner
+remained focused, visible, active and accepting throughout. Real commit callbacks
+increased1→2→3, but no accepted sink event or byte appeared. A callback-entry
+counter alone cannot distinguish a retired object, empty commit, context refusal
+or native/sink rejection. The test now records only bounded fixed counters for
+these outcomes, connection creation/retirement/close and accepted delivery. No
+text, key code, object identity or authority is recorded.
+
+The product previously retired its prior object on every
+`onCreateInputConnection` and accepted input only from the latest returned object.
+[AOSP InputMethodManager](https://android.googlesource.com/platform/frameworks/base/+/e2a980fcfbb411bd4c2f6b6001e62ab3bf0d2d43/core/java/android/view/inputmethod/InputMethodManager.java)
+creates a candidate before reacquiring its lock and revalidating the served view;
+it only later deactivates the old wrapper. Thus another candidate query is not
+proof of either a new served connection or a changed business authorization.
+Reusing a single cached object also conflicts with that old-wrapper close order.
+
+Each candidate now retains its own pre-edit and close state in one unforgeable
+editing generation. Merely asking for another candidate does not revoke a live
+keyboard object in the same authorized generation. Explicit hold, reset,
+background, binding replacement and revocation first invalidate that whole
+generation and clear all surviving candidate pre-edits through weak references.
+Every callback and submit still checks active/ready/write, the live binding and
+that exact generation. Closed, retired and older-generation objects cannot
+write or regain rights. No old object is restored on reconnect or regrant.
+
+[AOSP BaseInputConnection](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/master/core/java/android/view/inputmethod/BaseInputConnection.java)
+closes through `finishComposingText`. The adapter explicitly retires and clears
+that individual object before the superclass close, so an abandoned or closing
+candidate never commits pre-edit. A live explicit finish still commits once.
+`commitText` also copies its argument before clearing its own editable buffer,
+so passing that editable cannot turn a nonempty commit into empty success.
+
+The actual native ProbeActivity gate adds an independent TerminalView control:
+two different candidate objects under the same binding, delivery through the
+original once, close without commit/replay, clearing and refusal of **all** old
+objects on hold and replacement, alias-safe single commit, and post-revocation
+refusal. Existing terminal, lifecycle, read-only, sink-pressure, stale-callback
+and real-system-IME gates retain every original input, payload, callback, two-tree,
+identity, geometry and deadline condition. The test-only RED commit is
+`2b4a84f15`; it intentionally fails the original product at
+`ime-generation-original-delivery` and must not be accepted as a passing build.

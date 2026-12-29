@@ -2,6 +2,7 @@
 import sys
 sys.dont_write_bytecode = True
 import unittest
+import system_ime as ime
 import subprocess
 import contextlib
 import io
@@ -16,6 +17,11 @@ class SystemImeControls(unittest.TestCase):
         row = self.activity_state(composing_calls=2, commit_calls=0, finish_calls=1, key_calls=0)
         summary = evidence_summary(row)
         self.assertEqual(summary['composing_calls'], 2)
+        row.update(commit_retired_calls=3, submit_context_calls=0, accepted_calls=0, editor_created_calls=2)
+        safe=evidence_summary(row)
+        self.assertEqual(safe['commit_retired_calls'],3)
+        self.assertEqual(safe['editor_created_calls'],2)
+        self.assertNotIn('text',safe)
         for value in (-1, 10001, True, 'private'):
             self.assertEqual(evidence_summary(dict(row, commit_calls=value))['commit_calls'], 'out-of-range')
 
@@ -536,6 +542,90 @@ class SystemImeControls(unittest.TestCase):
             self.assertEqual(len(reads), 1 if late else 2)
             self.assertTrue(all(call.args[:3] == ('shell', 'dumpsys', 'input_method') for call in adb.call_args_list))
 
+    @staticmethod
+    def served_connection(identity='abc123'):
+        return ('  mServedInputConnection=RemoteInputConnectionImpl{connection=dev.khor.rebuild.terminal.TerminalInput@'
+                + identity + ' mDeactivateRequested=false mServedView=dev.khor.rebuild.terminal.TerminalView{synthetic}}\n')
+
+    def test_initial_binding_transition_discards_tree_then_requires_two_new_consistent_trees(self):
+        keyboard = 'system.keyboard/.LatinIME'
+        connected = self.ime_state() + self.served_connection()
+        pending = connected.replace('mCurId=' + keyboard, 'mCurId=null').replace('mCurMethod=synthetic-bound-invoker', 'mCurMethod=null')
+        guard = InputConnectionGuard()
+        guard.check(connected)
+        states = iter((self.activity_state(), self.activity_state(ime_visible=False),
+                       self.activity_state(), self.activity_state()))
+        adb = Mock(side_effect=(connected, pending, connected, connected))
+        observe = Mock(side_effect=[self.tree()] * 4)
+        now = [0.0]
+        def query(_):
+            return ime.initial_keyboard_observation(adb, Mock(), lambda: next(states), observe, keyboard, guard)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = prepare_keyboard(query, 1, clock=lambda: now[0], pause=lambda dt: now.__setitem__(0, now[0] + dt))
+        self.assertEqual(result, tree_signature(self.tree()))
+        self.assertEqual(observe.call_count, 4)
+        report = json.loads(output.getvalue().splitlines()[-1])
+        self.assertEqual(report['state']['ime_preparing'], 1)
+        self.assertTrue(report['state']['stable'])
+        self.assertEqual(guard.original, 'abc123')
+        self.assertTrue(all(call.args == ('keyboard',) for call in observe.call_args_list))
+        self.assertTrue(all(call.args == ('shell', 'dumpsys', 'input_method') for call in adb.call_args_list))
+
+    def test_initial_pending_never_hides_changed_connection_owner_or_lifecycle(self):
+        keyboard = 'system.keyboard/.LatinIME'
+        connected = self.ime_state() + self.served_connection()
+        bad = (connected.replace('@abc123', '@def456'),
+               connected.replace('mCurId=' + keyboard, 'mCurId=other.keyboard/.IME'),
+               connected.replace('      mCurId=' + keyboard + '\n', ''),
+               connected.replace('mHasMainConnection=true', 'mHasMainConnection=unknown'),
+               connected.replace(self.served_connection(), ''))
+        for method in bad:
+            guard = InputConnectionGuard(); guard.check(connected)
+            observe = Mock(return_value=self.tree())
+            with self.subTest(kind='method'), self.assertRaises(EvidenceFailure):
+                ime.initial_keyboard_observation(Mock(return_value=method), Mock(),
+                    lambda: self.activity_state(ime_visible=False), observe, keyboard, guard)
+            self.assertEqual(observe.call_count, 1)
+        for change in (dict(bytes=1), dict(events=1), dict(pause=1), dict(resume=2), dict(stop=1),
+                       dict(readonly=True), dict(focused=False), dict(accepting=False), dict(ime_visible='unknown')):
+            guard = InputConnectionGuard(); guard.check(connected)
+            with self.subTest(change=change), self.assertRaises(EvidenceFailure):
+                ime.initial_keyboard_observation(Mock(return_value=connected), Mock(),
+                    lambda: self.activity_state(**change), Mock(return_value=self.tree()), keyboard, guard)
+
+    def test_initial_pending_does_not_mask_unsafe_tree_or_repin_absent_original(self):
+        connected = self.ime_state() + self.served_connection()
+        method = connected.replace('mCurMethod=synthetic-bound-invoker', 'mCurMethod=null')
+        for status in ('key-ambiguous', 'key-occluded', 'qwerty-key-covered', 'observer-not-enabled'):
+            guard = InputConnectionGuard(); guard.check(connected)
+            row = self.tree(status=status)
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = ime.initial_keyboard_observation(Mock(return_value=method), Mock(),
+                    lambda: self.activity_state(ime_visible=False), Mock(return_value=row),
+                    'system.keyboard/.LatinIME', guard)
+            self.assertEqual(result['status'], status)
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure):
+                prepare_keyboard(lambda _: result, 1, clock=lambda: 0,
+                    pause=lambda _: self.fail('unsafe initial tree retried'))
+        guard = InputConnectionGuard()
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure):
+            ime.initial_keyboard_observation(Mock(return_value=connected), Mock(), self.activity_state,
+                Mock(return_value=self.tree()), 'system.keyboard/.LatinIME', guard)
+        self.assertIsNone(guard.original)
+
+    def test_initial_pending_cannot_be_selected_after_deadline_or_during_a_key(self):
+        row = self.tree(status='observer-ime-preparing')
+        now = [0.0]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+            prepare_keyboard(lambda _: row, .1, clock=lambda: now[0], pause=lambda dt: now.__setitem__(0, now[0] + dt))
+        self.assertEqual(caught.exception.label, 'initial-ime-ready-timeout')
+        self.assertGreaterEqual(now[0], .1)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+            prepare_keyboard(lambda _: row, 1, clock=lambda: 0,
+                             pause=lambda _: self.fail('per-key IME loss was retried'), phase='a')
+        self.assertEqual(caught.exception.label, 'observer-protocol')
+
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]
         rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0, text_entry_keys=0),
@@ -656,7 +746,58 @@ class SystemImeControls(unittest.TestCase):
         self.assertIn('10000', command)  # one original deadline, not per-key timers
         self.assertNotIn('uiautomator', command)
         self.assertIn(('shell', 'run-as', PACKAGE, 'touch', 'files/ime-request-stop'), calls)
+        # Startup proves the atomic report exists. Subsequent polls must read
+        # it freshly without another ADB process solely to list that same file.
+        self.assertEqual(sum(call[-2:] == ('ls', 'files') for call in calls), 1)
+        self.assertEqual(sum(call[-2:] == ('cat', 'files/ime-automation.json') for call in calls), 4)
         self.assertFalse(any('touchscreen' in call for call in calls))
+        process.wait.assert_called_once_with(timeout=2)
+
+    def test_fresh_steady_report_still_obeys_original_deadline(self):
+        process, clock, calls = Mock(), [0], []
+        process.poll.return_value = None
+        reads = 0
+        def adb(*args):
+            nonlocal reads
+            calls.append(args)
+            if args[-2:] == ('ls', 'files'): return 'ime-automation.json'
+            if args[-2:] == ('cat', 'files/ime-automation.json'):
+                reads += 1
+                if reads == 1: return json.dumps(dict(request='startup', status='ready', sequence=0))
+                clock[0] = 11
+                return json.dumps(dict(self.target(), sequence=1))
+            return ''
+        with patch('system_ime.subprocess.Popen', return_value=process), \
+                patch('system_ime.time.monotonic', side_effect=lambda: clock[0]):
+            with self.assertRaises(EvidenceFailure) as caught:
+                with continuous_automation(adb, 'emulator-5554', 'system.keyboard/.LatinIME', 10) as query:
+                    query('a')
+        self.assertEqual(caught.exception.label, 'observer-deadline')
+        self.assertEqual(sum(call[-2:] == ('ls', 'files') for call in calls), 1)
+        process.wait.assert_called_once_with(timeout=2)
+
+    def test_missing_established_report_fails_without_restarting_or_extra_poll(self):
+        process, calls = Mock(), []
+        process.poll.return_value = None
+        reads = 0
+        def adb(*args):
+            nonlocal reads
+            calls.append(args)
+            if args[-2:] == ('ls', 'files'): return 'ime-automation.json'
+            if args[-2:] == ('cat', 'files/ime-automation.json'):
+                reads += 1
+                if reads == 1: return json.dumps(dict(request='startup', status='ready', sequence=0))
+                raise EvidenceFailure('adb-command')
+            return ''
+        with patch('system_ime.subprocess.Popen', return_value=process) as launch, \
+                patch('system_ime.time.monotonic', return_value=0):
+            with self.assertRaises(EvidenceFailure) as caught:
+                with continuous_automation(adb, 'emulator-5554', 'system.keyboard/.LatinIME', 10) as query:
+                    query('a')
+        self.assertEqual(caught.exception.label, 'adb-command')
+        self.assertEqual(reads, 2)
+        self.assertEqual(sum(call[-2:] == ('ls', 'files') for call in calls), 1)
+        launch.assert_called_once()
         process.wait.assert_called_once_with(timeout=2)
 
     def test_late_observer_startup_reply_never_extends_original_deadline(self):

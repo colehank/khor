@@ -132,3 +132,56 @@ artifact 仍不能新建意图；恢复使用明确的新合成只读 GET Task�
 QA.3 或发行材料已通过。
 
 这些纯 Python 检查位于 `tests/release`，与已有测试夹具并列。`tools/*` 保留给 Cargo workspace 工具 crate；脚本移动时须保留源码根定位与材料检查命令。
+
+## 收集 Cargo 实际构建材料
+
+`python3 -BS tests/release/resolved_materials.py metadata.json artifacts.jsonl > cargo-materials.json`
+读取同一候选源码、工具链、目标和 feature 的已保存输入；脚本不调用 Cargo。
+协调者在可构建机器上保存 `cargo metadata --locked --offline --format-version 1`
+及实际产品构建命令的 `--locked --offline --message-format=json` stdout；stderr 另存。
+保留完整构建命令、退出状态、目标 triple、feature、源码身份、锁哈希与工具链版本。
+应使用隔离 target 目录，不能拿测试构建日志替代产品构建。metadata 的平台过滤须与
+构建相同。适配器要求至少一个 compiler-artifact 和末尾 build-finished success=true；
+拒绝失败、空白或截断构建。它仍不能证明输入确由上述命令产生。
+
+输出只枚举 compiler-artifact 观察到的包，包含 build script、proc macro、测试目标及
+其 kind/features/test 标记；这些不是最终链接或入包依赖。未观察到的锁包不会列入。
+原始 metadata/日志可能含本机路径，留在受控证据目录，不作为公开报告；输出删除
+Cargo package ID 和 manifest 绝对路径；source 仅输出原字符串 SHA-256 指纹，
+不输出可能含私有路径或 URL 凭据的原值。负责人用受控原始 metadata 对照指纹。许可证原文仍需发布前人工检查隐私。
+
+每个观察包从 metadata 指定源码根收集根层 LICENSE/NOTICE/COPYING/COPYRIGHT
+文件及声明的 license_file，输出相对路径、内容与哈希。越界或缺失 license_file 不跟随读取，明确记录人工收集阻断。
+这是实际文件收集，不是按 SPDX 推测许可；子目录、上游归档内嵌资源或其他告知未
+穷举，无材料时明确未决，所有包均保持 unreviewed。不能自动批准任何许可证。
+
+本地/path 包不硬编码名称；因此新增 Noq 等补丁随 metadata 输入出现。仍须独立运行
+vendor_policy.py 并保留实际源码来源、归档哈希、补丁与反向校验，不能把 source=null
+理解为自有代码。GPUI/Zed 的非 Cargo 资源、Ghostty/Zig/native 链接和系统 SDK 仍按
+上表单独登记；compiler-artifact 无法代替链接 map、资源扫描或第三方来源验证。
+现有 check_package 的发行拒绝条件保持适用。QA.3 仍需完整目标平台和回滚记录。
+
+## 12 月 30 日 · Linux 命令行构建材料实测
+
+使用 [#169 的传输候选](https://github.com/colehank/khor/commit/2c04a1c110ab4bd4410bb883000ac53f12bf9eb6) 的等价源码树，另建空的 Cargo 输出和构建目录。目标为 x86_64-unknown-linux-gnu，工具链为 Rust 1.100.1。解析和构建使用相同的锁与特性。下列命令应在同一构建目录执行，保留原始输出到访问受限的证据目录。
+
+```sh
+cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-unknown-linux-gnu \
+  --features khor-cli/peer-relay,khor-cli/tasks > meta.json
+cargo build --release --locked --offline --features khor-cli/peer-relay,khor-cli/tasks \
+  -p khor-cli -p khor-node -p khor-session-host --bins --message-format=json > artifacts.jsonl
+python3 -BS tests/release/resolved_materials.py meta.json artifacts.jsonl > inventory.json
+```
+
+采集器取自本次验收工具，运行时使用 Python 3.11。被测产品树不含该脚本，复测历史提交时从验收工具所在目录指定脚本路径。Linux 与 Windows 主机的 WSL2 分别用 Python 3.11 和 3.12 通过脚本单测。Python 3.8 缺少本脚本使用的 `Path.is_relative_to`。
+
+实际记录包含 **299 个包、347 条构建产物、0 条测试产物**。比较两次构建的六个程序，逐文件 SHA-256 一致。278 个包有至少一份根目录材料，21 个包仍缺材料。其中 12 个是工作区包，另外 9 个来自外部依赖。所有包保持 `unreviewed`，根目录文件存在也需要复核适用范围。
+
+| 证据 | SHA-256 |
+| --- | --- |
+| Cargo.lock | `e4cd5a160deeb2df0df9cff33dc31d78231776f860e45a968f64a26145c85a60` |
+| meta.json | `e703678263099ebe343e837b015eedc21d2398c20043ebf4f3d820de1653ac83` |
+| artifacts.jsonl | `32b979c727d73e746f88ee49952e2b76e5aaeca38f342b840ee99b64244efb6b` |
+| inventory.json | `9fc46f5e4adfad8e192dcba324ffa04e8cb97ed62368c67b9d5381b542d72acb` |
+
+构建材料的原始记录保存在 mat39b，程序比对记录在 rel39u。原始路径、工具缓存和构建次序会影响记录摘要。这一轮只验证 Linux 上六个命令行程序的实际编译输入。桌面、移动端、原生链接、授权审查和正式发行仍需分别核对。
