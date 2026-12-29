@@ -8,7 +8,7 @@ import io
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation
+from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_keyboard, tree_signature
 
 
 class SystemImeControls(unittest.TestCase):
@@ -159,7 +159,7 @@ class SystemImeControls(unittest.TestCase):
             tap_ime_key(adb, lambda: None, lambda state: state['ime_visible'], lambda: row,
                         xml, 'system.keyboard/.LatinIME', 'space')
         self.assertEqual(caught.exception.label, 'ime-connection-changed')
-        report = json.loads(output.getvalue().splitlines()[0])
+        report = next(json.loads(line) for line in output.getvalue().splitlines() if json.loads(line).get('evidence') == 'pre-touch-space')
         self.assertEqual(report['evidence'], 'pre-touch-space')
         self.assertEqual(report['state']['bytes'], 2)
         self.assertFalse(report['state']['ime_visible'])
@@ -290,6 +290,69 @@ class SystemImeControls(unittest.TestCase):
                 self.assertEqual(caught.exception.label, status)
         with self.assertRaises(EvidenceFailure):
             automation_target(self.target(provider='terminal-view'), 'a')
+
+    @staticmethod
+    def tree(**changes):
+        value = dict(request='keyboard', status='tree-ready', window=[0, 0, 100, 100], display=0,
+                     rotation=0, touch_exploration=False, accessibility_enabled=True, include_unimportant=True,
+                     interactive_windows=True, nodes=40, virtual_keys=30, generic_views=2, buttons=3,
+                     keys=[[0, 10, 20, 30], [30, 40, 50, 60], [10, 70, 90, 90]])
+        value.update(changes)
+        return value
+
+    def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
+        now = [0.0]
+        rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0),
+                     self.tree(), self.tree(rotation=1), self.tree(rotation=1)))
+        requests = []
+        def query(request):
+            requests.append(request)
+            return next(rows)
+        with contextlib.redirect_stdout(io.StringIO()):
+            prepared = prepare_keyboard(query, 1, clock=lambda: now[0], pause=lambda dt: now.__setitem__(0, now[0] + dt))
+        self.assertEqual(requests, ['keyboard'] * 4)
+        self.assertEqual(prepared, tree_signature(self.tree(rotation=1)))
+        guard = KeyboardGeometryGuard(prepared)
+        guard.check(self.target(rotation=1, key=[0, 10, 20, 30]))
+        with self.assertRaises(EvidenceFailure):
+            guard.check(self.target(rotation=1, key=[1, 10, 21, 30]))
+
+    def test_virtual_tree_timeout_is_not_key_selection_and_never_gets_a_fresh_budget(self):
+        for status, label in (('window-missing', 'virtual-tree-window-timeout'),
+                              ('virtual-keys-missing', 'virtual-tree-keys-timeout'),
+                              ('key-description-unsupported', 'virtual-tree-description-timeout')):
+            now = [0.0]
+            with self.subTest(status=status), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+                prepare_keyboard(lambda _: self.tree(status=status), .1, clock=lambda: now[0],
+                                 pause=lambda dt: now.__setitem__(0, now[0] + dt))
+            self.assertEqual(caught.exception.label, label)
+            self.assertEqual(now[0], .1)
+        now = [0.0]
+        def late(_):
+            now[0] = 1.0
+            return self.tree()
+        with self.assertRaises(EvidenceFailure) as caught:
+            prepare_keyboard(late, 1, clock=lambda: now[0], pause=lambda _: None)
+        self.assertEqual(caught.exception.label, 'virtual-tree-late')
+
+    def test_ambiguous_occluded_unconfigured_or_exploration_tree_never_retries(self):
+        for change, label in ((dict(status='key-ambiguous'), 'key-ambiguous'),
+                              (dict(status='key-occluded'), 'key-occluded'),
+                              (dict(touch_exploration=True), 'touch-exploration-enabled'),
+                              (dict(include_unimportant=False), 'observer-not-enabled'),
+                              (dict(interactive_windows=False), 'observer-not-enabled'),
+                              (dict(accessibility_enabled=False), 'observer-not-enabled')):
+            calls = []
+            def query(request):
+                calls.append(request)
+                return self.tree(**change)
+            with self.subTest(change=change), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(EvidenceFailure) as caught:
+                prepare_keyboard(query, 1, clock=lambda: 0, pause=lambda _: self.fail('unsafe tree retried'))
+            self.assertEqual(caught.exception.label, label)
+            self.assertEqual(calls, ['keyboard'])
+        for changes in (dict(virtual_keys=0), dict(keys=[[0, 10, 20, 30]] * 3), dict(keys=[[0, 10, 101, 30]] * 3)):
+            with self.subTest(changes=changes), self.assertRaises(EvidenceFailure):
+                tree_signature(self.tree(**changes))
 
     def test_orientation_or_ime_window_change_never_reuses_an_old_key_position(self):
         guard = KeyboardGeometryGuard()

@@ -537,3 +537,46 @@ bash apps/mobile/android/ci/system_ime_labels.sh "$FRESH_CONTROL_OUTPUT"
 The source-only host did not compile Java or operate the emulator. Persistent
 observer lifecycle, one real tap per key, same connection, exact three bytes,
 HOME stop/readonly return and existing deadlines are unchanged.
+
+
+### V6 virtual-tree readiness on the same observer
+
+LatinIME `MainKeyboardView.setKeyboard` creates its accessibility delegate only
+when its process sees `AccessibilityManager.isEnabled()`. Hover/touch exploration
+is a separate condition and is **not** required for real virtual key nodes.
+An automation connection callback alone is not proof that the IME has processed
+that state or completed its first keyboard layout. Missing keys remain a failed
+precondition, never permission to tap a guessed layout or ordinary Button.
+
+The test observer now explicitly includes and verifies
+`FLAG_INCLUDE_NOT_IMPORTANT_VIEWS` plus interactive-window retrieval, waits for
+its own enabled state before reporting startup ready, and retains the old dump's
+one initial public `waitForIdle(1000, at most 10000)` barrier on that **same**
+connection before the first editor tap. It never enables touch exploration or
+changes/restarts/selects an IME. Public `UiAutomation.clearCache()` precedes every
+window-tree read, including the actual per-key selector.
+
+After the real editor tap, the existing 15s IME-connection preparation deadline
+also bounds whole-keyboard readiness; it is not reset to add another wait.
+The first owned-editor-ready wait and the single two-minute outer deadline stay
+unchanged. Before any `a`/`b`/space touch, two fresh snapshots must contain exactly
+one enabled visible real LatinIME Key for each supported label, all in the same
+IME window/display/orientation, with distinct nonoverlapping in-window rectangles
+and no higher-window occlusion. The observer query batches only those three
+fixed key labels. Missing window, zero virtual keys, unsupported descriptions,
+unstable layout and late snapshots have separate fixed failure labels. There is
+no touch while waiting and no key retry. After preparation, each key is selected
+again from the fresh current tree and must match its prepared rectangle; changed
+geometry fails rather than waiting for a more favorable layout. Focus, current
+IME ownership and the same actual InputConnection are rechecked after selection
+and immediately before the one real tap.
+
+At most eight changed readiness summaries print bounded node/real-Key/generic
+View/Button counts and enabled/include-unimportant/window flags, never raw class
+names, arbitrary control descriptions, other keys, XML or screenshots. Only the
+owned test application's fixed terminal description and genuine LatinIME Key
+labels are read for matching. Ambiguity, occlusion, disabled accessibility flags,
+cache failure or touch exploration fail immediately. A layout which never
+exposes the required real keys fails within the original deadline. These checks
+separate readiness observations from the exact per-key selector; actual hosted
+acceptance is still required, and no Latin success is a Pinyin result.

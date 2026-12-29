@@ -21,10 +21,13 @@ import org.json.JSONObject;
 public final class SystemImeAutomation extends Instrumentation {
     private String keyboard;
     private UiAutomation automation;
+    private long deadline;
     private int sequence, budget;
+    private int nodes, virtualKeys, genericViews, buttons;
+    private boolean enabled, includeUnimportant, interactiveWindows;
     private String phase = "observer-connect-failed";
     private static final String PACKAGE = "dev.khor.rebuild.terminal";
-    private static final String[] REQUESTS = {"editor", "a", "b", "space", "editor-readonly"};
+    private static final String[] REQUESTS = {"editor", "a", "b", "space", "editor-readonly", "keyboard"};
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -34,15 +37,26 @@ public final class SystemImeAutomation extends Instrumentation {
         start();
     }
 
+    private JSONObject result(String request, String status) throws Exception {
+        return new JSONObject().put("request", request).put("status", status).put("sequence", sequence++)
+                .put("accessibility_enabled", enabled).put("include_unimportant", includeUnimportant)
+                .put("interactive_windows", interactiveWindows).put("nodes", nodes)
+                .put("virtual_keys", virtualKeys).put("generic_views", genericViews).put("buttons", buttons);
+    }
+
     private void report(String request, String status, Rect key, Rect window, int rotation) throws Exception {
-        JSONObject result = new JSONObject().put("request", request).put("status", status).put("sequence", sequence++);
+        JSONObject result = result(request, status);
         if (key != null && window != null) {
             result.put("key", new JSONArray(new int[]{key.left, key.top, key.right, key.bottom}));
             result.put("window", new JSONArray(new int[]{window.left, window.top, window.right, window.bottom}));
             result.put("provider", request.startsWith("editor") ? "terminal-view" : "latin-key");
             result.put("rotation", rotation).put("display", 0).put("touch_exploration", false);
         }
-        // Only fixed request/status tokens and synthetic key/window geometry.
+        write(result);
+    }
+
+    private void write(JSONObject result) throws Exception {
+        // Only fixed tokens, bounded counts and synthetic key/window geometry.
         try (FileOutputStream stream = getTargetContext().openFileOutput("ime-automation.tmp", 0)) {
             stream.write(result.toString().getBytes(StandardCharsets.US_ASCII));
         }
@@ -59,14 +73,33 @@ public final class SystemImeAutomation extends Instrumentation {
     }
 
     private void collect(AccessibilityNodeInfo node, String owner, String request,
-                         List<Rect> matches, int[] remaining) {
+                         List<Rect> matches, int[] remaining, List<List<Rect>> keyboard) {
         if (node == null) return;
         try {
             if (--remaining[0] < 0) throw new IllegalStateException("node-limit");
             // Do not traverse text/children of any other package.
             if (node.getPackageName() == null || !owner.contentEquals(node.getPackageName())) return;
+            nodes++;
+            if (node.getClassName() != null && "android.view.View".contentEquals(node.getClassName())) genericViews++;
+            if (node.getClassName() != null && "android.widget.Button".contentEquals(node.getClassName())) buttons++;
             boolean realKey = node.getClassName() != null && "com.android.inputmethod.keyboard.Key".contentEquals(node.getClassName());
-            if (realKey) remaining[1]++;
+            if (realKey) {
+                remaining[1]++;
+                virtualKeys++;
+                if (virtualKeys > 256) throw new IllegalStateException("key-limit");
+                if (request.equals("keyboard")) {
+                    CharSequence description = node.getContentDescription();
+                    String[] names = {"a", "b", "space"};
+                    for (int i = 0; i < names.length; i++) {
+                        if (SystemImeLabels.matches(node.getClassName(), description, names[i]) &&
+                                node.isEnabled() && node.isVisibleToUser()) {
+                            Rect bounds = new Rect();
+                            node.getBoundsInScreen(bounds);
+                            keyboard.get(i).add(bounds);
+                        }
+                    }
+                }
+            }
             boolean matched = label(node, request);
             if (matched) remaining[2]++;
             if (matched && node.isEnabled() && node.isVisibleToUser()) {
@@ -75,14 +108,32 @@ public final class SystemImeAutomation extends Instrumentation {
                 matches.add(bounds);
             }
             for (int i = 0; i < node.getChildCount(); i++)
-                collect(node.getChild(i), owner, request, matches, remaining);
+                collect(node.getChild(i), owner, request, matches, remaining, keyboard);
         } finally { node.recycle(); }
     }
 
     private void query(String request) throws Exception {
+        if (request.equals("editor")) {
+            // Match the old dump's initial idle barrier, once on this same
+            // connection before the keyboard is first shown. No IME restart.
+            long remaining = deadline - SystemClock.uptimeMillis();
+            if (remaining <= 0) throw new IllegalStateException("observer-deadline");
+            automation.waitForIdle(1000, Math.min(10000, remaining));
+        }
         AccessibilityManager manager = getTargetContext().getSystemService(AccessibilityManager.class);
+        enabled = manager.isEnabled();
+        AccessibilityServiceInfo service = automation.getServiceInfo();
+        includeUnimportant = service != null && (service.flags & AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0;
+        interactiveWindows = service != null && (service.flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0;
+        nodes = virtualKeys = genericViews = buttons = 0;
+        if (!enabled || !includeUnimportant || !interactiveWindows) {
+            report(request, "observer-not-enabled", null, null, 0); return;
+        }
         if (manager.isTouchExplorationEnabled()) {
             report(request, "touch-exploration-enabled", null, null, 0); return;
+        }
+        if (!automation.clearCache()) {
+            report(request, "observer-cache-unavailable", null, null, 0); return;
         }
         boolean editor = request.startsWith("editor");
         String owner = editor ? PACKAGE : keyboard;
@@ -91,6 +142,8 @@ public final class SystemImeAutomation extends Instrumentation {
         AccessibilityWindowInfo selected = null;
         List<Rect> matches = new ArrayList<>();
         int[] remaining = {2048, 0, 0};
+        List<List<Rect>> keyboardKeys = new ArrayList<>();
+        for (int i = 0; i < 3; i++) keyboardKeys.add(new ArrayList<>());
         try {
             for (AccessibilityWindowInfo window : windows) {
                 if (window.getDisplayId() != 0 || window.getType() != type ||
@@ -100,9 +153,30 @@ public final class SystemImeAutomation extends Instrumentation {
                 if (root.getPackageName() == null || !owner.contentEquals(root.getPackageName())) { root.recycle(); continue; }
                 if (selected != null) { root.recycle(); report(request, editor ? "editor-window-ambiguous" : "window-ambiguous", null, null, 0); return; }
                 selected = window;
-                collect(root, owner, request, matches, remaining);
+                collect(root, owner, request, matches, remaining, keyboardKeys);
             }
             if (selected == null) { report(request, editor ? "editor-window-missing" : "window-missing", null, null, 0); return; }
+            if (request.equals("keyboard")) {
+                Rect frame = new Rect();
+                selected.getBoundsInScreen(frame);
+                JSONArray keys = new JSONArray();
+                for (List<Rect> candidates : keyboardKeys) {
+                    if (candidates.size() != 1) {
+                        String status = candidates.size() > 1 ? "key-ambiguous" :
+                                virtualKeys == 0 ? "virtual-keys-missing" : "key-description-unsupported";
+                        report(request, status, null, null, 0); return;
+                    }
+                    Rect key = candidates.get(0);
+                    String failure = keyFailure(key, frame, selected, windows);
+                    if (failure != null) { report(request, failure, null, null, 0); return; }
+                    keys.put(new JSONArray(new int[]{key.left, key.top, key.right, key.bottom}));
+                }
+                JSONObject result = result(request, "tree-ready").put("keys", keys)
+                        .put("window", new JSONArray(new int[]{frame.left, frame.top, frame.right, frame.bottom}))
+                        .put("display", 0).put("rotation", rotation()).put("touch_exploration", false);
+                write(result);
+                return;
+            }
             if (matches.size() != 1) {
                 String missing = editor ? (remaining[2] == 0 ? "editor-node-missing" : "editor-node-disabled-or-invisible") :
                         remaining[1] == 0 ? "virtual-keys-missing" :
@@ -112,38 +186,53 @@ public final class SystemImeAutomation extends Instrumentation {
             }
             Rect key = matches.get(0), frame = new Rect();
             selected.getBoundsInScreen(frame);
-            if (key.isEmpty() || !frame.contains(key)) {
-                report(request, "key-outside-window", null, null, 0); return;
-            }
-            for (AccessibilityWindowInfo window : windows) {
-                if (window.getDisplayId() != 0 || window.getLayer() <= selected.getLayer()) continue;
-                Rect bounds = new Rect();
-                window.getBoundsInScreen(bounds);
-                if (bounds.contains(key.centerX(), key.centerY())) {
-                    report(request, "key-occluded", null, null, 0); return;
-                }
-            }
-            report(request, "key-ready", key, frame,
-                    getTargetContext().getSystemService(android.view.WindowManager.class)
-                            .getDefaultDisplay().getRotation());
+            String failure = keyFailure(key, frame, selected, windows);
+            if (failure != null) { report(request, failure, null, null, 0); return; }
+            report(request, "key-ready", key, frame, rotation());
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
+    }
+
+    private int rotation() {
+        return getTargetContext().getSystemService(android.view.WindowManager.class)
+                .getDefaultDisplay().getRotation();
+    }
+
+    private String keyFailure(Rect key, Rect frame, AccessibilityWindowInfo selected,
+                              List<AccessibilityWindowInfo> windows) {
+        if (key.isEmpty() || !frame.contains(key)) return "key-outside-window";
+        for (AccessibilityWindowInfo window : windows) {
+            if (window.getDisplayId() != 0 || window.getLayer() <= selected.getLayer()) continue;
+            Rect bounds = new Rect();
+            window.getBoundsInScreen(bounds);
+            if (bounds.contains(key.centerX(), key.centerY())) return "key-occluded";
+        }
+        return null;
     }
 
     @Override public void onStart() {
         try {
             if (!keyboard.matches("[A-Za-z0-9_.]+") || budget <= 0 || budget > 120000) throw new IllegalStateException("keyboard");
+            deadline = SystemClock.uptimeMillis() + budget;
             automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             phase = "observer-configure-failed";
             AccessibilityServiceInfo info = automation.getServiceInfo();
             // Explicitly do NOT request touch exploration: taps must type, not select.
-            info.flags = (info.flags | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) &
+            info.flags = (info.flags | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS |
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) &
                     ~AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
             automation.setServiceInfo(info);
+            AccessibilityManager manager = getTargetContext().getSystemService(AccessibilityManager.class);
+            while (!manager.isEnabled() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(25);
+            enabled = manager.isEnabled();
+            AccessibilityServiceInfo actual = automation.getServiceInfo();
+            includeUnimportant = actual != null && (actual.flags & AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0;
+            interactiveWindows = actual != null && (actual.flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0;
+            if (!enabled || !includeUnimportant || !interactiveWindows || manager.isTouchExplorationEnabled())
+                throw new IllegalStateException("observer-not-enabled");
             report("startup", "ready", null, null, 0);
             // The caller's original two-minute outer gate remains authoritative.
-            long end = SystemClock.uptimeMillis() + budget;
             phase = "observer-query-failed";
-            while (SystemClock.uptimeMillis() < end) {
+            while (SystemClock.uptimeMillis() < deadline) {
                 if (new File(getTargetContext().getFilesDir(), "ime-request-stop").exists()) break;
                 for (String request : REQUESTS) {
                     File marker = new File(getTargetContext().getFilesDir(), "ime-request-" + request);

@@ -123,21 +123,26 @@ class InputConnectionGuard:
 
 
 class KeyboardGeometryGuard:
-    def __init__(self): self.original = None
+    def __init__(self, prepared=None):
+        self.original = prepared[:3] if prepared is not None else None
+        self.keys = dict(zip(('a', 'b', 'space'), prepared[3])) if prepared is not None else None
 
     def check(self, row):
         value = (tuple(row['window']), row['display'], row['rotation'])
         if self.original is None: self.original = value
         elif self.original != value: fail('keyboard-geometry-changed')
+        if self.keys is not None and tuple(row['key']) != self.keys.get(row['request']):
+            fail('keyboard-geometry-changed')
 
 
-def automation_target(row, request):
+def automation_target(row, request, *, emit=True):
     statuses = {'window-missing', 'window-ambiguous', 'key-missing', 'key-ambiguous',
                 'key-outside-window', 'key-occluded', 'touch-exploration-enabled', 'observer-failed',
                 'virtual-keys-missing', 'key-description-unsupported', 'key-disabled-or-invisible',
                 'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed',
                 'editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
-                'editor-node-ambiguous', 'editor-node-disabled-or-invisible'}
+                'editor-node-ambiguous', 'editor-node-disabled-or-invisible',
+                'observer-not-enabled', 'observer-cache-unavailable'}
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
     if row.get('status') != 'key-ready':
@@ -155,10 +160,63 @@ def automation_target(row, request):
     if row.get('touch_exploration') is not False: fail('touch-exploration-enabled')
     # Print only the fixed requested key and bounded geometry of this synthetic
     # IME/test window. Never retain XML, arbitrary labels or other UI content.
-    print(json.dumps(dict(scope='system-latin-input-only', evidence='key-geometry', key=request,
-                          bounds=key, window=window, display=0, rotation=row['rotation'],
-                          touch_exploration=False)), flush=True)
+    if emit:
+        print(json.dumps(dict(scope='system-latin-input-only', evidence='key-geometry', key=request,
+                              bounds=key, window=window, display=0, rotation=row['rotation'],
+                              touch_exploration=False)), flush=True)
     return ((key[0] + key[2]) // 2, (key[1] + key[3]) // 2)
+
+
+def tree_signature(row):
+    if row.get('request') != 'keyboard' or row.get('status') != 'tree-ready': fail('observer-protocol')
+    keys = row.get('keys')
+    if type(row.get('virtual_keys')) is not int or not 3 <= row['virtual_keys'] <= 256: fail('observer-protocol')
+    if not isinstance(keys, list) or len(keys) != 3: fail('observer-protocol')
+    for name, bounds in zip(('a', 'b', 'space'), keys):
+        automation_target(dict(row, request=name, status='key-ready', provider='latin-key', key=bounds), name, emit=False)
+    for index, first in enumerate(keys):
+        for second in keys[index + 1:]:
+            if max(first[0], second[0]) < min(first[2], second[2]) and max(first[1], second[1]) < min(first[3], second[3]):
+                fail('keyboard-geometry-changed')
+    return (tuple(row['window']), row['display'], row['rotation'], tuple(tuple(key) for key in keys))
+
+
+def prepare_keyboard(query, deadline, *, clock=time.monotonic, pause=time.sleep):
+    """Observe two fresh whole-keyboard trees; never type or reset a deadline."""
+    previous, last_metrics, last_status, reports = None, None, None, 0
+    pending = {'window-missing': 'virtual-tree-window-timeout',
+               'virtual-keys-missing': 'virtual-tree-keys-timeout',
+               'key-description-unsupported': 'virtual-tree-description-timeout'}
+    while clock() < deadline:
+        row = query('keyboard')
+        if clock() >= deadline: fail('virtual-tree-late')
+        if not isinstance(row, dict) or row.get('request') != 'keyboard': fail('observer-protocol')
+        status = row.get('status')
+        known = set(pending) | {'tree-ready', 'key-ambiguous', 'key-outside-window', 'key-occluded',
+                              'touch-exploration-enabled', 'observer-not-enabled', 'observer-cache-unavailable'}
+        if not isinstance(status, str) or status not in known: fail('observer-protocol')
+        metrics = dict(status=status)
+        for name in ('accessibility_enabled', 'include_unimportant', 'interactive_windows'):
+            if type(row.get(name)) is not bool: fail('observer-protocol')
+            metrics[name] = row[name]
+        for name, maximum in (('nodes', 2048), ('virtual_keys', 256), ('generic_views', 2048), ('buttons', 2048)):
+            if type(row.get(name)) is not int or not 0 <= row[name] <= maximum: fail('observer-protocol')
+            metrics[name] = row[name]
+        if metrics != last_metrics and reports < 8:
+            print(json.dumps(dict(scope='system-latin-input-only', evidence='virtual-tree', state=metrics)), flush=True)
+            reports += 1
+        last_metrics, last_status = metrics, status
+        if not all(metrics[name] for name in ('accessibility_enabled', 'include_unimportant', 'interactive_windows')):
+            fail('observer-not-enabled')
+        if status == 'tree-ready':
+            signature = tree_signature(row)
+            if previous == signature: return signature
+            previous = signature
+        elif status in pending:
+            previous = None
+        else: fail(status)
+        pause(.05)
+    fail(pending.get(last_status, 'virtual-tree-unstable'))
 
 
 @contextmanager
@@ -179,7 +237,7 @@ def continuous_automation(adb, serial, keyboard, deadline):
                 status = row.get('status')
                 if status in ('observer-connect-failed', 'observer-configure-failed', 'observer-query-failed'): fail(status)
                 sequence = row.get('sequence')
-                if type(sequence) is not int or not 0 <= sequence <= 16: fail('observer-protocol')
+                if type(sequence) is not int or not 0 <= sequence <= 512: fail('observer-protocol')
                 if time.monotonic() >= deadline: fail('observer-deadline')
                 if row.get('request') == request and sequence > last_sequence:
                     last_sequence = sequence
@@ -188,7 +246,7 @@ def continuous_automation(adb, serial, keyboard, deadline):
             time.sleep(.05)
         fail('observer-deadline')
     def query(request):
-        if request not in ('editor', 'a', 'b', 'space', 'editor-readonly'): fail('observer-protocol')
+        if request not in ('editor', 'a', 'b', 'space', 'editor-readonly', 'keyboard'): fail('observer-protocol')
         if time.monotonic() >= deadline: fail('observer-deadline')
         adb('shell', 'run-as', PACKAGE, 'touch', 'files/ime-request-' + request)
         return read(request)
@@ -211,6 +269,9 @@ def continuous_automation(adb, serial, keyboard, deadline):
 
 
 def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connection=None, geometry=None):
+    target = target() if callable(target) else target
+    x, y = automation_target(target, label)
+    if geometry is not None: geometry.check(target)
     # Window enumeration can take time. Recheck the actual host/connection and
     # bound IME after selecting a hit box and immediately before its real tap.
     focus_error, owner_error, row = None, None, None
@@ -237,9 +298,6 @@ def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connectio
     if focus_error is not None: raise focus_error
     if not live(row): fail('ime-connection-changed')
     if owner_error is not None: raise owner_error
-    target = target() if callable(target) else target
-    x, y = automation_target(target, label)
-    if geometry is not None: geometry.check(target)
     adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
 
 
@@ -373,11 +431,17 @@ def main():
             mark('focus-and-ime')
             wait(lambda r: r['stage'] == 'tap-editor')
             tap_editor()
+            focus_until = min(deadline, time.monotonic() + 15)
             live = lambda r: r['focused'] and r['ime_active'] and r['accepting'] and r['ime_visible']
-            wait(live, failure='focus-ime-connection-timeout')
+            wait(live, seconds=max(0, focus_until - time.monotonic()), failure='focus-ime-connection-timeout')
             before_separator = None
             connection = InputConnectionGuard()
-            geometry = KeyboardGeometryGuard()
+            method = adb('shell', 'dumpsys', 'input_method')
+            require_ime_owner(method, keyboard)
+            connection.check(method)
+            mark('keyboard-tree-ready')
+            prepared = prepare_keyboard(observer, focus_until)
+            geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):
                 mark('tap-' + key)
                 focused()
