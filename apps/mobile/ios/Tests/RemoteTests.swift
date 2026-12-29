@@ -70,6 +70,7 @@ func runRemoteTests(controller: TerminalController, transport: RemoteTransport) 
         guard session.binding == nil, controller.canvas.viewport == nil,
               (try? session.send(Data([65]), for: latest)) == nil else { throw TerminalError.staleBinding }
         step = "delay, unknown, reconnect and revoke controls"
+        try await runInputFlowControls()
         try await runRecoveryControls()
         try Data("PASS".utf8).write(to: result, options: .atomic)
     } catch {
@@ -181,5 +182,48 @@ private func runRecoveryControls() async throws {
     try await eventually { link.status == .revoked }
     guard session.binding == nil, controller.canvas.viewport == nil, await backend.writes == 2
     else { throw TerminalError.staleBinding }
+}
+
+private actor InputFlowProbe: RemoteOperations {
+    private(set) var events: [String] = []
+    private(set) var payloads: [Data] = []
+    func open() -> (UInt64, UInt64, Bool) { (1, 1, true) }
+    func suspend() {}
+    func reconnect() -> (UInt64, Bool) { (2, true) }
+    func checkReceipt() -> Bool { true }
+    func type(_ bytes: Data, on expected: UInt64) -> Bool {
+        events.append("write"); payloads.append(bytes); return true
+    }
+    func read(_ cursor: UInt64, on expected: UInt64) -> TerminalOutput {
+        events.append("read")
+        return TerminalOutput(start: cursor, next: cursor, bytes: [], gap: false, exited: false)
+    }
+    func file(_ offset: UInt64, on expected: UInt64) throws -> RemoteFile { throw TerminalError.disconnected }
+    func close() {}
+}
+
+@MainActor
+private func runInputFlowControls() async throws {
+    let backend = InputFlowProbe()
+    let link = RemoteTransport(client: backend)
+    let session = try TerminalSession(transport: link)
+    link.start(session, watchPath: false)
+    defer { link.stop() }
+    try await eventually { session.state == .ready(.control) }
+    guard let binding = session.binding else { throw TerminalError.disconnected }
+    // Controls are command boundaries and must never coalesce. Queue the whole
+    // burst without yielding MainActor; the old drain-first loop starves reads.
+    for _ in 0..<16 { try session.send(Data([13]), for: binding) }
+    for _ in 0..<240 {
+        if await backend.payloads.count == 16 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let events = await backend.events
+    var consecutive = 0
+    for event in events {
+        if event == "write" { consecutive += 1; guard consecutive <= 8 else { throw TerminalError.invalidFrame } }
+        else { consecutive = 0 }
+    }
+    guard await backend.payloads == Array(repeating: Data([13]), count: 16) else { throw TerminalError.invalidFrame }
 }
 #endif
