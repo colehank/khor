@@ -103,6 +103,21 @@ func runTaskTests(_ list: TaskListController) async {
         try JSONEncoder().encode(state).write(to: root.appendingPathComponent("task-phase.json"), options: .atomic)
     }
     do {
+        let ref = TaskRef(node: "executor", store: "store", task: "task")
+        let entry = TaskEntry(actor: "actor", node: "executor", session: "session", generation: "generation",
+                              label: "task", store: "store", request: "request", reference: ref)
+        var ordinary = TaskView(entry: entry, phase: .ready, latestRun: nil, terminalDenied: false,
+                                revision: 1, binding: nil)
+        let plain = try DevicePicker.referenceText(expected: ordinary, verified: ordinary, actor: "actor", node: "executor")
+        guard try JSONDecoder().decode(TaskRef.self, from: Data(plain.utf8)) == ref,
+              !plain.contains("\n") else { throw TerminalError.invalidFrame }
+        guard (try? DevicePicker.referenceText(expected: ordinary, verified: ordinary,
+                                               actor: "revoked-actor", node: "executor")) == nil,
+              (try? DevicePicker.referenceText(expected: ordinary, verified: ordinary,
+                                               actor: "actor", node: "replacement")) == nil else { throw TerminalError.staleBinding }
+        ordinary.receipt = TaskReceipt(id: "run", operation: "operation", revision: 1, phase: .completed, artifacts: 0)
+        guard try DevicePicker.referenceText(expected: ordinary, verified: ordinary, actor: "actor", node: "executor") == plain + "\nrun"
+        else { throw TerminalError.invalidFrame }
         try await eventually { list.idle && list.targets.count == 1 }
         guard let target = list.targets.first, list.current == nil, list.terminal == nil
         else { throw TerminalError.staleBinding }

@@ -223,6 +223,16 @@ final class DevicePicker: UITableViewController {
         }
     }
 
+    static func referenceText(expected: TaskView, verified: TaskView, actor: String, node: String) throws -> String {
+        guard verified.entry.actor == actor, verified.entry.node == node,
+              expected.entry.reference == verified.entry.reference,
+              expected.entry.request == verified.entry.request,
+              let ref = verified.entry.reference, ref.node == node else { throw TerminalError.staleBinding }
+        let body = try JSONEncoder().encode(ref)
+        guard let text = String(data: body, encoding: .utf8) else { throw TerminalError.invalidFrame }
+        return text + (verified.receipt.map { "\n" + $0.id } ?? "")
+    }
+
     private func copyReference(_ view: TaskView) {
         guard active, idle, pending == nil, delivery == view, let actorID,
               let route = catalog?.route, peers.contains(route.node),
@@ -235,10 +245,8 @@ final class DevicePicker: UITableViewController {
             guard picker.active, picker.actorID == actorID, picker.catalog?.route == route,
                   picker.delivery == view, let ref = verified.entry.reference,
                   ref.node == route.node else { throw TerminalError.staleBinding }
-            let body = try JSONEncoder().encode(ref)
-            guard let text = String(data: body, encoding: .utf8) else { throw TerminalError.invalidFrame }
-            let suffix = verified.receipt.map { "\n" + $0.id } ?? ""
-            UIPasteboard.general.setItems([["public.utf8-plain-text": text + suffix]],
+            let text = try Self.referenceText(expected: view, verified: verified, actor: actorID, node: route.node)
+            UIPasteboard.general.setItems([["public.utf8-plain-text": text]],
                 options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
             picker.delivery = verified
         }

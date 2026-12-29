@@ -354,7 +354,7 @@ public final class WorkbenchActivity extends MobileScreen {
         note("任务库 ID", task.ref.optString("store"));
         note("任务 ID", task.ref.optString("task"));
         action("刷新任务", returnTo);
-        note("复制引用不授予访问", "剪贴板保留 60 秒；系统剪贴板同步取决于设备设置");
+        note("复制引用不授予访问", "约 60 秒后尝试清除；后台可能延迟，系统同步取决于设备设置");
         action("复制任务引用", () -> {
             MobileTask origin = tasks;
             perform("正在核实任务引用", (client, epoch) -> origin.inspect(client, epoch, task.locator), verified -> {
@@ -370,10 +370,14 @@ public final class WorkbenchActivity extends MobileScreen {
                 extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
                 clip.getDescription().setExtras(extras);
                 clipboard.setPrimaryClip(clip);
-                long stamp = clipboard.getPrimaryClipDescription().getTimestamp();
+                android.content.ClipDescription written = clipboard.getPrimaryClipDescription();
+                long stamp = written == null ? -1 : written.getTimestamp();
                 new Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
                     android.content.ClipDescription currentClip = clipboard.getPrimaryClipDescription();
-                    if (currentClip != null && currentClip.getTimestamp() == stamp) clipboard.clearPrimaryClip();
+                    android.content.ClipData currentData = clipboard.getPrimaryClip();
+                    if (stamp >= 0 && currentClip != null && currentClip.getTimestamp() == stamp
+                            && currentData != null && currentData.getItemCount() == 1
+                            && text.contentEquals(currentData.getItemAt(0).getText())) clipboard.clearPrimaryClip();
                 }, 60_000);
             });
         });
