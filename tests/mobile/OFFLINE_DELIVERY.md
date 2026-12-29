@@ -333,8 +333,14 @@ timeout 4m python3 -BS apps/mobile/android/ci/creator.py \
   --bins "$QA_BINS" --apk "$APP_SMOKE_APK" --root "$NEW_EVIDENCE/android-creator-01"
 ```
 
-This standalone command neither creates/reconfigures an AVD nor changes any CI
-step. Its original UI helpers keep their existing observation bounds and never
+The controlled Android `emulator.sh` entry runs this gate after all original
+IME, remote, workbench and references gates, using the same ordinary smoke APK
+and tasks-only host binaries with a fresh private root. Its separate 4-minute
+outer bound and the workflow's 30-minute total bound do not change any existing
+gate. No `task-fixture` capability is built into the Android app or its host
+counterparts. Run `python3 -BS tests/ci/rebuild_android.py` to check that wiring.
+The standalone command neither creates nor reconfigures an AVD.
+Its original UI helpers keep their existing observation bounds and never
 retry a business tap or a failed hierarchy dump. A separate 180-second budget
 includes setup and owned cleanup; no existing gate or authorization lifetime is
 extended. It refuses physical targets, non-hosted contexts, pre-existing smoke

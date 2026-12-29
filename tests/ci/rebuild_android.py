@@ -95,6 +95,28 @@ adb() {
         self.assertEqual(*scopes)
         self.assertIn("apps/mobile/android/**", scopes[0])
 
+    def test_creator_uses_ordinary_app_after_all_existing_gates(self):
+        script = (ROOT / "apps/mobile/android/ci/emulator.sh").read_text()
+        commands = [
+            'timeout 2m python3 "$android/ci/system_ime.py"',
+            'timeout 5m python3 "$android/ci/remote.py"',
+            'timeout 4m python3 "$android/ci/workbench.py"',
+            'timeout 6m python3 "$android/ci/workbench.py"',
+            'timeout 4m python3 -BS "$android/ci/creator.py" --bins "$CARGO_TARGET_DIR/debug" '
+            '--apk "$app/probe.apk" --root "$work/creator"',
+        ]
+        offsets = [script.index(command) for command in commands]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertEqual(script.count('"$android/ci/creator.py"'), 1)
+        self.assertIn('--references-only', script)
+        self.assertIn('"$api" == 36 && "$abi" == x86_64 && "$page" == 16384', script)
+        self.assertEqual(re.findall(r"timeout-minutes: (\d+)", WORKFLOW), ['30'])
+        remote = (ROOT / "apps/mobile/android/ci/remote.sh").read_text()
+        self.assertIn('--no-default-features -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks', remote)
+        self.assertIn('-p khor-mobile-transport --features native', remote)
+        for name in ('emulator.sh', 'remote.sh', 'terminal.sh', 'apk.sh'):
+            self.assertNotIn('task-fixture', (ROOT / 'apps/mobile/android/ci' / name).read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
