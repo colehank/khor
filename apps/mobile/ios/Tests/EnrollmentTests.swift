@@ -25,6 +25,17 @@ func runEnrollmentTests(_ list: TaskListController) async {
               !FileManager.default.fileExists(atPath: URL.applicationSupportDirectory
                 .appendingPathComponent("device").path) else { throw TerminalError.staleBinding }
         try FileManager.default.removeItem(at: setup)
+        #if KHOR_ENROLL_RELAY_LAB
+        // Pin independently supplied lab identity and origin before disclosing
+        // even the ephemeral actor to the isolated test controller.
+        let pin = root.appendingPathComponent("expected-relay.json")
+        let expected = try JSONDecoder().decode(DeviceRoute.self, from: Data(contentsOf: pin))
+        try FileManager.default.removeItem(at: pin)
+        guard let origin = expected.publicRelay,
+              DeviceRoute.publicRoute(node: expected.node, origin: origin) == expected else {
+            throw TerminalError.staleBinding
+        }
+        #endif
         try await waitFor { list.idle }
         guard list.targets.isEmpty else { throw TerminalError.staleBinding }
         step = "create public identity"
@@ -41,7 +52,14 @@ func runEnrollmentTests(_ list: TaskListController) async {
         let path = root.appendingPathComponent("peer.json")
         try await waitFor { FileManager.default.fileExists(atPath: path.path) }
         let route = try JSONDecoder().decode(DeviceRoute.self, from: Data(contentsOf: path))
-        guard route.bind == "127.0.0.1:0", route.hint.hasPrefix("127.0.0.1:") else { throw TerminalError.staleBinding }
+        #if KHOR_ENROLL_RELAY_LAB
+        guard route == expected, !FileManager.default.fileExists(atPath: URL.applicationSupportDirectory
+            .appendingPathComponent("device/network.json").path) else { throw TerminalError.staleBinding }
+        #else
+        guard route.bind == "127.0.0.1:0", route.hint.hasPrefix("127.0.0.1:"), route.publicRelay == nil else {
+            throw TerminalError.staleBinding
+        }
+        #endif
         step = "interrupted preview"
         picker.preview(route)
         try await waitFor { picker.idle }
@@ -73,6 +91,21 @@ func runEnrollmentTests(_ list: TaskListController) async {
               let file = catalog.resources.first(where: { $0.kind == "file" }),
               writer.selectable, observer.selectable, file.selectable, picker.shell == nil, picker.document == nil
         else { throw TerminalError.staleBinding }
+        step = "explicit relay envelope"
+        guard let relay = DeviceRoute.publicRoute(node: route.node, origin: "https://relay.example"),
+              DeviceRoute.publicRoute(node: route.node, origin: "http://relay.example") == nil,
+              DeviceRoute.publicRoute(node: route.node, origin: "https://relay.example/?token=hidden") == nil
+        else { throw TerminalError.staleBinding }
+        let choice = try DeviceCatalog(route: relay, resources: catalog.resources, sourcesConfirmed: true)
+            .choose(actor: actor, session: writer, file: file)
+        let encoded = try JSONEncoder().encode(Launch(choice))
+        guard let launch = try JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+              launch["public_relay"] as? String == relay.publicRelay,
+              let selectedRoute = launch["selection"] as? [String: Any],
+              selectedRoute["publicRelay"] == nil, selectedRoute["public_relay"] == nil,
+              selectedRoute["bind"] as? String == "relay", selectedRoute["hint"] as? String == "relay",
+              try JSONDecoder().decode(Selection.self, from: JSONEncoder().encode(choice)).publicRelay == nil
+        else { throw TerminalError.staleBinding }
         picker.pick(observer)
         picker.pick(writer)
         picker.pick(file)
@@ -86,6 +119,7 @@ func runEnrollmentTests(_ list: TaskListController) async {
         try await waitFor { list.picker == nil && list.idle }
         guard let selected = list.targets.first, selected.actor == actor, selected.node == route.node,
               selected.session == writer.resource, selected.generation == writer.generation,
+              selected.publicRelay == route.publicRelay,
               selected.write, selected.file?.resource == file.resource else { throw TerminalError.staleBinding }
         step = "task"
         list.create("核实设备配对")

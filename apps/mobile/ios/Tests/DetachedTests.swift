@@ -1,0 +1,133 @@
+#if KHOR_DETACHED_TEST && targetEnvironment(simulator)
+import UIKit
+
+private struct Pin: Decodable {
+    let nonce, phase: String
+    let selection: Selection
+    let route: TaskRoute
+}
+
+private struct Acceptance: Codable {
+    let task: TaskRef
+    let binding: TaskBinding
+    let attempt: RunAttempt
+    let run: String
+}
+
+@MainActor
+private func waitUntil(_ ready: () -> Bool) async throws {
+    for _ in 0..<800 {
+        if ready() { return }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    throw TerminalError.disconnected
+}
+
+/// Runs only on a new disposable simulator. The operator independently pins
+/// the ephemeral actor, selected PTY, exact route and one-shot launch.
+@MainActor
+func runDetachedTests(_ list: TaskListController) async {
+    let args = CommandLine.arguments
+    guard args.count >= 3, args[args.count - 2] == "--detached-fixture" else { return }
+    let docs = URL.documentsDirectory
+    let result = docs.appendingPathComponent("detached-result")
+    let acceptance = docs.appendingPathComponent("accepted.json")
+    var step = "pin"
+    do {
+        let path = docs.appendingPathComponent("detached-once.json")
+        let pin = try JSONDecoder().decode(Pin.self, from: Data(contentsOf: path))
+        guard pin.nonce.count >= 32, pin.nonce == args.last,
+              pin.selection.write, pin.selection.node == pin.route.node,
+              pin.selection.actor != pin.selection.node,
+              pin.route.resource == "mobile-run", pin.route.exit.resource == "lab-exit",
+              pin.route.exit.target.hasPrefix("127.0.0.1:"),
+              pin.selection.attachment == "mobile-view"
+        else { throw TerminalError.staleBinding }
+        try FileManager.default.removeItem(at: path)
+        switch pin.phase {
+        case "submit":
+            step = "fresh"
+            try await waitUntil { list.idle && list.targets == [pin.selection] }
+            list.choose(pin.selection)
+            try await waitUntil { list.idle }
+            guard list.entries.isEmpty, !FileManager.default.fileExists(atPath: acceptance.path)
+            else { throw TerminalError.staleBinding }
+            list.create("Check the isolated service")
+            try await waitUntil { list.idle }
+            step = "bound"
+            list.bind()
+            try await waitUntil { list.idle }
+            guard let bound = list.current, let original = bound.binding, original.revision == 1,
+                  original.generation == pin.selection.generation, original.session == pin.selection.session
+            else { throw TerminalError.staleBinding }
+            step = "authorized route"
+            list.prepareDelivery()
+            try await waitUntil { list.idle }
+            guard list.choices == [pin.route] else { throw TerminalError.staleBinding }
+            // A lifecycle event invalidates the old confirmation.
+            list.active(false)
+            list.active(true)
+            try await waitUntil { list.idle }
+            list.deliver(pin.route, path: "/detached")
+            guard list.idle, list.current == bound, list.choices == nil else { throw TerminalError.staleBinding }
+            step = "preview invalidated"
+            list.prepareDelivery()
+            try await waitUntil { list.idle }
+            list.deliver(pin.route, path: "//different-target")
+            guard list.idle, list.current == bound, list.choices == [pin.route] else {
+                throw TerminalError.staleBinding
+            }
+            step = "acknowledge"
+            list.deliver(pin.route, path: "/detached")
+            try await waitUntil { list.idle }
+            guard let updated = list.current, updated.entry.reference == original.task,
+                  updated.revision == 2, updated.binding == nil,
+                  let attempt = updated.entry.attempt, let receipt = updated.receipt,
+                  receipt.phase == .pending || receipt.phase == .working
+            else { throw TerminalError.staleBinding }
+            list.bind()
+            list.open()
+            list.deliver(pin.route, path: "/detached")
+            guard list.idle, list.terminal == nil, list.current == updated else { throw TerminalError.staleBinding }
+            try JSONEncoder().encode(Acceptance(task: original.task, binding: original, attempt: attempt,
+                                                run: receipt.id)).write(to: acceptance, options: .atomic)
+        case "lookup", "lookup-interrupted":
+            let interrupted = pin.phase == "lookup-interrupted"
+            step = "recover"
+            let prior = try JSONDecoder().decode(Acceptance.self, from: Data(contentsOf: acceptance))
+            try await waitUntil { list.idle }
+            guard list.targets.isEmpty else { throw TerminalError.staleBinding }
+            list.manageDevices()
+            try await waitUntil { list.picker?.idle == true && list.picker?.loaded == true }
+            guard let picker = list.picker, picker.actorID == pin.selection.actor else {
+                throw TerminalError.staleBinding
+            }
+            step = "revoked terminal"
+            picker.inspect(DeviceRoute(node: pin.selection.node, bind: pin.selection.bind, hint: pin.selection.hint))
+            try await waitUntil { picker.idle }
+            guard let catalog = picker.catalog, !catalog.resources.contains(where: { $0.kind == "session" })
+            else { throw TerminalError.staleBinding }
+            step = "local receipt journal"
+            picker.loadDeliveries()
+            try await waitUntil { picker.idle }
+            guard picker.deliveries?.count == 1, let entry = picker.deliveries?.first,
+                  picker.delivery == nil, entry.attempt == prior.attempt, entry.reference == prior.task
+            else { throw TerminalError.staleBinding }
+            step = "live receipt"
+            picker.checkDelivery(entry)
+            try await waitUntil { picker.idle }
+            guard let current = picker.delivery, current.binding == nil, current.revision == 2,
+                  picker.shell == nil, list.terminal == nil,
+                  current.entry == entry, current.phase == (interrupted ? .reconcile : .results),
+                  current.receipt?.id == prior.run, current.receipt?.phase == (interrupted ? .reconcile : .completed),
+                  current.receipt?.artifacts == (interrupted ? 0 : 2)
+            else { throw TerminalError.staleBinding }
+        default:
+            throw TerminalError.staleBinding
+        }
+        try Data("PASS".utf8).write(to: result, options: .atomic)
+    } catch {
+        try? Data("FAIL \(step)".utf8).write(to: result, options: .atomic)
+    }
+}
+#endif

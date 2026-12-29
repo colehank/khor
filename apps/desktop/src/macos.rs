@@ -1,4 +1,6 @@
 mod creation;
+#[cfg(feature = "editor")]
+mod editing;
 use crate::appearance::*;
 use crate::session_view::SessionView;
 use gpui::{
@@ -43,7 +45,8 @@ pub struct Options {
     pub node_root: PathBuf,
     pub open_text: Vec<PathBuf>,
     pub session: Option<(String, String)>,
-    pub editor: Option<crate::editor_window::Settings>,
+    #[cfg(feature = "editor")]
+    pub editor: Option<khor_desktop::editor_client::Settings>,
     #[cfg(feature = "browser")]
     pub browser: crate::browser_window::Settings,
     #[cfg(feature = "qa")]
@@ -58,6 +61,10 @@ pub struct Options {
     pub window_size: Option<(f32, f32)>,
 }
 struct Desktop {
+    #[cfg(feature = "editor")]
+    editor_settings: Option<khor_desktop::editor_client::Settings>,
+    #[cfg(feature = "editor")]
+    editor_task: Option<(u64, khor_desktop::editor_client::Editor)>,
     #[cfg(feature = "browser")]
     browser_settings: crate::browser_window::Settings,
     #[cfg(feature = "browser")]
@@ -194,6 +201,10 @@ impl Desktop {
         })
         .detach();
         let mut this = Self {
+            #[cfg(feature = "editor")]
+            editor_settings: options.editor,
+            #[cfg(feature = "editor")]
+            editor_task: None,
             #[cfg(feature = "browser")]
             browser_settings: options.browser,
             #[cfg(feature = "browser")]
@@ -349,6 +360,10 @@ impl Desktop {
         }
         for path in options.open_text {
             this.run_task(path, cx);
+        }
+        #[cfg(feature = "editor")]
+        if let Some(settings) = this.editor_settings.clone() {
+            this.open_editor(settings, window, cx);
         }
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |weak, cx| {
@@ -1037,6 +1052,22 @@ impl Render for Desktop {
             .find(|t| Some(t.id) == self.state.active_task)
         {
             let (heading, result) = match &task.state {
+                #[cfg(feature = "editor")]
+                TaskState::Running
+                    if self
+                        .editor_task
+                        .as_ref()
+                        .is_some_and(|(id, _)| *id == task.id) =>
+                {
+                    (
+                        "编辑文件",
+                        "在编辑窗口中保存改动、查看 Git 差异或处理冲突".to_owned(),
+                    )
+                }
+                #[cfg(feature = "editor")]
+                TaskState::Finished(artifact) if artifact.source.capability == "edit" => {
+                    ("已完成", artifact.content.clone())
+                }
                 TaskState::Running => ("正在处理", "结果会保留在这项任务中".to_owned()),
                 TaskState::Finished(artifact) => (
                     "已完成",
@@ -1363,6 +1394,21 @@ impl Render for Desktop {
                                 ),
                             )
                             .children({
+                                #[cfg(feature = "editor")]
+                                {
+                                    Some(div().id("open-editor").flex_none().h(px(CONTROL))
+                                        .px(px(GAP_IN)).flex().items_center().rounded(px(RADIUS_SM))
+                                        .hover(|s| s.bg(colors.fill))
+                                        .on_click(cx.listener(|this, _, window, cx| this.choose_editor(window,cx)))
+                                        .child(if self.editor_task.is_some() {"编辑中"} else {"编辑文件"})
+                                        .into_any_element())
+                                }
+                                #[cfg(not(feature = "editor"))]
+                                {
+                                    None::<gpui::AnyElement>
+                                }
+                            })
+                            .children({
                                 #[cfg(feature = "browser")]
                                 {
                                     Some(
@@ -1440,7 +1486,6 @@ impl Render for Desktop {
 }
 pub fn run(options: Options) {
     gpui_platform::application().run(move |cx: &mut App| {
-        let editor = options.editor.clone();
         #[cfg(feature = "qa")]
         if let Some(appearance) = options.appearance {
             cx.set_window_appearance(Some(appearance));
@@ -1493,9 +1538,6 @@ pub fn run(options: Options) {
             |window, cx| cx.new(|cx| Desktop::new(options, window, cx)),
         )
         .detach_and_log_err(cx);
-        if let Some(settings) = editor {
-            crate::editor_window::open(settings, cx);
-        }
         cx.activate(true);
     });
 }

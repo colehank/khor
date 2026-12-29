@@ -100,6 +100,27 @@ impl AsyncZedRemoteWorkspace for RoutingZedWorkspace {
         })
     }
 
+    fn check_lease(&self) -> ZedRemoteFuture<'_, (), Self::Error> {
+        Box::pin(async {
+            let binding = self.lease.as_ref().ok_or("Zed workspace lease missing")?;
+            let request = ZedWorkspaceDiff {
+                version: ZED_WORKSPACE_VERSION,
+                node: self.node.clone(),
+                resource: binding.target.resource.clone(),
+                generation: binding.target.generation.clone(),
+                lease: binding.lease.clone(),
+            };
+            let reply = self
+                .client
+                .request("/zed/workspace/check", serde_json::to_vec(&request)?)
+                .await?;
+            if !reply.is_empty() {
+                return invalid("invalid Zed workspace check confirmation");
+            }
+            Ok(())
+        })
+    }
+
     fn save_file(
         &mut self,
         request: SaveRequest,

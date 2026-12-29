@@ -93,11 +93,15 @@ device replies and energy use remain separate acceptance items.
    the public ID. The private key stays in the installation's private store.
    Have the other operator verify and admit that public ID, for example
    with `khor-peer pair "$store" "$phone_id"` on an isolated executor.
-2. Choose **添加执行设备** and provide the executor's public ID, local bind
-   address and executor address. Direct access needs an explicit local
-   unicast IP with port zero and a reachable peer IP and port. A provisioned
-   relay-only policy requires `relay` for both. The form accepts no secret,
-   trust token, command or private key. Network-policy setup remains external.
+2. Choose **添加执行设备** and provide the executor's public ID. On a fresh
+   installation choose **直连** for an explicit local unicast IP with port
+   zero and a reachable peer IP and port, or **公共中继** for the HTTPS
+   relay origin agreed with the executor. The public relay can observe
+   connection addresses and traffic volume. The origin applies to the
+   current selection only. Select a route again when reopening the picker.
+   A provisioned network policy takes precedence. Relay-only policies require `relay` for both. The form accepts no secret,
+   trust token, command or private key. An invalid or disabled local policy
+   cannot be bypassed through the public relay form.
 3. Check the full ID returned on the confirmation page against the trusted
    device. Confirm within 60 seconds. Cancellation or leaving the app before
    confirmation discards the pending local admission. The operator can remove
@@ -114,6 +118,40 @@ It captures `device-picker.png` only on the new disposable simulator. It
 also checks terminal withdrawal, task progress without terminal authority
 and local pair removal. This does not exercise physical touches or a remote
 approval flow. All paired IDs and session IDs in the capture are disposable.
+
+### Separate relay-only enrollment fixture
+
+Run `apps/mobile/ios/build.sh enroll-relay-fixture` to build the test app
+under `target/khor-ios/enroll-relay-fixture/`. The command does not install
+or launch it. Use only a newly created disposable simulator. Keep the
+execution Host, grants and paired identities isolated, and keep the relay
+operator's own configuration on the executor. Never transfer signing
+material, auth tokens or a device secret.
+
+Use the same step markers as [the local driver](Tests/enroll_smoke.py).
+Before launching with the one-use lab nonce, put the known executor pin in
+`Documents/expected-relay.json`. Its fields are the independent public
+`node`, `bind` and `hint` both set to `relay`, and `publicRelay` set to
+the credential-free HTTPS origin. The fixture consumes the pin before
+publishing its disposable actor to the driver. Supply an identical
+`Documents/peer.json` after the remote operator admits that actor. Mismatch
+or a pre-provisioned network file fails the test. The fixture creates the
+Task only after separate terminal and file grants. Record stage outcomes
+without device IDs and dispose of both isolated identities and the simulator.
+This route does not exercise a physical phone, its radios or keyboard.
+
+### Physical acceptance still required
+
+Use a development-signed isolated installation and a separate execution
+Host. Operate the normal picker without test files. Confirm the public
+identity, verify the empty catalog, then issue time-limited terminal and
+file grants on the Host. Select those resources, create and bind a Task,
+and compare the returned session and generation on the Host. Enter a
+Chinese phrase with marked-text composition and verify exactly one delivery.
+Lock and unlock, move between Wi-Fi and cellular with the same process and
+check that old callbacks cannot type. Test a file read, withdraw the
+terminal grant, and verify the screen clears while Task progress remains
+available. Remove the pairing and retire the test grants and identities.
 
 ## Task workbench
 
@@ -245,3 +283,61 @@ with no Task body, Shell or file rights. It exercises the production UIKit
 controller handlers over authenticated loopback QUIC, including decline,
 replacement, stale confirmation, approval, foreground lookup and withdrawal.
 It does not simulate physical touches or authorize real publication.
+
+### Continue a Task while the phone is offline
+
+Create a new Task here and bind the selected writable terminal. Tap
+**选择执行出口** to list the execution device's currently authorized fixed
+routes. Select a route, check its executor, exit device and fixed target,
+and enter an encoded relative path such as `/report`. **创建版本并执行**
+saves a second revision of this Task and requests one HTTP GET. The
+terminal stays on revision 1. This action does not execute a shell command
+or authorize a new session. An imported Task ID is query-only here.
+
+The app journals the request ID, operation number and expected revision
+before sending. It never stores the path or grants in that journal.
+Tap the Task again to check the original operation. After a cold launch
+open the paired execution device and choose **查看已提交任务**. Checking the
+original request requires live Task authorization, even if the original
+terminal is gone. This screen cannot reopen a Shell. Tap **复制任务引用与执行编号**
+to copy the exact Task JSON and Run ID on two lines. The local pasteboard
+entry expires after 60 seconds. An unanswered request remains unconfirmed. The two-step update can
+leave a ready revision without a Run. A second device needs separate
+progress and exact artifact grants from the owner to verify delivery.
+
+Run `apps/mobile/ios/build.sh detached-test` for a fresh isolated simulator
+with a temporary phone profile, gateway, fixed exit, and CLI viewer. The
+driver terminates the app with the fixed GET outstanding, observes the
+same Run independently, verifies the one delivered artifact body, revokes
+the viewer grants and Shell, removes the bootstrap selection and relaunches
+to look up the original Run. Use `apps/mobile/ios/build.sh detached-blocked-test`
+to close the target after the first byte. Both devices must observe the
+original Run waiting for reconciliation, without a new GET or a claimed
+artifact. `detached-fixture` builds only the simulator control binary. It requires a
+single-use pin for the exact isolated selection and route. Neither command
+is present in `device` or the ordinary simulator app. This lab does not
+cover physical lock/sleep, background execution by iOS, arbitrary commands,
+multiple bound Shells or a real WAN handoff.
+
+#### Reproduction record, 29 December 2026
+
+Revision `ca64248122a2a1140807303f29a070fbc2e940b0` ran on Apple Silicon
+with Xcode SDK 26.5. Two freshly created iPhone 17e simulators used iOS
+26.5. Each contacted a real Task gateway and a separate exit over
+authenticated loopback QUIC. The companion CLI used a fourth identity.
+The successful and truncated runs each saw one GET, an independent
+`working` observation with the app terminated and successful lookup of the
+original operation after terminal access was removed.
+
+| Command | Evidence in `target/khor-ios/evidence/` | Observed |
+| --- | --- | --- |
+| `apps/mobile/ios/build.sh detached-test` | `detached.json` | `results_available`, two artifact references, one verified HTTP body, separate body and progress withdrawal |
+| `apps/mobile/ios/build.sh detached-blocked-test` | `detached-blocked.json` | `needs_reconciliation`, zero artifacts, no delivery confirmation, progress withdrawal |
+
+The [Rust transport lab](../../mobile-transport/README.md#detached-fixed-route-get)
+also passed both cases. All six mobile transport library tests passed with
+`p2p` enabled and Clippy passed with warnings denied. The unsigned arm64
+`device` binary linked against iOS 18 or newer. No phone signing, device
+installation or external network was involved in these checks. The
+simulator result covers UIKit controller actions. Physical input, lock and
+network changes still need independent verification.

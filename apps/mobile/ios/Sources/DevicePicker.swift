@@ -6,6 +6,9 @@ final class DevicePicker: UITableViewController {
     var onSelect: ((Selection) -> Void)?
     var onRemove: ((String) -> Void)?
     private let directory = DeviceDirectory()
+    private let history = TaskDirectory()
+    private(set) var deliveries: [TaskEntry]?
+    private(set) var delivery: TaskView?
     private(set) weak var inbox: ApprovalInbox?
 
     private var epoch = UUID()
@@ -69,6 +72,8 @@ final class DevicePicker: UITableViewController {
 
     private func clearCatalog() {
         catalog = nil
+        deliveries = nil
+        delivery = nil
         shell = nil
         document = nil
     }
@@ -190,6 +195,34 @@ final class DevicePicker: UITableViewController {
         }
     }
 
+    func loadDeliveries() {
+        guard active, idle, let actorID, let route = catalog?.route,
+              peers.contains(route.node), pending == nil else { return }
+        perform("正在读取本机请求记录…") { picker in
+            let records = try await picker.history.deliveries(actor: actorID, route: route)
+            try Task.checkCancellation()
+            picker.deliveries = records
+            picker.delivery = nil
+        }
+    }
+
+    func checkDelivery(_ entry: TaskEntry) {
+        guard active, idle, let actorID, let route = catalog?.route, peers.contains(route.node),
+              deliveries?.contains(entry) == true, pending == nil else { return }
+        perform("正在按原请求核实进度…") { picker in
+            do {
+                let result = try await picker.history.recovery(actor: actorID, route: route, entry: entry)
+                try Task.checkCancellation()
+                picker.delivery = result
+            } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_REJECTED
+                    || code == KHOR_TRANSPORT_STALE_TASK || code == KHOR_TRANSPORT_REVOKED {
+                try Task.checkCancellation()
+                picker.delivery = nil
+                throw TerminalError.rejected(code)
+            }
+        }
+    }
+
     func pick(_ entry: DeviceResource) {
         guard active, idle, entry.selectable, catalog?.resources.contains(entry) == true else { return }
         if entry.kind == "file" { document = document == entry ? nil : entry }
@@ -213,11 +246,49 @@ final class DevicePicker: UITableViewController {
         navigationController?.pushViewController(screen, animated: true)
     }
 
+    private enum RouteMode {
+        case direct, relay, configured
+
+        var instructions: String {
+            switch self {
+            case .direct: "填写本机 IP:0 和执行设备 IP:端口"
+            case .relay: "仅使用你指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
+            case .configured: "沿用已配置的网络策略。仅中继时两个地址均填 relay，直连时填写本机 IP:0 和执行设备 IP:端口。"
+            }
+        }
+    }
+
     private func routePrompt(_ node: String? = nil) {
+        let path = URL.applicationSupportDirectory.appendingPathComponent("device/network.json")
+        if FileManager.default.fileExists(atPath: path.path) {
+            routeFields(node, mode: .configured)
+            return
+        }
+        let dialog = UIAlertController(title: "选择连接方式", message: nil, preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "直连", style: .default) { [weak self] _ in
+            self?.routeFields(node, mode: .direct)
+        })
+        dialog.addAction(UIAlertAction(title: "公共中继", style: .default) { [weak self] _ in
+            self?.routeFields(node, mode: .relay)
+        })
+        dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(dialog, animated: true)
+    }
+
+    private func routeFields(_ node: String?, mode: RouteMode) {
+        guard active, idle, pending == nil else { return }
         let dialog = UIAlertController(title: node == nil ? "配对执行设备" : "访问已配对设备",
-            message: "直连时填写本机 IP:0 和对端 IP:端口。仅中继模式下两项都填 relay", preferredStyle: .alert)
+            message: mode.instructions, preferredStyle: .alert)
         let saved = node.flatMap { routes[$0] }
-        for (label, value) in [("执行设备 ID", node), ("本机地址", saved?.bind), ("对端地址", saved?.hint)] {
+        var fields: [(String, String?)] = [("执行设备 ID", node)]
+        if mode == .relay {
+            fields.append(("https:// 中继地址", saved?.publicRelay))
+        } else {
+            let prior = saved?.publicRelay == nil ? saved : nil
+            fields.append(("本机地址", prior?.bind))
+            fields.append(("对端地址", prior?.hint))
+        }
+        for (label, value) in fields {
             dialog.addTextField { text in
                 text.placeholder = label
                 text.accessibilityLabel = label
@@ -225,23 +296,37 @@ final class DevicePicker: UITableViewController {
                 text.isEnabled = label != "执行设备 ID" || node == nil
                 text.autocorrectionType = .no
                 text.autocapitalizationType = .none
-                text.keyboardType = .asciiCapable
+                text.keyboardType = mode == .relay && label != "执行设备 ID" ? .URL : .asciiCapable
             }
         }
+        let submit: @MainActor (Bool) -> Void = { [weak self, weak dialog] review in
+            guard let self, self.active, let text = dialog?.textFields, text.count == fields.count else { return }
+            let values = text.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            let id = node ?? values[0]
+            let route: DeviceRoute?
+            if mode == .relay {
+                route = DeviceRoute.publicRoute(node: id, origin: values[1])
+            } else if id.isEmpty || values[1].isEmpty || values[2].isEmpty ||
+                        (mode == .direct && values.dropFirst().contains("relay")) {
+                route = nil
+            } else {
+                route = DeviceRoute(node: id, bind: values[1], hint: values[2])
+            }
+            guard let route else {
+                self.message = "请检查执行设备 ID 和连接地址"
+                self.refresh()
+                return
+            }
+            if node == nil { self.preview(route) }
+            else if review { self.approvals(route) }
+            else { self.inspect(route) }
+        }
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
-        dialog.addAction(UIAlertAction(title: node == nil ? "验证" : "终端和文件", style: .default) {
-            [weak self, weak dialog] _ in
-            guard let fields = dialog?.textFields, fields.count == 3 else { return }
-            let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-            let route = DeviceRoute(node: node ?? values[0], bind: values[1], hint: values[2])
-            if node == nil { self?.preview(route) } else { self?.inspect(route) }
+        dialog.addAction(UIAlertAction(title: node == nil ? "验证" : "终端和文件", style: .default) { _ in
+            submit(false)
         })
-        if let node {
-            dialog.addAction(UIAlertAction(title: "查看审批", style: .default) { [weak self, weak dialog] _ in
-                guard let fields = dialog?.textFields, fields.count == 3 else { return }
-                let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-                self?.approvals(DeviceRoute(node: node, bind: values[1], hint: values[2]))
-            })
+        if node != nil {
+            dialog.addAction(UIAlertAction(title: "查看审批", style: .default) { _ in submit(true) })
         }
         present(dialog, animated: true)
     }
@@ -275,8 +360,9 @@ final class DevicePicker: UITableViewController {
         }])]
         if let pending {
             let id = pending.value.proposal
+            let via = pending.route.publicRelay.map { "中继 \($0)\n" } ?? ""
             result.append(("核对执行设备 ID · 60 秒内确认", [
-                Row(title: pending.route.node, detail: "配对后仍需对端单独授予资源权限"),
+                Row(title: pending.route.node, detail: via + "配对后仍需对端单独授予资源权限"),
                 Row(title: "确认配对", image: "checkmark") { $0.confirm(id) },
                 Row(title: "取消") { $0.cancelProposal() }
             ]))
@@ -307,6 +393,30 @@ final class DevicePicker: UITableViewController {
             }
             result.append((label, rows))
         }
+        var tasks = [Row(title: "查看已提交任务", detail: "只查询进度，无需终端权限",
+                         image: "list.bullet.rectangle") { $0.loadDeliveries() }]
+        if let deliveries {
+            if deliveries.isEmpty { tasks.append(Row(title: "本机尚无提交记录")) }
+            for entry in deliveries {
+                guard let attempt = entry.attempt else { continue }
+                let confirmed = delivery.flatMap { $0.entry == entry ? $0 : nil }
+                tasks.append(Row(title: confirmed?.entry.label ?? "操作 " + String(attempt.operation),
+                    detail: confirmed?.deliveryLabel ?? "点此核实当前进度",
+                    image: "arrow.clockwise") { $0.checkDelivery(entry) })
+            }
+        }
+        if let delivery, let ref = delivery.entry.reference, let receipt = delivery.receipt {
+            tasks.append(Row(title: "复制任务引用与执行编号",
+                detail: "仅本机剪贴板保留 60 秒。查看进度与读取成果仍需分别授权。",
+                image: "doc.on.doc") { picker in
+                guard picker.delivery == delivery,
+                      let body = try? JSONEncoder().encode(ref),
+                      let text = String(data: body, encoding: .utf8) else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text": text + "\n" + receipt.id]],
+                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+            })
+        }
+        result.append(("任务", tasks))
         return result
     }
 

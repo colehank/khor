@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.khor.rebuild.terminal">
+    <application android:allowBackup="false" android:testOnly="true"
+        android:debuggable="true" android:extractNativeLibs="false"
+        android:label="Khor Terminal Test"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".ProbeActivity" android:exported="true"
+            android:launchMode="singleTask" android:windowSoftInputMode="stateAlwaysHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".RecoveryActivity" android:exported="true"
+            android:windowSoftInputMode="stateAlwaysHidden"/>
+    </application>
+</manifest>

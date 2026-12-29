@@ -82,6 +82,35 @@ impl NetworkConfig {
         let data = read_private(path, 8192)?;
         let config: FileConfig = serde_json::from_slice(&data)
             .map_err(|_| std::io::Error::other("invalid network configuration"))?;
+        Self::from_config(config, Some(parent))
+    }
+
+    /// Explicit, credential-free HTTPS origin. The caller owns the choice of
+    /// infrastructure and must not substitute it for a provisioned policy.
+    pub fn public_relay_only(origin: &str) -> Result<Self> {
+        let authority = origin.strip_prefix("https://").unwrap_or_default();
+        let authority = authority.strip_suffix('/').unwrap_or(authority);
+        // Reject non-origin input before URL normalization removes it (e.g. /.).
+        if authority.is_empty()
+            || authority.len() > 260
+            || authority.ends_with(':')
+            || !authority
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
+        {
+            return error("expected a public HTTPS relay origin");
+        }
+        Self::from_config(
+            FileConfig::RelayOnly {
+                relay_url: origin.to_owned(),
+                token_file: None,
+                ca_file: None,
+            },
+            None,
+        )
+    }
+
+    fn from_config(config: FileConfig, parent: Option<&Path>) -> Result<Self> {
         let (automatic, relay_url, token_file, ca_file, qad_port) = match config {
             FileConfig::RelayOnly {
                 relay_url,
@@ -117,12 +146,16 @@ impl NetworkConfig {
                 "relay requires HTTPS (literal loopback HTTP only), root path, and no URL credentials or query",
             );
         }
+        if parent.is_none() && url.port() == Some(0) {
+            return error("invalid public relay port");
+        }
         let mut relay = iroh::RelayConfig::new(url.clone(), None);
         if let Some(port) = qad_port {
             relay.quic.get_or_insert_with(Default::default).port = port;
         }
+        let auxiliary = |name: &str| sibling(parent.ok_or("relay credentials unavailable")?, name);
         if let Some(file) = token_file {
-            let data = read_private(&sibling(parent, &file)?, 4097)?;
+            let data = read_private(&auxiliary(&file)?, 4097)?;
             let mut token = Zeroizing::new(data.to_vec());
             if token.last() == Some(&b'\n') {
                 token.pop();
@@ -140,7 +173,7 @@ impl NetworkConfig {
             relay = relay.with_auth_token(token.as_str());
         }
         let ca = ca_file
-            .map(|file| read_private(&sibling(parent, &file)?, 65536).map(|v| v.to_vec()))
+            .map(|file| read_private(&auxiliary(&file)?, 65536).map(|v| v.to_vec()))
             .transpose()?;
         let map = iroh::RelayMap::from_iter([relay]);
         Ok(Self {
@@ -282,6 +315,41 @@ fn read_private(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
 mod qad_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn explicit_relay_is_an_origin_and_cannot_add_credentials_or_fallback() -> Result<()> {
+        for origin in [
+            "https://relay.example/",
+            "https://[2001:db8::1]:443",
+            "https://relay.example:4443",
+        ] {
+            let config = NetworkConfig::public_relay_only(origin)?;
+            assert_eq!(config.mode(), "relay_only");
+            assert_eq!(config.qad_port(), None);
+            assert!(config.check_address(Address::Relay).is_ok());
+            assert!(config.check_address("127.0.0.1:4000".parse()?).is_err());
+            assert!(config.ca().is_none());
+        }
+        for invalid in [
+            "http://127.0.0.1",
+            "relay",
+            "https://",
+            "https://a.example:",
+            "https://a.example:0",
+            "https://user:pass@relay.example",
+            "https://@relay.example",
+            "https://relay.example/?token=x",
+            "https://relay.example#x",
+            "https://relay.example/path",
+            "https://relay.example/../",
+            "https://relay.example/%2e",
+            "https://relay.example\\",
+            "https://relay.example\n",
+        ] {
+            assert!(NetworkConfig::public_relay_only(invalid).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn unchanged_policy_does_not_transfer_ownership_or_ignore_rotations() -> Result<()> {

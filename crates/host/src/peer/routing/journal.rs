@@ -56,7 +56,8 @@ impl Default for Journal {
 }
 
 impl Fetch {
-    pub(super) fn validate(&self) -> Result<()> {
+    /// Structural validation only. The execution host still checks current grants.
+    pub fn validate(&self) -> Result<()> {
         let uri: hyper::Uri = self.path.parse()?;
         if !policy::valid_route(&self.route)
             || self.request == 0
