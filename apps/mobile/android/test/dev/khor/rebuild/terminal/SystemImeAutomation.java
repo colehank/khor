@@ -14,6 +14,7 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -24,6 +25,7 @@ public final class SystemImeAutomation extends Instrumentation {
     private Rect observedWindow;
     private final List<GboardLayout.Key> observedKeys = new ArrayList<>();
     private int recognizedLabels, unknownClickLabels;
+    private int rootChildren, nullChildren, foreignNodes, enabledClicks, visibleClicks, eligibleClicks;
     private final List<Rect> otherClickBounds = new ArrayList<>();
 
     private boolean gboard() { return keyboard.equals("com.google.android.inputmethod.latin"); }
@@ -33,7 +35,7 @@ public final class SystemImeAutomation extends Instrumentation {
     private int sequence, budget;
     private int nodes, virtualKeys, genericViews, buttons;
     private int literalClassKeys, textEntryKeys, textEntryWithoutClick, nonEntryClickActions, clickableWithoutAction;
-    private boolean enabled, includeUnimportant, interactiveWindows;
+    private boolean enabled, includeUnimportant, interactiveWindows, idleConfirmed, cacheCleared;
     private String phase = "observer-connect-failed";
     private static final String PACKAGE = "dev.khor.rebuild.terminal";
     private static final String[] REQUESTS = {"editor", "a", "b", "space", "editor-readonly", "keyboard"};
@@ -50,9 +52,13 @@ public final class SystemImeAutomation extends Instrumentation {
         JSONObject result = new JSONObject().put("ime_family", family())
                 .put("geometry_mode", gboard() && !request.startsWith("editor") ? "gboard-observed-qwerty" : "public-text-entry")
                 .put("recognized_labels", recognizedLabels).put("unknown_click_labels", unknownClickLabels)
+                .put("root_children", rootChildren).put("null_children", nullChildren).put("foreign_nodes", foreignNodes)
+                .put("enabled_click_nodes", enabledClicks).put("visible_click_nodes", visibleClicks)
+                .put("eligible_click_nodes", eligibleClicks)
                 .put("request", request).put("status", status).put("sequence", sequence++)
                 .put("accessibility_enabled", enabled).put("include_unimportant", includeUnimportant)
-                .put("interactive_windows", interactiveWindows).put("nodes", nodes)
+                .put("interactive_windows", interactiveWindows).put("idle_confirmed", idleConfirmed)
+                .put("cache_cleared", cacheCleared).put("nodes", nodes)
                 .put("virtual_keys", virtualKeys).put("generic_views", genericViews).put("buttons", buttons)
                 .put("literal_class_keys", literalClassKeys).put("text_entry_keys", textEntryKeys)
                 .put("text_entry_without_click", textEntryWithoutClick)
@@ -120,11 +126,14 @@ public final class SystemImeAutomation extends Instrumentation {
 
     private void collect(AccessibilityNodeInfo node, String owner, String request,
                          List<Rect> matches, int[] remaining, List<List<Rect>> keyboard) {
-        if (node == null) return;
+        if (--remaining[0] < 0) {
+            if (node != null) node.recycle();
+            throw new IllegalStateException("node-limit");
+        }
+        if (node == null) { nullChildren++; return; }
         try {
-            if (--remaining[0] < 0) throw new IllegalStateException("node-limit");
             // Do not traverse text/children of any other package.
-            if (node.getPackageName() == null || !owner.contentEquals(node.getPackageName())) return;
+            if (node.getPackageName() == null || !owner.contentEquals(node.getPackageName())) { foreignNodes++; return; }
             nodes++;
             if (node.getClassName() != null && "android.view.View".contentEquals(node.getClassName())) genericViews++;
             if (node.getClassName() != null && "android.widget.Button".contentEquals(node.getClassName())) buttons++;
@@ -134,8 +143,12 @@ public final class SystemImeAutomation extends Instrumentation {
             if (entry && !click) textEntryWithoutClick++;
             if (!entry && click) nonEntryClickActions++;
             if (node.isClickable() && !click) clickableWithoutAction++;
+            boolean enabledNode = node.isEnabled(), visibleNode = node.isVisibleToUser();
+            if (click && enabledNode) enabledClicks++;
+            if (click && visibleNode) visibleClicks++;
+            if (click && enabledNode && visibleNode) eligibleClicks++;
             if (textEntryKeys > 256) throw new IllegalStateException("entry-limit");
-            if (gboard() && !request.startsWith("editor") && click && node.isEnabled() && node.isVisibleToUser()) {
+            if (gboard() && !request.startsWith("editor") && click && enabledNode && visibleNode) {
                 // Only this selected IME's actionable nodes. Immediately reduce
                 // public labels to a fixed token; never retain arbitrary text.
                 CharSequence description = node.getContentDescription();
@@ -199,6 +212,8 @@ public final class SystemImeAutomation extends Instrumentation {
         interactiveWindows = service != null && (service.flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0;
         nodes = virtualKeys = genericViews = buttons = 0;
         recognizedLabels = unknownClickLabels = 0;
+        rootChildren = nullChildren = foreignNodes = enabledClicks = visibleClicks = eligibleClicks = 0;
+        idleConfirmed = cacheCleared = false;
         observed = gboard() && !request.startsWith("editor") ? new GboardLayout.Result() : null;
         observedWindow = null;
         observedKeys.clear();
@@ -210,9 +225,22 @@ public final class SystemImeAutomation extends Instrumentation {
         if (manager.isTouchExplorationEnabled()) {
             report(request, "touch-exploration-enabled", null, null, 0); return;
         }
+        if (gboard() && !request.startsWith("editor")) {
+            long remaining = deadline - SystemClock.uptimeMillis();
+            if (remaining <= 0) throw new IllegalStateException("observer-deadline");
+            try {
+                // Public event-stream quiet barrier; no action or IME restart.
+                // Both bounds are slices of the one original outer deadline.
+                automation.waitForIdle(Math.min(100, remaining), Math.min(500, remaining));
+                idleConfirmed = true;
+            } catch (TimeoutException busy) {
+                report(request, "observer-tree-busy", null, null, 0); return;
+            }
+        }
         if (!automation.clearCache()) {
             report(request, "observer-cache-unavailable", null, null, 0); return;
         }
+        cacheCleared = true;
         boolean editor = request.startsWith("editor");
         String owner = editor ? PACKAGE : keyboard;
         int type = editor ? AccessibilityWindowInfo.TYPE_APPLICATION : AccessibilityWindowInfo.TYPE_INPUT_METHOD;
@@ -231,6 +259,8 @@ public final class SystemImeAutomation extends Instrumentation {
                 if (root.getPackageName() == null || !owner.contentEquals(root.getPackageName())) { root.recycle(); continue; }
                 if (selected != null) { root.recycle(); report(request, editor ? "editor-window-ambiguous" : "window-ambiguous", null, null, 0); return; }
                 selected = window;
+                rootChildren = root.getChildCount();
+                if (rootChildren > 2048) { root.recycle(); throw new IllegalStateException("root-limit"); }
                 collect(root, owner, request, matches, remaining, keyboardKeys);
             }
             if (selected == null) { report(request, editor ? "editor-window-missing" : "window-missing", null, null, 0); return; }

@@ -314,6 +314,10 @@ class SystemImeControls(unittest.TestCase):
         return cls.tree(window=[0, 0, 1080, 600], virtual_keys=0, text_entry_keys=0,
                         geometry_mode='gboard-observed-qwerty', ime_family='gboard-package',
                         layout=layout, row_matches=[10, 9, 7], row_layouts=[1, 1, 1],
+                        recognized_labels=27, unknown_click_labels=15,
+                        idle_confirmed=True, cache_cleared=True,
+                        root_children=1, null_children=0, foreign_nodes=0, enabled_click_nodes=42,
+                        visible_click_nodes=42, eligible_click_nodes=42,
                         layout_count=1, space_kind='space-token', letter_case='lower',
                         row_rejections=['none'] * 3, layout_rejection='none',
                         row_geometry=[[50, 140, 100, 80, 10, 100, 990, 180, 80, 80],
@@ -337,7 +341,8 @@ class SystemImeControls(unittest.TestCase):
         for change in (dict(ime_family='other-preinstalled'), dict(geometry_mode='public-text-entry'),
                        dict(row_matches=[10, 8, 7]), dict(row_layouts=[1, 2, 1]),
                        dict(layout_count=2), dict(space_kind='unobserved'), dict(letter_case='upper'),
-                       dict(row_layouts=[True, 1, 1]), dict(layout=row['layout'][:-1])):
+                       dict(row_layouts=[True, 1, 1]), dict(layout=row['layout'][:-1]),
+                       dict(idle_confirmed=False), dict(cache_cleared=False)):
             with self.subTest(change=tuple(change)), self.assertRaises(EvidenceFailure):
                 value = dict(row, **change)
                 tree_signature(value)
@@ -368,13 +373,17 @@ class SystemImeControls(unittest.TestCase):
 
     def test_gboard_family_and_bounded_counts_are_reported_without_raw_labels(self):
         row = self.gboard_tree()
-        row.update(recognized_labels=27, unknown_click_labels=15, raw_label='private-negative-control')
+        row.update(recognized_labels=27, unknown_click_labels=15,
+                        idle_confirmed=True, cache_cleared=True,
+                        root_children=1, null_children=0, foreign_nodes=0, enabled_click_nodes=42,
+                        visible_click_nodes=42, eligible_click_nodes=42, raw_label='private-negative-control')
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             prepared = prepare_keyboard(lambda _: row, 1, family='gboard-package', clock=lambda: 0, pause=lambda _: None)
         self.assertEqual(prepared, tree_signature(row))
         self.assertNotIn('private-negative-control', output.getvalue())
-        report = json.loads(output.getvalue())['state']
+        report = next(json.loads(line)['state'] for line in output.getvalue().splitlines()
+                      if json.loads(line).get('evidence') == 'virtual-tree')
         self.assertEqual(report['row_matches'], [10, 9, 7])
         self.assertEqual(report['geometry_mode'], 'gboard-observed-qwerty')
         with self.assertRaises(EvidenceFailure) as caught:
@@ -415,6 +424,7 @@ class SystemImeControls(unittest.TestCase):
     def test_per_key_empty_tree_waits_for_two_new_complete_trees_before_one_touch(self):
         base = self.gboard_tree()
         incomplete = dict(base, request='a', status='qwerty-incomplete', recognized_labels=0,
+                          unknown_click_labels=0, enabled_click_nodes=0, visible_click_nodes=0, eligible_click_nodes=0,
                           row_matches=[0, 0, 0], row_layouts=[0, 0, 0], layout_count=0,
                           fixed_keys=[], layout_rejection='rows-incomplete', row_rejections=['missing-label'] * 3)
         ready = dict(base, request='a', status='key-ready', key=base['layout'][0], provider='gboard-qwerty-key')
@@ -437,6 +447,68 @@ class SystemImeControls(unittest.TestCase):
             tap_ime_key(adb, Mock(), lambda _: True, self.activity_state, target, keyboard, 'a',
                         geometry=KeyboardGeometryGuard(tree_signature(base)), deadline=10, family='gboard-package')
         self.assertEqual(len(taps), 1)
+
+    def test_missing_tree_after_a_never_reuses_the_old_b_bounds_or_replays_a(self):
+        base = self.gboard_tree()
+        row = dict(base, request='b', status='qwerty-incomplete', row_matches=[0, 0, 0],
+                   row_layouts=[0, 0, 0], layout_count=0, row_rejections=['missing-label'] * 3,
+                   layout_rejection='rows-incomplete')
+        # Deliberately leave a prior layout/key in the fake report: neither is
+        # evidence of a current complete tree and neither may cause a touch.
+        row['key'] = base['layout'][1]
+        keyboard = 'com.google.android.inputmethod.latin/.LatinIME'
+        calls, now, reads = [], [0.0], []
+        def adb(*args):
+            calls.append(args)
+            return self.ime_state(current=keyboard, selected=keyboard)
+        def target(): reads.append(1); return row
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch('system_ime.time.monotonic', side_effect=lambda: now[0]),                 patch('system_ime.time.sleep', side_effect=lambda value: now.__setitem__(0, now[0] + value)),                 self.assertRaises(EvidenceFailure) as caught:
+            tap_ime_key(adb, Mock(), lambda _: True, self.activity_state, target, keyboard, 'b',
+                        geometry=KeyboardGeometryGuard(tree_signature(base)), deadline=.12, family='gboard-package')
+        self.assertEqual(caught.exception.label, 'qwerty-layout-timeout')
+        self.assertTrue(all(call[:3] == ('shell', 'dumpsys', 'input_method') for call in calls))
+        counts = next(json.loads(line) for line in output.getvalue().splitlines() if json.loads(line).get('evidence') == 'virtual-tree-counts')
+        self.assertEqual(counts['phase'], 'b')
+        self.assertEqual(counts['state']['incomplete_qwerty'], len(reads))
+        self.assertFalse(counts['state']['stable'])
+
+    def test_per_key_wait_immediately_rejects_owner_connection_ambiguity_and_cover_changes(self):
+        keyboard = 'com.google.android.inputmethod.latin/.LatinIME'
+        for failure in ('ime-ownership', 'input-connection-changed', 'qwerty-ambiguous', 'key-occluded'):
+            base = self.gboard_tree()
+            row = dict(base, request='a', status='qwerty-incomplete' if failure.startswith(('ime-', 'input-')) else failure)
+            target = Mock(return_value=row)
+            adb = Mock(return_value=self.ime_state(current='other.keyboard/.IME' if failure == 'ime-ownership' else keyboard, selected=keyboard))
+            connection = Mock()
+            if failure == 'input-connection-changed': connection.check.side_effect = EvidenceFailure(failure)
+            with contextlib.redirect_stdout(io.StringIO()), self.subTest(failure=failure),                     patch('system_ime.time.monotonic', return_value=0), self.assertRaises(EvidenceFailure) as caught:
+                tap_ime_key(adb, Mock(), lambda _: True, self.activity_state, target, keyboard, 'a', connection,
+                            KeyboardGeometryGuard(tree_signature(base)), deadline=10, family='gboard-package')
+            self.assertEqual(caught.exception.label, failure)
+            self.assertEqual(target.call_count, 1)
+            self.assertTrue(all(call.args[:3] == ('shell', 'dumpsys', 'input_method') for call in adb.call_args_list))
+
+    def test_late_or_newly_changed_complete_layout_cannot_reach_touch(self):
+        keyboard = 'com.google.android.inputmethod.latin/.LatinIME'
+        for late in (False, True):
+            base = self.gboard_tree()
+            changed = dict(base, request='a', status='key-ready', provider='gboard-qwerty-key')
+            changed['layout'] = [key[:] for key in base['layout']]
+            changed['layout'][0][0] += 1
+            changed['key'] = changed['layout'][0]
+            now, reads = [0.0], []
+            def target():
+                reads.append(1)
+                if late: now[0] = 10
+                return changed
+            adb = Mock(return_value=self.ime_state(current=keyboard, selected=keyboard))
+            with contextlib.redirect_stdout(io.StringIO()), patch('system_ime.time.monotonic', side_effect=lambda: now[0]),                     patch('system_ime.time.sleep'), self.subTest(late=late), self.assertRaises(EvidenceFailure) as caught:
+                tap_ime_key(adb, Mock(), lambda _: True, self.activity_state, target, keyboard, 'a',
+                            geometry=KeyboardGeometryGuard(tree_signature(base)), deadline=10, family='gboard-package')
+            self.assertEqual(caught.exception.label, 'virtual-tree-late' if late else 'keyboard-geometry-changed')
+            self.assertEqual(len(reads), 1 if late else 2)
+            self.assertTrue(all(call.args[:3] == ('shell', 'dumpsys', 'input_method') for call in adb.call_args_list))
 
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]

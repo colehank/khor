@@ -738,3 +738,52 @@ Python controls verify that expanded real targets remain pinned, inferred
 replacement targets fail, and only bounded fixed-key geometry/rejection enums
 can reach diagnostics. No readiness, request, exact-submit, HOME or global
 budget is extended and no touch is retried.
+
+### V11 per-key fresh-tree readiness
+
+V10's hosted proof observed the actual expanded A/L hit regions and a complete
+10/9/7 lower-case layout. The later first-key observation reported every row
+missing before any touch. The collector already traversed the same Gboard
+window for whole-keyboard and a/b/space requests; source inspection does not
+support claiming that an `a` filter caused this loss. The old selection-failure
+report omitted node/action/visibility counts, so it cannot distinguish a
+transient empty tree, changed node visibility, a switched first-run panel or
+provider/cache behavior. Those remain unconfirmed runtime explanations.
+
+Each Gboard observation now uses the public
+[`UiAutomation.waitForIdle`](https://developer.android.com/reference/android/app/UiAutomation#waitForIdle(long,%20long))
+accessibility-event quiet barrier (100ms quiet, at most a 500ms slice of the
+remaining original outer deadline), then clears the accessibility cache and
+reacquires the selected window/root and all keys. A busy event stream produces
+a fixed pending `observer-tree-busy` result; it never supplies geometry.
+
+Before **each** a/b/space touch, the runner now requires two new complete,
+unique, identical 27-key observations. Missing windows/keys or an empty
+incomplete layout may wait only within the original shared 120s outer deadline;
+there is no new per-key budget. Initial preparation still has its original
+shared 15s limit. Focus, actual current IME and the original InputConnection are
+rechecked after every observation, including missing trees, and once more
+immediately before the one touch. Owner/connection loss, ambiguity, occlusion,
+unsupported case, cache/flag failure and malformed evidence fail immediately.
+The original prepared window/display/orientation and full geometry pin remain:
+a different later layout is rejected, not waited back into the old coordinates.
+No partial/missing observation, cached coordinate or already-touched key can be
+used to make progress; only observation is repeated, never a touch or input.
+
+Readiness reports now include fixed root-child/null-child/foreign-node counts,
+enabled/visible/eligible click counts, the existing node/role/recognized counts,
+and actual idle/cache confirmation booleans. These distinguish an empty subtree
+from labels or eligibility changing without exposing raw UI content. Every
+observation, missing/busy result and completion is counted in a bounded
+`virtual-tree-counts` summary for initial/a/b/space, including failure exits.
+Detailed changed snapshots stay capped at eight per phase. Missing children also
+consume the existing traversal budget. No arbitrary class, label, other-window
+text, image, identifier or credential is collected.
+
+The Python red control reproduces a per-key incomplete tree followed by two
+fresh complete trees and requires exactly one final tap. Further controls cover
+missing b after a without old-coordinate reuse or replay, deadline crossing,
+owner/connection changes, ambiguity/occlusion, unconfirmed idle/cache, and a
+newly changed full geometry. These synthetic controls are not a claim that the
+hosted Gboard race has been diagnosed or resolved; the real system-IME exact
+three-byte and HOME/return gates still decide acceptance.

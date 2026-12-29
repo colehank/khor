@@ -145,7 +145,7 @@ def automation_target(row, request, *, emit=True):
                 'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed',
                 'editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
                 'editor-node-ambiguous', 'editor-node-disabled-or-invisible',
-                'observer-not-enabled', 'observer-cache-unavailable', 'qwerty-incomplete',
+                'observer-not-enabled', 'observer-cache-unavailable', 'observer-tree-busy', 'qwerty-incomplete',
                 'qwerty-ambiguous', 'qwerty-invalid-bounds', 'qwerty-case-unsupported', 'qwerty-key-covered', 'qwerty-window-shape'}
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
@@ -182,6 +182,7 @@ def geometry_proof(row):
         if row.get('ime_family') == 'gboard-package': fail('observer-protocol')
         return (mode, ())
     if mode != 'gboard-observed-qwerty' or row.get('ime_family') != 'gboard-package': fail('observer-protocol')
+    if row.get('idle_confirmed') is not True or row.get('cache_cleared') is not True: fail('observer-protocol')
     if any(not isinstance(row.get(name), list) or len(row[name]) != 3 or any(type(v) is not int for v in row[name])
            for name in ('row_matches', 'row_layouts')): fail('observer-protocol')
     if (row.get('row_matches') != [10, 9, 7] or row.get('row_layouts') != [1, 1, 1] or
@@ -231,6 +232,20 @@ def tree_signature(row):
 def gboard_diagnostics(row):
     """Only fixed recognized key tokens and bounded synthetic IME geometry."""
     result = {}
+    for name in ('accessibility_enabled', 'include_unimportant', 'interactive_windows', 'idle_confirmed', 'cache_cleared'):
+        if type(row.get(name)) is not bool: fail('observer-protocol')
+        result[name] = row[name]
+    for name, limit in (('nodes', 2048), ('virtual_keys', 256), ('generic_views', 2048), ('buttons', 2048),
+                        ('literal_class_keys', 256), ('text_entry_keys', 256), ('text_entry_without_click', 256),
+                        ('non_entry_click_actions', 2048), ('clickable_without_action', 2048),
+                        ('recognized_labels', 2048), ('unknown_click_labels', 2048), ('root_children', 2048),
+                        ('null_children', 2048), ('foreign_nodes', 2048), ('enabled_click_nodes', 2048),
+                        ('visible_click_nodes', 2048), ('eligible_click_nodes', 2048)):
+        value = row.get(name)
+        if type(value) is not int or not 0 <= value <= limit: fail('observer-protocol')
+        result[name] = value
+    if result['eligible_click_nodes'] != result['recognized_labels'] + result['unknown_click_labels']:
+        fail('observer-protocol')
     reasons = {'missing-label', 'duplicate-label', 'inner-spacing', 'row-height', 'inner-width',
                'edge-inner-boundary', 'overlap', 'none'}
     values = row.get('row_rejections')
@@ -271,14 +286,42 @@ def gboard_diagnostics(row):
     return result
 
 
-def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, pause=time.sleep):
+def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, pause=time.sleep, phase='initial'):
+    if phase not in ('initial', 'a', 'b', 'space'): fail('observer-protocol')
+    counts = dict(observations=0, missing_window=0, missing_keys=0, unsupported_description=0,
+                  incomplete_qwerty=0, busy=0, stable=False, failure_kind='none')
+    try:
+        return _prepare_keyboard(query, deadline, family=family, clock=clock, pause=pause, counts=counts)
+    except EvidenceFailure as error:
+        if error.label in {'ime-ownership', 'input-connection-changed', 'input-connection-unconfirmed', 'ime-connection-changed', 'activity-focus',
+                           'ime-user-unconfirmed', 'ime-binding-unconfirmed', 'ime-binding-ambiguous'}:
+            counts['failure_kind'] = 'owner-or-connection'
+        elif error.label in {'window-ambiguous', 'key-ambiguous', 'qwerty-ambiguous'}:
+            counts['failure_kind'] = 'ambiguous'
+        elif error.label in {'key-occluded', 'qwerty-key-covered'}:
+            counts['failure_kind'] = 'covered'
+        elif error.label in {'virtual-tree-late', 'virtual-tree-window-timeout', 'virtual-tree-keys-timeout',
+                             'virtual-tree-description-timeout', 'qwerty-layout-timeout', 'virtual-tree-busy-timeout',
+                             'virtual-tree-unstable', 'observer-deadline'}:
+            counts['failure_kind'] = 'deadline'
+        else: counts['failure_kind'] = 'rejected'
+        raise
+    finally:
+        print(json.dumps(dict(scope='system-latin-input-only', evidence='virtual-tree-counts', phase=phase,
+                              state=counts)), flush=True)
+
+
+def _prepare_keyboard(query, deadline, *, family, clock, pause, counts):
     """Observe two fresh whole-keyboard trees; never type or reset a deadline."""
     previous, last_metrics, last_status, reports = None, None, None, 0
     pending = {'window-missing': 'virtual-tree-window-timeout',
                'virtual-keys-missing': 'virtual-tree-keys-timeout',
                'key-description-unsupported': 'virtual-tree-description-timeout',
-               'qwerty-incomplete': 'qwerty-layout-timeout'}
+               'qwerty-incomplete': 'qwerty-layout-timeout',
+               'observer-tree-busy': 'virtual-tree-busy-timeout'}
     while clock() < deadline:
+        if counts['observations'] >= 512: fail('observer-protocol')
+        counts['observations'] += 1
         row = query('keyboard')
         if clock() >= deadline: fail('virtual-tree-late')
         if not isinstance(row, dict) or row.get('request') != 'keyboard': fail('observer-protocol')
@@ -287,6 +330,10 @@ def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, paus
                               'touch-exploration-enabled', 'observer-not-enabled', 'observer-cache-unavailable',
                               'qwerty-ambiguous', 'qwerty-invalid-bounds', 'qwerty-case-unsupported', 'qwerty-key-covered', 'qwerty-window-shape'}
         if not isinstance(status, str) or status not in known: fail('observer-protocol')
+        counter = {'window-missing': 'missing_window', 'virtual-keys-missing': 'missing_keys',
+                   'key-description-unsupported': 'unsupported_description', 'qwerty-incomplete': 'incomplete_qwerty',
+                   'observer-tree-busy': 'busy'}.get(status)
+        if counter is not None: counts[counter] += 1
         metrics = dict(status=status)
         if family is not None and row.get('ime_family') != family: fail('ime-family-changed')
         if row.get('geometry_mode', 'public-text-entry') == 'gboard-observed-qwerty':
@@ -325,7 +372,9 @@ def prepare_keyboard(query, deadline, *, family=None, clock=time.monotonic, paus
             fail('observer-not-enabled')
         if status == 'tree-ready':
             signature = tree_signature(row)
-            if previous == signature: return signature
+            if previous == signature:
+                counts['stable'] = True
+                return signature
             previous = signature
         elif status in pending:
             previous = None
@@ -383,12 +432,7 @@ def continuous_automation(adb, serial, keyboard, deadline):
                 process.wait()
 
 
-def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connection=None, geometry=None, *, deadline=None, family=None):
-    target = target() if callable(target) else target
-    x, y = automation_target(target, label)
-    if geometry is not None: geometry.check(target)
-    # Window enumeration can take time. Recheck the actual host/connection and
-    # bound IME after selecting a hit box and immediately before its real tap.
+def check_key_connection(adb, focused, live, snapshot, keyboard, label, connection, *, emit):
     focus_error, owner_error, row = None, None, None
     focus_verified = False
     ownership = {'verified': False, 'status': 'unobserved'}
@@ -409,10 +453,39 @@ def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connectio
     finally:
         # Emit the failing current state too, not merely the preceding key's.
         # All these operations are read-only; no failed condition reaches tap.
-        report_evidence('pre-touch-' + label, row, focus_verified=focus_verified, ownership=ownership)
+        if emit or focus_error is not None or owner_error is not None or row is None or not live(row):
+            report_evidence('pre-touch-' + label, row, focus_verified=focus_verified, ownership=ownership)
     if focus_error is not None: raise focus_error
     if not live(row): fail('ime-connection-changed')
     if owner_error is not None: raise owner_error
+
+
+
+def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connection=None, geometry=None, *, deadline=None, family=None):
+    if callable(target) and family == 'gboard-package' and deadline is not None:
+        fetch, latest = target, [None]
+        def whole_tree(_):
+            row = fetch()
+            # Even a missing tree must not hide an owner/focus/connection change.
+            check_key_connection(adb, focused, live, snapshot, keyboard, label, connection, emit=False)
+            if not isinstance(row, dict) or row.get('request') != label: fail('observer-protocol')
+            latest[0] = row
+            if row.get('status') == 'key-ready':
+                geometry_proof(row)  # All 26 letters and the space, never a cached target.
+                keys = [row['layout'][0], row['layout'][1], row['layout'][26]]
+                return dict(row, request='keyboard', status='tree-ready', keys=keys)
+            return dict(row, request='keyboard')
+        prepare_keyboard(whole_tree, deadline, family=family, clock=time.monotonic, pause=time.sleep, phase=label)
+        target = latest[0]
+    else:
+        target = target() if callable(target) else target
+    if deadline is not None and time.monotonic() >= deadline: fail('observer-deadline')
+    x, y = automation_target(target, label)
+    if geometry is not None: geometry.check(target)
+    # No touch is retried. Recheck after the last complete observation and
+    # immediately before this key's one real touchscreen action.
+    check_key_connection(adb, focused, live, snapshot, keyboard, label, connection, emit=True)
+    if deadline is not None and time.monotonic() >= deadline: fail('observer-deadline')
     adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
 
 
@@ -560,7 +633,11 @@ def main():
             require_ime_owner(method, keyboard)
             connection.check(method)
             mark('keyboard-tree-ready')
-            prepared = prepare_keyboard(observer, focus_until, family=family)
+            def initial_tree(request):
+                row = observer(request)
+                check_key_connection(adb, focused, live, snapshot, keyboard, 'a', connection, emit=False)
+                return row
+            prepared = prepare_keyboard(initial_tree, focus_until, family=family)
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):
                 mark('tap-' + key)
@@ -572,7 +649,8 @@ def main():
                 report_evidence('before-windows-' + key, before_windows, focus_verified=True,
                                 ownership={'verified': True, 'status': 'confirmed'})
                 if key == 'space': before_separator = snapshot()['bytes']
-                tap_ime_key(adb, focused, live, snapshot, lambda: observer(key), keyboard, key, connection, geometry)
+                tap_ime_key(adb, focused, live, snapshot, lambda: observer(key), keyboard, key, connection, geometry,
+                            deadline=deadline, family=family)
                 report_evidence('after-' + key, snapshot())
             mark('exact-submission')
             committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
