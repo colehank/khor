@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from detached import withdraw_source
+from detached import withdraw_source, resources
 from offline_delivery import ReaderBoundary, ReconnectedReview, confirmed, original_artifact, original_receipt, pin_native_creator, pin_review, require_denied, unsupported_mobile_prepare, require_stale_revision_rejected, require_unknown_artifact_denied
 
 
@@ -17,6 +17,33 @@ class OfflineBoundaryControls(unittest.TestCase):
                              run="original-run", task_revision=2, input_version="input")
         self.run = dict(id="original-run", task_revision=2, phase="completed", input_version="input",
                         artifacts=[self.artifact])
+
+    def test_creator_exit_initializes_task_runtime_before_serving_admin_endpoint(self):
+        for task_exit in (False, True):
+            events = []
+            binary, source = Path('/synthetic/bin'), Path('/synthetic/lab/source')
+            def command(tool, *args):
+                events.append((tool.name, args[0]))
+                if args[0] == 'init': return dict(id=args[1].name)
+                if args[0] == 'publish-exit': return dict(generation='exit-generation')
+                return dict(synthetic=True)
+            process, server = Mock(), Mock(server_port=1234)
+            def serving(tool, home, root):
+                events.append((tool.name, 'serve'))
+                if task_exit: self.assertIn(('khor-task', 'init'), events[:-1])
+                return process, '127.0.0.1:4321'
+            with self.subTest(task_exit=task_exit), patch('detached.run', side_effect=command), \
+                    patch('detached.serve', side_effect=serving), \
+                    patch('detached.http.server.ThreadingHTTPServer', return_value=server), \
+                    patch('detached.threading.Thread'):
+                with resources(binary, source, dict(node='node', actor='actor'), task_exit=task_exit):
+                    pass
+            self.assertIn(('khor-task' if task_exit else 'khor-route', 'serve'), events)
+            self.assertEqual(('khor-task', 'init') in events, task_exit)
+            process.terminate.assert_called_once_with()
+            process.wait.assert_called_once_with(timeout=10)
+            server.shutdown.assert_called_once_with()
+            server.server_close.assert_called_once_with()
 
     def test_native_creator_is_pinned_to_original_receipt_and_configured_target(self):
         run = dict(self.run, operation='42')

@@ -18,7 +18,7 @@ BODY = b"Isolated mobile delivery\n"
 
 
 @contextmanager
-def resources(binary, source, selection, *, interrupted=False):
+def resources(binary, source, selection, *, interrupted=False, task_exit=False):
     """Independent fixed exit and progress reader, no user data or shared keys."""
     route = binary / "khor-route"
     root = source.parent
@@ -53,7 +53,13 @@ def resources(binary, source, selection, *, interrupted=False):
     try:
         target = f"127.0.0.1:{server.server_port}"
         published = run(route, "publish-exit", exit_dir, "lab-exit", target)
-        exit_host, hint = serve(route, exit_dir, root)
+        # Only the explicit creator fixture needs an actual owner Task admin
+        # endpoint. Initialize before its Host starts; route-only Hosts cannot
+        # acquire this runtime capability from a later database initialization.
+        gateway = binary / "khor-task" if task_exit else route
+        if task_exit:
+            run(gateway, "init", exit_dir)
+        exit_host, hint = serve(gateway, exit_dir, root)
         choice = run(route, "publish-route", executor, "mobile-run", exit_id, hint,
                      "lab-exit", published["generation"], target)
         run(route, "grant-route", executor, "mobile-run", selection["actor"], 120000)

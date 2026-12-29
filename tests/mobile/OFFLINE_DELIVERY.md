@@ -313,3 +313,11 @@ This proves a synthetic Simulator UI/shared-ABI/CLI scope chain, not physical
 phone continuity or production publication-target discovery. The pure fixture
 suite also rejects substituted native Task/Run/version/artifact/target/creator
 and wrong original operation before any acceptance outcome is emitted.
+
+
+The creator fixture's independent exit initializes its Task store **before**
+starting `khor-task serve`, so owner initialization/Configure reaches that live
+Host's private Task admin endpoint. Initializing a store after `khor-route serve`
+starts cannot upgrade the running Host; its unknown admin result is a failure.
+Only `creator-test` opts into the Task-backed exit. Existing route-only detached
+and headless fixtures retain their previous startup path and strict checks.

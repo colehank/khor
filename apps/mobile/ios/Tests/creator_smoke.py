@@ -22,7 +22,6 @@ from publisher import Publisher
 def configured_target(binary, source, expected_node):
     """The existing owner configures an actual isolated adapter; no new public discovery."""
     home = source.parent / 'exit'
-    run(binary / 'khor-task', 'init', home)
     publisher = Publisher(source.parent / 'creator-publisher').start()
     def admin(action):
         path = source.parent / (uuid4().hex + '.json')
@@ -60,7 +59,7 @@ def main(sim, binary, evidence):
         selection = launch['selection']
         profile = support / 'mobile-selection.json'
         with profile.open('x') as output: json.dump(selection, output)
-        with resources(binary, source, selection) as (choice, entered, release, calls, reader, viewer):
+        with resources(binary, source, selection, task_exit=True) as (choice, entered, release, calls, reader, viewer):
             with configured_target(binary, source, choice['exit']['node']) as (target, publisher):
                 exercise(sim, docs, selection, choice, 'submit')
                 if not entered.wait(5): raise RuntimeError('original GET did not enter')
