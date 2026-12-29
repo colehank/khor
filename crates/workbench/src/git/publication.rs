@@ -109,6 +109,31 @@ fn same_attributes(a: &File, b: &File) -> Result<bool> {
     Ok(true)
 }
 
+// Darwin does not list its ACL entries as ordinary xattrs. Save only
+// when the OS can confirm neither file has supplemental ACL entries.
+#[cfg(target_os = "macos")]
+fn no_acl(path: &Path) -> Result<()> {
+    let output = std::process::Command::new("/bin/ls")
+        .env_clear()
+        .env("LC_ALL", "C")
+        .arg("-ldne")
+        .arg(path)
+        .output()?;
+    let mode = output
+        .stdout
+        .split(|byte| byte.is_ascii_whitespace())
+        .next()
+        .unwrap_or_default();
+    if !output.status.success()
+        || mode.len() != 10
+        || mode.first() != Some(&b'-')
+        || output.stdout.iter().filter(|byte| **byte == b'\n').count() != 1
+    {
+        return Err(GitError::InvalidPath);
+    }
+    Ok(())
+}
+
 struct Staged<'a> {
     dir: &'a File,
     file: File,
@@ -126,7 +151,13 @@ impl Drop for Staged<'_> {
 }
 
 impl<'a> Staged<'a> {
-    fn prepare(dir: &'a File, old: &File, meta: &Metadata, content: &str) -> Result<Self> {
+    fn prepare(
+        dir: &'a File,
+        old: &File,
+        meta: &Metadata,
+        path: &Path,
+        content: &str,
+    ) -> Result<Self> {
         let name = format!(
             ".khor-edit-{:016x}",
             RandomState::new().hash_one(meta.ino())
@@ -148,17 +179,37 @@ impl<'a> Staged<'a> {
         if (meta.uid(), meta.gid()) != (owner.uid(), owner.gid()) || meta.mode() & 0o7200 != 0o200 {
             return Err(GitError::InvalidPath);
         }
-        stage.file.set_permissions(meta.permissions())?;
-        if stage.file.metadata()?.mode() != meta.mode() {
-            return Err(GitError::InvalidPath);
+        // Verify metadata compatibility while the candidate is still
+        // empty. No one else may read the draft during authorization.
+        stage.match_permissions(old, meta)?;
+        #[cfg(target_os = "macos")]
+        {
+            no_acl(path)?;
+            no_acl(&path.with_file_name(&stage.name))?;
         }
-        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-        if !same_attributes(old, &stage.file)? {
+        #[cfg(not(target_os = "macos"))]
+        let _ = path;
+        stage
+            .file
+            .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        if stage.file.metadata()?.mode() & 0o7777 != 0o600 {
             return Err(GitError::InvalidPath);
         }
         stage.file.write_all(content.as_bytes())?;
         stage.file.sync_all()?;
         Ok(stage)
+    }
+
+    fn match_permissions(&self, old: &File, meta: &Metadata) -> Result<()> {
+        self.file.set_permissions(meta.permissions())?;
+        if self.file.metadata()?.mode() != meta.mode() {
+            return Err(GitError::InvalidPath);
+        }
+        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        if !same_attributes(old, &self.file)? {
+            return Err(GitError::InvalidPath);
+        }
+        Ok(())
     }
 
     fn attached(&self) -> Result<bool> {
@@ -182,7 +233,13 @@ pub(super) fn save(
     if workspace.hash(&base)? != request.expected_revision {
         return Err(GitError::StaleRevision);
     }
-    let mut stage = Staged::prepare(&dir, &old, &before, &request.content)?;
+    let mut stage = Staged::prepare(
+        &dir,
+        &old,
+        &before,
+        &workspace.root.join(relative),
+        &request.content,
+    )?;
     let staged = stage.file.metadata()?;
     if !admitted() {
         return Err(GitError::Save(super::SaveError::Revoked));
@@ -193,6 +250,10 @@ pub(super) fn save(
         || !stage.attached()?
         || !unchanged(&staged, &stage.file.metadata()?)
     {
+        return Err(GitError::StaleRevision);
+    }
+    stage.match_permissions(&old, &before)?;
+    if !unchanged(&before, &open(&workspace.root, relative)?.metadata()?) || !stage.attached()? {
         return Err(GitError::StaleRevision);
     }
     // Atomic visibility to readers, not a filesystem compare-and-swap.

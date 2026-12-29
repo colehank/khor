@@ -289,7 +289,13 @@ impl GitWorkspace {
         let mut relative = PathBuf::new();
         for component in path.components() {
             match component {
-                Component::Normal(value) if value.eq_ignore_ascii_case(".git") => {
+                Component::Normal(value)
+                    if value.eq_ignore_ascii_case(".git")
+                        || value
+                            .as_encoded_bytes()
+                            .get(..11)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b".khor-edit-")) =>
+                {
                     return Err(GitError::InvalidPath);
                 }
                 Component::Normal(value) => relative.push(value),
@@ -553,14 +559,36 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn save_rechecks_authority_and_external_updates_after_staging() {
+        use std::os::unix::fs::MetadataExt;
         let dir = repository();
         let path = dir.path().join("README.md");
         let workspace = GitWorkspace::open(dir.path()).unwrap();
         let mut doc = workspace.open_buffer(target(), true).unwrap();
         doc.edit("replacement".into()).unwrap();
         let request = doc.save_request().unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         assert!(matches!(
-            workspace.save_if(&request, || false),
+            workspace.save_if(&request, || {
+                let stage = fs::read_dir(dir.path())
+                    .unwrap()
+                    .flatten()
+                    .find(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".khor-edit-")
+                    })
+                    .unwrap();
+                let metadata = stage.metadata().unwrap();
+                assert_eq!(
+                    metadata.mode() & 0o077,
+                    0,
+                    "staged drafts are private until authorization"
+                );
+                assert!(workspace.diff(stage.file_name()).is_err());
+                false
+            }),
             Err(GitError::Save(SaveError::Revoked))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "base\n");
@@ -586,6 +614,36 @@ mod tests {
             Err(GitError::StaleRevision)
         ));
         assert!(workspace.status().unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn save_never_drops_an_extended_acl_on_mac() {
+        let dir = repository();
+        let path = dir.path().join("README.md");
+        let workspace = GitWorkspace::open(dir.path()).unwrap();
+        let mut doc = workspace.open_buffer(target(), true).unwrap();
+        doc.edit("replacement".into()).unwrap();
+        let request = doc.save_request().unwrap();
+        assert!(
+            Command::new("/bin/chmod")
+                .args(["+a", "everyone allow read"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let outcome = workspace.save(&request);
+        assert!(
+            Command::new("/bin/chmod")
+                .arg("-N")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(outcome.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "base\n");
     }
 
     #[test]
