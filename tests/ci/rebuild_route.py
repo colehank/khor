@@ -1,5 +1,6 @@
 """Exercise the actual inline control code offline, with no GitHub credentials."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,23 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/rebuild-quality.yml").read_text()
 JOBS = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", WORKFLOW.split("\njobs:\n")[1], re.M | re.S))
 SHA = "f" * 40
+
+
+def run_steps(job):
+    result=[]
+    for name,block in re.findall(r"^      - name: ([^\n]+)\n(.*?)(?=^      - |\Z)",job,re.M|re.S):
+        matched=re.search(r"^        run: (.+)$",block,re.M)
+        if not matched:continue
+        if matched[1]=='|':
+            lines=[]
+            for line in block[matched.end()+1:].splitlines():
+                if line.startswith('          '):lines.append(line[10:])
+                elif not line.strip():lines.append('')
+                else:break
+            command='\n'.join(lines).strip()+'\n'
+        else:command=matched[1]+'\n'
+        result.append((name,command))
+    return result
 
 
 class RoutingTests(unittest.TestCase):
@@ -96,9 +114,11 @@ class RoutingTests(unittest.TestCase):
             results[inactive]["result"] = "skipped"
             self.control("gate", RESULTS=json.dumps(results))
             for name in needed:
-                with self.subTest(route=route, job=name):
-                    changed = {**results, name: dict(results[name], result="success" if name == inactive else "skipped")}
-                    self.control("gate", False, RESULTS=json.dumps(changed))
+                for outcome in ("success", "failure", "cancelled", "skipped"):
+                    if outcome==results[name]['result']:continue
+                    with self.subTest(route=route, job=name, outcome=outcome):
+                        changed = {**results, name: dict(results[name], result=outcome)}
+                        self.control("gate", False, RESULTS=json.dumps(changed))
             results["changes"]["outputs"]["code"] = "false"
             for name in needed - {"changes"}:
                 results[name]["result"] = "skipped"
@@ -162,6 +182,59 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("""'fleet' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15"]'""", JOBS["native_runtime"])
         self.assertIn("bash tests/ci/native-runtime.sh", JOBS["native_runtime"])
         self.assertIn("bash tests/ci/macos-desktop.sh", JOBS["desktop"])
+
+    def test_linux_split_preserves_frozen_commands_and_hosted_boundaries(self):
+        inventory=json.loads((ROOT/'tests/ci/linux_budget_inventory.json').read_text())
+        actual={}
+        for job in ('linux_contracts','rust'):
+            self.assertEqual([name for name,_ in run_steps(JOBS[job])],
+                             [step['name'] for step in inventory['steps'] if job in step['jobs']])
+            for name,command in run_steps(JOBS[job]):
+                actual.setdefault(name,[]).append((job,hashlib.sha256(command.encode()).hexdigest()))
+            for marker in ('needs: changes',"if: needs.changes.outputs.code == 'true'",'runs-on: ubuntu-24.04',
+                           'persist-credentials: false','version: 0.17.0',
+                           'mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29'):
+                self.assertIn(marker,JOBS[job])
+            for forbidden in ('permissions:','secrets.','continue-on-error','CARGO_PROFILE_',
+                              'CARGO_INCREMENTAL','RUSTFLAGS','self-hosted'):
+                self.assertNotIn(forbidden,JOBS[job])
+        expected={step['name']:sorted((job,step['sha256']) for job in step['jobs']) for step in inventory['steps']}
+        self.assertEqual({name:sorted(values) for name,values in actual.items()},expected)
+        for job,digest in inventory['unchanged_jobs'].items():
+            self.assertEqual(hashlib.sha256(JOBS[job].encode()).hexdigest(),digest,job)
+        allowed={'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+                 'mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29'}
+        for job in ('linux_contracts','rust'):
+            actions=re.findall(r'uses: ([^ #\n]+)',JOBS[job])
+            self.assertEqual(set(actions),allowed)
+            for block in re.findall(r'^      - .*?(?=^      - |\Z)',JOBS[job],re.M|re.S):
+                if 'uses: actions/checkout@' in block:self.assertIn('persist-credentials: false',block)
+        permission=WORKFLOW.split('\njobs:\n')[0].split('\npermissions:\n')[1]
+        self.assertEqual(permission.strip(),'contents: read')
+        self.assertIn('timeout-minutes: 45',JOBS['rust'])
+        self.assertIn('timeout-minutes: 25',JOBS['linux_contracts'])
+        for ref in ('9c0093ae50797511aa825dbd513e0f04351a02dd','46bc8f4998aff8d00392ac157bb84f23c5086bae'):
+            self.assertIn('ref: '+ref,JOBS['linux_contracts'])
+        self.assertIn('\npermissions:\n  contents: read\n',WORKFLOW)
+
+    def test_actual_change_classifier_preserves_document_only_skip(self):
+        script=re.search(r"- id: classify\n.*?        run: \|\n(.*)",JOBS['changes'],re.S)[1]
+        script=textwrap.dedent(script)
+        git=self.root/'git'
+        git.write_text('#!/bin/sh\n[ "$1 $2" = "diff --name-only" ] || exit 2\ncat "$CHANGED_FIXTURE"\n')
+        git.chmod(0o700)
+        changed=self.root/'changed'
+        for names,expected in ((['docs/guide.md','README','README.zh-CN.md','assets/icon.svg'],'false'),
+                               ([], 'false'),(['apps/cli/src/main.rs'],'true'),
+                               (['tests/runtime/verify.py'],'true'),(['.github/workflows/rebuild-quality.yml'],'true'),
+                               (['docs-other/check.py'],'true'),(['READMEevil'],'true'),(['icon.svg.rs'],'true')):
+            changed.write_text('\n'.join(names)+('\n' if names else ''))
+            (self.root/'out').write_text('')
+            env={**self.env,'EVENT_NAME':'pull_request','BASE_SHA':'base','HEAD_SHA':'head',
+                 'RUNNER_TEMP':str(self.root),'CHANGED_FIXTURE':str(changed)}
+            result=subprocess.run(['bash','-c',script],env=env,text=True,capture_output=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual((self.root/'out').read_text(),'code='+expected+'\n')
 
 
 if __name__ == "__main__":

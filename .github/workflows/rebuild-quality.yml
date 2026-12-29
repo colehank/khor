@@ -72,15 +72,14 @@ jobs:
             echo 'Documentation-only change. The platform matrix will be skipped.'
           fi
 
-  rust:
-    name: Linux quality checks
+  linux_contracts:
+    name: Linux static and compatibility checks
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    # Reuse the warm target across p2p/tasks/fixture variants and legacy checks.
-    # Keep one build graph while allowing the long delegation checks to finish
-    # on hosted runners instead of cancelling at the old outer budget.
-    timeout-minutes: 45
+    # Preserve the full lint/compatibility graph on a separate hosted runner.
+    # Business executables keep their existing warm target in rust.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,12 +98,68 @@ jobs:
         run: cargo arch
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Verify macOS dispatch, receipts and gate controls
+        run: python3 tests/ci/rebuild_route.py
+      # Frozen libraries retain separate source checkouts and isolated targets.
+      - name: Read frozen P5.1 source for compatibility
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9c0093ae50797511aa825dbd513e0f04351a02dd
+          path: .p51-reference
+          persist-credentials: false
+      - name: Check old library preserves new coordination records
+        run: |
+          mkdir -p .p51-reference/crates/task-store/examples
+          cp tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
+          cargo build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
+          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
+          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test delegation -- --ignored old_writer_preserves_operation_fences_and_reserved_completion_space
+      - name: Read frozen Core before target binding
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 46bc8f4998aff8d00392ac157bb84f23c5086bae
+          path: .approval-reference
+          persist-credentials: false
+      - name: Check target binding upgrade and rollback refusal
+        run: |
+          mkdir -p .approval-reference/crates/task-store/examples
+          cp tests/tasks/old_coordination.rs .approval-reference/crates/task-store/examples/old_coordination.rs
+          cargo build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
+          KHOR_OLD_COORDINATION_DRIVER="$RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination" cargo test --locked -p khor-task-store --test target_compatibility -- --ignored
+      - name: Check dependency policy
+        run: |
+          python3 tools/architecture/check-network-policy.py
+          archive=cargo-deny-0.20.2-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$archive.tar.gz" -o "$RUNNER_TEMP/deny.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  deny.tar.gz' | sha256sum -c -
+          tar -xzf deny.tar.gz "$archive/cargo-deny"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/$archive/cargo-deny" --locked --workspace --all-features check
+          python3 tools/architecture/vendor_policy.py --deny "$RUNNER_TEMP/$archive/cargo-deny" --offline-advisories
+
+  rust:
+    name: Linux quality checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # Keep the default/p2p/tasks/fixture executables on one warm hosted target.
+    # Static and frozen-library contracts run independently in linux_contracts.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load pinned toolchain
+        run: rustup show active-toolchain
+      - name: Load pinned Zig for libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
       - name: Test workspace
         run: cargo test --workspace --locked
       - name: Verify P6 plugin and helper acceptance evidence
         run: python3 tests/plugins/verify.py
-      - name: Verify macOS dispatch, receipts and gate controls
-        run: python3 tests/ci/rebuild_route.py
       - name: Test optional browser lifecycle without a GUI
         run: cargo test --locked -p khor-desktop --features browser --lib browser_client
       - name: Test authenticated private network feature
@@ -191,47 +246,10 @@ jobs:
           python3 tests/tasks/delegation.py --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
           python3 tests/tasks/delegation_boundaries.py --route target/debug/khor-route --task target/debug/khor-task --gate "$RUNNER_TEMP/task-lab/commit-gate.so" --root "$RUNNER_TEMP/task-lab"
           python3 tests/tasks/delegation_relay.py --relay target/debug/examples/private-relay --route target/debug/khor-route --task target/debug/khor-task --root "$RUNNER_TEMP/task-lab"
-      # The legacy fixture uses a separate checkout/target and the unmodified library.
-      - name: Read frozen P5.1 source for compatibility
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 9c0093ae50797511aa825dbd513e0f04351a02dd
-          path: .p51-reference
-          persist-credentials: false
-      - name: Check old library preserves new coordination records
-        run: |
-          mkdir -p .p51-reference/crates/task-store/examples
-          cp tests/tasks/old_store.rs .p51-reference/crates/task-store/examples/p51_old_driver.rs
-          cargo build --locked --manifest-path .p51-reference/Cargo.toml --target-dir "$RUNNER_TEMP/p51-compat-target" -p khor-task-store --example p51_old_driver
-          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test coordination -- --ignored p51_reader_preserves_extension_bytes_and_cannot_revive_old_approvals
-          KHOR_OLD_TASK_STORE_DRIVER="$RUNNER_TEMP/p51-compat-target/debug/examples/p51_old_driver" cargo test --locked -p khor-task-store --test delegation -- --ignored old_writer_preserves_operation_fences_and_reserved_completion_space
-      - name: Read frozen Core before target binding
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 46bc8f4998aff8d00392ac157bb84f23c5086bae
-          path: .approval-reference
-          persist-credentials: false
-      - name: Check target binding upgrade and rollback refusal
-        run: |
-          mkdir -p .approval-reference/crates/task-store/examples
-          cp tests/tasks/old_coordination.rs .approval-reference/crates/task-store/examples/old_coordination.rs
-          cargo build --locked --manifest-path .approval-reference/Cargo.toml --target-dir "$RUNNER_TEMP/approval-compat-target" -p khor-task-store --example old_coordination
-          KHOR_OLD_COORDINATION_DRIVER="$RUNNER_TEMP/approval-compat-target/debug/examples/old_coordination" cargo test --locked -p khor-task-store --test target_compatibility -- --ignored
       - name: Check release CLI behavior and resource budgets
         run: |
           cargo build --offline --locked --release -p khor-cli
           bash tools/architecture/check-cli-budget.sh target/release/khor-cli
-      - name: Check dependency policy
-        run: |
-          python3 tools/architecture/check-network-policy.py
-          archive=cargo-deny-0.20.2-x86_64-unknown-linux-musl
-          curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$archive.tar.gz" -o "$RUNNER_TEMP/deny.tar.gz"
-          cd "$RUNNER_TEMP"
-          echo '9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  deny.tar.gz' | sha256sum -c -
-          tar -xzf deny.tar.gz "$archive/cargo-deny"
-          cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/$archive/cargo-deny" --locked --workspace --all-features check
-          python3 tools/architecture/vendor_policy.py --deny "$RUNNER_TEMP/$archive/cargo-deny" --offline-advisories
 
   storage-windows:
     name: Durable storage on Windows (Rust 1.95)
@@ -408,7 +426,7 @@ jobs:
   gate:
     name: Rebuild quality gate
     if: always()
-    needs: [changes, rust, core-msrv, desktop, signed_macos, native_runtime, storage-windows, terminal_lifetime, business_recovery]
+    needs: [changes, linux_contracts, rust, core-msrv, desktop, signed_macos, native_runtime, storage-windows, terminal_lifetime, business_recovery]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and minimum toolchain
@@ -424,7 +442,7 @@ jobs:
           code = outputs["code"]
           if route not in ("fleet", "hosted") or code not in ("true", "false"):
               raise SystemExit("Invalid change classification")
-          required = {"changes", "rust", "core-msrv", "native_runtime", "storage-windows",
+          required = {"changes", "linux_contracts", "rust", "core-msrv", "native_runtime", "storage-windows",
                       "terminal_lifetime", "business_recovery", "desktop", "signed_macos"}
           expected = {key: "success" for key in required}
           if code == "false":
