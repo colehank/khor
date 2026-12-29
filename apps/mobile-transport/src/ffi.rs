@@ -571,6 +571,39 @@ mod tests {
 
     use super::*;
     #[test]
+    fn creator_abi_is_narrow_and_generic_coordination_stays_malformed() {
+        fn packet(action: serde_json::Value) -> KhorTransportRequest {
+            let value = serde_json::json!({"launch":{"version":1,"store":"/synthetic-not-opened","network":false,
+                "selection":{"actor":"actor","node":"node","session":"session","generation":"generation","attachment":"view","write":true,"bind":"127.0.0.1:0","hint":"127.0.0.1:1"}}, "action":action});
+            let data = serde_json::to_vec(&value).unwrap();
+            let mut packet = KhorTransportRequest {
+                length: data.len() as u32,
+                bytes: [0; 8192],
+            };
+            packet.bytes[..data.len()].copy_from_slice(&data);
+            packet
+        }
+        let original = serde_json::json!({"task":{"node":"node","store":"store","task":"task"},"origin":"original-submit","run":"original-run","attempt":{"revision":2,"request":"original-start","operation":42}});
+        let valid = packet(
+            serde_json::json!({"op":"creator","command":{"kind":"choices","original":original,"offset":0}}),
+        );
+        assert!(matches!(
+            valid.parse::<TaskRequest>().unwrap().action,
+            super::super::tasks::Intent::Creator { .. }
+        ));
+        for action in [
+            serde_json::json!({"op":"coordination","action":{"op":"prepare"}}),
+            serde_json::json!({"op":"creator","command":{"kind":"grant_approver"}}),
+            serde_json::json!({"op":"creator","command":{"kind":"prepare","selection":{}}}),
+        ] {
+            let reply = khor_transport_task(packet(action));
+            assert_eq!(reply.code, MALFORMED);
+            assert_eq!(reply.length, 0);
+            assert!(reply.bytes.iter().all(|byte| *byte == 0));
+        }
+    }
+
+    #[test]
     fn fresh_install_never_substitutes_a_public_relay_for_private_policy() {
         use std::{
             fs,

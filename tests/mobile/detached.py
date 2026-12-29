@@ -18,7 +18,7 @@ BODY = b"Isolated mobile delivery\n"
 
 
 @contextmanager
-def resources(binary, source, selection, *, interrupted=False):
+def resources(binary, source, selection, *, interrupted=False, task_exit=False):
     """Independent fixed exit and progress reader, no user data or shared keys."""
     route = binary / "khor-route"
     root = source.parent
@@ -53,7 +53,13 @@ def resources(binary, source, selection, *, interrupted=False):
     try:
         target = f"127.0.0.1:{server.server_port}"
         published = run(route, "publish-exit", exit_dir, "lab-exit", target)
-        exit_host, hint = serve(route, exit_dir, root)
+        # Only the explicit creator fixture needs an actual owner Task admin
+        # endpoint. Initialize before its Host starts; route-only Hosts cannot
+        # acquire this runtime capability from a later database initialization.
+        gateway = binary / "khor-task" if task_exit else route
+        if task_exit:
+            run(gateway, "init", exit_dir)
+        exit_host, hint = serve(gateway, exit_dir, root)
         choice = run(route, "publish-route", executor, "mobile-run", exit_id, hint,
                      "lab-exit", published["generation"], target)
         run(route, "grant-route", executor, "mobile-run", selection["actor"], 120000)
@@ -150,8 +156,8 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release, *
     action("progress_access", admin=True, task=task, allowed=True)
 
 
-def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered_probe=None, source_probe=None):
-    if interrupted and any(probe is not None for probe in (completed_probe, recovered_probe, source_probe)):
+def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered_probe=None, source_probe=None, created_probe=None):
+    if interrupted and any(probe is not None for probe in (completed_probe, recovered_probe, source_probe, created_probe)):
         raise ValueError("completed probe requires the successful-delivery scenario")
     bridge = Bridge(binary)
     with devices(binary, parent, tasks=True) as (launch, _, _, permit, source, _):
@@ -172,6 +178,7 @@ def verify(binary, parent, *, interrupted=False, completed_probe=None, recovered
             origin = uuid4().hex
             goal = "isolated delivery"
             task = call("submit", request=origin, goal=goal, store=store)["task"]
+            if created_probe is not None: created_probe(task, origin)
             binding = call("bind", task=task, revision=1)["binding"]
             draft = dict(task=task, revision=1, origin=origin)
             options = dict(kind="choices", draft=draft, offset=0)
