@@ -9,6 +9,9 @@ package_apk() (
     if [[ "$suite" != test ]]; then
         sources+=("$android/common"/dev/khor/rebuild/terminal/*.java)
     fi
+    if [[ "$suite" == app ]]; then
+        bash "$android/ci/clipboard.sh" "$target/ownership-tests"
+    fi
     manifest="$android/$suite/AndroidManifest.xml"
     mkdir -p "$classes"
     # Android SDK stubs omit LambdaMetafactory. javac emits Java 8 bytecode,
