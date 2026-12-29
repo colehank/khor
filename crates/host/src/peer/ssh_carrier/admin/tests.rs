@@ -1,7 +1,10 @@
 use super::*;
 #[tokio::test]
 async fn local_handoff_requires_same_existing_gateway_and_private_instance() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
     let runtime = root.path().join("runtime");
     khor_protocol::private_dir(&runtime).unwrap();
     let host = PeerHost::initialize(&root.path().join("peer")).unwrap();
@@ -39,7 +42,10 @@ async fn local_handoff_requires_same_existing_gateway_and_private_instance() {
 }
 #[tokio::test]
 async fn unsafe_or_stale_private_endpoint_is_not_contacted_or_deleted() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
     let runtime = root.path().join("runtime");
     khor_protocol::private_dir(&runtime).unwrap();
     let host = PeerHost::initialize(&root.path().join("peer"))
