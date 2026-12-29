@@ -1,5 +1,7 @@
 //! Application-side native content ownership. No Endpoint, identity creation or business replay.
-use khor_host::peer::routing::{BrowserLease, BrowserOpen, ProxyEvent, ProxyState};
+use khor_host::peer::routing::{
+    BrowserLease, BrowserOpen, BrowserStage, BrowserTiming, ProxyEvent, ProxyState,
+};
 use khor_workbench::browser::{BrowserSurface, Content, Exit, Network, Page};
 use serde_json::{Value, json};
 use std::{
@@ -183,6 +185,7 @@ async fn lease(
     configuration: &mut Configuration,
     done: &mut oneshot::Receiver<()>,
 ) -> Result<Option<BrowserLease>> {
+    let mut timing = BrowserTiming::new(BrowserStage::DesktopLease);
     match &mut configuration.selection {
         Selection::Local => Ok(None),
         Selection::Borrowed(selected) => {
@@ -190,6 +193,8 @@ async fn lease(
             // changed grant, pairing generation, or authority requires a new
             // user-selected BrowserOpen and never silently becomes Local.
             let active = tokio::select! { biased; _=done=>return Err("closed"), active=BrowserLease::open(&configuration.data,selected)=>active.map_err(|_|"original browser exit unconfirmed")?, };
+            timing.step(BrowserStage::LeaseReady);
+            timing.complete();
             selected.original_scope = Some(active.scope().into());
             Ok(Some(active))
         }
@@ -365,6 +370,7 @@ async fn generation(
             match wake {
                 Wake::Closed | Wake::Command(None) => break,
                 Wake::RetryDeadline => {
+                    let _timing = BrowserTiming::new(BrowserStage::Deadline);
                     retry_until = None;
                     native_current = false;
                     active = None;
@@ -405,7 +411,7 @@ async fn generation(
                     if event.get("event").and_then(Value::as_str) == Some("closed") { break; }
                     if !native_current { continue; }
                     match event.get("event").and_then(Value::as_str) {
-                        Some("response_started") => { retry_until = None; }
+                        Some("response_started") => { let _timing = BrowserTiming::new(BrowserStage::ResponseStarted); retry_until = None; }
                         Some("loaded") | Some("empty_document") => {
                             retry_until = None;
                             surface.observe_network(Network::Available);
@@ -454,6 +460,7 @@ async fn generation(
                     };
                     if same_origin(&url, &original, borrowed).is_err() { continue; }
                     if retrying {
+                        let _timing = BrowserTiming::new(BrowserStage::Retry);
                         // Explicit intent cancels a silently stalled CONNECT too.
                         // A recent Connected observation is not a reachability proof.
                         retry_until = Some(tokio::time::Instant::now() + WAIT);
@@ -518,6 +525,7 @@ async fn generation(
                     } else {
                         json!({"action":"navigate","ticket":ticket,"url":surface.page().url()})
                     };
+                    let mut timing = BrowserTiming::new(BrowserStage::RendererSend);
                     let sending = send(&mut input, &command, done);
                     if let Some(until) = retry_until {
                         tokio::time::timeout_at(until, sending)
@@ -526,6 +534,7 @@ async fn generation(
                     } else {
                         sending.await?;
                     }
+                    timing.complete();
                 }
             }
         }

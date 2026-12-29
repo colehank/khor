@@ -14,10 +14,12 @@ mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
 mod browser;
+mod diagnostic;
 pub use browser::{
     BrowserAdmin, BrowserBinding, BrowserChoice, BrowserChoices, BrowserLease, BrowserOpen,
     BrowserProxy, BrowserStream, ProxyCredentials, ProxyEvent, ProxyState,
 };
+pub use diagnostic::{BrowserStage, BrowserTiming};
 mod journal;
 mod selected_terminal;
 #[cfg(feature = "tasks")]
@@ -667,7 +669,9 @@ impl RoutingClient {
         tokio::time::timeout(REQUEST, async {
             self.connection.check_policy()?;
             self.host.authorize(self.connection.remote_id()).await?;
+            let mut timing = BrowserTiming::new(BrowserStage::RoutingSlot);
             let _permit = self.host.routing_io.clone().acquire_owned().await?;
+            timing.step(BrowserStage::OpenStream);
             let (send, recv) = self.connection.open_bi().await?;
             let (mut sender, driver) =
                 hyper::client::conn::http1::handshake(TokioIo::new(QuicIo { recv, send })).await?;
@@ -678,6 +682,7 @@ impl RoutingClient {
                     .header("host", self.connection.remote_id().to_string())
                     .header("connection", "close")
                     .body(Full::new(Bytes::from(bytes)))?;
+                timing.step(BrowserStage::RoutingReply);
                 let reply = sender.send_request(request).await?;
                 if reply.status() != StatusCode::OK {
                     return Err(Box::new(Denied) as Box<dyn std::error::Error + Send + Sync>);
@@ -688,6 +693,7 @@ impl RoutingClient {
                     .to_bytes();
                 self.connection.check_policy()?;
                 self.host.authorize(self.connection.remote_id()).await?;
+                timing.complete();
                 Ok(bytes.to_vec())
             }
             .await
