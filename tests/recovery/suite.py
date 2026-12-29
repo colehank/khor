@@ -107,7 +107,7 @@ def main():
                     evidence=json.loads(bootstrap.read_text())
                 except (OSError,ValueError):evidence={}
                 record['failure']['phase']='child_exit_without_record'
-                if evidence.get('phase') in {'verify_bootstrap','setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:record['failure']['phase']=evidence['phase']
+                if evidence.get('phase') in {'verify_bootstrap','fixture_cleanup','setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:record['failure']['phase']=evidence['phase']
                 if evidence.get('error') in {'AssertionError','TimeoutError','RuntimeError','BrokenPipeError','OSError','ValueError','KeyError','IndexError','FileNotFoundError','PermissionError','SystemExit','OtherError'}:
                     record['failure']['error']=evidence['error']
         print(json.dumps(record), flush=True)

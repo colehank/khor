@@ -19,7 +19,7 @@ except BaseException as error:
             while trace is not None:
                 if trace.tb_frame.f_code.co_filename==str(script):
                     candidate=trace.tb_frame.f_locals.get('phase')
-                    if candidate in {'setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:
+                    if candidate in {'fixture_cleanup','setup','session_created','status','attach_reply','attached','input_reply','input_confirmation','effect_wait','input_delivered','backup_prepare','backup_fault','backup_wait_report','backup_wait_evidence','backup_restore','backup_status','backup_read','backup_receipt'}:
                         phase=candidate
                 trace=trace.tb_next
             name=type(error).__name__

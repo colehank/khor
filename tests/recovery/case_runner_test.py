@@ -20,9 +20,9 @@ class StartupEvidence(unittest.TestCase):
     def test_assertion_phase_is_retained_without_private_text(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); script=root/'broken.py'
-            script.write_text("phase='backup_prepare'\nraise AssertionError('PRIVATE_SENTINEL')\n")
+            script.write_text("phase='fixture_cleanup'\nraise AssertionError('PRIVATE_SENTINEL')\n")
             output=subprocess.run([sys.executable,'-B','-S',str(Path(__file__).with_name('case_runner.py')),str(root/'record.json'),str(script)],capture_output=True)
             self.assertNotEqual(output.returncode,0)
-            self.assertEqual(json.loads((root/'record.json').read_text()),{'phase':'backup_prepare','error':'AssertionError'})
+            self.assertEqual(json.loads((root/'record.json').read_text()),{'phase':'fixture_cleanup','error':'AssertionError'})
 
 if __name__=='__main__':unittest.main()
