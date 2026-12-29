@@ -3,6 +3,8 @@ package dev.khor.rebuild.terminal;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.os.SystemClock;
 import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.WindowManager;
@@ -22,10 +24,29 @@ public final class ProbeActivity extends Activity {
     private InputConnection stale;
     private Bitmap blank, visible;
     private static boolean created;
-    private boolean started, scrolled, pauseVerified, stopped, complete;
+    private boolean scrolled, pauseVerified, stopped, complete;
+
+    private int resumes, pauses, stops, frames, down, move, up, cancel;
+    private boolean foreground, armed, rangeChecked, changed;
+    private final Rect viewport = new Rect();
+    private long stableSince;
+    private int contentFrame;
 
     private void phase(String name) {
-        try (FileOutputStream stream = openFileOutput("phase", MODE_PRIVATE)) {
+        summary();
+        write("phase", name);
+    }
+
+    private void summary() {
+        write("summary", "focus=" + (hasWindowFocus() ? 1 : 0)
+                + " frames=" + frames + " width=" + viewport.width() + " height=" + viewport.height()
+                + " range=" + (rangeChecked ? 1 : 0) + " changed=" + (changed ? 1 : 0)
+                + " down=" + down + " move=" + move + " up=" + up + " cancel=" + cancel
+                + " resume=" + resumes + " pause=" + pauses + " stop=" + stops);
+    }
+
+    private void write(String file, String name) {
+        try (FileOutputStream stream = openFileOutput(file, MODE_PRIVATE)) {
             stream.write(name.getBytes(StandardCharsets.US_ASCII));
         } catch (IOException failure) {
             throw new IllegalStateException("cannot write test stage");
@@ -45,6 +66,12 @@ public final class ProbeActivity extends Activity {
         return bitmap;
     }
 
+    private boolean matchesFrame(Bitmap expected) {
+        Bitmap frame = draw();
+        try { return expected.sameAs(frame); }
+        finally { frame.recycle(); }
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -59,22 +86,68 @@ public final class ProbeActivity extends Activity {
         phase("create");
         terminal = new TerminalView(this);
         setContentView(terminal);
+        terminal.post(() -> terminal.getViewTreeObserver().addOnDrawListener(() -> frames++));
     }
 
     @Override public void onResume() {
         super.onResume();
         if (terminal == null) return;
         terminal.lifecycle(true);
+        foreground = true;
+        resumes++;
+        stableSince = 0;
+        summary();
         if (complete) return;
-        if (!started) {
-            started = true;
-            terminal.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                if (owner == null && !complete && r > l && b > t) begin();
-            });
-            if (terminal.isLaidOut()) begin();
+        if (owner == null) {
+            terminal.postOnAnimation(this::awaitFrame);
         } else if (paused != null) {
             terminal.post(this::verifyResumption);
         }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        stableSince = 0;
+        if (terminal != null) summary();
+    }
+
+    // onLayout alone runs before the launch surface has given us input focus.
+    // Wait for a real window draw and stable, unobscured screen coordinates.
+    private void awaitFrame() {
+        if (!foreground || complete || armed || isDestroyed()) return;
+        Rect bounds = new Rect();
+        boolean ready = hasWindowFocus() && terminal.isShown() && terminal.isAttachedToWindow()
+                && terminal.isLaidOut() && frames > 0 && terminal.getLocalVisibleRect(bounds)
+                && bounds.width() > 100 && bounds.height() > 300;
+        if (ready) {
+            int[] location = new int[2];
+            terminal.getLocationOnScreen(location);
+            bounds.offset(location[0], location[1]);
+            long now = SystemClock.uptimeMillis();
+            if (stableSince == 0 || !viewport.equals(bounds)) {
+                stableSince = now;
+                viewport.set(bounds);
+                summary();
+            } else if (now - stableSince >= 500) {
+                if (owner == null) {
+                    begin();
+                    stableSince = now;
+                    contentFrame = frames;
+                } else if (frames >= contentFrame + 2) {
+                    int x = bounds.centerX();
+                    int from = bounds.top + bounds.height() / 4;
+                    int to = bounds.bottom - bounds.height() / 4;
+                    check(x > 0 && from > 0 && to > from, "coordinates");
+                    check(matchesFrame(visible), "ready-frame");
+                    write("gesture", x + " " + from + " " + to);
+                    armed = true;
+                    phase("swipe");
+                    return;
+                }
+            }
+        } else stableSince = 0;
+        terminal.postInvalidateOnAnimation();
+        terminal.postOnAnimation(this::awaitFrame);
     }
 
     private void begin() {
@@ -97,17 +170,34 @@ public final class ProbeActivity extends Activity {
         check(terminal.receive(owner, output.toString().getBytes(StandardCharsets.UTF_8)), "output");
         visible = draw();
         check(!blank.sameAs(visible), "draw");
-        phase("swipe");
+        // Prove that the native viewport really has history, then restore
+        // bottom. This is a prerequisite, never the gesture assertion itself.
+        check(terminal.scrollViewport(owner, -3), "range-scroll");
+        Bitmap previous = draw();
+        check(!visible.sameAs(previous) && !blank.sameAs(previous), "no-history");
+        previous.recycle();
+        check(terminal.scrollViewport(owner, 0) && matchesFrame(visible), "range-reset");
+        rangeChecked = true;
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (armed && !scrolled) {
+            if (action == MotionEvent.ACTION_DOWN) down++;
+            if (action == MotionEvent.ACTION_MOVE) move++;
+            if (action == MotionEvent.ACTION_UP) up++;
+            if (action == MotionEvent.ACTION_CANCEL) cancel++;
+            if (action != MotionEvent.ACTION_MOVE || move == 1) summary();
+        }
         boolean result = super.dispatchTouchEvent(event);
-        if (!scrolled && visible != null && event.getActionMasked() == MotionEvent.ACTION_UP) {
+        if (armed && !scrolled && visible != null && action == MotionEvent.ACTION_UP) {
             Bitmap after = draw();
-            check(!visible.sameAs(after) && !blank.sameAs(after), "scrollback");
+            changed = !visible.sameAs(after) && !blank.sameAs(after);
+            check(down == 1 && move > 0 && up == 1 && cancel == 0, "gesture");
+            check(changed, "scrollback");
             check(terminal.hold(owner) && !stale.commitText("x", 1)
                     && !terminal.receive(owner, new byte[]{65}) && input.size() == 1
-                    && after.sameAs(draw()), "transient");
+                    && matchesFrame(after), "transient");
             after.recycle();
             visible.recycle();
             visible = null;
@@ -119,10 +209,13 @@ public final class ProbeActivity extends Activity {
 
     @Override protected void onPause() {
         if (terminal == null) { super.onPause(); return; }
+        foreground = false;
+        pauses++;
+        summary();
         paused = terminal.lifecycle(false);
         if (scrolled && !complete) {
             check(paused != null && !stale.commitText("x", 1) && input.size() == 1, "stale-ime");
-            check(!terminal.receive(owner, new byte[]{65}) && blank.sameAs(draw()), "hidden");
+            check(!terminal.receive(owner, new byte[]{65}) && matchesFrame(blank), "hidden");
             pauseVerified = true;
         }
         super.onPause();
@@ -130,6 +223,8 @@ public final class ProbeActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        stops++;
+        summary();
         if (pauseVerified && !complete) {
             stopped = true;
             phase("stopped");
@@ -144,9 +239,9 @@ public final class ProbeActivity extends Activity {
         TerminalView.Binding reader = terminal.resume(paused, false);
         check(reader != null && terminal.onCreateInputConnection(new EditorInfo()) == null, "readonly");
         check(!stale.commitText("x", 1) && !terminal.receive(owner, new byte[]{65}), "late-callback");
-        check(terminal.receive(reader, new byte[]{66}) && !blank.sameAs(draw()), "reader-output");
+        check(terminal.receive(reader, new byte[]{66}) && !matchesFrame(blank), "reader-output");
         terminal.revoke(reader);
-        check(!terminal.receive(reader, new byte[]{67}) && blank.sameAs(draw()) && input.size() == 1, "revoke");
+        check(!terminal.receive(reader, new byte[]{67}) && matchesFrame(blank) && input.size() == 1, "revoke");
         complete = true;
         owner = paused = null;
         blank.recycle();

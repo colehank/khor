@@ -269,6 +269,11 @@ final class TerminalView extends View {
         return true;
     }
 
+    boolean scrollViewport(Binding expected, int lines) {
+        return ready && !held && expected != null && expected == binding
+                && Ghostty.scroll(handle, expected.authority, lines) == 0 && snapshot();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!ready || held) return false;
         switch (event.getActionMasked()) {
@@ -281,7 +286,7 @@ final class TerminalView extends View {
                 if (lines != 0) {
                     dragged = true;
                     anchorY -= lines * line;
-                    if (Ghostty.scroll(handle, binding.authority, lines) == 0) snapshot();
+                    scrollViewport(binding, lines);
                 }
                 return true;
             case MotionEvent.ACTION_UP:

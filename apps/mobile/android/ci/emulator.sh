@@ -77,7 +77,10 @@ adb start-server
     -gpu swiftshader -no-audio -no-boot-anim -no-metrics -cores 2 >"$work/boot.log" 2>&1 &
 pid=$!
 cleanup() {
-    if (( $? != 0 )); then tail -n 35 "$work/boot.log" >&2; fi
+    if (( $? != 0 )); then
+        # The emulator includes ADB key material in its raw startup output.
+        awk '/^ERROR/{errors++} /^WARNING/{warnings++} END{print "Emulator errors=" errors+0, "warnings=" warnings+0}' "$work/boot.log" >&2
+    fi
     kill "$pid" 2>/dev/null || true
 }
 trap cleanup EXIT
