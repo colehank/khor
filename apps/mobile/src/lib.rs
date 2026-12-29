@@ -84,9 +84,13 @@ pub enum MobileAccess {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchAction {
+    /// Platform gesture delta: negative visits older history (stable mobile ABI).
     ScrollLines(i32),
     ScrollToBottom,
-    Resize { columns: usize, lines: usize },
+    Resize {
+        columns: usize,
+        lines: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,7 +159,7 @@ impl<E: TerminalEngine> MobileTerminal<E> {
             return false;
         }
         match action {
-            TouchAction::ScrollLines(lines) => self.engine.scroll(lines),
+            TouchAction::ScrollLines(lines) => self.engine.scroll(lines.saturating_neg()),
             TouchAction::ScrollToBottom => self.engine.scroll_to_bottom(),
             TouchAction::Resize { columns, lines } => return self.engine.resize(columns, lines),
         }
@@ -284,5 +288,31 @@ mod tests {
         assert_eq!(snapshot.authority, None);
         assert_eq!((snapshot.columns, snapshot.lines), (1, 1));
         assert_eq!(snapshot.grid.rows[0][0].text, "x");
+    }
+
+    #[test]
+    fn mobile_gesture_sign_is_adapted_to_the_shared_engine_contract() {
+        let mut view = MobileTerminal::new(Fixture::new());
+        view.attach(11);
+        assert!(view.apply_touch(TouchAction::ScrollLines(-3)));
+        assert!(view.apply_touch(TouchAction::ScrollLines(1)));
+        assert_eq!(view.engine.scrolls, [3, -1]);
+    }
+
+    #[cfg(feature = "libghostty-vt")]
+    #[test]
+    fn existing_mobile_gestures_reach_older_history_and_return_to_live_output() {
+        let mut view =
+            MobileTerminal::new(khor_terminal::ghostty_vt::GhosttyEngine::new(24, 4).unwrap());
+        view.attach(11);
+        for i in 0..12 {
+            view.feed_output(format!("row-{i}\r\n").as_bytes()).unwrap();
+        }
+        assert!(view.apply_touch(TouchAction::ScrollLines(-3)));
+        assert_eq!(view.snapshot().grid.display_offset, 3);
+        assert!(view.apply_touch(TouchAction::ScrollLines(1)));
+        assert_eq!(view.snapshot().grid.display_offset, 2);
+        assert!(view.apply_touch(TouchAction::ScrollToBottom));
+        assert_eq!(view.snapshot().grid.display_offset, 0);
     }
 }

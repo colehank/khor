@@ -353,3 +353,6 @@ mod tests {
         assert_eq!(grid.dimensions(), (6, 1));
     }
 }
+
+#[cfg(all(test, any(unix, feature = "ghostty-vt")))]
+mod engine_qa;
