@@ -54,7 +54,7 @@ impl ControllerHandle {
 impl SessionHandle {
     fn controller_call(&self, op: Op) -> Result<serde_json::Value> {
         self.confirm()?;
-        let reply = call(&self.authority.endpoint, op);
+        let reply = self.session_call(&self.authority.endpoint, op);
         self.confirm()?;
         let reply = reply.map_err(|_| ReadFailure::Unconfirmed)?;
         if !reply.ok {
@@ -232,7 +232,7 @@ impl SessionHandle {
         if Instant::now() >= input.until {
             return InputOutcome::NotSent;
         }
-        let reply = call(
+        let reply = self.session_call(
             &self.authority.endpoint,
             Op::InputControlled {
                 session: self.authority.id.clone(),

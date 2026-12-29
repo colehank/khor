@@ -18,6 +18,50 @@ use std::{
     },
 };
 
+// QA fault injection changes transport only; authority checks keep the recorded endpoint.
+impl SessionHandle {
+    fn session_call(&self, endpoint: &Endpoint, op: Op) -> khor_protocol::Result<Reply> {
+        #[cfg(feature = "qa")]
+        if let Ok(value) = std::env::var("KHOR_QA_SESSION_PROXY_PORT") {
+            let transport = qa_proxy_endpoint(
+                &self.source.0.root,
+                endpoint,
+                &std::env::var("KHOR_QA_SESSION_PROXY_RUNTIME")?,
+                &std::env::var("KHOR_QA_SESSION_PROXY_GENERATION")?,
+                &value,
+            )?;
+            return call(&transport, op);
+        }
+        call(endpoint, op)
+    }
+}
+
+#[cfg(feature = "qa")]
+fn qa_proxy_endpoint(
+    root: &Path,
+    endpoint: &Endpoint,
+    scope: &str,
+    generation: &str,
+    port: &str,
+) -> khor_protocol::Result<Endpoint> {
+    if std::fs::canonicalize(scope)? != std::fs::canonicalize(root)? {
+        return Err("QA proxy runtime mismatch".into());
+    }
+    check_private_dir(root)?;
+    let binding: serde_json::Value = load(&root.join("qa-proxy-origin.json"))?;
+    let authority: Endpoint = serde_json::from_value(binding["authority"].clone())?;
+    if !same_endpoint(&authority, endpoint) || generation != endpoint.generation {
+        return Err("QA proxy authority mismatch".into());
+    }
+    let port = port.parse::<u16>().map_err(|_| "invalid QA proxy port")?;
+    if port == 0 || Some(u64::from(port)) != binding["port"].as_u64() {
+        return Err("QA proxy destination mismatch".into());
+    }
+    let mut transport = endpoint.clone();
+    transport.port = port;
+    Ok(transport)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalSourceKey {
     pub device: u64,
@@ -361,7 +405,7 @@ impl SessionHandle {
     /// Observe geometry from the same authenticated Host without claiming control.
     pub fn terminal_info(&self) -> Result<khor_protocol::TerminalInfo> {
         self.confirm()?;
-        let reply = call(
+        let reply = self.session_call(
             &self.authority.endpoint,
             Op::TerminalInfo {
                 session: self.authority.id.clone(),
@@ -382,7 +426,7 @@ impl SessionHandle {
     }
     pub fn write_offer(&self) -> Result<WriteOffer> {
         self.confirm()?;
-        let reply = call(
+        let reply = self.session_call(
             &self.authority.endpoint,
             Op::WriteOffer {
                 session: self.authority.id.clone(),
@@ -471,7 +515,7 @@ impl SessionHandle {
             Err(_) => return InputOutcome::NotSent,
             Ok(()) => {}
         }
-        let reply = call(
+        let reply = self.session_call(
             &self.authority.endpoint,
             Op::InputOffered {
                 session: self.authority.id.clone(),
@@ -511,7 +555,7 @@ impl SessionHandle {
             request: pending.request.clone(),
             intent: pending.intent.clone(),
         };
-        let mut reply = call(&self.authority.endpoint, op.clone());
+        let mut reply = self.session_call(&self.authority.endpoint, op.clone());
         if reply.is_err()
             && let Ok(endpoint) = load::<Endpoint>(&self.source.0.root.join("node.json"))
         {
@@ -547,7 +591,7 @@ impl SessionHandle {
     }
     pub fn read(&self, cursor: u64) -> Result<Output> {
         self.confirm()?;
-        let reply = call(
+        let reply = self.session_call(
             &self.authority.endpoint,
             Op::Read {
                 session: self.authority.id.clone(),
@@ -651,6 +695,46 @@ impl Transcript {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(feature = "qa")]
+    #[test]
+    fn qa_proxy_rejects_other_runs_and_changed_authority() {
+        let (dir, _, session) = fixture();
+        let (other, _, _) = fixture();
+        khor_protocol::save(
+            &dir.path().join("qa-proxy-origin.json"),
+            &serde_json::json!({"authority": session.endpoint, "port": 12345}),
+        )
+        .unwrap();
+        let scope = dir.path().to_str().unwrap();
+        let endpoint = &session.endpoint;
+        let generation = endpoint.generation.as_str();
+        let proxy = qa_proxy_endpoint(dir.path(), endpoint, scope, generation, "12345").unwrap();
+        assert_eq!(proxy.port, 12345);
+        assert_eq!(proxy.cookie, endpoint.cookie);
+        assert_eq!(proxy.generation, endpoint.generation);
+        assert_eq!(proxy.pid, endpoint.pid);
+        assert!(
+            qa_proxy_endpoint(
+                dir.path(),
+                endpoint,
+                other.path().to_str().unwrap(),
+                generation,
+                "12345"
+            )
+            .is_err()
+        );
+        assert!(
+            qa_proxy_endpoint(dir.path(), endpoint, scope, "other-generation", "12345").is_err()
+        );
+        assert!(qa_proxy_endpoint(dir.path(), endpoint, scope, generation, "12346").is_err());
+        assert!(qa_proxy_endpoint(dir.path(), endpoint, scope, generation, "0").is_err());
+        let mut changed = endpoint.clone();
+        changed.cookie = "other-run".into();
+        assert!(qa_proxy_endpoint(dir.path(), &changed, scope, generation, "12345").is_err());
+        std::fs::remove_file(dir.path().join("qa-proxy-origin.json")).unwrap();
+        assert!(qa_proxy_endpoint(dir.path(), endpoint, scope, generation, "12345").is_err());
+    }
+
     pub(super) fn fixture() -> (tempfile::TempDir, LocalSessions, Session) {
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
