@@ -270,13 +270,18 @@ impl PeerHost {
         &self,
         outer: &Connection,
     ) -> Result<()> {
+        let mut phase = "accept_stream";
+        let result: Result<()> = async {
         let actor = outer.remote_id();
         let ready_by = tokio::time::Instant::now() + REQUEST;
         let (mut send, mut recv) = tokio::time::timeout_at(ready_by, outer.accept_bi()).await??;
+        phase = "hello_header";
         let hello: Hello = tokio::time::timeout_at(ready_by, read_header(&mut recv)).await??;
+        phase = "grant_check";
         let (grant, epoch, until) =
             tokio::time::timeout_at(ready_by, self.forwarding_grant(actor, &hello)).await??;
         let deadline = until.min(Instant::now() + Duration::from_secs(300));
+        phase = "slot_admission";
         let slot = tokio::time::timeout_at(ready_by, self.forwarding_slot()).await??;
         match &grant.role {
             Role::Middle { hint, target_grant } => {
@@ -290,6 +295,7 @@ impl PeerHost {
                     .clone()
                     .ok_or("forwarding endpoint not ready")?;
                 let target = canonical(&grant.scope.target)?;
+                phase = "middle_connect";
                 let upstream =
                     tokio::time::timeout_at(ready_by, dialer.connect(target, validate_hint(hint)?))
                         .await??;
@@ -298,13 +304,16 @@ impl PeerHost {
                     let (mut to_target, mut from_target) = tokio::time::timeout_at(ready_by, upstream.open_bi()).await??;
                     let target_hello=Hello { version:1, grant:target_grant.clone(), scope:hello.scope.clone() };
                     tokio::time::timeout_at(ready_by, write_header(&mut to_target, &target_hello)).await??;
+                    phase = "target_ready";
                     let ready: Ready=tokio::time::timeout_at(ready_by, read_header(&mut from_target)).await??;
                     ready.check(target_grant, &hello.scope)?;
+                    phase = "middle_grant_recheck";
                     let (_, current, _) = tokio::time::timeout_at(ready_by, self.forwarding_grant(actor, &hello)).await??;
                     if current!=epoch { return error("forwarding epoch changed during connect"); }
                     let deadline=deadline.min(Instant::now()+Duration::from_millis(ready.remaining_ms));
                     tokio::time::timeout_at(ready_by, write_header(&mut send, &Ready { version:1,
                         grant:hello.grant.clone(), scope:hello.scope.clone(), remaining_ms:remaining(deadline)? })).await??;
+                    phase = "serving";
                     tokio::select! {
                         result = self.forward_frames(actor,&hello,&epoch,deadline,&mut recv,&mut to_target) => result,
                         result = self.forward_frames(actor,&hello,&epoch,deadline,&mut from_target,&mut send) => result,
@@ -319,6 +328,7 @@ impl PeerHost {
                 result
             }
             Role::Target { terminal_grant } => {
+                phase = "target_terminal_check";
                 // Verify both Node and Host, not just an old session.json.
                 let runtime = self
                     .terminal
@@ -398,10 +408,12 @@ impl PeerHost {
                     send,
                     deadline.saturating_duration_since(Instant::now()),
                 )?);
+                phase = "target_inner_handshake";
                 let result=async {
                     let incoming=tokio::time::timeout_at(ready_by,endpoint.incoming()).await?.ok_or("carrier closed")?;
                     let connection=tokio::time::timeout_at(ready_by,DirectEndpoint::handshake(incoming)).await??;
                     if connection.remote_id()!=canonical(&hello.scope.source)? { return error("inner source mismatch"); }
+                    phase = "serving";
                     tokio::select! {
                         result=inner.serve_terminal_connection(&connection,connection.remote_id())=>result,
                         result=self.forwarding_watch(actor,&hello,&epoch,deadline)=>result,
@@ -414,7 +426,23 @@ impl PeerHost {
                 result
             }
         }
+        }.await;
+        if let Err(error) = &result {
+            static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *TRACE
+                .get_or_init(|| std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1"))
+            {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"peer_candidate_server":{
+                        "stage":phase,"failure":khor_network::p2p::candidate_setup_failure(error.as_ref())
+                    }})
+                );
+            }
+        }
+        result
     }
+
     pub async fn terminal_via(
         &self,
         endpoint: &DirectEndpoint,

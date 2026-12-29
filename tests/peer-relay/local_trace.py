@@ -28,10 +28,17 @@ class LocalTrace:
                         line,self.pending=self.pending.split(b'\n',1)
                         try:value=json.loads(line)
                         except (ValueError,UnicodeDecodeError):
-                            if any(key in line for key in (b'peer_fallback',b'business_handoff',b'business_recovery')):
+                            if any(key in line for key in (b'peer_fallback',b'business_handoff',b'business_recovery',b'peer_candidate')):
                                 raise ValueError('malformed local diagnostic event')
                             value={}
                         stage=value.get('peer_fallback',{}).get('stage') if isinstance(value,dict) else None
+                        candidate=value.get('peer_candidate') if isinstance(value,dict) else None
+                        if isinstance(candidate,dict):
+                            allowed={'candidate_started','cancelled_primary_or_drop','cancelled_progress','setup_completed','setup_failed','primary_priority_during_prepare','primary_only_after_prepare','primary_priority_after_ready','ready_cancelled_progress','primary_only_after_ready','binding_restore_started','peer_business_started','peer_business_completed','candidate_budget_exhausted','prepare_rearmed_after_progress'}
+                            if candidate.get('stage') not in allowed:raise ValueError('unknown candidate diagnostic stage')
+                            if candidate.get('failure') not in (None,'connection_unavailable','local_contention','deadline','stream_or_application_closed','protocol_or_policy'):raise ValueError('unknown candidate failure category')
+                            self.events.append(dict(offset=self.offset,stage=candidate['stage'],at=time.monotonic(),**({'setup':candidate['setup']} if 'setup' in candidate else {}),**({'failure':candidate['failure']} if 'failure' in candidate else {})))
+
                         if isinstance(value,dict) and 'business_handoff' in value:stage='handoff_decided'
                         if isinstance(value,dict) and value.get('business_recovery',{}).get('path_report')=='accepted':stage='ip_retired'
                         if stage in ('candidate_ready','restored_original_binding','handoff_decided','ip_retired'):
@@ -48,15 +55,19 @@ class LocalTrace:
             if self.error:raise self.error
             return bytes(self.data)
 
-    def wait(self, marker, within, after=0):
+    def wait(self, marker, within, after=0, prerequisite=None):
         deadline=time.monotonic()+within
         with self.changed:
             while marker not in self.data[after:]:
+                if prerequisite is not None and not prerequisite():
+                    raise AssertionError('scenario_not_reached: fixture prerequisite invalidated before marker')
                 if self.error:raise self.error
                 if self.closed:raise AssertionError('scenario_not_reached: stderr closed before required marker')
                 remaining=deadline-time.monotonic()
                 if remaining<=0:raise TimeoutError('scenario_not_reached: required marker was not observed')
-                self.changed.wait(remaining)
+                self.changed.wait(min(remaining,.025) if prerequisite is not None else remaining)
+            if prerequisite is not None and not prerequisite():
+                raise AssertionError('scenario_not_reached: fixture prerequisite invalidated at marker')
             if time.monotonic()>=deadline:raise TimeoutError('scenario_not_reached: late marker')
             return bytes(self.data[after:])
 
@@ -73,6 +84,16 @@ def controls():
         os.write(write,b'candidate_');os.write(write,b'ready\n')
         trace.wait(b'candidate_ready',1)
         assert not trace.closed and trace.snapshot()==b'candidate_ready\n'
+        # Even a real marker cannot rescue an invalidated fixture barrier.
+        for marker in (b'candidate_ready', b'not_yet_ready'):
+            try:trace.wait(marker,1,prerequisite=lambda:False)
+            except AssertionError:pass
+            else:raise AssertionError('invalid prerequisite passed')
+        trace.wait(b'candidate_ready',1,prerequisite=lambda:True)
+        os.write(write,b'{"peer_candidate":{"stage":"setup_failed","setup":{"phase":"inner_connect","total_ms":12,"steps":[]}}}\n')
+        trace.wait(b'setup_failed',1)
+        assert trace.events[-1]['stage']=='setup_failed'
+        assert trace.events[-1]['setup']['phase']=='inner_connect'
         offset=len(trace.snapshot())
         try:trace.wait(b'candidate_ready',0,after=offset)
         except TimeoutError:pass
