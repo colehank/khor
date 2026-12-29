@@ -6,7 +6,7 @@
 
 ## 可复核清单
 
-运行 `python3 tools/release/materials.py > inventory.json`，无需网络、Cargo 缓存或编译。
+运行 `python3 tests/release/materials.py > inventory.json`，无需网络、Cargo 缓存或编译。
 输出分别记录根产品锁、独立 Zed 组件锁、上游审计锁的 SHA-256，以及每个包的
 名称、版本、来源和 registry checksum。缺失来源的条目是本地/path 候选，不能据此
 认定为 Khor 自有代码。锁包含休眠特性、跨平台和开发依赖，不能当作实际装包 SBOM。
@@ -44,9 +44,9 @@ Zed editor 的固定版本 Cargo.toml 明确声明 `GPL-3.0-or-later`，不能�
 
 ## 离线包材料拒绝门
 
-`python3 tools/release/check_package.py EXTRACTED_PACKAGE MANIFEST.json --source-root SOURCE`
+`python3 tests/release/check_package.py EXTRACTED_PACKAGE MANIFEST.json --source-root SOURCE`
 只读检查已解包目录；不运行安装器或包内程序，不下载依赖。manifest 放包外。
-`python3 -m unittest discover -s tools/release -p 'test_*.py'` 运行纯文件夹具。
+`python3 -m unittest discover -s tests/release -p 'test_*.py'` 运行纯文件夹具。
 
 manifest schema 1 的字段：
 
@@ -130,3 +130,5 @@ artifact 仍不能新建意图；恢复使用明确的新合成只读 GET Task�
 脚本哈希、结果副本在协调证据目录 `rebuild-20261229/qa3-materials/`。这些结果不
 覆盖最终组合版、更多历史版本、真实发布 adapter、手机或跨网切换，不能证明完整
 QA.3 或发行材料已通过。
+
+这些纯 Python 检查位于 `tests/release`，与已有测试夹具并列。`tools/*` 保留给 Cargo workspace 工具 crate；脚本移动时须保留源码根定位与材料检查命令。
