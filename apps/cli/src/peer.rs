@@ -500,7 +500,33 @@ async fn main() -> Result<()> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn main() -> khor_host::peer::Result<()> {
+    use khor_host::peer::PeerHost;
+    use std::path::Path;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let reply = match args.as_slice() {
+        [op, data] if matches!(op.as_str(), "init" | "id") => {
+            let host = if op == "init" {
+                PeerHost::initialize(Path::new(data))?
+            } else {
+                PeerHost::open(Path::new(data))?
+            };
+            serde_json::json!({"id":host.id().to_string()})
+        }
+        [op, data, id] if matches!(op.as_str(), "pair" | "revoke") => {
+            let host = PeerHost::open(Path::new(data))?;
+            let peer = id.parse()?;
+            host.set_pair(peer, op == "pair")?;
+            serde_json::json!({"id":host.id().to_string(),"peer":peer.to_string(),"paired":op=="pair"})
+        }
+        _ => return Err("Windows client supports init|id DATA, pair|revoke DATA PEER_ID".into()),
+    };
+    println!("{reply}");
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
 fn main() {
     eprintln!("P2.1 private identity storage currently requires Unix");
     std::process::exit(1);

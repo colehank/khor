@@ -2,9 +2,13 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(unix)]
 mod admin;
+#[cfg(unix)]
 pub use admin::{BrowserAdmin, BrowserLease, BrowserOpen};
+#[cfg(unix)]
 mod choices;
+#[cfg(unix)]
 pub use choices::{BrowserChoice, BrowserChoices};
 mod proxy;
 pub use proxy::{BrowserProxy, ProxyCredentials, ProxyEvent, ProxyState};
@@ -155,6 +159,7 @@ impl BrowserBinding {
         }
         Ok(())
     }
+    #[cfg(unix)]
     fn origin_scope(&self, authority: &str) -> Result<String> {
         self.check_authority(authority)?;
         Ok(khor_protocol::digest(

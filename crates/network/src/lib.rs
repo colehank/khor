@@ -42,5 +42,5 @@ impl<E: Endpoint> InProcess<E> {
     }
 }
 
-#[cfg(all(feature = "p2p", unix))]
+#[cfg(all(feature = "p2p", any(unix, windows)))]
 pub mod p2p;

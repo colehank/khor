@@ -196,6 +196,11 @@ fn authorization_time(wall: u64, minimum: u64) -> Result<u64> {
     }
     Ok(wall.max(minimum))
 }
+#[cfg(windows)]
+fn read_counter(_: &Path) -> Result<u64> {
+    error("quota publication needs Unix")
+}
+#[cfg(unix)]
 fn read_counter(path: &Path) -> Result<u64> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
@@ -496,6 +501,7 @@ pub struct FileChunk {
 }
 
 impl PeerHost {
+    #[cfg(unix)]
     fn file_ticket(
         &self,
         peer: DeviceId,
@@ -549,6 +555,19 @@ impl PeerHost {
         Ok((publication, admission))
     }
 
+    #[cfg(windows)]
+    pub fn read_selected_file(
+        &self,
+        _: DeviceId,
+        _: &str,
+        _: &str,
+        _: u64,
+        _: Option<&str>,
+    ) -> Result<FileChunk> {
+        error("remote file publication needs Unix")
+    }
+
+    #[cfg(unix)]
     /// Execute against live source authority, never a discovery snapshot.
     /// Call on a bounded blocking worker; revalidate policy and file identity after IO.
     pub fn read_selected_file(
@@ -667,6 +686,7 @@ pub(super) fn snapshot(
     minimum_ms: u64,
     gateway: Option<&str>,
 ) -> Result<Vec<Entry>> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let record = load(root, node)?;
     if record.publications.is_empty() {
@@ -711,6 +731,7 @@ pub(super) fn snapshot(
         let (availability, evidence) = match std::fs::symlink_metadata(&publication.source) {
             Ok(metadata) if metadata.is_file() => match publication.kind.as_str() {
                 "file" => ("available", "file_present"),
+                #[cfg(unix)]
                 "agent" if metadata.permissions().mode() & 0o111 != 0 => {
                     ("unknown", "executable_present")
                 }
@@ -820,6 +841,7 @@ mod tests {
         };
         assert!(!access.allows("s", "n", "r", "g", "inspect", now));
     }
+    #[cfg(unix)]
     #[test]
     fn publication_rejects_unpaired_subject_bad_ttl_duplicate_policy_and_backward_clock() {
         use std::os::unix::fs::PermissionsExt;
@@ -876,6 +898,7 @@ mod tests {
         assert!(PeerHost::initialize(directory.path()).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn workspace_publication_is_visible_as_an_editable_resource() {
         let root = tempfile::tempdir().unwrap();

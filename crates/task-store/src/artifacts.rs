@@ -78,7 +78,7 @@ impl Store {
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, &meta, principal, task)?;
+        let head = self.controlled_head(&records, &meta, principal, task)?;
         let mut record = self.run_record(&records, &head, run)?;
         if record.authority != authority {
             return Err(Error::NotVisible);

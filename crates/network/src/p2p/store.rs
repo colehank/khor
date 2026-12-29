@@ -3,11 +3,16 @@ use super::{DeviceId, Result, error};
 use iroh::SecretKey;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
 use zeroize::Zeroizing;
 
@@ -27,19 +32,33 @@ fn lock_contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bo
 #[derive(Clone)]
 pub struct PrivateStore {
     root: PathBuf,
+    #[cfg(windows)]
+    _pins: std::sync::Arc<Vec<File>>,
 }
 
 impl PrivateStore {
     /// This directory is separate from installed Khor and P1 Runtime data.
     pub fn open(path: &Path) -> Result<Self> {
-        let m = fs::symlink_metadata(path)?;
-        if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
-            return error("peer data directory must be owned by this user and private (0700)");
+        #[cfg(windows)]
+        return Ok(Self {
+            root: path.into(),
+            _pins: std::sync::Arc::new(super::windows_io::pin(path)?),
+        });
+        #[cfg(unix)]
+        {
+            let m = fs::symlink_metadata(path)?;
+            if !m.is_dir()
+                || m.uid() != rustix::process::geteuid().as_raw()
+                || m.mode() & 0o077 != 0
+            {
+                return error("peer data directory must be owned by this user and private (0700)");
+            }
+            Ok(Self { root: path.into() })
         }
-        Ok(Self { root: path.into() })
     }
 
     pub fn initialize(path: &Path) -> Result<Self> {
+        #[cfg(unix)]
         match fs::DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -108,6 +127,7 @@ impl PrivateStore {
         Ok(self.root.join(name))
     }
 
+    #[cfg(unix)]
     fn options() -> OpenOptions {
         let mut options = OpenOptions::new();
         options.custom_flags(
@@ -116,6 +136,7 @@ impl PrivateStore {
         options
     }
 
+    #[cfg(unix)]
     fn checked(file: &File) -> Result<()> {
         let m = file.metadata()?;
         if !m.is_file()
@@ -133,6 +154,7 @@ impl PrivateStore {
         self.record_lock("admin.lock")
     }
 
+    #[cfg(unix)]
     fn record_lock(&self, name: &str) -> Result<File> {
         let file = Self::options()
             .read(true)
@@ -181,25 +203,38 @@ impl PrivateStore {
         {
             return error("invalid session ID");
         }
-        let file = Self::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(self.path(&format!("terminal-{session}.lock"))?)?;
-        Self::checked(&file)?;
-        file.try_lock()?;
-        Ok(file)
+        self.record_lock(&format!("terminal-{session}.lock"))
+    }
+
+    #[cfg(windows)]
+    fn record_lock(&self, name: &str) -> Result<File> {
+        super::windows_io::lock(&self.path(name)?, MAX_RECORD)
+    }
+
+    #[cfg(windows)]
+    fn write_bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        super::windows_io::replace(&self.path(name)?, bytes, MAX_RECORD)
     }
 
     fn read_bytes(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
         Self::open(&self.root)?;
+        #[cfg(windows)]
+        let mut file = match super::windows_io::open(&self.path(name)?, MAX_RECORD) {
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(None);
+            }
+            result => result?,
+        };
+        #[cfg(unix)]
         let mut file = match Self::options().read(true).open(self.path(name)?) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        #[cfg(unix)]
         Self::checked(&file)?;
         let mut bytes = Zeroizing::new(Vec::new());
         Read::take(&mut file, MAX_RECORD + 1).read_to_end(&mut bytes)?;
@@ -209,6 +244,7 @@ impl PrivateStore {
         Ok(Some(bytes))
     }
 
+    #[cfg(unix)]
     fn write_bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
         if bytes.len() as u64 > MAX_RECORD {
             return error("oversized peer record");
@@ -300,7 +336,7 @@ impl Identity {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

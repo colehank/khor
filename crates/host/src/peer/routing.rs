@@ -14,9 +14,10 @@ mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
 mod browser;
+#[cfg(unix)]
+pub use browser::{BrowserAdmin, BrowserChoice, BrowserChoices, BrowserLease, BrowserOpen};
 pub use browser::{
-    BrowserAdmin, BrowserBinding, BrowserChoice, BrowserChoices, BrowserLease, BrowserOpen,
-    BrowserProxy, BrowserStream, ProxyCredentials, ProxyEvent, ProxyState,
+    BrowserBinding, BrowserProxy, BrowserStream, ProxyCredentials, ProxyEvent, ProxyState,
 };
 mod journal;
 mod selected_terminal;
@@ -26,7 +27,7 @@ mod tunnel;
 mod zed;
 mod zed_client;
 pub use journal::{Fetch, HttpResult, Outcome};
-pub use selected_terminal::SelectedTerminal;
+pub use selected_terminal::{SelectedTerminal, SuspendedTerminal};
 pub(crate) use zed::ZedRegistry;
 pub use zed::{
     ZED_WORKSPACE_VERSION, ZedWorkspaceDiff, ZedWorkspaceDiffReply, ZedWorkspaceDocument,
@@ -690,6 +691,13 @@ impl RoutingClient {
                     .header("connection", "close")
                     .body(Full::new(Bytes::from(bytes)))?;
                 let reply = sender.send_request(request).await?;
+                if path == "/file/read" && reply.status() == StatusCode::FORBIDDEN {
+                    self.connection.check_policy()?;
+                    self.host.authorize(self.connection.remote_id()).await?;
+                    return Err(
+                        Box::new(FileReadDenied) as Box<dyn std::error::Error + Send + Sync>
+                    );
+                }
                 if reply.status() != StatusCode::OK {
                     return Err(Box::new(Denied) as Box<dyn std::error::Error + Send + Sync>);
                 }
@@ -730,6 +738,18 @@ fn validate_zed_document(
     }
     Ok(())
 }
+
+/// The authenticated executor refused this file operation. The service
+/// deliberately does not disclose whether a file or a grant exists. This
+/// status does not imply revocation of a separate terminal capability.
+#[derive(Debug)]
+pub struct FileReadDenied;
+impl std::fmt::Display for FileReadDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "selected file read denied")
+    }
+}
+impl std::error::Error for FileReadDenied {}
 
 #[derive(Debug)]
 struct Denied;

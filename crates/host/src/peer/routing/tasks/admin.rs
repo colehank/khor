@@ -115,6 +115,16 @@ impl PeerHost {
 pub struct TaskAdmin;
 impl TaskAdmin {
     pub async fn request(directory: &Path, action: &TaskAction) -> TaskReply {
+        if action.requires_review()
+            && let Some(reply) = Self::once(directory, &TaskAction::Info)
+                .await
+                .review_preflight(action)
+        {
+            return reply;
+        }
+        Self::once(directory, action).await
+    }
+    async fn once(directory: &Path, action: &TaskAction) -> TaskReply {
         let tag = action.request();
         let result = tokio::time::timeout(REQUEST, async {
             private_directory(directory)?;

@@ -7,6 +7,7 @@
 | 约束 | 可运行的证据 |
 |---|---|
 | 新模块须明确依赖范围，领域由 Host 组装 | [声明检查](../../tools/architecture/tests/dependencies.rs) 检查工作区成员、过期规则、本地路径和依赖方向，覆盖改名、可选、平台、开发和构建依赖 |
+| Network 不依赖会话或 IPC | Windows 的 `p2p` 仅可从[专用适配器](../../crates/network/src/p2p/windows_io.rs)导入 Protocol 私有文件接口。[声明检查](../../tools/architecture/tests/dependencies.rs)拒绝其他平台、默认激活、开发或构建依赖以及反向依赖 |
 | 轻量模块不能间接引入指定重型库 | [传递依赖检查](../../tools/architecture/tests/footprint.rs) 按真实包名遍历全特性解析图，报告越界路径。新增成员缺少策略会失败 |
 | 发现能力不启动插件，使用时复用，释放注册表时销毁 | [Runtime 测试](../../crates/runtime/src/lib.rs) 记录初始化与释放次数，覆盖未使用的插件 |
 | 授权限定主体、设备、资源、操作与期限 | [Trust 测试](../../crates/trust/src/lib.rs) 和 [CLI 集成测试](../../apps/cli/tests/task.rs) 验证越权、撤销后重用旧快照及设备离线时不得转投其他目标 |

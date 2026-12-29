@@ -40,3 +40,5 @@ python3 tests/recovery/receipt_startup.py --peer PEER --node NODE --host HOST --
 ```
 
 修复前可将 `git show d9f8f76bac0d539a5e46223c195cc56a94714bd4:tests/recovery/verify.py` 保存为独占文件，再传 `--verify FILE --expect initial-unknown`。驱动只插入固定状态观察，原断言保留。实际 120ms 发布暂停已复现首回复 `ok=true / unknown` 时的 `input_reply` 误拒，修复后通过原号查询确认并完成原冷备用回归。原 CI 没有保存具体首回执状态，不能据此断言它只有这一个原因。失败摘要现保留允许枚举的首状态、查询数、确认耗时和一次 Input 提交数，仍不输出回执摘要、代次、命令、地址或不可信错误文本。
+
+运行 `python3 tests/recovery/runtime_gate_test.py` 可检查同一会话与代次的 `WriteOffer` 只读预检、旧版 `Read(u64::MAX)` 屏障，以及错代次、越权操作和额外参数拒绝。Peer Relay 的 `native-return` 在新旧宿主上都等待候选通道 Ready 的 `Read(u64::MAX)`，它检查宿主存活。`preflight-then-input` 等待终端 WriteReady 的 `WriteOffer`，它检查写入能力。只有单独用旧宿主跑后者时才在该场景名后加 `--legacy-read-preflight`，改为等待旧版哨兵读取。回环测试按两种顺序检查屏障互不冒充。
