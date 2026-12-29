@@ -28,6 +28,7 @@ struct Follow {
 /// drops the receiver, so even a late reply cannot repopulate a new query.
 pub struct Viewer {
     target: DeviceId,
+    terminal: shell::Port,
     queue: mpsc::Sender<Request>,
     revision: u64,
     pending: Option<Pending>,
@@ -42,7 +43,9 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(settings: Settings) -> Result<Self, &'static str> {
         let (queue, requests) = mpsc::channel(1);
-        let viewer = Self::with_queue(settings.target, queue);
+        let mut viewer = Self::with_queue(settings.target, queue);
+        let (port, sessions) = mpsc::channel(1);
+        viewer.terminal.queue = Some(port);
         std::thread::Builder::new()
             .name("khor-task-reader".into())
             .spawn(move || {
@@ -50,7 +53,7 @@ impl Viewer {
                     .enable_all()
                     .build()
                 {
-                    runtime.block_on(settings.serve(requests));
+                    runtime.block_on(settings.serve(requests, sessions));
                     runtime.shutdown_timeout(Duration::from_secs(1));
                 }
             })
@@ -61,6 +64,7 @@ impl Viewer {
     fn with_queue(target: DeviceId, queue: mpsc::Sender<Request>) -> Self {
         Self {
             target,
+            terminal: Default::default(),
             queue,
             revision: 0,
             pending: None,
@@ -74,6 +78,7 @@ impl Viewer {
     }
 
     pub fn clear(&mut self) {
+        self.terminal.close();
         self.pending = None;
         self.follow = None;
         self.details = Details::default();
@@ -127,6 +132,58 @@ impl Viewer {
             .as_ref()
             .filter(|p| now < p.until && &p.artifact == artifact)
             .map(|p| p.text.as_str())
+    }
+    pub fn open_terminal(
+        &mut self,
+        expected: &durable::SessionBinding,
+        write: bool,
+        now: Instant,
+    ) -> bool {
+        let mut port = std::mem::take(&mut self.terminal);
+        let opened = self
+            .task_view(now)
+            .is_some_and(|t| port.open(t, expected, write, now));
+        self.terminal = port;
+        if opened && let Some(f) = &mut self.follow {
+            f.until = now + FOLLOW;
+        }
+        opened
+    }
+    pub fn stop_terminal(&mut self) {
+        self.terminal.close();
+    }
+    pub fn terminal(&self, now: Instant) -> Option<&Screen> {
+        self.task_view(now)?;
+        self.terminal.get(now)
+    }
+    pub fn terminal_notice(&self) -> &'static str {
+        self.terminal.notice()
+    }
+    pub fn verify_input(&mut self, binding: &durable::SessionBinding, now: Instant) -> bool {
+        self.task_view(now).is_some_and(|t| {
+            t.context
+                .current()
+                .is_some_and(|s| s.writable && &s.binding == binding)
+        }) && self.terminal.verify(binding, now)
+    }
+    pub fn send_line(
+        &mut self,
+        expected: &durable::SessionBinding,
+        line: &str,
+        now: Instant,
+    ) -> bool {
+        if self.task_view(now).is_some_and(|t| {
+            t.context
+                .current()
+                .is_some_and(|s| s.writable && s.binding == *expected)
+        }) && self.terminal.send(expected, line, now)
+        {
+            if let Some(f) = &mut self.follow {
+                f.until = now + FOLLOW;
+            }
+            return true;
+        }
+        false
     }
     pub fn lookup(&mut self, input: &str, revision: u64, now: Instant) {
         self.edited(revision);
@@ -204,6 +261,15 @@ impl Viewer {
     /// Called only while visible. Start display deadlines at issue time, so
     /// a sleeping UI cannot resurrect an expired progress or body reply.
     pub fn tick(&mut self, revision: u64, now: Instant) -> bool {
+        let changed = self.progress_step(revision, now);
+        let active = match &self.progress {
+            Some((Status::Task(t), until)) if now < *until => Some(&**t),
+            _ => None,
+        };
+        let event = self.terminal.tick(active, now);
+        changed || event
+    }
+    fn progress_step(&mut self, revision: u64, now: Instant) -> bool {
         let mut changed = self.revision != revision;
         self.edited(revision);
         changed |= self.details.expire(now);

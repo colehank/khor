@@ -44,8 +44,59 @@ after seven seconds.
    alongside the selected Run. A historical run never replaces the selected
    reference with the latest one. The service filters the selected goal,
    criteria, readable sessions, exit and handoffs as described in
-   [durable tasks](durable-tasks.md). The viewer neither attaches to a
-   session nor decides a review. Closing this section stops the extra read.
+   [durable tasks](durable-tasks.md). This section cannot attach to a
+   session or decide a review. Closing this section stops the extra read.
+
+## Explicitly resume the current Shell
+
+Use the Task reference **without** a Run number. Under its current revision
+choose **只读查看终端**. A separate, live terminal read grant is required.
+Historical bindings are informational. The grant owner must explicitly
+withdraw any previous writer and grant the receiving device write access
+before it can use **接管输入**. Choosing it can supersede a writer with the
+same attachment. Closing the view or **结束控制** releases the client link
+without stopping the remote process or changing its durable grants.
+
+The foreground view shares the selected endpoint and serializes task reads
+and terminal operations. Both sides of each operation check the same Task,
+store generation, revision, execution device and Shell generation through
+the live context. The terminal service independently checks its grant and
+writer lease. Task checks and terminal dispatch are separate RPCs. A revision
+change racing a dispatched input cannot retract it or move it to a new Shell.
+A failed view requires explicit selection to reattach. Losing focus closes
+the view, and stale responses cannot restore it. The task field remains
+editable if terminal access ends.
+
+The existing desktop terminal engine renders an 80 × 24 viewport. The
+attach response does not specify size. There is no PTY resize, interactive
+key forwarding, automatic terminal response or clipboard read. The control
+field sends one UTF-8 line plus carriage return on an explicit click.
+Only a matching request, digest, generation and grant can confirm delivery.
+After three automatic receipt checks, use **按原编号核实** for a further
+bounded check. Pending receipts are in memory in this pane. They prevent a
+second send on the same binding while unresolved, including after hiding
+and reopening that view. Closing the pane or exiting the process discards
+the pending lookup. Inspect the actual result before deciding to type any
+new command. No view reconstructs or resends old inputs.
+
+### Isolated terminal check
+
+Use a private, short temporary directory and the same revision of the
+gateway executables used by `tests/tasks/vertical.py`. These tests create
+their own temporary identities and real PTY on loopback.
+
+```sh
+export KHOR_TASK_TEST_BINS="$PATH_TO_ISOLATED_BIN_DIRECTORY"
+cargo test --locked -p khor-desktop --features task-results --lib receipt_client
+cargo test --locked -p khor-desktop --features task-results --lib receipt_client::shell::live -- --ignored
+```
+
+The second check verifies a read-only second device, an explicit transfer,
+one command producing the original Shell PID exactly once, then terminal
+withdrawal with progress retained. It exercises the production Viewer and
+RPCs. Native window layout, hardware input and WAN latency need separate
+acceptance. A QA-only `observe` action can open the current read-only view.
+It cannot take control, send text or read the screen into a report.
 
 ## Limits and mixed versions
 

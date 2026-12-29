@@ -216,21 +216,31 @@ impl Settings {
         Ok((preview_text(&bytes), current))
     }
 
-    pub(super) async fn serve(self, mut queue: mpsc::Receiver<Request>) {
+    pub(super) async fn serve(
+        self,
+        mut queue: mpsc::Receiver<Request>,
+        mut sessions: mpsc::Receiver<shell::Connection>,
+    ) {
         let mut channel = None;
+        let mut session = None;
         loop {
-            let request = if channel.is_some() {
-                match timeout(Duration::from_secs(7), queue.recv()).await {
-                    Ok(request) => request,
-                    Err(_) => {
-                        if let Some(route) = channel.take() {
-                            Channel::close(route).await;
-                        }
-                        continue;
-                    }
+            // Share the already selected endpoint. Only receive is cancelled by
+            // select, never an Input in flight when progress becomes due.
+            let request = tokio::select! {
+                biased;
+                Some(opened)=sessions.recv()=>{session=Some(opened);continue;}
+                request=queue.recv()=>request,
+                command=shell::Connection::recv(&mut session)=>{
+                    if let (Some(link),Some(cmd))=(&mut session,command)
+                        && link.next(&self,channel.as_ref(),cmd).await {continue;}
+                    session=None;
+                    continue;
                 }
-            } else {
-                queue.recv().await
+                _=tokio::time::sleep(Duration::from_secs(7)),if channel.is_some()=>{
+                    session=None;
+                    if let Some(route)=channel.take(){Channel::close(route).await;}
+                    continue;
+                }
             };
             let Some(Request {
                 query,
@@ -258,9 +268,11 @@ impl Settings {
                 let _ = response.send(result);
             }
             if retire && let Some(route) = channel.take() {
+                session = None;
                 route.close().await;
             }
         }
+        drop(session);
         if let Some(route) = channel {
             route.close().await;
         }

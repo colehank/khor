@@ -1,5 +1,6 @@
 use super::readout::*;
 mod task;
+mod terminal;
 use super::*;
 use khor_workbench::durable::{Run, TaskActivity};
 
@@ -319,9 +320,14 @@ impl Render for Pane {
             pane = pane.child(caption(colors).child(view.notice()));
         }
         if let Some(task) = view.task_view(now) {
-            return pane
-                .child(self.task_summary(task, colors, blocked, cx))
-                .child(self.proofs(view, now, colors, cx));
+            pane = pane.child(self.task_summary(task, colors, blocked, cx));
+            if !view.terminal_notice().is_empty() {
+                pane = pane.child(caption(colors).child(view.terminal_notice()));
+            }
+            if let Some(selected) = task.context.current() {
+                pane = pane.child(self.terminal_controls(selected, colors, window, cx));
+            }
+            return pane.child(self.proofs(view, now, colors, cx));
         }
         let Some(run) = run else { return pane };
         let mut progress = section(colors)

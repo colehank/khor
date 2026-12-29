@@ -46,7 +46,7 @@ impl Pane {
                     .child(caption(colors).child(if b.revision != p.revision {
                         "历史绑定"
                     } else if s.writable {
-                        "可申请控制"
+                        "可接管输入"
                     } else {
                         "只读"
                     })),

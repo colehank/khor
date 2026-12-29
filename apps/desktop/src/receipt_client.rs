@@ -1,5 +1,7 @@
-//! Read-only receipt viewer. No task creation, reconciliation, execution or grants.
+//! Receipt viewer and explicit control of existing authorized terminals. No task creation, reconciliation, execution or grants.
 mod channel;
+mod shell;
+pub use shell::Screen;
 mod viewer;
 use durable::{Artifact, Run, TaskActivity, TaskContext, TaskRef};
 use khor_host::peer::{

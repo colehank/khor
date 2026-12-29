@@ -80,6 +80,7 @@ pub(super) struct Pane {
     target: String,
     expanded_ids: bool,
     input: Entity<LineInput>,
+    command: Option<(Entity<LineInput>, Subscription)>,
     timer: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -90,6 +91,7 @@ impl Pane {
             if let Ok(view) = &mut this.viewer {
                 view.edited(input.read(cx).revision());
                 if !view.observing() {
+                    this.command = None;
                     this.expanded_ids = false;
                 }
             }
@@ -101,6 +103,7 @@ impl Pane {
             cx.observe_window_visibility(window, |this, _, window, cx| this.visible(window, cx));
         let this = Self {
             input,
+            command: None,
             target: settings.target(),
             expanded_ids: false,
             viewer: Viewer::new(settings),
@@ -122,6 +125,7 @@ impl Pane {
     }
     pub(super) fn hide(&mut self) {
         self.timer = None;
+        self.command = None;
         self.expanded_ids = false;
         if let Ok(view) = &mut self.viewer {
             view.clear();
@@ -145,6 +149,18 @@ impl Pane {
                     field.replace_if_revision(field.revision(), text, window, cx)
                 }) {
                     self.lookup(window, cx);
+                }
+            }
+            Some("observe") => {
+                if let Ok(view) = &mut self.viewer
+                    && view.terminal(Instant::now()).is_none()
+                    && let Some(binding) = view
+                        .task_view(Instant::now())
+                        .and_then(|t| t.context.current())
+                        .map(|s| s.binding.clone())
+                {
+                    view.open_terminal(&binding, false, Instant::now());
+                    cx.notify();
                 }
             }
             Some("activity") => self.toggle_activity(window, cx),
@@ -181,6 +197,8 @@ impl Pane {
         serde_json::json!({
             "task_phase":task.map(|t|t.context.progress.phase),
             "supports_context":task.is_some_and(|t|t.supported),
+            "terminal_ready":view.terminal(now).is_some_and(|s|s.ready(now)),
+            "terminal_controller":view.terminal(now).is_some_and(|s|s.ready(now)&&s.controlling()),
             "has_current":task.is_some_and(|t|t.context.current().is_some()),
             "can_request_input":task.is_some_and(|t|t.context.current().is_some_and(|s|s.writable)),
             "phase":run.map(|r|r.phase),
@@ -223,11 +241,18 @@ impl Pane {
                             };
                             if !window.is_window_active() || !window.is_visible() {
                                 this.expanded_ids = false;
+                                this.command = None;
                                 view.clear();
                                 cx.notify();
                                 return false;
                             }
                             if view.tick(this.input.read(cx).revision(), Instant::now()) {
+                                if view
+                                    .terminal(Instant::now())
+                                    .is_none_or(|s| !s.controlling() || s.exited())
+                                {
+                                    this.command = None;
+                                }
                                 if view.progress(Instant::now()).is_none()
                                     && view.task_view(Instant::now()).is_none()
                                 {
