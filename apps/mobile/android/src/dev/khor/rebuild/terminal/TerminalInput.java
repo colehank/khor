@@ -21,11 +21,13 @@ final class TerminalInput extends BaseInputConnection {
     }
 
     @Override public boolean setComposingText(CharSequence text, int cursor) {
+        view.observeInput(0);
         if (retired || text == null || text.length() > 1024) return false;
         return super.setComposingText(text, cursor);
     }
 
     @Override public boolean commitText(CharSequence text, int cursor) {
+        view.observeInput(1);
         if (retired || text == null) return false;
         Editable pending = getEditable();
         pending.clear();
@@ -34,6 +36,7 @@ final class TerminalInput extends BaseInputConnection {
     }
 
     @Override public boolean finishComposingText() {
+        view.observeInput(2);
         if (retired) return false;
         String remaining = getEditable().toString();
         return remaining.isEmpty() || commitText(remaining, 1);
@@ -46,6 +49,7 @@ final class TerminalInput extends BaseInputConnection {
     }
 
     @Override public boolean sendKeyEvent(KeyEvent event) {
+        view.observeInput(3);
         if (retired) return false;
         return event.getAction() == KeyEvent.ACTION_UP || key(event);
     }
