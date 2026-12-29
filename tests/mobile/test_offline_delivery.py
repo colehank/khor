@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from detached import withdraw_source
-from offline_delivery import ReaderBoundary, ReconnectedReview, confirmed, original_artifact, original_receipt, pin_review, require_denied, unsupported_mobile_prepare, require_stale_revision_rejected, require_unknown_artifact_denied
+from offline_delivery import ReaderBoundary, ReconnectedReview, confirmed, original_artifact, original_receipt, pin_native_creator, pin_review, require_denied, unsupported_mobile_prepare, require_stale_revision_rejected, require_unknown_artifact_denied
 
 
 class OfflineBoundaryControls(unittest.TestCase):
@@ -17,6 +17,40 @@ class OfflineBoundaryControls(unittest.TestCase):
                              run="original-run", task_revision=2, input_version="input")
         self.run = dict(id="original-run", task_revision=2, phase="completed", input_version="input",
                         artifacts=[self.artifact])
+
+    def test_native_creator_is_pinned_to_original_receipt_and_configured_target(self):
+        run = dict(self.run, operation='42')
+        accepted = dict(task=self.task, run=run['id'], attempt=dict(revision=2, operation=42))
+        target = dict(node='actual-independent-target', resource='publisher',
+                      generation='actual-configured-generation', capability='fixture_publish')
+        prepared = dict(task=self.task, run=run['id'], artifact=self.artifact['reference'],
+                        target=target, request='one-native-request', manifest='one-manifest', applicable=True)
+        status = dict(applicable=True, manifest=dict(id='one-manifest', binding=dict(task=self.task,
+            artifact=self.artifact['reference'], revision=2, input_version='input', target=target,
+            initiator=dict(device='actual-creator'))))
+        self.assertEqual(pin_native_creator(prepared, status, accepted, run, self.artifact, target,
+                                            'actual-creator'), status['manifest'])
+        for field, value in [('task', dict(self.task, task='other')), ('run', 'other'),
+                             ('artifact', dict(self.artifact['reference'], artifact='other')),
+                             ('target', dict(target, generation='other')), ('request', ''),
+                             ('manifest', 'other'), ('applicable', False)]:
+            with self.subTest(native_field=field), self.assertRaises(RuntimeError):
+                pin_native_creator(dict(prepared, **{field: value}), status, accepted, run,
+                                   self.artifact, target, 'actual-creator')
+        for field, value in [('task', dict(self.task, task='other')), ('revision', 1),
+                             ('input_version', 'other'), ('target', dict(target, node='other')),
+                             ('artifact', dict(self.artifact['reference'], version='other')),
+                             ('initiator', dict(device='reader'))]:
+            wrong = deepcopy(status)
+            wrong['manifest']['binding'][field] = value
+            with self.subTest(binding_field=field), self.assertRaises(RuntimeError):
+                pin_native_creator(prepared, wrong, accepted, run, self.artifact, target, 'actual-creator')
+        with self.assertRaises(RuntimeError):
+            pin_native_creator(prepared, dict(status, applicable=False), accepted, run,
+                               self.artifact, target, 'actual-creator')
+        with self.assertRaises(RuntimeError):
+            pin_native_creator(prepared, status, dict(accepted, attempt=dict(revision=2, operation=43)),
+                               run, self.artifact, target, 'actual-creator')
 
     def test_mobile_creator_uses_only_narrow_explicit_prepare_and_original_lookup(self):
         probe = ReconnectedReview(Path('/not-executed'), mobile_creator=True)

@@ -116,6 +116,25 @@ def pin_review(row, manifest, request, outcome):
         raise RuntimeError('review substituted the original manifest selection')
 
 
+def pin_native_creator(prepared, status, accepted, run, artifact, target, actor):
+    """A native page's exact original selection, checked against real authority metadata."""
+    reference = original_artifact(accepted['task'], run, artifact)
+    manifest = status.get('manifest', {})
+    binding = manifest.get('binding', {})
+    if (status.get('applicable') is not True or prepared.get('applicable') is not True
+            or prepared.get('task') != accepted['task'] or prepared.get('run') != accepted['run']
+            or accepted['run'] != run['id'] or accepted['attempt']['revision'] != 2
+            or str(accepted['attempt']['operation']) != run['operation']
+            or prepared.get('artifact') != reference or prepared.get('target') != target
+            or prepared.get('manifest') != manifest.get('id')
+            or not isinstance(prepared.get('request'), str) or not prepared['request']
+            or binding.get('task') != accepted['task'] or binding.get('artifact') != reference
+            or binding.get('revision') != 2 or binding.get('input_version') != run['input_version']
+            or binding.get('target') != target or binding.get('initiator', {}).get('device') != actor):
+        raise RuntimeError('native UI substituted original artifact or configured target')
+    return manifest
+
+
 class ReconnectedReview(ReaderBoundary):
     """Protocol counterpart only: creator prepare is explicitly CLI, not iOS UI."""
     def __init__(self, binary, *, mobile_creator=False):

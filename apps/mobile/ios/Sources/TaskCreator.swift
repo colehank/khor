@@ -93,10 +93,11 @@ final class TaskArtifacts: UITableViewController {
     private(set) var pending: CreatorSelection?
     private(set) var result: CreatorPage?
     var idle: Bool { job == nil }
-    #if KHOR_DETACHED_TEST && targetEnvironment(simulator)
+    #if KHOR_CREATOR_TEST && KHOR_DETACHED_TEST && targetEnvironment(simulator)
     // Set only by the isolated synthetic owner Configure acceptance harness.
     // Production builds contain neither this input nor an adapter target form.
     var syntheticTarget: CreatorTarget?
+    private var acceptanceConfirmation: (() -> Void)?
     #endif
 
     init(directory: TaskDirectory, target: Selection, task: TaskView) {
@@ -188,7 +189,7 @@ final class TaskArtifacts: UITableViewController {
     private func select(_ artifact: CreatorArtifact) {
         guard active, idle, observedEpoch == khor_transport_task_epoch(), pending == nil,
               artifacts.contains(artifact) else { return }
-        #if KHOR_DETACHED_TEST && targetEnvironment(simulator)
+        #if KHOR_CREATOR_TEST && KHOR_DETACHED_TEST && targetEnvironment(simulator)
         if let destination = syntheticTarget {
             confirm(artifact, destination: destination)
             return
@@ -200,7 +201,7 @@ final class TaskArtifacts: UITableViewController {
         dialog.addAction(UIAlertAction(title: "好", style: .cancel))
         present(dialog, animated: true)
     }
-    #if KHOR_DETACHED_TEST && targetEnvironment(simulator)
+    #if KHOR_CREATOR_TEST && KHOR_DETACHED_TEST && targetEnvironment(simulator)
     private func confirm(_ artifact: CreatorArtifact, destination: CreatorTarget) {
         let epoch = khor_transport_task_epoch()
         let key = token
@@ -209,7 +210,7 @@ final class TaskArtifacts: UITableViewController {
                 + "\n版本 " + String(artifact.task_revision) + "\n成果 " + artifact.reference.artifact
                 + "\n仅准备清单，另一个已授权的人仍须独立审批。不会发布。", preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "确认准备", style: .default) { [weak self] _ in
+        let action: () -> Void = { [weak self] in
             guard let self, self.active, self.idle, self.token == key,
                   self.observedEpoch == epoch, epoch == khor_transport_task_epoch(),
                   self.pending == nil, self.artifacts.contains(artifact) else { return }
@@ -231,8 +232,22 @@ final class TaskArtifacts: UITableViewController {
                 try page.fence(epoch)
                 page.pending = pending
             }
-        })
+        }
+        acceptanceConfirmation = action
+        dialog.addAction(UIAlertAction(title: "确认准备", style: .default) { _ in action() })
         present(dialog, animated: true)
+    }
+
+    // The isolated Simulator driver invokes the exact primary action only
+    // after checking that the real artifact tap opened its confirmation.
+    func acceptSyntheticConfirmation() throws {
+        guard active, idle, let dialog = presentedViewController as? UIAlertController,
+              dialog.title == "准备合成验收成果", dialog.actions.count == 2,
+              dialog.actions.last?.title == "确认准备", let action = acceptanceConfirmation
+        else { throw TerminalError.staleBinding }
+        acceptanceConfirmation = nil
+        dialog.dismiss(animated: false)
+        action()
     }
     #endif
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }

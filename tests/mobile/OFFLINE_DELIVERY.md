@@ -278,3 +278,38 @@ Android APK compilation and real emulator/phone acceptance are required on the
 acceptance host; this source-only change does not claim a physical Android
 continuity verdict. Existing ordinary workbench/reference-copy gates must still
 pass without changes to CI steps or their time limits.
+
+
+## Independent iOS creator UI fixture
+
+On the authorized macOS acceptance host:
+
+```sh
+bash apps/mobile/ios/build.sh creator-test
+```
+
+This new, separately selected mode builds the ordinary source plus isolated
+`KHOR_CREATOR_TEST` Simulator commands and `khor-cli/task-fixture` counterparts.
+It creates and removes its own disposable Simulator. `creator-fixture` builds
+that test-only app without launching it for an independently managed lab.
+Neither device/device-qa nor the normal simulator app contains the locator input
+or synthetic confirmation driver. No CI step is changed.
+
+The fixture retains one real native-created Task, one GET and the original Run
+journal across termination. An actual owner Configure returns the target's
+random generation for an isolated loopback publisher; only that four-field
+locator enters the QA page. The artifact table row opens the real confirmation,
+a lifecycle change refuses that old consent, and the fresh primary action
+prepares once. Native lifecycle/write journals are then reread on a new launch;
+the creator never acquires reviewer authority. The separately paired reader
+requires an explicit 30-second review grant, resolves exactly once and reconciles
+only its original request. The same actual server deadline must naturally expire;
+expired private review access must be exactly denied. Source withdrawal then
+requires the same native manifest/request to become inapplicable. Both real
+publisher POST/effect counts must remain zero. Existing detached/blocked modes,
+limits, negative controls and actual HTTP payload verification remain intact.
+
+This proves a synthetic Simulator UI/shared-ABI/CLI scope chain, not physical
+phone continuity or production publication-target discovery. The pure fixture
+suite also rejects substituted native Task/Run/version/artifact/target/creator
+and wrong original operation before any acceptance outcome is emitted.
