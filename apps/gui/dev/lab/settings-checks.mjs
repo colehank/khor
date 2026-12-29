@@ -103,6 +103,7 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.equal(await page.locator('[data-settings-child="terminal"]').count(),0);
     await page.locator('[data-terminal-settings]').waitFor();
     assert.equal(await page.locator('[data-more-page="terminal"]').count(),0);
+    await page.locator('[data-terminal-appearance-preview] [data-term-theme-preview][data-preview-rows]').waitFor();
     assert.equal(await page.locator('[data-terminal-appearance-preview] [data-term-theme-preview]').count(),1);
     await page.locator('[data-terminal-appearance-preview]').scrollIntoViewIfNeeded();
     const preview=await page.locator('[data-terminal-appearance-preview] [data-term-theme-preview]').boundingBox();
@@ -224,6 +225,8 @@ export async function checkSettingsNavigation(browser,{port,report,mobile=false,
     assert.equal(await page.locator('[data-term-theme-custom] button').count(),2,'Custom theme exposes Import and Settings only');
     await page.locator('[data-term-theme-edit]').click();
     const dialog=page.locator('[data-term-theme-editor]');await dialog.waitFor();
+    // The editor can open before its lazy xterm preview has painted and fitted its rows.
+    await dialog.locator('[data-term-theme-preview][data-preview-rows]').waitFor();
     await dialog.evaluate(async el=>{await Promise.all((el.closest('dialog')??el).getAnimations({subtree:true}).filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
     const geometry=await dialog.evaluate(el=>{
       const bounds=el.getBoundingClientRect();
