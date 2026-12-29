@@ -66,6 +66,9 @@ pub trait AsyncZedRemoteWorkspace {
         writable: bool,
     ) -> ZedRemoteFuture<'_, RemoteVersion, Self::Error>;
 
+    /// Check the existing lease without re-opening, writing, or renewing it.
+    fn check_lease(&self) -> ZedRemoteFuture<'_, (), Self::Error>;
+
     /// Persist a draft after the execution device checks its expected revision.
     fn save_file(
         &mut self,
@@ -160,6 +163,15 @@ impl<W: AsyncZedRemoteWorkspace> AsyncZedAdapter<W> {
         self.buffer
             .observe_remote(&target, remote.revision, remote.content)
             .map_err(ZedAdapterError::Editor)
+    }
+
+    /// Check the current lease without affecting pending edits.
+    pub async fn check_lease(&self) -> Result<(), ZedAdapterError<W::Error>> {
+        self.ensure_open()?;
+        self.workspace
+            .check_lease()
+            .await
+            .map_err(ZedAdapterError::Remote)
     }
 
     /// Resolve the reviewed conflict locally. Persisting a retained draft
@@ -450,6 +462,10 @@ mod tests {
                 revision: state.revision,
                 content: state.content,
             })))
+        }
+
+        fn check_lease(&self) -> ZedRemoteFuture<'_, (), Self::Error> {
+            Box::pin(std::future::ready(Ok(())))
         }
 
         fn save_file(

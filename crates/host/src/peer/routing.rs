@@ -200,6 +200,7 @@ impl PeerHost {
         if path == "/zed/workspace/open"
             || path == "/zed/workspace/save"
             || path == "/zed/workspace/diff"
+            || path == "/zed/workspace/check"
             || path == "/zed/workspace/release"
         {
             let reply = match path.as_str() {
@@ -226,6 +227,13 @@ impl PeerHost {
                         .routing_blocking(move || host.zed_diff(peer, request))
                         .await?;
                     serde_json::to_vec(&reply)?
+                }
+                "/zed/workspace/check" => {
+                    let request: ZedWorkspaceDiff = serde_json::from_slice(&bytes)?;
+                    let host = self.clone();
+                    self.routing_blocking(move || host.zed_check(peer, request))
+                        .await?;
+                    Vec::new()
                 }
                 "/zed/workspace/release" => {
                     let request: ZedWorkspaceRelease = serde_json::from_slice(&bytes)?;

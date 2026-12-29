@@ -305,14 +305,14 @@ impl ZedRegistry {
         })
     }
 
-    fn lease_git(
+    fn lease_source(
         &self,
         peer: DeviceId,
         resource: &str,
         generation: &str,
         lease: &str,
         write: bool,
-    ) -> Result<GitWorkspace> {
+    ) -> Result<&Path> {
         let (workspace_id, _) = parse_resource(resource)?;
         let current = self
             .leases
@@ -332,7 +332,7 @@ impl ZedRegistry {
         if current.grant_id != grant.id || current.gateway != grant.gateway {
             return invalid("Zed workspace authority changed");
         }
-        GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}").into())
+        Ok(source)
     }
 
     fn save(&self, peer: DeviceId, request: &ZedWorkspaceSave) -> Result<ZedWorkspaceDocument> {
@@ -340,13 +340,15 @@ impl ZedRegistry {
         if request.content.len() > MAX_CONTENT {
             return invalid("Zed document exceeds size limit");
         }
-        let git = self.lease_git(
+        let source = self.lease_source(
             peer,
             &request.resource,
             &request.generation,
             &request.lease,
             true,
         )?;
+        let git =
+            GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}"))?;
         let (_, path) = parse_resource(&request.resource)?;
         let target = document_target(&request.node, path, &request.generation)?;
         let remote = git
@@ -369,13 +371,15 @@ impl ZedRegistry {
 
     fn diff(&self, peer: DeviceId, request: &ZedWorkspaceDiff) -> Result<ZedWorkspaceDiffReply> {
         check_version(request.version)?;
-        let git = self.lease_git(
+        let source = self.lease_source(
             peer,
             &request.resource,
             &request.generation,
             &request.lease,
             false,
         )?;
+        let git =
+            GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}"))?;
         let (_, path) = parse_resource(&request.resource)?;
         let patch = git
             .diff(Path::new(path))
@@ -482,6 +486,20 @@ impl PeerHost {
     ) -> Result<ZedWorkspaceDiffReply> {
         check_node(&request.node, self.id)?;
         self.zed_registry(true)?.diff(peer, &request)
+    }
+
+    /// A lease check neither renews the grant nor opens a file or runs Git.
+    pub(super) fn zed_check(&self, peer: DeviceId, request: ZedWorkspaceDiff) -> Result<()> {
+        check_version(request.version)?;
+        check_node(&request.node, self.id)?;
+        self.zed_registry(true)?.lease_source(
+            peer,
+            &request.resource,
+            &request.generation,
+            &request.lease,
+            false,
+        )?;
+        Ok(())
     }
 
     pub(super) fn zed_release(&self, peer: DeviceId, request: ZedWorkspaceRelease) -> Result<()> {

@@ -225,3 +225,30 @@ async fn remote_adapter_preserves_drafts_and_diffs_only_the_executor_file() {
     assert!(view.diff().await.is_err());
     lab.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_editor_checks_the_same_lease_without_reopening_or_renewing_it() {
+    use khor_host::peer::routing::RoutingZedWorkspace;
+    use khor_workbench::{editor::DocumentTarget, zed::AsyncZedAdapter};
+    let (lab, client, request) = setup(false).await;
+    let target = DocumentTarget::new(request.node, request.resource, request.generation).unwrap();
+    let mut view = AsyncZedAdapter::open(RoutingZedWorkspace::new(client), target, true)
+        .await
+        .unwrap();
+    view.edit("draft".into()).unwrap();
+    view.check_lease().await.unwrap();
+    assert_eq!(view.buffer().content(), "draft");
+    lab.c
+        .revoke_zed_workspace("scope", Some(lab.a.id()))
+        .unwrap();
+    lab.c
+        .grant_zed_workspace("scope", lab.a.id(), 60_000)
+        .unwrap();
+    assert!(view.check_lease().await.is_err());
+    assert!(view.save().await.is_err());
+    assert_eq!(
+        fs::read_to_string(lab._root.path().join("repository/one")).unwrap(),
+        "one"
+    );
+    lab.close().await;
+}
