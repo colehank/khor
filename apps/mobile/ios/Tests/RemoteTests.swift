@@ -70,6 +70,7 @@ func runRemoteTests(controller: TerminalController, transport: RemoteTransport) 
         guard session.binding == nil, controller.canvas.viewport == nil,
               (try? session.send(Data([65]), for: latest)) == nil else { throw TerminalError.staleBinding }
         step = "delay, unknown, reconnect and revoke controls"
+        try await runLifecycleFlowControls()
         try await runInputFlowControls()
         try await runRecoveryControls()
         try Data("PASS".utf8).write(to: result, options: .atomic)
@@ -252,5 +253,72 @@ private func runInputFlowControls() async throws {
     // Capacity stays 32 original events even though dequeue will coalesce them.
     for _ in 0..<32 { try session.send(Data([65]), for: binding) }
     guard (try? session.send(Data([66]), for: binding)) == nil else { throw TerminalError.invalidFrame }
+}
+
+/// Deterministic cross-actor completion gates: mutate lifecycle on MainActor
+/// before the actor call returns, so no timing/sleep race selects the result.
+private actor LifecycleFlowProbe: RemoteOperations {
+    private var receiptGate: (@MainActor @Sendable () -> Void)?
+    private var readGate: (@MainActor @Sendable () -> Void)?
+    private(set) var reads = 0
+    func gateReceipt(_ action: @escaping @MainActor @Sendable () -> Void) { receiptGate = action }
+    func gateRead(_ action: @escaping @MainActor @Sendable () -> Void) { readGate = action }
+    func open() -> (UInt64, UInt64, Bool) { (1, 1, true) }
+    func suspend() {}
+    func reconnect() -> (UInt64, Bool) { (2, true) }
+    func type(_ bytes: Data, on expected: UInt64) -> Bool { false }
+    func checkReceipt() -> Bool {
+        if let action = receiptGate {
+            receiptGate = nil
+            DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
+        }
+        return true
+    }
+    func read(_ cursor: UInt64, on expected: UInt64) -> TerminalOutput {
+        reads += 1
+        if let action = readGate {
+            readGate = nil
+            DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
+            return TerminalOutput(start: cursor, next: cursor + 5, bytes: Array("STALE".utf8), gap: false, exited: false)
+        }
+        return TerminalOutput(start: cursor, next: cursor, bytes: [], gap: false, exited: false)
+    }
+    func file(_ offset: UInt64, on expected: UInt64) throws -> RemoteFile { throw TerminalError.disconnected }
+    func close() {}
+}
+
+@MainActor
+private func runLifecycleFlowControls() async throws {
+    for revoke in [false, true] {
+        let backend = LifecycleFlowProbe()
+        let link = RemoteTransport(client: backend)
+        let session = try TerminalSession(transport: link)
+        link.start(session, watchPath: false)
+        try await eventually { session.state == .ready(.control) }
+        guard let current = session.binding else { throw TerminalError.disconnected }
+        let before = await backend.reads
+        await backend.gateReceipt {
+            if revoke { session.revoke(current) } else { session.setActive(false) }
+        }
+        try session.send(Data([65]), for: current)
+        try await eventually { revoke ? session.binding == nil : session.state == .suspended }
+        // Wait for the gated completion and possible erroneous follow-on Read.
+        try await Task.sleep(for: .milliseconds(100))
+        guard await backend.reads == before else { link.stop(); throw TerminalError.invalidFrame }
+        link.stop()
+    }
+    let backend = LifecycleFlowProbe()
+    let link = RemoteTransport(client: backend)
+    let session = try TerminalSession(transport: link)
+    let controller = TerminalController(session: session)
+    controller.loadViewIfNeeded()
+    link.start(session, watchPath: false)
+    defer { link.stop() }
+    try await eventually { session.state == .ready(.control) }
+    guard let old = session.binding else { throw TerminalError.disconnected }
+    await backend.gateRead { session.setActive(false) }
+    try await eventually { session.state == .suspended }
+    try await Task.sleep(for: .milliseconds(100))
+    guard session.binding != old, controller.canvas.viewport == nil else { throw TerminalError.invalidFrame }
 }
 #endif
