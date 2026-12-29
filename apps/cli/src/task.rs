@@ -10,8 +10,12 @@ async fn main() -> khor_host::peer::Result<()> {
 }
 
 #[cfg(any(unix, windows))]
-async fn command_entry() -> khor_host::peer::Result<()> {
-    run().await
+fn command_entry() -> impl std::future::Future<Output = khor_host::peer::Result<()>> {
+    // Keep the CLI dispatcher state off the native main-thread stack. In a
+    // debug MSVC build, nested Task/terminal futures and their poll temporaries
+    // otherwise accumulate beneath tokio's inline block_on carrier. This is
+    // one allocation, not another task, thread, request, or deadline.
+    Box::pin(run())
 }
 
 #[cfg(any(unix, windows))]
