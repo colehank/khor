@@ -77,7 +77,7 @@ final class ShellScreen {
                     JSONObject selection = new JSONObject(store.selected.toString()).put("task", task.binding);
                     client = new MobileClient(screen.getFilesDir());
                     try {
-                        handle = client.open(selection, epoch, store.publicRelay);
+                        handle = client.open(selection, epoch, store.publicRelay, store.publicRelayMode);
                     } catch (Exception error) {
                         client.close();
                         client = null;

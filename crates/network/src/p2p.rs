@@ -1,6 +1,7 @@
 //! Explicit infrastructure policy over authenticated iroh. No public discovery or fallback.
 #[cfg(feature = "peer-relay")]
 pub mod carrier;
+mod network_events;
 mod policy;
 mod recovery;
 #[cfg(all(test, unix))]
@@ -65,6 +66,10 @@ impl VerifiedPeer {
 /// Local diagnostics only. Never included in a remote status response.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct TransportInfo {
+    /// Local end-to-end terminal reply timing, including application processing.
+    /// Absent unless a caller has validated an authorized business reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub business_reply: Option<BusinessReplyInfo>,
     pub isolated: bool,
     pub local_addresses: Vec<SocketAddr>,
     pub mode: &'static str,
@@ -75,6 +80,21 @@ pub struct TransportInfo {
     pub recoveries: u32,
     #[serde(skip_serializing_if = "zero_probes")]
     pub probe_attempts: u64,
+}
+
+/// Process-local monotonic observations, not pure network RTT, fresh ACK proof,
+/// or attribution to the selected path. No authority or identifiers are exported.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct BusinessReplyInfo {
+    pub connection_type: &'static str,
+    pub operation: &'static str,
+    /// Local to this TerminalClient; replacement connections increment it.
+    pub connection_generation: u64,
+    /// Counts actual successful measured replies, never diagnostics reads.
+    pub completed_sample: u64,
+    pub request_started_us: u64,
+    pub completed_us: u64,
+    pub observed_at_us: u64,
 }
 
 /// Explicit local observations. Mapping values and infrastructure credentials are omitted.
@@ -212,6 +232,7 @@ struct DeviceState {
 }
 type DeviceGate = Arc<Mutex<DeviceState>>;
 struct Outbound {
+    _network_events: Option<network_events::Registration<Endpoint>>,
     endpoint: Endpoint,
     permit: std::sync::Mutex<Option<OwnedSemaphorePermit>>,
 }
@@ -233,6 +254,9 @@ impl Outbound {
     /// Endpoint shutdown is bounded separately and the owner is no longer
     /// reachable from device state after retirement.
     fn release_slot(&self) {
+        if let Some(events) = &self._network_events {
+            events.stop();
+        }
         if let Ok(mut permit) = self.permit.lock() {
             permit.take();
         }
@@ -240,6 +264,7 @@ impl Outbound {
 }
 
 pub struct DirectEndpoint {
+    _network_events: Option<network_events::Registration<Endpoint>>,
     config: NetworkConfig,
     bind: Address,
     endpoint: Endpoint,
@@ -261,7 +286,19 @@ pub struct PeerRelayDialer {
 #[cfg(feature = "peer-relay")]
 impl PeerRelayDialer {
     pub async fn connect(&self, peer: DeviceId, address: Address) -> Result<Connection> {
+        if self.config.native_automatic() {
+            self.config.check_address(address)?;
+        }
         let hint = match address {
+            Address::NativeAuto => {
+                self.config.check_address(address)?;
+                EndpointAddr::new(peer).with_relay_url(
+                    self.config
+                        .relay_url()
+                        .ok_or("relay not configured")?
+                        .clone(),
+                )
+            }
             Address::Relay => EndpointAddr::new(peer).with_relay_url(
                 self.config
                     .relay_url()
@@ -316,9 +353,12 @@ impl DirectEndpoint {
         address: Address,
     ) -> Result<OpenedConnection> {
         // A relay hint in auto mode uses only its explicitly configured Relay.
-        // Binding still requires an explicit IP, and relay_only stays strict.
-        if matches!(address, Address::Relay) && self.config.relay_url().is_some() {
-            self.dial_relay(peer, PEER_RELAY_ALPN).await
+        // Native-auto uses its own explicit hint; old binding and relay_only stay strict.
+        if matches!(address, Address::Relay)
+            && self.config.relay_url().is_some()
+            && !self.config.native_automatic()
+        {
+            self.dial_relay(peer, PEER_RELAY_ALPN, address).await
         } else {
             self.connect_for(peer, address, PEER_RELAY_ALPN).await
         }
@@ -364,9 +404,11 @@ impl DirectEndpoint {
         deadline: tokio::time::Instant,
     ) -> Result<Self> {
         let hints = MemoryLookup::default();
+        let events = network_events::subscribe(config.platform_network_changes());
         let endpoint =
             build_with_until(identity.key(), bind, hints.clone(), true, &config, deadline).await?;
         Ok(Self {
+            _network_events: network_events::attach(&endpoint, events),
             config,
             bind,
             endpoint,
@@ -512,17 +554,22 @@ impl DirectEndpoint {
             .or_insert_with(|| Arc::new(Mutex::new(DeviceState::default())))
             .clone())
     }
-    async fn dial_relay(&self, peer: DeviceId, alpn: &'static [u8]) -> Result<OpenedConnection> {
+    async fn dial_relay(
+        &self,
+        peer: DeviceId,
+        alpn: &'static [u8],
+        route: Address,
+    ) -> Result<OpenedConnection> {
         tokio::time::timeout(WITHIN, async {
             let device = self.device(peer)?;
             let mut generation = device.lock().await;
             if self.closed.load(Ordering::Acquire) || self.endpoint.is_closed() {
                 return error("endpoint closed");
             }
-            if generation.address != Some(Address::Relay) {
+            if generation.address != Some(route) {
                 generation.route_generation = generation.route_generation.wrapping_add(1);
                 generation.changed = generation.address.is_some();
-                generation.address = Some(Address::Relay);
+                generation.address = Some(route);
                 generation.isolated.take();
             }
             let url = self
@@ -536,7 +583,16 @@ impl DirectEndpoint {
             // eligible, so use a fresh isolated carrier and leave `changed`
             // set until that carrier authenticates successfully.
             let replacing_stale_route = generation.changed;
-            let (connection, owner) = if generation.changed {
+            let (connection, owner) = if self.config.native_automatic() {
+                if generation.changed {
+                    return error("native auto stale route requires original connection recovery");
+                }
+                // Keep the sole native Relay registration. Never wrap this
+                // shared endpoint in Outbound, whose Drop closes its endpoint.
+                self.hints.set_endpoint_info(hint.clone());
+                let connection = connect_native(&self.endpoint, hint, alpn, &self.config).await?;
+                (connection, None)
+            } else if generation.changed {
                 let (connection, owner) = self.isolate_relay_for(hint.clone(), alpn).await?;
                 (connection, Some(owner))
             } else if let Some(owner) = generation.isolated.clone() {
@@ -556,7 +612,7 @@ impl DirectEndpoint {
                 return error("relay endpoint closed or peer identity mismatch");
             }
             self.config.check_connection(&connection)?;
-            if replacing_stale_route {
+            if replacing_stale_route && !self.config.native_automatic() {
                 let Some(owner) = owner.as_ref() else {
                     connection.close(1u32.into(), b"fresh relay owner missing");
                     return error("fresh relay owner missing");
@@ -569,6 +625,7 @@ impl DirectEndpoint {
                 connection,
                 _owner: owner,
                 transport: TransportInfo {
+                    business_reply: None,
                     address_discovery: None,
                     isolated: generation.isolated.is_some(),
                     local_addresses: generation
@@ -608,7 +665,7 @@ impl DirectEndpoint {
     ) -> Result<OpenedConnection> {
         self.config.check_address(address)?;
         let Address::Ip(address) = address else {
-            return self.dial_relay(peer, alpn).await;
+            return self.dial_relay(peer, alpn, address).await;
         };
         if address.port() == 0 || !unicast(address) {
             return error("invalid peer IP hint");
@@ -688,6 +745,7 @@ impl DirectEndpoint {
                 return error("unexpected authenticated peer");
             }
             let transport = TransportInfo {
+                business_reply: None,
                 address_discovery: None,
                 recoveries: 0, probe_attempts: 0,
                 mode: self.mode(),
@@ -726,7 +784,11 @@ impl DirectEndpoint {
     ) -> Result<(Connection, Arc<Outbound>)> {
         let mut bind = self.addresses().first().copied().ok_or("endpoint closed")?;
         bind.set_port(0);
-        let config = NetworkConfig::default();
+        let config = if self.config.platform_network_changes() {
+            NetworkConfig::default().with_platform_network_changes()
+        } else {
+            NetworkConfig::default()
+        };
         self.isolate_with_bind(hint, alpn, Address::Ip(bind), &config)
             .await
     }
@@ -736,8 +798,14 @@ impl DirectEndpoint {
         hint: EndpointAddr,
         alpn: &'static [u8],
     ) -> Result<(Connection, Arc<Outbound>)> {
+        if self.config.native_automatic() {
+            return error("native auto retains its single Relay registration");
+        }
         let bind = match self.bind {
             Address::Relay => Address::Relay,
+            Address::NativeAuto => {
+                return error("native auto retains its single Relay registration");
+            }
             Address::Ip(mut bind) => {
                 bind.set_port(0);
                 Address::Ip(bind)
@@ -770,6 +838,7 @@ impl DirectEndpoint {
         }
         let hints = MemoryLookup::default();
         hints.set_endpoint_info(hint.clone());
+        let events = network_events::subscribe(config.platform_network_changes());
         let endpoint = build_with_until(
             self.endpoint.secret_key().clone(),
             bind,
@@ -780,6 +849,7 @@ impl DirectEndpoint {
         )
         .await?;
         let owner = Arc::new(Outbound {
+            _network_events: network_events::attach(&endpoint, events),
             endpoint,
             permit: std::sync::Mutex::new(Some(permit)),
         });
@@ -821,6 +891,9 @@ impl DirectEndpoint {
     }
 
     pub async fn close(&self) {
+        if let Some(events) = &self._network_events {
+            events.stop();
+        }
         // Registration rechecks this flag under the same registry lock. A carrier
         // created concurrently is either in this snapshot or closes on drop.
         self.closed.store(true, Ordering::Release);
@@ -890,9 +963,11 @@ async fn build_with_until(
         })
         .clear_address_lookup()
         .address_lookup(hints)
-        .clear_ip_transports()
         .relay_mode(RelayMode::Disabled)
         .transport_config(transport);
+    if !config.native_automatic() {
+        builder = builder.clear_ip_transports();
+    }
     if let Some(map) = config.relay_map() {
         builder = builder
             .relay_mode(RelayMode::Custom(map))
@@ -915,6 +990,12 @@ async fn build_with_until(
         let sockets = endpoint.bound_sockets();
         let bound_correctly = match bind {
             Address::Relay => sockets.is_empty(),
+            Address::NativeAuto => {
+                !sockets.is_empty()
+                    && sockets
+                        .iter()
+                        .all(|socket| socket.ip().is_unspecified() && socket.port() != 0)
+            }
             Address::Ip(bind) => {
                 !sockets.is_empty() && sockets.iter().all(|socket| socket.ip() == bind.ip())
             }
@@ -923,8 +1004,8 @@ async fn build_with_until(
             close_failed(endpoint);
             return error("network ready bound an unexpected IP transport");
         }
-        // Auto has a usable explicit IP socket already. Optional Relay failure
-        // cannot turn private direct connectivity into a registration dependency.
+        // Automatic modes have usable IP sockets already. Optional Relay failure
+        // cannot turn native/private direct connectivity into a registration dependency.
         if config.automatic() {
             return Ok(endpoint);
         }
@@ -1030,8 +1111,26 @@ mod tests {
         let config = NetworkConfig::load(&path)?;
         assert_eq!(config.mode(), "auto_direct_relay");
         assert!(config.check_address(Address::Relay).is_err());
-        let caller_id = PrivateStore::initialize(&directory.path().join("caller"))?.identity()?;
-        let server_id = PrivateStore::initialize(&directory.path().join("server"))?.identity()?;
+        automatic_direct_roundtrip(directory.path(), config).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn public_automatic_mode_dials_real_ip_without_waiting_for_relay() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let unused = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let config =
+            NetworkConfig::public_auto_direct_relay(&format!("https://{}/", unused.local_addr()?))?;
+        automatic_direct_roundtrip(directory.path(), config).await
+    }
+
+    // Reuse the same real iroh handshake, data roundtrip and original 1s gate
+    // for provisioned and explicit public automatic policies.
+    async fn automatic_direct_roundtrip(
+        directory: &std::path::Path,
+        config: NetworkConfig,
+    ) -> Result<()> {
+        let caller_id = PrivateStore::initialize(&directory.join("caller"))?.identity()?;
+        let server_id = PrivateStore::initialize(&directory.join("server"))?.identity()?;
         let started = tokio::time::Instant::now();
         let server = Arc::new(
             DirectEndpoint::bind_with(
@@ -1310,6 +1409,7 @@ mod tests {
                 connection,
                 _owner: Some(owner),
                 transport: TransportInfo {
+                    business_reply: None,
                     address_discovery: None,
                     recoveries: 0,
                     probe_attempts: 0,

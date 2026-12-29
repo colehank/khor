@@ -8,6 +8,7 @@ _Static_assert(KHOR_TRANSPORT_VERSION == 1, "Unknown mobile transport ABI");
 
 JNIEXPORT jlong API(epoch)(ARGS) { return (jlong)khor_transport_task_epoch(); }
 JNIEXPORT void API(invalidate)(ARGS) { khor_transport_task_reset(); }
+JNIEXPORT void API(networkChanged)(ARGS) { khor_transport_network_changed(); }
 JNIEXPORT jint API(release)(ARGS, jlong handle) { return khor_transport_close(handle); }
 
 // One blocking operation on a serialized executor. All lengths, page numbers,

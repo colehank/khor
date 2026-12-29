@@ -473,3 +473,32 @@ copy only the latest `Tests/RemoteTests.swift` from this branch into it before
 running `remote-test`. The latest test freezes its read counter inside the
 Receipt gate, avoiding an unrelated idle-read race while installing the gate.
 Keep product RemoteTransport.swift at the old revision for that negative control.
+
+
+### Explicit automatic Direct/Relay choice
+
+The existing connection chooser now also offers **自动直连与中继**. On a fresh
+pairing or a local change of a paired device's connection, it asks only for the
+execution device ID and a chosen HTTPS relay origin. The mode is local and
+in-memory; invitations, Task locators and persisted Selection data cannot enable
+it. The original fixed-address **直连**, strict **公共中继**, and existing private
+network configuration path retain their meaning. The execution device still
+checks pairing, grants and the original Task/terminal binding.
+
+Directory/approval, Task and terminal launches carry the explicit
+`native_auto_direct_relay` mode together. Mode changes use the existing page,
+lifecycle and transport retirement fences; no unknown input is replayed. The
+selected policy is not an observation of the selected network path. See the
+[shared real acceptance checklist](../../../tests/mobile/NODEID_AUTO.md) for
+source controls, authorized build-host entry points, two-platform real-device
+steps and the remaining native recovery/interface limitations.
+
+
+### Native system-network hints
+
+Foreground platform callbacks now notify existing opted-in iroh transports through
+the metadata-free `khor_transport_network_changed()` bridge. No business request,
+connection, permission or route policy is created by that signal. See the
+[mobile G4/G6/G7 subset and real roaming checklist](../../../tests/mobile/ROAMING.md) for source evidence,
+callback/cleanup controls, build-host commands and the real-device gaps. This is
+not a claim that physical 5G/Wi-Fi, IPv4/IPv6 or VPN acceptance has already passed.

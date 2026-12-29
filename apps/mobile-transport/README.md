@@ -174,3 +174,149 @@ withdrawal, immutable route selection, result lookup after losing a reply,
 explicit artifact access and viewer write refusal. It runs the complete
 response and a mid-body disconnect separately, expecting exactly one GET
 in each case and no artifact for the interrupted operation.
+
+
+### Explicit public automatic mode (shared core)
+
+The existing public-relay launch remains strict relay-only when
+`public_relay_mode` is absent. A local administrator may explicitly supply
+`"public_relay_mode":"auto_direct_relay"` beside `public_relay`, with
+`network:false` and explicit numeric `IP:port` strings for both `selection.bind`
+and `selection.hint`. Directory Preview/Catalog/Review accept the same top-level
+choice and numeric bind/hint. The bind may use port zero; the remote hint must
+have a valid nonzero port. Endpoint validation still requires unicast IPs.
+`relay`, invalid address text and wildcard binding are never converted to auto.
+An explicit `"relay_only"` choice accepts only the original two `relay` addresses.
+The public origin retains the shared credential-free HTTPS origin validation.
+There is no implicit origin, auxiliary credential/root loading or public address
+lookup. These options come only from the local native administrator, never from
+an enrollment/pairing payload or remote catalog.
+
+Any existing `network.json` blocks both public options, including an identical
+origin/mode. Importing a private file retains its original mode, roots and
+credentials; it does not opt in to public automatic mode. Supplying a mode
+without a public origin is rejected. Requests without either new option retain
+the old default. The additive JSON field does not change any C structure or ABI.
+Task idle reuse compares the existing complete configuration and selection;
+that comparison now also distinguishes public-origin choice from local-file
+provisioning. Different origin, mode, credentials, roots, source, store or
+selection cannot inherit the previous idle carrier.
+
+This composes the existing iroh automatic policy and its Direct/Relay candidates.
+An IP hint is a candidate, never evidence of the selected path; successful
+business responses and actual path observations remain the evidence. There is
+no retry of Input or other uncertain side effects. The same grants, writer
+fence, receipt lookup and terminal recovery checks remain in force.
+
+No new activity trigger is added. `MobilePeer` Read/Receipt and idle renewal use
+passive actions. Existing `TerminalClient::input_next` already marks its
+WriteReady/Input sequence as foreground within the same original five-second
+budget. Authorized successful activity may request the existing device-shared
+10-second-rate, at-most-750ms native candidate round without delaying the reply.
+Native UI lifecycle guards stop new input dispatch and suspend the link; an
+already dispatched input may finish after the UI backgrounds, because the Rust
+operation has no instantaneous lifecycle token. This increment neither extends
+that existing behavior nor treats periodic reads as user activity.
+
+On an authorized build host (not this source-only checkout):
+
+```sh
+cargo test --locked --offline -p khor-network --features p2p --lib p2p::policy::qad_tests
+cargo test --locked --offline -p khor-network --features p2p --lib automatic_direct
+cargo test --locked --offline -p khor-network --features p2p --lib public_automatic_mode_dials_real_ip_without_waiting_for_relay
+cargo test --locked --offline -p khor-network --features p2p --lib p2p::recovery_tests
+cargo test --locked --offline -p khor-mobile-transport --features p2p --lib
+```
+
+The public automatic dial test reuses the original real iroh handshake, exact
+business-byte echo, actual selected-IP assertion and one-second bound with an
+unavailable loopback HTTPS relay. It does not claim a public service or mobile
+handoff has been tested. The existing private automatic fixture checks actual
+local relay/recovery behavior and strict relay-only negative controls. Policy
+controls cover identical public/imported settings, same-source reuse, origin and
+mode separation, default behavior, imported modes and invalid origins/addresses.
+These Rust tests have been added but are not compiled or run in MacLab.
+
+### Explicit native-auto: paired NodeID and one chosen Relay
+
+The next shared-core option is now implemented, without native UI wiring:
+`"public_relay_mode":"native_auto_direct_relay"`, the same explicit HTTPS
+`public_relay` origin and `network:false`, with both `selection.bind` and
+`selection.hint` exactly `"native-auto"`. Directory network actions use the same
+choice. The selected paired `node` remains the sole target identity. No target
+IP or local interface address is entered. `relay`, numeric addresses, missing
+origin/mode, mixed addresses and existing `network.json` cannot silently become
+native-auto. Importing `native_auto_direct_relay` in a private configuration file
+is rejected. Existing default, strict relay-only and explicit-IP automatic
+modes retain their original meanings and socket restrictions.
+
+`NetworkConfig::public_native_auto_direct_relay` and `Address::NativeAuto` are
+the Rust entry points. The policy includes this binding choice and authorization
+source in existing cache equality. It composes iroh's Minimal preset and native
+default IPv4/IPv6 transports under OS interface/routing selection. Only this
+explicit choice retains the wildcard UDP sockets; no app-level interface scan,
+custom NAT traversal or wildcard reinterpretation of the old modes is added.
+`clear_address_lookup` and MemoryLookup remain, with exactly one user-chosen
+Custom RelayMap. Initial `EndpointAddr` contains only NodeID and that relay.
+Direct candidates are exchanged by authenticated native iroh, not invented from
+policy or treated as selected-path proof. Neither N0's defaults nor public DNS
+address discovery is enabled. The execution host still independently checks
+pairing, scope, grants and the exact terminal/Task binding before business I/O.
+
+Native-auto recovery closes the failed QUIC connection within the original
+budget and reuses the original Endpoint and Relay registration. It never wraps
+that shared Endpoint in `Outbound` (whose Drop would close sibling connections),
+and never creates a second registration with the same identity. The old
+strict/explicit-IP isolated-carrier recovery remains unchanged. There is no
+new retry of Input, background trigger, deadline extension or persistent backup.
+
+A local real iroh-relay fixture verifies NodeID+Relay-only contact and business
+bytes, a native IP candidate becoming available, strict-remote relay-only
+business delivery, mismatched IDs/address policies, and recovery while a live
+sibling ALPN stream continues. The registration callback must remain at its
+original two registrations, dropping the old lease must preserve the sibling,
+and no isolated carrier may appear. The HTTP-loopback native policy factory is
+compiled only inside Unix tests; production entry points still require HTTPS.
+No public relay endpoint is contacted by these automated tests.
+
+```sh
+cargo test --locked --offline -p khor-network --features p2p --lib native_
+cargo test --locked --offline -p khor-network --features p2p --lib p2p::policy::qad_tests
+cargo test --locked --offline -p khor-network --features peer-relay --lib
+cargo test --locked --offline -p khor-mobile-transport --features p2p --lib
+```
+
+Tests are added but not run in the source-only MacLab checkout. Actual mobile
+Wi-Fi/cellular/VPN/interface changes and IPv4-only/IPv6-only/NAT combinations
+remain real-device acceptance items. The local candidate test does not promise
+that IP must outrank a better Relay; actual path selection belongs to iroh.
+Multiple business views using the same NodeID+ALPN can share a QUIC connection;
+closing that failed carrier affects all such views. The independent-ALPN
+sibling test does not promise zero interruption to views sharing the failed
+carrier. If the primary Endpoint's own relay registration/path state remains
+unusable, native-auto relies on native iroh repair and otherwise fails within
+the original deadline; it does not allocate an alternate registered endpoint.
+An explicitly invalidated native route cannot clear its stale marker through a
+possibly reused dial: it is refused until the original connection's recovery
+closes/rebuilds that carrier (or the caller explicitly rebuilds the whole
+endpoint). This is a deliberate bounded limitation, not permission to create a
+second registration. Unknown writes still require original-number receipt
+lookup, never replay.
+
+
+This native-auto increment is scoped to the mobile client composition. Host
+server-side delegation publication still derives explicit hints from bound
+sockets except in strict relay-only mode. It must not publish a native wildcard
+socket as a routable hint. Supporting native-auto as a delegation provider needs
+an independently reviewed typed hint/second-leg change; this client increment
+neither changes that Host path nor claims it is supported.
+
+
+### Native system-network hints
+
+Foreground platform callbacks now notify existing opted-in iroh transports through
+the metadata-free `khor_transport_network_changed()` bridge. No business request,
+connection, permission or route policy is created by that signal. See the
+[mobile G4/G6/G7 subset and real roaming checklist](../../tests/mobile/ROAMING.md) for source evidence,
+callback/cleanup controls, build-host commands and the real-device gaps. This is
+not a claim that physical 5G/Wi-Fi, IPv4/IPv6 or VPN acceptance has already passed.

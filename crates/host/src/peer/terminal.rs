@@ -1,5 +1,6 @@
 //! Narrow authenticated gateway to an existing P1 PTY. No remote control-plane forwarding.
 use super::*;
+mod business_evidence;
 #[cfg(feature = "peer-relay")]
 mod fallback;
 mod lease;
@@ -563,6 +564,9 @@ impl PeerHost {
                 write_epoch: None,
                 phase: "connected",
                 lease: Mutex::new(None),
+                business_evidence: Mutex::new(None),
+                business_generation: 0,
+                business_completed: std::sync::atomic::AtomicU64::new(0),
             })
         })
         .await
@@ -589,6 +593,9 @@ impl PeerHost {
             write_epoch: None,
             phase: "connected",
             lease: Mutex::new(None),
+            business_evidence: Mutex::new(None),
+            business_generation: 0,
+            business_completed: std::sync::atomic::AtomicU64::new(0),
         })
     }
     pub(super) async fn serve_terminal_connection(
@@ -1551,6 +1558,9 @@ pub struct TerminalClient {
     write_epoch: Option<String>,
     phase: &'static str,
     lease: Mutex<Option<lease::Client>>,
+    business_evidence: Mutex<Option<business_evidence::Sample>>,
+    business_generation: u64,
+    business_completed: std::sync::atomic::AtomicU64,
 }
 impl TerminalClient {
     pub fn failure_context(&self) -> Option<Value> {
@@ -1605,7 +1615,13 @@ impl TerminalClient {
         Ok(reply.ok)
     }
     pub fn diagnostics(&self) -> khor_network::p2p::TransportInfo {
-        self.connection.diagnostics()
+        let mut diagnostics = self.connection.diagnostics();
+        diagnostics.business_reply = self
+            .business_evidence
+            .lock()
+            .ok()
+            .and_then(|sample| sample.as_ref().and_then(|sample| sample.info(self)));
+        diagnostics
     }
     pub fn route_evidence(&self) -> khor_network::p2p::RouteEvidence {
         self.connection.route_evidence()
@@ -1865,6 +1881,10 @@ impl TerminalClient {
         let next = self.connection.redial_until(deadline.into()).await?;
         self.host.authorize(next.remote_id()).await?;
         self.connection = next;
+        self.business_generation = self.business_generation.saturating_add(1);
+        if let Ok(mut sample) = self.business_evidence.lock() {
+            *sample = None;
+        }
         let restored = self.restore_bound_view(&binding, deadline).await?;
         if !restored.ok {
             return Ok(restored);
@@ -1979,8 +1999,17 @@ impl TerminalClient {
         observer: Option<&khor_network::p2p::RecoveryObserver>,
         handoff_on_stall: bool,
     ) -> Result<Reply> {
-        let started = Instant::now();
-        tokio::time::timeout_at(deadline.into(), async {
+        let started = business_evidence::start();
+        // Dropped/cancelled futures cannot leave the previous reply looking
+        // like evidence for the in-flight operation.
+        if let Ok(mut sample) = self.business_evidence.lock() {
+            *sample = None;
+        }
+        let operation = business_evidence::operation(&request.action);
+        let sample_scope = request.scope.clone();
+        let sample_grant = request.grant.clone();
+        let sample_epoch = self.write_epoch.clone();
+        let result: Result<Reply> = match tokio::time::timeout_at(deadline.into(), async {
             self.connection.check_policy()?;
             let peer = self.connection.remote_id();
             local::qa_input_trace!(trace_operation(&request.action), ClientAuthorizeBegin);
@@ -2056,7 +2085,31 @@ impl TerminalClient {
             }
             Ok(reply)
         })
-        .await?
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => Err(error.into()),
+        };
+        if let Ok(mut sample) = self.business_evidence.lock() {
+            *sample = match (&result, operation) {
+                (Ok(reply), Some(operation)) if reply.ok => {
+                    self.business_completed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    Some(business_evidence::Sample {
+                        scope: sample_scope,
+                        grant: sample_grant,
+                        epoch: sample_epoch,
+                        connection: self.connection.stable_id(),
+                        generation: self.business_generation,
+                        operation,
+                        started,
+                        completed: Instant::now(),
+                    })
+                }
+                _ => None,
+            };
+        }
+        result
     }
     pub fn close(&self) {
         self.connection
@@ -2248,6 +2301,92 @@ mod tests {
             .await
             .unwrap()
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn business_reply_evidence_is_measured_scoped_and_never_an_ack_or_path_sample() {
+        let lab = Lab::new().await;
+        // Actual authenticated QUIC/Host/terminal authorization; only the final
+        // private Node is a typed two-Read backend, using the existing lab seam.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node = local::Endpoint {
+            version: 1,
+            port: listener.local_addr().unwrap().port(),
+            cookie: local::token().unwrap(),
+            generation: "business-node".into(),
+            pid: 1,
+        };
+        local::save(&lab.runtime.join("node.json"), &node).unwrap();
+        let backend = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let request: local::Request = local::receive(&mut socket).unwrap();
+                local::authorize(&request, &node).unwrap();
+                assert!(
+                    matches!(request.op, local::Op::Read { session, .. } if session == "alpha")
+                );
+                std::thread::sleep(Duration::from_millis(120));
+                local::send(
+                    &mut socket,
+                    &local::Reply::yes(local::Output {
+                        start: 0,
+                        next: 1,
+                        bytes: vec![65],
+                        gap: false,
+                        exited: false,
+                        input_ready: None,
+                    }),
+                )
+                .unwrap();
+            }
+        });
+        let mut client = lab.client().await;
+        assert!(
+            client
+                .attach(scope("alpha"), false, false)
+                .await
+                .unwrap()
+                .ok
+        );
+        assert!(client.diagnostics().business_reply.is_none());
+        let mut previous_completion = None;
+        for sequence in 1..=2 {
+            assert!(client.act(Action::Read { cursor: 0 }).await.unwrap().ok);
+            let first = client.diagnostics().business_reply.unwrap();
+            assert_eq!(first.operation, "read");
+            assert_eq!(first.completed_sample, sequence);
+            assert!(first.completed_us.saturating_sub(first.request_started_us) >= 120_000);
+            // A reply finishing after a marker is insufficient when its request
+            // started earlier. The exported issue time preserves this negative.
+            let marker_during_request = first.request_started_us + 1;
+            assert!(first.completed_us > marker_during_request);
+            assert!(first.request_started_us < marker_during_request);
+            if let Some(observation) = previous_completion {
+                assert!(first.request_started_us >= observation);
+            }
+            previous_completion = Some(first.observed_at_us);
+            let repeated = client.diagnostics().business_reply.unwrap();
+            assert_eq!(first.completed_sample, repeated.completed_sample);
+            assert_eq!(first.completed_us, repeated.completed_us);
+            let exported = serde_json::to_value(&repeated).unwrap();
+            for forbidden in [
+                "rtt", "ack", "path", "grant", "subject", "session", "cookie",
+            ] {
+                assert!(!exported.as_object().unwrap().contains_key(forbidden));
+            }
+        }
+        backend.join().unwrap();
+        let saved_scope = client.scope.clone();
+        client.scope = Some(scope("beta"));
+        assert!(client.diagnostics().business_reply.is_none());
+        client.scope = saved_scope;
+        lab.owner.set_pair(lab.caller.id, false).unwrap();
+        let denied = client.act(Action::Read { cursor: 0 }).await;
+        assert!(!matches!(denied, Ok(ref reply) if reply.ok));
+        assert!(client.diagnostics().business_reply.is_none());
+        client.close();
+        assert!(client.diagnostics().business_reply.is_none());
+        lab.finish().await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn renewal_is_bound_to_an_existing_current_view_and_never_steals_a_writer() {
         let lab = Lab::new().await;

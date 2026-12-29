@@ -14,10 +14,15 @@ import org.json.JSONObject;
 final class MobileTask {
     private final SharedPreferences journal;
     final JSONObject selected;
-    final String publicRelay;
+    final String publicRelay, publicRelayMode;
     private static final String KEY = "task-locators-v1";
 
     MobileTask(SharedPreferences journal, JSONObject selection, String publicRelay) {
+        this(journal, selection, publicRelay, null);
+    }
+
+    MobileTask(SharedPreferences journal, JSONObject selection, String publicRelay, String publicRelayMode) {
+        this.publicRelayMode = publicRelayMode;
         this.publicRelay = publicRelay;
         this.journal = journal;
         this.selected = selection;
@@ -120,13 +125,13 @@ final class MobileTask {
 
     State create(MobileClient client, long epoch, String goal) throws Exception {
         require(!goal.isEmpty() && goal.getBytes(StandardCharsets.UTF_8).length <= 512);
-        String store = client.task(selected, epoch, fields("op", "info"), publicRelay).getString("store");
+        String store = client.task(selected, epoch, fields("op", "info"), publicRelay, publicRelayMode).getString("store");
         JSONObject row = entry(goal, store);
         // Persist a unique request before sending. Even a lost reply can only
         // lead to Lookup, never another Submit under this request.
         save(row);
         JSONObject action = fields("op", "submit", "goal", goal, "store", store, "request", row.getString("request"));
-        State result = new State(selected, row, client.task(selected, epoch, action, publicRelay));
+        State result = new State(selected, row, client.task(selected, epoch, action, publicRelay, publicRelayMode));
         save(row);
         return result;
     }
@@ -150,7 +155,7 @@ final class MobileTask {
         JSONObject action = lookup
                 ? fields("op", "lookup", "store", row.getString("store"), "request", row.getString("request"))
                 : fields("op", "inspect", "task", row.getJSONObject("ref"));
-        State result = new State(selected, row, client.task(selected, epoch, action, publicRelay));
+        State result = new State(selected, row, client.task(selected, epoch, action, publicRelay, publicRelayMode));
         if (lookup) save(row);
         return result;
     }
@@ -158,7 +163,7 @@ final class MobileTask {
     State bind(MobileClient client, long epoch, State before) throws Exception {
         require(selected.getBoolean("write") && !before.denied && before.binding == null);
         JSONObject action = fields("op", "bind", "task", before.ref, "revision", before.revision);
-        State result = new State(selected, new JSONObject(before.locator.toString()), client.task(selected, epoch, action, publicRelay));
+        State result = new State(selected, new JSONObject(before.locator.toString()), client.task(selected, epoch, action, publicRelay, publicRelayMode));
         require(result.binding != null && before.revision == result.revision);
         return result;
     }

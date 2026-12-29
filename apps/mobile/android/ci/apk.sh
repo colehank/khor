@@ -12,6 +12,8 @@ package_apk() (
     if [[ "$suite" == app ]]; then
         bash "$android/ci/clipboard.sh" "$target/ownership-tests"
         bash "$android/ci/input_flow.sh" "$target/input-flow-tests"
+        bash "$android/ci/connection_choice.sh" "$target/connection-choice-tests"
+        bash "$android/ci/network_change.sh" "$target/network-change-tests"
     fi
     manifest="$android/$suite/AndroidManifest.xml"
     mkdir -p "$classes"

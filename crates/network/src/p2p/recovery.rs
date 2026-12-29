@@ -877,22 +877,26 @@ impl OpenedConnection {
                 connection.close(1u32.into(), b"route generation superseded");
                 return error("route generation superseded during recovery");
             }
-            state.isolated = Some(owner.clone());
+            state.isolated = owner.clone();
             state.changed = false;
-            let local_addresses = owner.endpoint.bound_sockets();
+            let local_addresses = owner
+                .as_ref()
+                .map_or(&recovery.endpoint, |o| &o.endpoint)
+                .bound_sockets();
             Ok(Self {
                 delivery_progress: AtomicU64::new(0),
                 connection,
-                _owner: Some(owner),
                 transport: TransportInfo {
+                    business_reply: None,
                     address_discovery: None,
-                    isolated: true,
+                    isolated: owner.is_some(),
                     local_addresses,
                     mode: self.config.mode(),
                     paths: vec![],
                     recoveries: self.transport.recoveries.saturating_add(1),
                     probe_attempts: 0,
                 },
+                _owner: owner,
                 config: self.config.clone(),
                 recovery: Some(recovery.clone()),
             })
@@ -907,7 +911,16 @@ impl Recovery {
         route: Address,
         config: &NetworkConfig,
         deadline: tokio::time::Instant,
-    ) -> Result<(Connection, Arc<Outbound>)> {
+    ) -> Result<(Connection, Option<Arc<Outbound>>)> {
+        if config.native_automatic() {
+            config.check_address(route)?;
+            // The failed QUIC connection was closed above. Reuse the native
+            // endpoint/registration so sibling peers and ALPNs retain theirs.
+            let hint = EndpointAddr::new(peer)
+                .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone());
+            let connection = connect_native(&self.endpoint, hint, self.alpn, config).await?;
+            return Ok((connection, None));
+        }
         let permit = self
             .isolation_slots
             .clone()
@@ -915,12 +928,16 @@ impl Recovery {
             .map_err(|_| std::io::Error::other("fresh recovery carrier capacity reached"))?;
         let bind = match self.bind {
             Address::Relay => Address::Relay,
+            Address::NativeAuto => {
+                return error("native auto cannot allocate a fresh Relay endpoint");
+            }
             Address::Ip(mut bind) => {
                 bind.set_port(0);
                 Address::Ip(bind)
             }
         };
         let hint = match route {
+            Address::NativeAuto => return error("native auto policy mismatch"),
             Address::Relay => EndpointAddr::new(peer)
                 .with_relay_url(config.relay_url().ok_or("relay not configured")?.clone()),
             Address::Ip(address) => {
@@ -934,6 +951,7 @@ impl Recovery {
         };
         let hints = MemoryLookup::default();
         hints.set_endpoint_info(hint.clone());
+        let events = super::network_events::subscribe(config.platform_network_changes());
         let endpoint = build_with_until(
             self.endpoint.secret_key().clone(),
             bind,
@@ -944,11 +962,12 @@ impl Recovery {
         )
         .await?;
         let owner = Arc::new(Outbound {
+            _network_events: super::network_events::attach(&endpoint, events),
             endpoint,
             permit: std::sync::Mutex::new(Some(permit)),
         });
         let connection = connect_native(&owner.endpoint, hint, self.alpn, config).await?;
-        Ok((connection, owner))
+        Ok((connection, Some(owner)))
     }
 
     async fn probe(

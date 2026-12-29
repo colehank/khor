@@ -91,7 +91,14 @@ echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 [[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
 adb shell cat /proc/meminfo | awk '/^MemTotal:/ && $2 ~ /^[0-9]+$/ { print "AVD RAM target=3072 MiB, guest KiB=" $2 }'
 python3 "$android/ci/boot_guard_test.py"
+python3 "$android/ci/system_ime_test.py"
 source apps/mobile/android/ci/probe.sh
+# Independent opt-in system-keyboard gate; never substitutes for the Probe.
+case "${KHOR_SYSTEM_IME_QA:-0}" in
+    0) ;;
+    1) timeout 2m python3 "$android/ci/system_ime.py" --serial "$ANDROID_SERIAL" --apk "$apk" ;;
+    *) die "KHOR_SYSTEM_IME_QA must be 0 or 1" ;;
+esac
 timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"
 timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk"
 

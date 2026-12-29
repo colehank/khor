@@ -255,3 +255,171 @@ binding changes, withdrawal and eight-write fairness. Full hosted API 36/16KiB
 Probe and authenticated remote/workbench acceptance remain required; the pure
 queue regression does not replace real lifecycle, input or remote authorization
 checks. These JDK/SDK builds are not run in the source-only MacLab checkout.
+
+
+### Explicit automatic Direct/Relay choice
+
+The existing connection chooser now also offers **自动直连与中继**. On a fresh
+pairing or a local change of a paired device's connection, it asks only for the
+execution device ID and a chosen HTTPS relay origin. The mode is local and
+in-memory; invitations, Task locators and persisted Selection data cannot enable
+it. The original fixed-address **直连**, strict **公共中继**, and existing private
+network configuration path retain their meaning. The execution device still
+checks pairing, grants and the original Task/terminal binding.
+
+Directory/approval, Task and terminal launches carry the explicit
+`native_auto_direct_relay` mode together. Mode changes use the existing page,
+lifecycle and transport retirement fences; no unknown input is replayed. The
+selected policy is not an observation of the selected network path. See the
+[shared real acceptance checklist](../../../tests/mobile/NODEID_AUTO.md) for
+source controls, authorized build-host entry points, two-platform real-device
+steps and the remaining native recovery/interface limitations.
+## Opt-in real system keyboard and warm return
+
+The ordinary native Probe calls `setComposingText`/`commitText` directly; its
+Chinese composition is a synthetic InputConnection regression. The workbench
+uses ADB text/key injection for its commands, and system paste for clipboard
+ownership. Neither establishes real keyboard candidate selection. Their existing
+assertions remain required and their success is not a Pinyin IME result.
+
+An independent, test-only `SystemImeActivity` now receives input through the
+**unchanged production TerminalView**. It never calls an input connection,
+prefills an editor or reads the clipboard. A single real editor tap requests the
+system keyboard through the View's normal touch path. The gate requires the
+focused Activity/View, active accepting InputMethodManager connection, visible
+IME insets, the current system IME and its interactive accessibility key nodes.
+Only taps on those nodes produce `a`, `b`, then space. English key descriptions
+`a`, `b`, and `space`/`spacebar`/a literal space are supported; localized or
+language-only space descriptions fail rather than being guessed. The in-app sink checks exact
+bytes and rejects extra input; report files contain counters/booleans only, not
+text. Expected bytes are comparison fixtures, never injected into the View.
+The gate then sends one HOME, requires real onStop, returns to the same Activity
+and explicitly restores read-only access. Tapping that returned View must not
+open input or produce another commit.
+
+Run only on the existing disposable hosted API 36/16KiB AVD, explicitly selected
+by serial. Physical devices, multiple attached devices, non-emulator serials,
+non-system IMEs and absent/ambiguous key nodes fail. There is no fallback to
+`input text`, guessed keyboard coordinates, paste, direct commit or synthetic
+composition. No keyboard is installed or selected, no system setting is changed,
+and no network service is used by the harness. Hierarchies are kept in memory
+and removed from the owned temporary path; unrelated UI/IME names are not logged.
+The script never sends touches to a physical device.
+
+```sh
+python3 apps/mobile/android/ci/system_ime_test.py
+# On the authorized hosted runner, while its isolated emulator is still booted:
+python3 apps/mobile/android/ci/system_ime.py --serial emulator-5554 --apk /absolute/owned/probe.apk
+# Or independently opt in during the existing emulator acceptance script:
+KHOR_SYSTEM_IME_QA=1 bash apps/mobile/android/ci/emulator.sh
+```
+
+The APK must be built from this source; the new Activity exists only in `test/`
+and has no network permission. This source-only checkout does not build or run
+an AVD. The parser controls issue no device commands and do not count as IME
+acceptance. The existing rebuild Android hosted workflow explicitly enables
+`KHOR_SYSTEM_IME_QA: '1'`, including its same-repository PR acceptance. Its
+permissions, triggers, timeout, runner policy and original native/remote/workbench
+checks remain unchanged. This gate never substitutes for those checks. Some system keyboards expose no interactive
+key nodes to UIAutomator, or remain hidden with a hardware keyboard; those cases
+remain failed/manual-required rather than being silently skipped or reconfigured.
+
+The report's scope is **system-latin-input-only**. `candidate_selection` and
+`pinyin` remain `manual_required`, even when the Latin gate passes. The terminal's
+normal NO_SUGGESTIONS flag stays intact. Before-separator byte counts do not prove
+preedit/candidate handling. Real Pinyin must still be tested by a person on a
+separately authorized environment that already has its system Pinyin IME: type a
+syllable, observe/change an actual candidate, verify no premature terminal input,
+select/commit once, and test HOME/return while composition is still uncommitted.
+Record the actual candidate UI and exact-once result separately using synthetic
+session data. Existing synthetic Chinese tests, Latin key taps, pasted Chinese
+text and prefilled strings cannot satisfy that requirement.
+
+API 36 multi-window reachability is intentional: AOSP Android 16's
+[DumpCommand](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/cmds/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java)
+implements `dump --windows` using `FLAG_RETRIEVE_INTERACTIVE_WINDOWS` and
+`getWindowsOnAllDisplays()`. Plain `dump` only queries the active window, so it
+cannot establish absence of a separate IME window. The all-window XML exists
+briefly only in this newly created, synthetic-data hosted AVD, is size bounded
+when read, and is removed even on parse/selection failure. Selectors receive only
+this test package and the selected, verified preinstalled IME package. Neither XML
+nor other window information is printed or saved as an artifact.
+
+AOSP LatinIME's
+[KeyboardAccessibilityNodeProvider](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/refs/heads/main/java/src/com/android/inputmethod/accessibility/KeyboardAccessibilityNodeProvider.java)
+exposes virtual `com.android.inputmethod.keyboard.Key` nodes with exact key hit
+boxes, descriptions and `ACTION_CLICK`, without setting `clickable=true`.
+The selector accepts this precise provider class within the verified current
+system IME; all other keys must be clickable. No accessibility service or touch
+exploration setting is enabled. An image with different inaccessible keys still
+fails and needs inspection; these source facts do not claim the hosted image has
+already passed the real keyboard gate.
+
+Failures contain fixed stage/label pairs only. Labels distinguish window-query
+timeout/unavailability/empty XML, missing IME window, missing virtual keys,
+unsupported description, ambiguity, disabled/bad-bounds keys, Activity focus,
+inactive/nonaccepting/hidden IME connection, changed IME ownership, ADB permission,
+exact submission, actual stop and read-only return. Unexpected errors report only
+`harness-error`; raw exceptions, keyboard descriptions, window names and terminal
+text are excluded. The private Activity report is atomically replaced so polling
+cannot observe a half-written report. Missing evidence remains a nonzero exit.
+
+LatinIME also creates its keyboard accessibility delegate conditionally when
+laying out the keyboard with accessibility enabled. A short-lived dump connection
+may therefore expose no virtual keys on some image builds even with `--windows`.
+This revision observes and fails that case; it does not change system settings,
+restart the IME or claim universal virtual-key reachability. If the hosted image
+reports this failure, the next controlled experiment needs a separate test-only
+UiAutomation connection established before showing the keyboard and held for the
+input sequence, independently of the Activity under test.
+
+
+The real-IME gate additionally verifies the emulator's console name is exactly
+`KhorIsolated` and its `ANDROID_AVD_HOME` is the current hosted
+`RUNNER_TEMP/khor-android.*/avd` tree. The target test package must be absent
+before installation. A failed or unconfirmed install never grants cleanup
+ownership: it cannot force-stop or uninstall a pre-existing package. Only a
+confirmed `Success` installation enters the owned cleanup scope, on both success
+and test failure. Cleanup failure prevents a green result. Missing evidence
+including an ambiguous install is a failure, not a reason to remove a package.
+These refusal/cleanup controls use synthetic callbacks and issue no ADB commands.
+
+The packaging chain remains `apk.sh`'s test-suite Java glob (including
+`SystemImeActivity` and `ProbeLaunch`), D8's package class glob, and the test-only
+manifest's exact Activity. `ProbeLaunch.write` writes ASCII private reports;
+this Activity's fixed ASCII stages/counters are atomically renamed into its
+separate JSON report. It does not use the helper's small process-marker reader.
+The existing native Probe installs and uninstalls the same test package before
+the real-IME gate independently checks absence and installs its owned copy.
+Actual compilation, launch and IME node accessibility still require the hosted
+SDK/AVD run; source inspection and parser controls cannot establish those facts.
+
+Latin `a`/`b`/space establishes that the focused production View opens a visible,
+active system IME connection, real uniquely identified system key taps produce
+exactly the expected sink bytes, HOME reaches a real stop, and the same Activity
+returns with read-only input blocked. It does **not** establish a candidate was
+shown or selected, a preedit was withheld, a Pinyin composition was correct,
+remote network/PTY delivery, or text behavior on another keyboard/image. The
+read-only return is an explicit local fixture decision, not a simulated remote
+revocation result. Existing remote, authorization and synthetic-composition tests
+remain independently required.
+
+Each real-IME phase now emits only a fixed stage marker, flushed immediately, so
+an outer timeout retains its last reached stage. Its existing independent two-
+minute budget and workflow's 30-minute budget are unchanged. The #166 original
+receipt failed at `copy-ordinary-reference` after about 31 seconds of its UI
+wait; it was not evidence of an IME success or a whole-job timeout. The separately
+reviewed v2 reference-only run has its own six-minute budget, including fixed
+122-second expiry waits. This IME increment does not edit, borrow from, skip or
+weaken that reference-copy control, the original four-minute workbench gate or
+its waits.
+
+
+### Native system-network hints
+
+Foreground platform callbacks now notify existing opted-in iroh transports through
+the metadata-free `khor_transport_network_changed()` bridge. No business request,
+connection, permission or route policy is created by that signal. See the
+[mobile G4/G6/G7 subset and real roaming checklist](../../../tests/mobile/ROAMING.md) for source evidence,
+callback/cleanup controls, build-host commands and the real-device gaps. This is
+not a claim that physical 5G/Wi-Fi, IPv4/IPv6 or VPN acceptance has already passed.

@@ -222,4 +222,4 @@ await_launcher
 adb shell am start -W -n "$package/.RecoveryActivity" --ez cold true >/dev/null
 await_phase cold
 adb uninstall "$package"
-echo "Verified native frame, composed input, scrollback, same-instance revalidation, rotation and cold revocation."
+echo "Verified native frame, synthetic InputConnection composition, scrollback, same-instance revalidation, rotation and cold revocation."

@@ -98,6 +98,21 @@ pub struct KhorTransportPage {
     bytes: [u8; 4096],
 }
 
+/// May run on the native UI callback thread. No client lock, disk or business RPC.
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_transport_network_changed() {
+    khor_host::peer::DirectEndpoint::notify_network_change();
+}
+
+// A local administrator choice, never a pairing-message policy or fallback.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PublicRelayMode {
+    RelayOnly,
+    AutoDirectRelay,
+    NativeAutoDirectRelay,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Launch {
@@ -105,6 +120,7 @@ struct Launch {
     store: PathBuf,
     network: bool,
     public_relay: Option<String>,
+    public_relay_mode: Option<PublicRelayMode>,
     selection: Open,
     epoch: Option<u64>,
 }
@@ -175,14 +191,14 @@ fn configuration(
     route: Option<(&str, &str)>,
     expected_file: Option<bool>,
     public_relay: Option<&str>,
+    public_relay_mode: Option<PublicRelayMode>,
 ) -> Result<NetworkConfig, i32> {
     if version != 1 || !store.is_absolute() || tokio::runtime::Handle::try_current().is_ok() {
         return Err(MALFORMED);
     }
     let Some(addresses) = route else {
         // Removing a pairing locally remains possible with invalid infrastructure.
-        return public_relay
-            .is_none()
+        return (public_relay.is_none() && public_relay_mode.is_none())
             .then(NetworkConfig::default)
             .ok_or(REJECTED);
     };
@@ -195,14 +211,28 @@ fn configuration(
     if expected_file.is_some_and(|expected| installed != expected) {
         return Err(REJECTED);
     }
-    match (installed, public_relay) {
-        (true, None) => NetworkConfig::load(&path).map_err(|_| REJECTED),
-        (false, None) => Ok(NetworkConfig::default()),
-        (false, Some(origin)) if addresses == ("relay", "relay") => {
+    match (installed, public_relay, public_relay_mode) {
+        (true, None, None) => NetworkConfig::load(&path).map_err(|_| REJECTED),
+        (false, None, None) => Ok(NetworkConfig::default()),
+        (false, Some(origin), None | Some(PublicRelayMode::RelayOnly))
+            if addresses == ("relay", "relay") =>
+        {
             NetworkConfig::public_relay_only(origin).map_err(|_| REJECTED)
+        }
+        (false, Some(origin), Some(PublicRelayMode::AutoDirectRelay))
+            if addresses.0.parse::<std::net::SocketAddr>().is_ok()
+                && addresses.1.parse::<std::net::SocketAddr>().is_ok() =>
+        {
+            NetworkConfig::public_auto_direct_relay(origin).map_err(|_| REJECTED)
+        }
+        (false, Some(origin), Some(PublicRelayMode::NativeAutoDirectRelay))
+            if addresses == ("native-auto", "native-auto") =>
+        {
+            NetworkConfig::public_native_auto_direct_relay(origin).map_err(|_| REJECTED)
         }
         _ => Err(REJECTED),
     }
+    .map(NetworkConfig::with_platform_network_changes)
 }
 
 fn worker() -> Result<Runtime, i32> {
@@ -275,6 +305,7 @@ struct DirectoryRequest {
     version: u32,
     store: PathBuf,
     public_relay: Option<String>,
+    public_relay_mode: Option<PublicRelayMode>,
     action: super::directory::Action,
 }
 
@@ -283,6 +314,7 @@ fn directory(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
         version,
         store,
         public_relay,
+        public_relay_mode,
         action,
     } = request.parse()?;
     let _slot = Slot::take()?;
@@ -292,6 +324,7 @@ fn directory(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
         action.route(),
         None,
         public_relay.as_deref(),
+        public_relay_mode,
     )?;
     let runtime = worker()?;
     let id = reserve()?;
@@ -550,7 +583,7 @@ mod tests {
         let origin = Some("https://relay.example");
         let relay = Some(("relay", "relay"));
         let direct = Some(("127.0.0.1:0", "127.0.0.1:2222"));
-        let setup = |route, file, url| configuration(1, store, route, file, url);
+        let setup = |route, file, url| configuration(1, store, route, file, url, None);
         let reject = |result| assert!(matches!(result, Err(REJECTED)));
         let first = setup(relay, None, origin).unwrap();
         assert_eq!(first.mode(), "relay_only");
@@ -588,6 +621,139 @@ mod tests {
         symlink(store.join("absent"), &path).unwrap();
         reject(setup(relay, None, origin));
         reject(setup(direct, Some(false), None));
+    }
+
+    #[test]
+    fn public_automatic_mode_is_explicit_and_cannot_promote_an_imported_policy() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        fs::set_permissions(store, fs::Permissions::from_mode(0o700)).unwrap();
+        let direct = Some(("127.0.0.1:0", "127.0.0.1:2222"));
+        let relay = Some(("relay", "relay"));
+        let origin_url = "https://relay.example/";
+        let origin = Some(origin_url);
+        let auto = Some(PublicRelayMode::AutoDirectRelay);
+        let strict = Some(PublicRelayMode::RelayOnly);
+        let setup = |route, file, url, mode| configuration(1, store, route, file, url, mode);
+        let reject = |result| assert!(matches!(result, Err(REJECTED)));
+        let public = setup(direct, Some(false), origin, auto).unwrap();
+        assert_eq!(public.mode(), "auto_direct_relay");
+        assert!(public.same_configuration(&setup(direct, None, origin, auto).unwrap()));
+        assert!(!public.same_configuration(&setup(relay, None, origin, strict).unwrap()));
+        assert!(!public.same_configuration(
+            &setup(direct, None, Some("https://other.example/"), auto).unwrap()
+        ));
+        assert_eq!(
+            setup(direct, Some(false), None, None).unwrap().mode(),
+            "direct_private"
+        );
+        assert_eq!(
+            setup(relay, Some(false), origin, None).unwrap().mode(),
+            "relay_only"
+        );
+        for mode in [auto, strict] {
+            reject(setup(direct, None, None, mode));
+            reject(setup(None, None, origin, mode));
+        }
+        reject(setup(relay, None, origin, auto));
+        reject(setup(Some(("relay", "127.0.0.1:2222")), None, origin, auto));
+        reject(setup(Some(("127.0.0.1:0", "relay")), None, origin, auto));
+        reject(setup(
+            Some(("127.0.0.1:0", "bad-address")),
+            None,
+            origin,
+            auto,
+        ));
+        reject(setup(direct, None, origin, None));
+        reject(setup(
+            direct,
+            None,
+            Some("https://relay.example/?token=x"),
+            auto,
+        ));
+        assert!(serde_json::from_str::<PublicRelayMode>("\"auto\"").is_err());
+        let path = store.join("network.json");
+        for mode in ["relay_only", "auto_direct_relay"] {
+            fs::write(
+                &path,
+                serde_json::to_vec(&serde_json::json!({
+                    "mode": mode, "relay_url": origin_url,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            let imported = setup(direct, Some(true), None, None).unwrap();
+            assert_eq!(imported.mode(), mode);
+            assert!(!public.same_configuration(&imported));
+            for requested in [None, auto, strict] {
+                reject(setup(direct, None, origin, requested));
+            }
+            reject(setup(direct, Some(true), None, auto));
+            reject(setup(direct, Some(false), None, None));
+        }
+    }
+
+    #[test]
+    fn node_id_native_auto_requires_an_explicit_origin_mode_and_two_native_addresses() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path();
+        fs::set_permissions(store, fs::Permissions::from_mode(0o700)).unwrap();
+        let native = Some(("native-auto", "native-auto"));
+        let origin_url = "https://relay.example/";
+        let origin = Some(origin_url);
+        let mode = Some(PublicRelayMode::NativeAutoDirectRelay);
+        let setup = |route, file, url, mode| configuration(1, store, route, file, url, mode);
+        let reject = |result| assert!(matches!(result, Err(REJECTED)));
+        let config = setup(native, Some(false), origin, mode).unwrap();
+        assert_eq!(config.mode(), "native_auto_direct_relay");
+        assert!(config.same_configuration(&setup(native, None, origin, mode).unwrap()));
+        for route in [
+            None,
+            Some(("relay", "relay")),
+            Some(("127.0.0.1:0", "127.0.0.1:2222")),
+            Some(("native-auto", "relay")),
+            Some(("relay", "native-auto")),
+            Some(("native-auto", "bad")),
+        ] {
+            reject(setup(route, Some(false), origin, mode));
+        }
+        for requested in [
+            None,
+            Some(PublicRelayMode::RelayOnly),
+            Some(PublicRelayMode::AutoDirectRelay),
+        ] {
+            reject(setup(native, Some(false), origin, requested));
+        }
+        reject(setup(native, None, None, mode));
+        for invalid in [
+            "http://127.0.0.1/",
+            "https://user@relay.example/",
+            "https://relay.example/?token=x",
+        ] {
+            reject(setup(native, None, Some(invalid), mode));
+        }
+        fs::write(
+            store.join("network.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "mode":"auto_direct_relay", "relay_url":origin_url,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(
+            store.join("network.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        reject(setup(native, Some(true), origin, mode));
+        reject(setup(native, Some(true), None, mode));
+        assert_eq!(
+            setup(native, Some(true), None, None).unwrap().mode(),
+            "auto_direct_relay"
+        );
     }
 
     #[test]

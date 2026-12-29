@@ -3,9 +3,12 @@ package dev.khor.rebuild.terminal;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.LinkProperties;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import java.util.ArrayList;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -23,6 +26,7 @@ public final class WorkbenchActivity extends MobileScreen {
     private volatile boolean active;
     private ConnectivityManager connectivity;
     private Network current;
+    private final NetworkChangeGate networkChanges = new NetworkChangeGate();
     private Runnable returnTo = this::devices;
     private String actor;
     private Endpoint endpoint;
@@ -33,31 +37,105 @@ public final class WorkbenchActivity extends MobileScreen {
     boolean reviewing(ReviewScreen review) { return active && inbox == review; }
     SharedPreferences journal;
 
-    private final ConnectivityManager.NetworkCallback watcher = new ConnectivityManager.NetworkCallback() {
-        @Override public void onAvailable(Network path) { main.post(() -> pathChanged(path)); }
-        @Override public void onLost(Network path) {
-            main.post(() -> { if (path.equals(current)) pathChanged(null); });
+    private void networkEvent(long ticket, Runnable action) {
+        main.post(() -> { if (networkChanges.accepts(ticket)) action.run(); });
+    }
+
+    private ConnectivityManager.NetworkCallback watcher;
+
+    private static final class PathWatcher extends ConnectivityManager.NetworkCallback {
+        private final WeakReference<WorkbenchActivity> screen;
+        private final long ticket;
+        PathWatcher(WorkbenchActivity screen, long ticket) {
+            this.screen = new WeakReference<>(screen);
+            this.ticket = ticket;
         }
-    };
+        private WorkbenchActivity current() {
+            WorkbenchActivity owner = screen.get();
+            return owner != null && owner.networkChanges.accepts(ticket) ? owner : null;
+        }
+        @Override public void onAvailable(Network path) {
+            WorkbenchActivity owner = current();
+            if (owner != null && owner.networkChanges.available(ticket, path)) owner.networkEvent(ticket, () -> {
+                if (owner.networkChanges.isPath(ticket, path)) owner.pathChanged(path);
+            });
+        }
+        @Override public void onLost(Network path) {
+            WorkbenchActivity owner = current();
+            if (owner != null && owner.networkChanges.lost(ticket, path)) owner.networkEvent(ticket, () -> {
+                if (owner.networkChanges.isPath(ticket, null)) owner.pathChanged(null);
+            });
+        }
+        @Override public void onLinkPropertiesChanged(Network path, LinkProperties properties) {
+            WorkbenchActivity owner = current();
+            // Keep the system callback snapshot read-only; no hidden copy API.
+            if (owner != null && owner.networkChanges.links(ticket, path, properties)) owner.networkEvent(ticket, () -> {
+                if (owner.networkChanges.isPath(ticket, path)) MobileClient.networkChanged();
+            });
+        }
+        @Override public void onCapabilitiesChanged(Network path, NetworkCapabilities capabilities) {
+            WorkbenchActivity owner = current();
+            if (owner == null) return;
+            int transports = 0;
+            // Only transport types, never signal strength or bandwidth.
+            for (int type = 0; type <= NetworkCapabilities.TRANSPORT_VPN; type++)
+                if (capabilities.hasTransport(type)) transports |= 1 << type;
+            if (owner.networkChanges.transports(ticket, path, transports)) owner.networkEvent(ticket, () -> {
+                if (owner.networkChanges.isPath(ticket, path)) MobileClient.networkChanged();
+            });
+        }
+    }
+
+    private boolean watchNetwork(long ticket) {
+        // One registration owns one immutable foreground window. Even if the
+        // system delivers an old callback after resume, it keeps its old ticket.
+        PathWatcher candidate = new PathWatcher(this, ticket);
+        if (!networkChanges.register(ticket,
+                () -> connectivity.registerDefaultNetworkCallback(candidate),
+                () -> connectivity.unregisterNetworkCallback(candidate))) return false;
+        watcher = candidate; // Own it only after successful registration.
+        return true;
+    }
+
+    private void stopNetwork() {
+        if (watcher == null) return;
+        ConnectivityManager.NetworkCallback old = watcher;
+        watcher = null;
+        try { connectivity.unregisterNetworkCallback(old); }
+        catch (RuntimeException unavailable) {
+            // The fixed-ticket weak callback stays retired even if the system
+            // cannot complete unregister; continue the binding teardown.
+            if (active) status("网络变化监听不可用，请重新核实连接");
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         journal = getSharedPreferences("private-locators", MODE_PRIVATE);
         connectivity = getSystemService(ConnectivityManager.class);
         current = connectivity.getActiveNetwork();
-        connectivity.registerDefaultNetworkCallback(watcher);
         page("任务", null);
     }
 
     @Override public void onResume() {
         super.onResume();
         active = true;
+        current = connectivity.getActiveNetwork();
+        networkChanges.enter(current);
+        long ticket = networkChanges.ticket(), revision = networkChanges.revision(ticket);
+        boolean watching = watchNetwork(ticket);
+        Network actual = connectivity.getActiveNetwork();
+        current = watching ? (Network)networkChanges.reconcile(ticket, revision, actual) : actual;
+        MobileClient.networkChanged();
         if (shell != null) shell.resume();
         else returnTo.run();
+        if (!watching) status("网络变化监听不可用，返回前台后可重新核实");
     }
 
     @Override public void onPause() {
         active = false;
+        networkChanges.leave();
+        stopNetwork();
         retirePage();
         if (shell != null) shell.pause();
         page("任务", null);
@@ -65,7 +143,8 @@ public final class WorkbenchActivity extends MobileScreen {
     }
 
     @Override public void onDestroy() {
-        connectivity.unregisterNetworkCallback(watcher);
+        networkChanges.leave();
+        stopNetwork();
         main.removeCallbacksAndMessages(null);
         releaseShell();
         super.onDestroy();
@@ -74,6 +153,7 @@ public final class WorkbenchActivity extends MobileScreen {
     private void pathChanged(Network next) {
         if (java.util.Objects.equals(current, next)) return;
         current = next;
+        MobileClient.networkChanged();
         retirePage();
         if (!active) return;
         if (shell != null) {
@@ -191,20 +271,25 @@ public final class WorkbenchActivity extends MobileScreen {
         action("刷新", this::devices);
     }
 
+    private enum RouteMode { DIRECT, RELAY, AUTOMATIC, CONFIGURED }
+
     private void connect(String known) {
         if (new java.io.File(getFilesDir(), "device/network.json").exists()) {
-            routeFields(known, false, true);
+            routeFields(known, RouteMode.CONFIGURED);
             return;
         }
         page("选择连接方式", () -> {
             if (known == null) devices();
             else connection(known);
         });
-        action("直连", () -> routeFields(known, false, false));
-        action("公共中继", () -> routeFields(known, true, false));
+        action("直连", () -> routeFields(known, RouteMode.DIRECT));
+        action("自动直连与中继", () -> routeFields(known, RouteMode.AUTOMATIC));
+        action("公共中继", () -> routeFields(known, RouteMode.RELAY));
     }
 
-    private void routeFields(String known, boolean relay, boolean provisioned) {
+    private void routeFields(String known, RouteMode mode) {
+        boolean relay = mode == RouteMode.RELAY || mode == RouteMode.AUTOMATIC;
+        boolean provisioned = mode == RouteMode.CONFIGURED;
         String[] labels;
         if (relay) labels = known == null ? new String[]{"执行设备 ID", "HTTPS 中继地址"}
                 : new String[]{"HTTPS 中继地址"};
@@ -218,8 +303,9 @@ public final class WorkbenchActivity extends MobileScreen {
                 initial[1] = endpoint.hint;
             }
         }
-        String detail = relay
-                ? "仅使用指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
+        String detail = mode == RouteMode.AUTOMATIC
+                ? "自动尝试直连，必要时使用指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
+                : relay ? "仅使用指定的 HTTPS 中继。中继能看到连接地址和流量大小。请勿输入密钥。"
                 : provisioned ? "沿用已配置的网络策略。仅中继时两个地址均填 relay，直连时填写本机 IP:0 和对端 IP:端口。"
                 : "填写本机 IP:0 和对端 IP:端口。";
         prompt(known == null ? "配对执行设备" : "访问执行设备", detail, labels, initial, values -> {
@@ -230,11 +316,11 @@ public final class WorkbenchActivity extends MobileScreen {
             }
             Endpoint target;
             if (relay) {
-                target = Endpoint.publicRoute(actor, id, values[values.length - 1]);
+                target = Endpoint.publicRoute(actor, id, values[values.length - 1], mode == RouteMode.AUTOMATIC);
                 if (target == null) { status("请核对 HTTPS 中继地址"); return; }
             } else {
                 String local = values[values.length - 2], hint = values[values.length - 1];
-                if (local.isEmpty() || hint.isEmpty() || !provisioned && ("relay".equals(local) || "relay".equals(hint))) {
+                if (local.isEmpty() || hint.isEmpty() || !provisioned && ("relay".equals(local) || "relay".equals(hint) || "native-auto".equals(local) || "native-auto".equals(hint))) {
                     status("请核对连接地址");
                     return;
                 }
@@ -247,7 +333,7 @@ public final class WorkbenchActivity extends MobileScreen {
     }
 
     private void preview(Endpoint target) {
-        perform("正在核对设备身份", (client, epoch) -> client.directory(target.query("preview"), target.publicRelay), reply -> {
+        perform("正在核对设备身份", (client, epoch) -> client.directory(target.query("preview"), target.publicRelay, target.publicRelayMode), reply -> {
             long token = reply.optLong("proposal");
             long remaining = Math.min(60, reply.optLong("seconds"));
             if (token <= 0 || remaining <= 0) { status("本次验证已失效"); return; }
@@ -307,7 +393,7 @@ public final class WorkbenchActivity extends MobileScreen {
         perform("正在读取授权", (client, epoch) -> target.catalog(client), list ->
                 list.show(this, () -> connection(target.node), selection -> {
                     MobileClient.invalidate();
-                    tasks = new MobileTask(journal, selection, target.publicRelay);
+                    tasks = new MobileTask(journal, selection, target.publicRelay, target.publicRelayMode);
                     taskList();
                 }));
     }

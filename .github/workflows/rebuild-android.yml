@@ -62,4 +62,5 @@ jobs:
       - name: Verify API 36 and boot an isolated 16 KiB emulator
         env:
           KHOR_HOSTED_ENV: ${{ runner.environment }}
+          KHOR_SYSTEM_IME_QA: '1'
         run: bash apps/mobile/android/ci/emulator.sh

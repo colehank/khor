@@ -94,6 +94,7 @@ pub(super) fn checkout(
         Some((&launch.selection.bind, &launch.selection.hint)),
         Some(launch.network),
         launch.public_relay.as_deref(),
+        launch.public_relay_mode,
     );
     if let Some(parked) = cached {
         if Some(parked.epoch) == epoch

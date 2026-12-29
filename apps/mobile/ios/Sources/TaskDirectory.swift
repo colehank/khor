@@ -140,7 +140,7 @@ actor TaskDirectory {
         else { throw TerminalError.staleBinding }
         let target = Selection(actor: actor, node: route.node, session: entry.session,
             generation: entry.generation, attachment: UUID().uuidString.lowercased(),
-            write: false, bind: route.bind, hint: route.hint, file: nil, publicRelay: route.publicRelay)
+            write: false, bind: route.bind, hint: route.hint, file: nil, publicRelay: route.publicRelay, publicRelayMode: route.publicRelayMode)
         return try inspectPersisted(target, entry: entry)
     }
 
