@@ -159,3 +159,38 @@ accessibility and key input. No production data or real device is used.
 The test does not establish physical lock-screen, WAN, installed IME,
 power or ARM64 behavior. Android currently uses a manual address form,
 one bounded text preview and a local Task index.
+
+### HOME failure evidence
+
+The 16KiB first-boot CI failure with `pause=1 stop=0` only proves entry into
+`onPause`: that summary is written before suspension and its frame/IME checks.
+It does not prove that callback returned, nor that Android covered the window
+and delivered `onStop`. Android distinguishes paused from no-longer-visible
+activities ([Activity lifecycle](https://developer.android.com/guide/components/activities/activity-lifecycle)).
+No timeout or acceptance condition is changed based on this incomplete sample.
+
+The test-only APK now records fixed stages around pause entry, terminal
+suspension, hidden-frame verification, pause exit, stop entry/exit and resume.
+Failure summaries print only this allowlisted stage and coarse input focus:
+probe, resolved Home, unmatched or unknown. Unmatched is not proof that Home
+failed; component aliases or unavailable diagnostics can prevent a match.
+Raw window text, component names, process identifiers and terminal data are
+never printed. Focus sampling happens only after the original HOME gate has
+already failed and cannot turn the result into a pass.
+
+A last `suspend-begin` points inside the adapter/IME suspension path;
+`hidden-begin` points inside the test's blank-frame check; `pause-exit` with no
+stop isolates the wait for the platform visibility transition. `stop-enter`
+without stop exit identifies work in that callback. These are observation
+boundaries, not conclusions that a specific system or application component is
+faulty. Retain the exact failure and rerun the real 16KiB AVD on the same source
+before making any behavior or timing change.
+
+The read-only parser controls in `ci/boot_guard_test.py` run without Android and
+verify stage retention and rejection of arbitrary/private diagnostic text. They
+do not simulate or replace lifecycle acceptance. The real harness still sends
+one HOME, requires actual `onStop` from the original Activity before returning,
+uses the same 100×50ms on-device observation and 30-second outer bound, and then
+requires real warm foreground entry, stale-callback rejection, explicit read-only
+restoration and revocation. Rotation/cold-start checks remain separate. No system
+settings, test authority or lifecycle callbacks are changed by this diagnostic.

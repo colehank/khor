@@ -86,3 +86,30 @@ for stage in ('pause-enter', 'suspend-begin', 'suspend-complete', 'hidden-begin'
     else:
         assert 'Terminal lifecycle: ' + stage in result.stdout, result.stdout
 print('lifecycle summary: fixed stages retained; unknown text excluded; no lifecycle verdict simulated')
+
+context = source[source.index('home_context() {'):source.index('\nawait_phase()')]
+context_harness = r'''
+set -euo pipefail
+package=synthetic
+timeout() { shift; "$@"; }
+adb() {
+ case "$*" in
+  *dumpsys*) printf '%s' "$fixture_window";;
+  *resolve-activity*) echo 'org.example.home/.Home';;
+  *) return 1;;
+ esac
+}
+'''
+for window, expected in (
+    ('mCurrentFocus=Window{private u0 synthetic/.ProbeActivity}', 'probe'),
+    ('mCurrentFocus=Window{private u0 org.example.home/.Home}', 'home'),
+    ('mCurrentFocus=Window{private u0 untrusted.private/.Secret}', 'unmatched'),
+    ('mCurrentFocus=null', 'unknown'),
+    ('', 'unknown'),
+):
+    result = subprocess.run(['bash', '-c', context_harness + context + '\nhome_context\n'],
+                            env={'PATH': '/usr/bin:/bin', 'fixture_window': window},
+                            text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip() == 'Terminal HOME context: focus=' + expected, result.stdout
+print('HOME context: coarse focus only; no component or window data printed')

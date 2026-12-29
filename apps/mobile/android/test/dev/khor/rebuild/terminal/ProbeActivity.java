@@ -107,6 +107,7 @@ public final class ProbeActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         if (terminal == null) return;
+        write("lifecycle", "resume-enter");
         terminal.lifecycle(true);
         foreground = true;
         resumes++;
@@ -251,19 +252,26 @@ public final class ProbeActivity extends Activity {
 
     @Override protected void onPause() {
         if (terminal == null) { super.onPause(); return; }
+        write("lifecycle", "pause-enter");
         foreground = false;
         pauses++;
         summary();
+        write("lifecycle", "suspend-begin");
         paused = terminal.lifecycle(false);
+        write("lifecycle", "suspend-complete");
         if (scrolled && !complete) {
             check(paused != null && !stale.commitText("x", 1) && input.size() == 1, "stale-ime");
+            write("lifecycle", "hidden-begin");
             check(!terminal.receive(owner, new byte[]{65}) && matchesFrame(blank), "hidden");
+            write("lifecycle", "hidden-complete");
             pauseVerified = true;
         }
         super.onPause();
+        write("lifecycle", "pause-exit");
     }
 
     @Override protected void onStop() {
+        if (terminal != null) write("lifecycle", "stop-enter");
         super.onStop();
         if (terminal == null) return;
         stops++;
@@ -272,6 +280,7 @@ public final class ProbeActivity extends Activity {
             stopped = true;
             phase("stopped");
         }
+        write("lifecycle", "stop-exit");
     }
 
     private void verifyResumption() {
