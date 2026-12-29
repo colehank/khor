@@ -2659,20 +2659,58 @@ mod tests {
             // server cleanup, then probe without resume instead of guessing a
             // winner from completion order or a momentary close_reason.
             lab.connections(1).await;
+            // Numeric identities and error categories only: replies and close
+            // reasons can contain peer-provided text and must not be logged.
+            let state = || {
+                let active = lab.owner.terminal.as_ref().unwrap().active.lock().unwrap();
+                (
+                    active.writers.get("alpha").map(|writer| writer.connection),
+                    active.connections.keys().copied().collect::<Vec<_>>(),
+                )
+            };
+            let settled = state();
+            let mut diagnostics = Vec::new();
             let mut winner = None;
-            for mut client in candidates {
-                if client
-                    .attach(scope("alpha"), true, false)
-                    .await
-                    .is_ok_and(|r| r.ok)
-                {
+            for (candidate, mut client) in candidates.into_iter().enumerate() {
+                let before = state();
+                let closed_before = client
+                    .connection
+                    .close_reason()
+                    .map(|e| std::mem::discriminant(&e));
+                let result = client.attach(scope("alpha"), true, false).await;
+                let accepted = result.as_ref().is_ok_and(|r| r.ok);
+                let error_category = result.as_ref().err().map(|error| {
+                    if let Some(io) = error.downcast_ref::<std::io::Error>() {
+                        format!("io:{:?}", io.kind())
+                    } else if let Some(lock) = error.downcast_ref::<std::fs::TryLockError>() {
+                        format!("lock:{lock:?}")
+                    } else {
+                        "other".to_owned()
+                    }
+                });
+                let closed_after = client
+                    .connection
+                    .close_reason()
+                    .map(|e| std::mem::discriminant(&e));
+                diagnostics.push((
+                    candidate,
+                    before,
+                    state(),
+                    accepted,
+                    error_category,
+                    closed_before,
+                    closed_after,
+                ));
+                if accepted {
                     assert!(winner.is_none(), "two connections retained write ownership");
                     winner = Some(client);
                 } else {
                     client.close();
                 }
             }
-            let winner = winner.expect("final committed writer disappeared");
+            let winner = winner.unwrap_or_else(|| panic!(
+                "final committed writer disappeared; settled={settled:?}; probes={diagnostics:?}; final={:?}", state()
+            ));
             tokio::time::timeout(Duration::from_secs(2), original.connection.closed())
                 .await
                 .unwrap();
