@@ -69,6 +69,14 @@ impl Lab {
     }
 
     fn gateway(&self) -> PeerHost {
+        self.admin().with_peer_relay().unwrap()
+    }
+
+    fn restart_gateway(&self) -> PeerHost {
+        self.wait_gateway(|| {})
+    }
+
+    fn wait_gateway(&self, mut on_contention: impl FnMut()) -> PeerHost {
         // CheckIo shuts down in the background, retaining both owner locks until
         // even idle pool threads have exited. Drop is not a completion barrier.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -80,6 +88,7 @@ impl Lab {
                         std::time::Instant::now() < deadline,
                         "gateway owner did not drain: {error}"
                     );
+                    on_contention();
                     std::thread::yield_now();
                 }
                 Err(error) => panic!("gateway restart failed: {error}"),
@@ -142,7 +151,7 @@ fn clean_restart_preserves_authority_but_reset_fences_late_observations() {
     let previous = &record.forwarding.as_ref().unwrap().epoch;
     let other = lab.other_authority();
     drop(gateway);
-    let gateway = lab.gateway();
+    let gateway = lab.restart_gateway();
     let guard = &gateway.forwarding.as_ref().unwrap().clock;
     assert!(guard.check(&lab.snapshot()).is_ok());
     assert!(lab.permits(&old) && lab.permits(&old_target));
@@ -153,7 +162,7 @@ fn clean_restart_preserves_authority_but_reset_fences_late_observations() {
     assert!(lab.grant().is_err());
     assert!(lab.target_grant().is_err());
     drop(gateway);
-    let gateway = lab.gateway();
+    let gateway = lab.restart_gateway();
     assert!(lab.grant().is_err());
     lab.admin().revoke_forward(&old).unwrap();
     lab.admin().reset_forward_epoch().unwrap();
@@ -202,7 +211,7 @@ fn missing_legacy_or_incomplete_evidence_never_resurrects_grants() {
                 std::fs::write(&path, serde_json::to_vec(&evidence).unwrap()).unwrap();
             }
         }
-        let _gateway = lab.gateway();
+        let _gateway = lab.restart_gateway();
         assert!(!lab.permits(&old), "{kind}");
         assert!(lab.grant().is_err(), "{kind}");
         lab.admin().reset_forward_epoch().unwrap();
@@ -223,11 +232,35 @@ fn issuance_refuses_a_legacy_owner_or_invalid_evidence_and_preserves_revoke() {
     assert!(lab.grant().is_err());
     assert!(!lab.permits(&old));
     drop(legacy);
-    let _gateway = lab.gateway();
+    let _gateway = lab.restart_gateway();
     admin.reset_forward_epoch().unwrap();
     let fresh = lab.grant().unwrap().grant;
     std::fs::write(lab.path.join("peer-relay-clock.json"), b"{}").unwrap();
     assert!(lab.grant().is_err());
     assert!(!lab.permits(&fresh));
     admin.revoke_forward(&fresh).unwrap();
+}
+
+#[test]
+fn restart_waits_for_both_owner_locks_without_admitting_a_second_instance() {
+    let lab = Lab::new();
+    let mut owner = Some(Arc::new(super::super::GatewayOwner::acquire(&lab.admin().store).unwrap()));
+    let error = match lab.admin().with_peer_relay() {
+        Ok(_) => panic!("second gateway acquired a live owner"),
+        Err(error) => error,
+    };
+    assert!(terminal::contended(error.as_ref()));
+    let mut attempts = 0;
+    let gateway = lab.wait_gateway(|| {
+        attempts += 1;
+        // Deterministic release only after the retry path observed contention.
+        assert!(lab.admin().store.peer_relay_clock_lock().is_err());
+        drop(owner.take());
+    });
+    assert_eq!(attempts, 1);
+    assert!(lab.admin().store.peer_relay_gateway_lock().is_err());
+    assert!(lab.admin().store.peer_relay_clock_lock().is_err());
+    assert!(!terminal::contended(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
+    drop(gateway);
+    let _restarted = lab.restart_gateway();
 }
