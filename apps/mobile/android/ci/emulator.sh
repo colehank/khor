@@ -90,3 +90,4 @@ echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 [[ "$api" == 36 && "$abi" == x86_64 && "$page" == 16384 ]] || die "Unexpected emulator configuration"
 source apps/mobile/android/ci/probe.sh
 timeout 5m python3 "$android/ci/remote.py" "$CARGO_TARGET_DIR/debug" "$remote/probe.apk"
+timeout 4m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/probe.apk"

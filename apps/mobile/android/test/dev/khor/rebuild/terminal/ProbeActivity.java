@@ -95,6 +95,9 @@ public final class ProbeActivity extends Activity {
         if (!scrolled && visible != null && event.getActionMasked() == MotionEvent.ACTION_UP) {
             Bitmap after = draw();
             check(!visible.sameAs(after) && !blank.sameAs(after), "scrollback");
+            check(terminal.hold(owner) && !stale.commitText("x", 1)
+                    && !terminal.receive(owner, new byte[]{65}) && input.size() == 1
+                    && after.sameAs(draw()), "transient");
             after.recycle();
             visible.recycle();
             visible = null;

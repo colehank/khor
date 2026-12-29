@@ -39,7 +39,7 @@ final class TerminalView extends View {
     private long handle;
     private Binding binding;
     private InputSink sink;
-    private boolean active, ready, write;
+    private boolean active, ready, write, held;
     private TerminalInput editor;
     private float anchorY;
     private boolean dragged;
@@ -98,6 +98,16 @@ final class TerminalView extends View {
         Ghostty.detach(handle, expected.authority);
     }
 
+    /** Freeze the last authorized frame in the foreground only. No stale
+     * input connection or editor can send through a suspended transport. */
+    boolean hold(Binding current) {
+        if (!active || !ready || binding == null || binding != current) return false;
+        held = true;
+        write = false;
+        resetEditor();
+        return Ghostty.access(handle, current.authority, false) == 0;
+    }
+
     Binding lifecycle(boolean foreground) {
         if (active == foreground || handle == 0) return null;
         active = foreground;
@@ -124,7 +134,7 @@ final class TerminalView extends View {
     }
 
     private void clear() {
-        ready = write = false;
+        ready = write = held = false;
         cells.clear();
         dragged = false;
         resetEditor();
@@ -138,7 +148,7 @@ final class TerminalView extends View {
     }
 
     boolean receive(Binding current, byte[] bytes) {
-        if (!ready || current != binding) return false;
+        if (!ready || held || current != binding) return false;
         if (Ghostty.feed(handle, binding.authority, bytes) != 0) {
             revoke(current);
             return false;
@@ -260,7 +270,7 @@ final class TerminalView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (!ready) return false;
+        if (!ready || held) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 anchorY = event.getY();

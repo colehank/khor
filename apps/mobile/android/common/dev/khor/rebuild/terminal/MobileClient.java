@@ -12,7 +12,7 @@ import org.json.JSONObject;
 /** One worker thread per view. No blocking calls on the UI thread. */
 final class MobileClient implements AutoCloseable {
     static { System.loadLibrary("khor_terminal"); }
-    static final int REFUSED = -1, STALE = -2, REVOKED = -5, PENDING = -6, OFFLINE = -7, STALE_TASK = -8, FILE_DENIED = -9;
+    static final int REFUSED = -1, STALE = -2, BUSY = -3, REVOKED = -5, PENDING = -6, OFFLINE = -7, STALE_TASK = -8, FILE_DENIED = -9;
     static native long epoch();
     static native void invalidate();
     private static native int release(long handle);
@@ -141,12 +141,25 @@ final class MobileClient implements AutoCloseable {
         checkThread();
         if (pending <= 0) throw new Failure(PENDING);
         long original = pending;
-        JSONObject result = request(3, act("receipt").put("request", original));
-        if (result.getLong("request") != original || result.getBoolean("delivered") != (pending == 0)) {
+        try {
+            JSONObject result = request(3, act("receipt").put("request", original));
+            if (result.getLong("request") != original || result.getBoolean("delivered") != (pending == 0)) {
+                close();
+                throw new Failure(STALE);
+            }
+            return pending == 0;
+        } catch (JSONException malformed) {
             close();
-            throw new Failure(STALE);
+            throw malformed;
+        } catch (Failure error) {
+            if (error.code == PENDING && pending == original) return false;
+            throw error;
         }
-        return pending == 0;
+    }
+
+    boolean awaiting() {
+        checkThread();
+        return pending != 0;
     }
 
     void suspend() throws IOException, JSONException {
@@ -155,7 +168,7 @@ final class MobileClient implements AutoCloseable {
 
     boolean reconnect(String bind, String hint) throws IOException, JSONException {
         return request(3, act("reconnect").put("bind", bind).put("hint", hint))
-                .getBoolean("write") && pending == 0;
+                .getBoolean("write");
     }
 
     @Override public void close() {

@@ -73,3 +73,42 @@ The isolated workflow is the execution entry point. It checks both packages
 and their ABI alignment, boots one fresh API 36 AVD and runs the probes.
 A passing emulator test does not provide evidence for WAN routing, a
 production device picker or approval UI, installed keyboards or hardware.
+
+## Everyday Android entry point
+
+`app/` contains a separate launchable Activity for `dev.khor.rebuild.mobile`.
+The isolated job builds an unsigned x86_64 APK. A test-only manifest with a
+different package name exercises that same Activity on the disposable AVD.
+It includes the shared `src/` terminal and `common/` transport, with no
+test Activity, automatic test commands, credentials or imported device
+stores. The APK has no release signature or publishing step.
+
+1. Create a local identity. Copy its public ID to the execution device and
+   pair it there. Select **添加执行设备**, enter its public ID and the local and
+   remote socket addresses, then compare the authenticated ID and confirm.
+   Direct connections use local IP:0 and remote IP:port. Both addresses can
+   be `relay` only with an existing private relay-only network configuration.
+2. Select **终端和文件** to inspect current grants. Choose a read-only or
+   controllable shell, optionally a file, then create or query a Task.
+   The initial request is saved before sending. Reopening an uncertain
+   entry queries only the original request. Explicit binding requires
+   control and the selected revision. Opening a Task rechecks its locator
+   and the current terminal grant at the execution device.
+3. On an interrupted link the authorized foreground frame can remain
+   visible with input frozen. App suspension hides the frame, retires the
+   editor and discards queued input. Resume requires the same writer proof.
+   A lost input acknowledgement is reconciled by its original number.
+   A revoked terminal clears the display. The user can still query a
+   separately authorized Task. File previews are bounded to the first
+   chunk and disappear on a failed refresh or background transition.
+4. **查看审批** works separately from a shell grant. Only the existing
+   isolated publish review is actionable. Inspect the exact target, digest
+   and deadline. Decisions require confirmation and are journaled before
+   transmission. A retry only checks the original outcome. The reviewer
+   cannot grant themselves capabilities or dispatch a publication.
+
+`ci/workbench.py` drives only the isolated UI package through Android
+accessibility and key input. No production data or real device is used.
+The test does not establish physical lock-screen, WAN, installed IME,
+power or ARM64 behavior. Android currently uses a manual address form,
+one bounded text preview and a local Task index.

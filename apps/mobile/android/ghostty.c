@@ -111,8 +111,9 @@ JNIEXPORT jbyteArray API(frame)(ARGS, jlong h, jlong a, jboolean dark) {
 
 JNIEXPORT jintArray API(theme)(ARGS, jboolean dark) {
     KhorMobileTheme theme = khor_mobile_theme(dark, 1);
-    jint values[] = {(jint)theme.canvas, (jint)theme.ink, (jint)theme.accent, theme.gap, theme.body};
-    jintArray result = (*env)->NewIntArray(env, 5);
-    if (result) (*env)->SetIntArrayRegion(env, result, 0, 5, values);
+    jint values[] = {(jint)theme.canvas, (jint)theme.ink, (jint)theme.accent, theme.gap, theme.body,
+                     (jint)theme.muted, (jint)theme.fill, theme.caption, theme.pane_head};
+    jintArray result = (*env)->NewIntArray(env, 9);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 9, values);
     return result;
 }
