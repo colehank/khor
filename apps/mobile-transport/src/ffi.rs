@@ -4,6 +4,7 @@
 use super::{Command, MobilePeer, Open};
 mod lease;
 use khor_host::peer::NetworkConfig;
+pub(crate) use lease::khor_transport_task_epoch;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -216,7 +217,7 @@ fn task(request: KhorTransportRequest) -> Result<Vec<u8>, i32> {
                 route.close().await;
                 return Err(STALE);
             }
-            let result = route.execute(action).await;
+            let result = route.execute(action, epoch).await;
             // Fail closed. An uncertain write can only be reconciled by its
             // original request. Never redial and retry it in this operation.
             if epoch.is_some()

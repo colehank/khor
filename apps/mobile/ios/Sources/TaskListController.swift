@@ -11,6 +11,9 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     private var job: Task<Void, Never>?
     private var foreground = false
     private var message = ""
+    private var routeEpoch: UInt64?
+    private weak var deliveryDialog: UIAlertController?
+    private(set) var choices: [TaskRoute]?
     private var selected: Selection?
     private var chosen: Selection?
     private(set) weak var picker: DevicePicker?
@@ -56,7 +59,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         monitor.pathUpdateHandler = { [weak self, weak monitor] path in
             Task { @MainActor in
                 guard let self, let monitor, self.pathMonitor === monitor, self.foreground else { return }
-                if let previous = self.networkPath, previous != path { khor_transport_task_reset() }
+                if let previous = self.networkPath, previous != path {
+                    khor_transport_task_reset()
+                    self.clearChoices()
+                    self.tableView.reloadData()
+                }
                 self.networkPath = path
             }
         }
@@ -70,6 +77,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             pathMonitor = nil
             networkPath = nil
             khor_transport_task_reset()
+            clearChoices()
             epoch = UUID()
             job?.cancel()
             job = nil
@@ -108,6 +116,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         guard ready else { return }
         let id = UUID()
         epoch = id
+        clearChoices()
         message = label
         job = Task { [weak self] in
             guard let self, self.epoch == id else { return }
@@ -144,6 +153,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     func manageDevices() {
         guard ready, picker == nil, navigationController?.topViewController === self else { return }
         khor_transport_task_reset()
+        clearChoices()
         let screen = DevicePicker(style: .insetGrouped)
         picker = screen
         screen.onRemove = { [weak self, weak screen] node in
@@ -207,7 +217,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func bind() {
         guard ready, let selected, let view = current, !view.terminalDenied,
-              view.binding == nil, selected.write else { return }
+              view.binding == nil, view.entry.attempt == nil, view.phase == .draft, selected.write else { return }
         current = nil
         perform("正在绑定终端…") { list in
             let result = try await list.directory.bind(selected, view: view)
@@ -218,6 +228,7 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
     func open() {
         guard ready, var choice = selected, let current, let binding = current.binding,
               current.entry.matches(choice), binding.revision == current.revision else { return }
+        clearChoices()
         choice.task = binding
         let transport = RemoteTransport(client: RemoteClient(selected: choice))
         guard let session = try? TerminalSession(transport: transport) else {
@@ -300,6 +311,71 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         preview = nil
     }
 
+    private func clearChoices() {
+        deliveryDialog?.dismiss(animated: false)
+        deliveryDialog = nil
+        choices = nil
+        routeEpoch = nil
+    }
+
+    private var canPrepare: Bool {
+        guard let selected, let current else { return false }
+        return current.canPrepare(on: selected)
+    }
+
+    func prepareDelivery() {
+        guard ready, canPrepare, let selected, let view = current else { return }
+        let network = khor_transport_task_epoch()
+        perform("正在核对任务和出口…") { list in
+            let routes = try await list.directory.routes(selected, view: view)
+            guard !Task.isCancelled, list.current == view, list.selected == selected,
+                  network == khor_transport_task_epoch() else { throw TerminalError.staleBinding }
+            list.choices = routes
+            list.routeEpoch = network
+        }
+    }
+
+    func deliver(_ route: TaskRoute, path: String) {
+        guard ready, canPrepare, let selected, let view = current, choices?.contains(route) == true,
+              let network = routeEpoch, network == khor_transport_task_epoch() else { return }
+        guard TaskDirectory.validPath(path) else {
+            message = "请填写以 / 开头的相对路径，特殊字符需编码"
+            tableView.reloadData()
+            return
+        }
+        current = nil
+        perform("正在提交任务，断线后可查询原请求…") { list in
+            let result = try await list.directory.execute(selected, view: view, route: route,
+                                                           path: path, epoch: network)
+            if !Task.isCancelled { list.current = result }
+        }
+    }
+
+    private func confirmDelivery(_ route: TaskRoute) {
+        guard ready, canPrepare, let target = selected, let view = current,
+              let network = routeEpoch, network == khor_transport_task_epoch() else { return }
+        let detail = "执行设备 " + target.node + "\n经 " + route.resource + " → " + route.exit.resource
+            + "\n出口设备 " + route.exit.node + "\n固定目标 " + route.exit.target
+            + "\n新版本会保留原目标，执行一次 GET 并保存响应和状态报告。原终端留在第 1 版。"
+        let dialog = UIAlertController(title: "由执行设备继续任务", message: detail, preferredStyle: .alert)
+        dialog.addTextField {
+            $0.placeholder = "/path"
+            $0.autocorrectionType = .no
+            $0.autocapitalizationType = .none
+            $0.keyboardType = .URL
+        }
+        dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
+        dialog.addAction(UIAlertAction(title: "创建版本并执行", style: .default) { [weak self, weak dialog] _ in
+            guard let self, let dialog, self.deliveryDialog === dialog, self.current == view,
+                  self.selected == target, self.routeEpoch == network,
+                  let path = dialog.textFields?.first?.text else { return }
+            self.deliveryDialog = nil
+            self.deliver(route, path: path)
+        })
+        deliveryDialog = dialog
+        present(dialog, animated: true)
+    }
+
     private func ask(new: Bool) {
         guard ready, let selected else { return }
         let dialog = UIAlertController(title: new ? "新建任务" : "打开任务",
@@ -335,7 +411,10 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if section == 0 { return max(1, targets.count) }
-        if section == 1 { return current == nil ? 0 : 1 }
+        if section == 1 {
+            guard current != nil else { return 0 }
+            return canPrepare ? 2 + (choices?.count ?? 0) : 1
+        }
         return 2 + entries.count
     }
 
@@ -354,17 +433,29 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
             content.secondaryTextProperties.numberOfLines = 1
             content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
             if selected == target { cell.accessoryType = .checkmark }
+        } else if path.section == 1 && path.row == 1 {
+            content.text = choices == nil ? "选择执行出口" : "刷新执行出口"
+            content.secondaryText = choices?.isEmpty == true ? "当前没有授权的出口" : "新建版本，交给执行设备获取 HTTP 响应"
+            content.image = UIImage(systemName: "arrow.triangle.branch")
+        } else if path.section == 1 && path.row > 1, let choices {
+            let route = choices[path.row - 2]
+            content.text = route.resource + " → " + route.exit.resource
+            content.secondaryText = route.exit.target
+            cell.accessoryType = .disclosureIndicator
         } else if path.section == 1, let current {
             content.text = current.entry.label
             var state = "版本 " + String(current.revision) + " · " + current.phase.label
             if let run = current.latestRun, run.label != current.phase.label { state += " · " + run.label }
             let action: String
-            if current.terminalDenied { action = "终端未获授权" }
+            if let delivery = current.deliveryLabel { action = delivery }
+            else if current.phase != .draft && current.binding == nil { action = "点此刷新" }
+            else if current.terminalDenied { action = "终端未获授权" }
             else if current.binding != nil { action = "打开终端" }
             else { action = selected?.write == true ? "绑定所选终端" : "尚未绑定" }
             content.secondaryText = state + " · " + action
             content.secondaryTextProperties.numberOfLines = 0
-            if !current.terminalDenied && (current.binding != nil || selected?.write == true) {
+            if current.deliveryLabel == nil && !current.terminalDenied
+                && (current.binding != nil || current.phase == .draft && selected?.write == true) {
                 cell.accessoryType = .disclosureIndicator
             }
         } else if path.row < 2 {
@@ -373,7 +464,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         } else {
             let entry = entries[path.row - 2]
             content.text = entry.label
-            content.secondaryText = entry.reference?.task ?? "待核实，点此查询原请求"
+            if let attempt = entry.attempt {
+                content.secondaryText = "查询原操作 " + String(attempt.operation)
+            } else {
+                content.secondaryText = entry.reference?.task ?? "待核实，点此查询原请求"
+            }
             content.secondaryTextProperties.numberOfLines = 1
             content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
         }
@@ -387,7 +482,11 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
         if path.section == 0 && targets.isEmpty { manageDevices() }
         else if path.section == 0 { choose(targets[path.row]) }
         else if path.section == 1 {
-            if let current, current.terminalDenied { inspect(current.entry) }
+            if path.row == 1 { prepareDelivery() }
+            else if path.row > 1, let choices, choices.indices.contains(path.row - 2) {
+                confirmDelivery(choices[path.row - 2])
+            } else if let current, current.terminalDenied || current.deliveryLabel != nil
+                || (current.phase != .draft && current.binding == nil) { inspect(current.entry) }
             else if current?.binding != nil { open() } else { bind() }
         } else if path.row < 2 { ask(new: path.row == 0) }
         else { inspect(entries[path.row - 2]) }

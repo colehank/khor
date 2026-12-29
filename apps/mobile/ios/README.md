@@ -283,3 +283,31 @@ with no Task body, Shell or file rights. It exercises the production UIKit
 controller handlers over authenticated loopback QUIC, including decline,
 replacement, stale confirmation, approval, foreground lookup and withdrawal.
 It does not simulate physical touches or authorize real publication.
+
+### Continue a Task while the phone is offline
+
+Create a new Task here and bind the selected writable terminal. Tap
+**选择执行出口** to list the execution device's currently authorized fixed
+routes. Select a route, check its executor, exit device and fixed target,
+and enter an encoded relative path such as `/report`. **创建版本并执行**
+saves a second revision of this Task and requests one HTTP GET. The
+terminal stays on revision 1. This action does not execute a shell command
+or authorize a new session. An imported Task ID is query-only here.
+
+The app journals the request ID, operation number and expected revision
+before sending. It never stores the path or grants in that journal.
+Tap the Task again to check the original operation, including after a cold
+launch. An unanswered request remains unconfirmed. The two-step update can
+leave a ready revision without a Run. A second device needs separate
+progress and exact artifact grants from the owner to verify delivery.
+
+Run `apps/mobile/ios/build.sh detached-test` for a fresh isolated simulator
+with a temporary phone profile, gateway, fixed exit, and CLI viewer. The
+driver terminates the app with the fixed GET outstanding, observes the
+same Run independently, verifies the one delivered artifact body, revokes
+the viewer grants and Shell, and relaunches to look up the original Run.
+`detached-fixture` builds only the simulator control binary. It requires a
+single-use pin for the exact isolated selection and route. Neither command
+is present in `device` or the ordinary simulator app. This lab does not
+cover physical lock/sleep, background execution by iOS, arbitrary commands,
+multiple bound Shells or a real WAN handoff.

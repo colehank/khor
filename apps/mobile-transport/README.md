@@ -138,3 +138,37 @@ policy never come from a pairing message.
 Run `python3 tests/mobile/directory.py` with the same `--bin` and `--root`
 options as the Task test. It uses an additional fresh device, not the
 pre-paired test identity. No personal device or account is used.
+
+### Detached fixed-route GET
+
+The Task ABI accepts an opt-in `action.op = "detached"` with one nested
+`command.kind` and a current lifecycle epoch. No new Host protocol is required.
+
+- `choices` takes an offset and the original terminal draft (full Task
+  reference, revision 1 and original submission request ID). The Host
+  checks the creator's current admission and exact writable Shell binding.
+  Each page carries up to four authorized routes.
+- `start` is an explicit transition from that draft. The caller first
+  journals the operation, target revision 2 and a new request ID. The
+  adapter rechecks the entire route and draft, issues Revise once, checks
+  its applied flag, input fingerprint and revision, then sends Start at most
+  once. The edit uses the request ID suffixed with `-edit`. Start uses the
+  original unsuffixed ID. The Host checks current execution and exit grants.
+  No Shell binding or control crosses the revision boundary.
+- `receipt` is read-only. It accepts a full Task reference and the original
+  attempt. Only the Run found by that request can become the receipt.
+  A null receipt means acceptance is still unproven. It cannot justify
+  resending the edit or Start, even if the Task now has another result.
+
+Editing and starting are separate operations. Losing the connection after
+a confirmed edit can leave a ready revision without a Run. This client
+never attempts to fill the gap automatically. It exposes the current
+progress, receipt phase and artifact count. Reading artifact bytes remains
+a separate grant and is tested from an independent CLI identity.
+
+After the two builds in the Task section above, run
+`python3 tests/mobile/detached.py target/debug "$HOME/Khor/m"` in an
+isolated working directory. The lab creates four temporary principals and
+a fixed loopback HTTP service. It checks malformed destinations, grant
+withdrawal, immutable route selection, result lookup after losing a reply,
+explicit artifact access, viewer write refusal and one observed GET.
