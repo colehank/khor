@@ -685,6 +685,17 @@ impl Render for BrowserWindow {
                                     .on_click(cx.listener(|this, _, _, cx| this.close_page(cx))),
                             ),
                     )
+                    .children(
+                        self.active
+                            .as_ref()
+                            .filter(|active| matches!(active.choice, Choice::Borrowed(_)))
+                            .map(|_| {
+                                div()
+                                    .text_size(px(CAPTION))
+                                    .text_color(colors.muted)
+                                    .child("重试原出口会重建连接，可能需要重新登录")
+                            }),
+                    )
                     .child(div().text_color(colors.muted).child(self.status()))
                     .children(self.notice.map(|notice| {
                         div()

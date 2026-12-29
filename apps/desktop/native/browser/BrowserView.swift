@@ -26,6 +26,7 @@ enum BrowserSelection {
 enum BrowserViewEvent {
     case location(String, URL)
     case loading(String)
+    case responseStarted(String)
     case loaded(String)
     case emptyDocument(String)
     case siteError(String, Int)
@@ -38,7 +39,7 @@ enum BrowserViewEvent {
 final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUIDelegate {
     private(set) var webView: WKWebView
     private let origin: BrowserOrigin?
-    private let proxy: BrowserProxyConfiguration?
+    private var proxy: BrowserProxyConfiguration?
     private let store: WKContentRuleListStore
     private let ruleID = UUID().uuidString
     private let event: (BrowserViewEvent) -> Void
@@ -71,17 +72,22 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         case .borrowed(let url, let credentials):
             self.desired = url; self.origin = try BrowserOrigin(url: url, authority: credentials.authority)
             self.proxy = credentials
-            let (endpoint, _) = try credentials.endpoint()
-            var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint, tlsOptions: nil)
-            proxy.allowFailover = false; proxy.matchDomains = [""]; proxy.excludedDomains = []
-            proxy.applyCredential(username: credentials.username, password: credentials.password)
-            data.proxyConfigurations = [proxy]
-            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+            configuration.websiteDataStore = data
+            try Self.configureProxy(credentials, configuration)
         }
         configuration.websiteDataStore = data
         self.webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
         webView.navigationDelegate = self; webView.uiDelegate = self
+    }
+    private static func configureProxy(_ credentials: BrowserProxyConfiguration,
+                                       _ configuration: WKWebViewConfiguration) throws {
+        let (endpoint, _) = try credentials.endpoint()
+        var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint, tlsOptions: nil)
+        proxy.allowFailover = false; proxy.matchDomains = [""]; proxy.excludedDomains = []
+        proxy.applyCredential(username: credentials.username, password: credentials.password)
+        configuration.websiteDataStore.proxyConfigurations = [proxy]
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
     }
     required init?(coder: NSCoder) { return nil }
     override func loadView() {
@@ -118,6 +124,22 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     }
     /// The owner explicitly accepts a URL/retry and supplies a fresh ticket. No network event calls this.
     func navigate(to url: URL, ticket next: String) throws {
+        try replace(to: url, ticket: next, configuration: webView.configuration)
+    }
+    /// Same authorization/origin, fresh private proxy pool. The visible page stays
+    /// attached until the replacement document actually commits.
+    func reconnect(to url: URL, ticket next: String, proxy credentials: BrowserProxyConfiguration) throws {
+        guard let origin = origin, let previous = proxy,
+              previous.authority.caseInsensitiveCompare(credentials.authority) == .orderedSame,
+              origin.permits(URLRequest(url: url)) else { throw BrowserOriginError.unsupportedOrigin }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController = webView.configuration.userContentController
+        try Self.configureProxy(credentials, configuration)
+        try replace(to: url, ticket: next, configuration: configuration)
+        proxy = credentials
+    }
+    private func replace(to url: URL, ticket next: String, configuration: WKWebViewConfiguration) throws {
         guard mounted, rulesReady, !next.isEmpty, next.utf8.count <= 128, next != ticket else {
             throw BrowserOriginError.unsupportedOrigin
         }
@@ -139,7 +161,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         }
         // Public response policy callbacks lack a WKNavigation identifier. A new
         // view identity fences them too, including a retry of the identical URL.
-        webView = WKWebView(frame: .zero, configuration: old.configuration)
+        webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self; webView.uiDelegate = self
         desired = url; ticket = next; load()
     }
@@ -178,6 +200,8 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         guard mounted, expected != nil, webView === self.webView, response.canShowMIMEType else { decisionHandler(.cancel); return }
+        if response.isForMainFrame, let reply = response.response as? HTTPURLResponse,
+           !(300..<400).contains(reply.statusCode) { event(.responseStarted(ticket)) }
         if response.isForMainFrame, let reply = response.response as? HTTPURLResponse, reply.statusCode >= 400 {
             siteError = true; event(.siteError(ticket, reply.statusCode))
         }
