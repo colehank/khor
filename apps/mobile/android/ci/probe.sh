@@ -82,7 +82,7 @@ adb shell "$start" >/dev/null
 # CONFIG_ASSETS_PATHS. Wait for the API 36 SystemUI palette transaction
 # against android, then drain its notifications to apps before binding.
 await_assets() {
-    local generation phase enabled palette samples=0 prior="" current assets overlay_status overlay_rows overlay_output previous_generation=none previous_assets=none observed_generation=none observed_assets=none system_boot system_setup system_provisioned
+    local generation phase enabled palette samples=0 prior="" current assets overlay_status overlay_rows overlay_output previous_generation=none previous_assets=none observed_generation=none observed_assets=none system_boot system_setup system_provisioned overlay_invalid required_samples
     for _ in $(seq 1 60); do
         phase=$(adb shell run-as "$package" cat files/phase 2>/dev/null | tr -d '\r' || true)
         if [[ "$phase" == FAIL-* ]]; then
@@ -92,9 +92,21 @@ await_assets() {
         generation=$(adb shell run-as "$package" cat files/ready 2>/dev/null | tr -d '\r' || true)
         overlay_status=0
         overlay_output=$(adb shell cmd overlay list --user 0 android 2>/dev/null) || overlay_status=$?
-        enabled=$(tr -d '\r' <<<"$overlay_output" | awk '$1 == "[x]" {print $2}' | sort)
+        enabled=$(tr -d '\r' <<<"$overlay_output" | awk '$1 == "[x]" {print $2}' | sort -u)
         overlay_rows=$(awk '$1 == "[x]" || $1 == "[ ]" || $1 == "---" || ($1 == "[" && $2 == "]") {n++} END {print n+0}' <<<"$overlay_output")
         palette=$(awk '/^com.android.systemui:(accent|neutral|dynamic)$/ {n++} END { print n+0 }' <<<"$enabled")
+        overlay_invalid=$(tr -d '\r' <<<"$overlay_output" | awk '
+            NF == 0 || $0 == "android" {next}
+            /^\[(x| )\] [a-zA-Z0-9_.:]+$/ || /^--- [a-zA-Z0-9_.:]+$/ {next}
+            {n++} END {print n+0}')
+        system_boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+        system_setup=$(adb shell settings --user 0 get secure user_setup_complete 2>/dev/null | tr -d '\r' || true)
+        system_provisioned=$(adb shell settings get global device_provisioned 2>/dev/null | tr -d '\r' || true)
+        required_samples=2
+        # Some clean API 36 images have no enabled fabricated palette. Require
+        # a completed setup, a parseable nonempty overlay inventory and a longer
+        # unchanged observation across the same broadcast barrier in that case.
+        if [[ "$palette" == 0 ]]; then required_samples=4; fi
         assets=$(adb shell run-as "$package" cat files/assets 2>/dev/null | tr -d '\r' || true)
         if [[ "$generation" =~ ^[0-9]{1,10}$ && "$assets" =~ ^[0-9]{1,10}$ ]]; then
             if [[ "$generation|$assets" != "$observed_generation|$observed_assets" ]]; then
@@ -104,8 +116,8 @@ await_assets() {
                 observed_assets=$assets
             fi
         fi
-        current="$generation|$assets|$enabled"
-        if [[ "$overlay_status" == 0 && "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && "$palette" == 3 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
+        current="$generation|$assets|$overlay_output|$system_boot|$system_setup|$system_provisioned"
+        if [[ "$overlay_status" == 0 && "$phase" == waiting && "$generation" =~ ^[1-9][0-9]*$ && ( "$palette" == 3 || "$palette" == 0 ) && "$overlay_rows" -gt 0 && "$overlay_invalid" == 0 && "$system_boot$system_setup$system_provisioned" == 111 && "$assets" =~ ^[0-9]{1,10}$ ]]; then
             if [[ "$current" == "$prior" ]]; then
                 (( samples += 1 ))
             else
@@ -113,7 +125,7 @@ await_assets() {
                 timeout 60 adb shell am wait-for-broadcast-barrier --flush-broadcast-loopers \
                     --flush-application-threads >/dev/null || die "AVD broadcast barrier failed"
             fi
-            if (( samples >= 2 )); then
+            if (( samples >= required_samples )); then
                 echo "Terminal ready: stable palette=$palette activity_generation=$generation assets_sequence=$assets"
                 # run-as is only used with the network-free test APK. The
                 # generation is a counter, never an activity or process ID.
