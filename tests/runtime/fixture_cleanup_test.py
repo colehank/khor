@@ -91,6 +91,33 @@ class CleanupTests(unittest.TestCase):
             report=fixture.cleanup(timeout=.05 if residual or (crashed and not allow_crash) else 12)
         return report,calls,launch
 
+    def test_retained_replay_does_not_consume_cleanup_deadline(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            original=self.run_case
+            invoke_clock=[0.0]
+            # Model the real 1 MiB retained snapshot: bounded 16 KiB replies,
+            # EOF only at its tail. CLI startup costs are charged deterministically.
+            def clock():return invoke_clock[0]
+            original_cleanup=fixture.cleanup
+            def cleanup(*args,**kwargs):
+                invoke=fixture._invoke
+                def retained(action,timeout):
+                    invoke_clock[0]+=.25
+                    if isinstance(action,dict) and 'Read' in action:
+                        cursor=action['Read']['cursor']
+                        end=1024*1024
+                        next_cursor=min(cursor+16384,end)
+                        return dict(next=next_cursor,exited=next_cursor==end)
+                    return invoke(action,timeout)
+                fixture._invoke=retained
+                return original_cleanup(*args,**kwargs)
+            fixture.cleanup=cleanup
+            with patch('fixture_cleanup.time.monotonic',side_effect=clock),patch('fixture_cleanup.time.sleep'):
+                report,calls,_=original(fixture)
+            require_cleanup(report)
+            self.assertEqual(report['ended'],1)
+
     def test_unacknowledged_create_uses_original_receipt_then_end(self):
         with tempfile.TemporaryDirectory() as parent:
             fixture,_=self.fixture(parent)
