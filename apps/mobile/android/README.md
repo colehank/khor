@@ -84,10 +84,18 @@ test Activity, automatic test commands, credentials or imported device
 stores. The APK has no release signature or publishing step.
 
 1. Create a local identity. Copy its public ID to the execution device and
-   pair it there. Select **添加执行设备**, enter its public ID and the local and
-   remote socket addresses, then compare the authenticated ID and confirm.
-   Direct connections use local IP:0 and remote IP:port. Both addresses can
-   be `relay` only with an existing private relay-only network configuration.
+   pair it there. Select **添加执行设备** and choose **直连** with local IP:0
+   and remote IP:port, or **公共中继** with one HTTPS relay origin. Enter
+   the execution device's public ID and compare the authenticated ID and
+   route before confirming. A relay can see connection addresses and traffic
+   sizes. Never enter credentials. A fresh install has no default relay.
+   The public origin stays in memory for this selection and is passed to
+   directory, review, Task and terminal requests separately from identity.
+   An installed network.json takes precedence. The UI offers no public
+   override and the shared Rust policy rejects conflicts, invalid or disabled
+   configurations. For a provisioned relay-only connection both addresses
+   are `relay`. A host lacking the public selection field rejects that request
+   without silently falling back to a different route.
 2. Select **终端和文件** to inspect current grants. Choose a read-only or
    controllable shell, optionally a file, then create or query a Task.
    The initial request is saved before sending. Reopening an uncertain
