@@ -842,18 +842,19 @@ impl RttEstimator {
     }
 
     /// Records an RTT sample.
-    pub(crate) fn update(&mut self, ack_delay: Duration, rtt: Duration) {
+    pub(crate) fn update(&mut self, ack_delay: Duration, rtt: Duration) -> Duration {
         self.latest = rtt;
         // https://www.rfc-editor.org/rfc/rfc9002.html#section-5.2-3:
         // min_rtt does not adjust for ack_delay to avoid underestimating.
         self.min = cmp::min(self.min, self.latest);
+        // Return the very sample used below; this does not change estimation.
+        let adjusted_rtt = if self.smoothed.is_some() && self.min + ack_delay <= self.latest {
+            self.latest - ack_delay
+        } else {
+            self.latest
+        };
         // Based on RFC6298.
         if let Some(smoothed) = self.smoothed {
-            let adjusted_rtt = if self.min + ack_delay <= self.latest {
-                self.latest - ack_delay
-            } else {
-                self.latest
-            };
             let var_sample = smoothed.abs_diff(adjusted_rtt);
             self.var = (3 * self.var + var_sample) / 4;
             self.smoothed = Some((7 * smoothed + adjusted_rtt) / 8);
@@ -862,6 +863,7 @@ impl RttEstimator {
             self.var = self.latest / 2;
             self.min = self.latest;
         }
+        adjusted_rtt
     }
 }
 

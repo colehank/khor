@@ -1,8 +1,8 @@
 //! Connection statistics
 
-use crate::Duration;
 use crate::FrameType;
 use crate::FxHashMap;
+use crate::{Duration, Instant};
 
 use super::PathId;
 
@@ -211,12 +211,35 @@ impl core::fmt::Debug for FrameStats {
     }
 }
 
+/// One real, retained-packet, post-handshake ACK-based RTT observation.
+///
+/// This is local metadata only. Its sequence and generation are scoped to this
+/// connection and path, never a global identity or proof of application delivery.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AckRttSample {
+    /// Monotonic observation sequence for this connection/path.
+    pub sequence: u64,
+    /// Native path generation of the packet used by the RTT estimator.
+    pub path_generation: u64,
+    /// Actual transmission time of that retained packet.
+    pub sent_at: Instant,
+    /// Time its real ACK was processed, not when statistics were read.
+    pub ack_processed_at: Instant,
+    /// This observation's RTT, with exactly the estimator's ACK-delay correction.
+    pub rtt: Duration,
+}
+
 /// Statistics related to a transmission path.
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PathStats {
     /// Current best estimate of this connection's latency (round-trip-time).
     pub rtt: Duration,
+    /// Latest qualifying real ACK observation; absent before one exists or after
+    /// this PathId is replaced by another native path generation. Reading this
+    /// snapshot never refreshes its sequence or timestamps.
+    pub ack_rtt_sample: Option<AckRttSample>,
     /// Statistics about datagrams and bytes sent on this path.
     pub udp_tx: UdpStats,
     /// Statistics about datagrams and bytes received on this path.
@@ -327,6 +350,7 @@ impl core::ops::Add<PathStats> for ConnectionStats {
         // rtt, cwnd and current_mtu fields.
         let PathStats {
             rtt: _,
+            ack_rtt_sample: _,
             udp_tx,
             udp_rx,
             frame_tx,
@@ -365,6 +389,7 @@ impl core::ops::AddAssign<PathStats> for ConnectionStats {
         // rtt, cwnd and current_mtu fields.
         let PathStats {
             rtt: _,
+            ack_rtt_sample: _,
             udp_tx: path_udp_tx,
             udp_rx: path_udp_rx,
             frame_tx: path_frame_tx,

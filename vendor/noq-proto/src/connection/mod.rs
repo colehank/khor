@@ -95,10 +95,14 @@ pub use spaces::Retransmits;
 #[cfg(not(fuzzing))]
 use spaces::Retransmits;
 pub(crate) use spaces::SpaceKind;
-use spaces::{OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits};
+use spaces::{
+    OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits,
+};
 
 mod stats;
-pub use stats::{ConnectionStats, FrameStats, PathStats, UdpStats};
+pub use stats::{AckRttSample, ConnectionStats, FrameStats, PathStats, UdpStats};
+#[cfg(test)]
+pub(crate) mod ack_source_contract;
 
 mod streams;
 #[cfg(fuzzing)]
@@ -2712,6 +2716,9 @@ impl Connection {
         let path = self.paths.get(&path_id)?;
         let mut stats = self.path_stats.get(path_id).unwrap_or_default();
         stats.rtt = path.data.rtt.get();
+        stats.ack_rtt_sample = stats
+            .ack_rtt_sample
+            .filter(|sample| sample.path_generation == path.data.generation());
         stats.cwnd = path.data.congestion.window();
         stats.bandwidth_estimate = path.data.congestion.metrics().bandwidth_estimate;
         stats.current_mtu = path.data.mtud.current_mtu();
@@ -2977,6 +2984,14 @@ impl Connection {
         if ack.largest >= self.spaces[space].for_path(path).next_packet_number {
             return Err(TransportError::PROTOCOL_VIOLATION("unsent packet acked"));
         }
+        // Capture provenance before ACK processing removes retained packet records.
+        // Missing/reclaimed largest records never manufacture a source timestamp.
+        let sampled_packet = self.spaces[space]
+            .for_path(path)
+            .sent_packets
+            .get(ack.largest)
+            .map(|info| (info.time_sent, info.path_generation));
+        let record_sample = space == SpaceId::Data && !self.is_handshaking();
         // `Some(pn)` if this ACK raised `largest_acked_packet_pn`.
         let new_largest_pn = {
             let space = &mut self.spaces[space].for_path(path);
@@ -3080,9 +3095,29 @@ impl Connection {
             let next_pn = self.spaces[space].for_path(path).next_packet_number;
             let path_data = self.path_data_mut(path);
             // TODO(@divma): should be a method of path, should be contained in a single place
-            path_data.rtt.update(ack_delay, rtt);
+            let adjusted_rtt = path_data.rtt.update(ack_delay, rtt);
+            let generation = path_data.generation();
             if path_data.first_packet_after_rtt_sample.is_none() {
                 path_data.first_packet_after_rtt_sample = Some((space.kind(), next_pn));
+            }
+            if record_sample
+                && let Some((sent_at, sent_generation)) = sampled_packet
+                && sent_generation == generation
+                && sent_at <= now
+            {
+                let stats = self.path_stats.get_mut(path);
+                if let Some(sequence) = stats
+                    .ack_rtt_sample
+                    .map_or(Some(1), |sample| sample.sequence.checked_add(1))
+                {
+                    stats.ack_rtt_sample = Some(AckRttSample {
+                        sequence,
+                        path_generation: generation,
+                        sent_at,
+                        ack_processed_at: now,
+                        rtt: adjusted_rtt,
+                    });
+                }
             }
         }
 
