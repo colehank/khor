@@ -318,3 +318,26 @@ single-use pin for the exact isolated selection and route. Neither command
 is present in `device` or the ordinary simulator app. This lab does not
 cover physical lock/sleep, background execution by iOS, arbitrary commands,
 multiple bound Shells or a real WAN handoff.
+
+#### Reproduction record, 29 December 2026
+
+Revision `ca64248122a2a1140807303f29a070fbc2e940b0` ran on Apple Silicon
+with Xcode SDK 26.5. Two freshly created iPhone 17e simulators used iOS
+26.5. Each contacted a real Task gateway and a separate exit over
+authenticated loopback QUIC. The companion CLI used a fourth identity.
+The successful and truncated runs each saw one GET, an independent
+`working` observation with the app terminated and successful lookup of the
+original operation after terminal access was removed.
+
+| Command | Evidence in `target/khor-ios/evidence/` | Observed |
+| --- | --- | --- |
+| `apps/mobile/ios/build.sh detached-test` | `detached.json` | `results_available`, two artifact references, one verified HTTP body, separate body and progress withdrawal |
+| `apps/mobile/ios/build.sh detached-blocked-test` | `detached-blocked.json` | `needs_reconciliation`, zero artifacts, no delivery confirmation, progress withdrawal |
+
+The [Rust transport lab](../../mobile-transport/README.md#detached-fixed-route-get)
+also passed both cases. All six mobile transport library tests passed with
+`p2p` enabled and Clippy passed with warnings denied. The unsigned arm64
+`device` binary linked against iOS 18 or newer. No phone signing, device
+installation or external network was involved in these checks. The
+simulator result covers UIKit controller actions. Physical input, lock and
+network changes still need independent verification.
