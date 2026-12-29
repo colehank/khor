@@ -199,10 +199,17 @@ final class TaskListController: UITableViewController, UINavigationControllerDel
 
     func inspect(_ entry: TaskEntry) {
         guard ready, let selected else { return }
-        current = nil
+        if current?.entry != entry { current = nil }
         perform("正在核实任务…") { list in
-            let result = try await list.directory.inspect(selected, entry: entry)
-            if !Task.isCancelled { list.current = result }
+            do {
+                let result = try await list.directory.inspect(selected, entry: entry)
+                if !Task.isCancelled { list.current = result }
+            } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_REJECTED
+                    || code == KHOR_TRANSPORT_STALE_TASK || code == KHOR_TRANSPORT_REVOKED {
+                try Task.checkCancellation()
+                list.current = nil
+                throw TerminalError.rejected(code)
+            }
         }
     }
 

@@ -128,6 +128,22 @@ actor TaskDirectory {
         try entries().filter { $0.matches(target) }
     }
 
+    func deliveries(actor: String, route: DeviceRoute) throws -> [TaskEntry] {
+        try entries().filter { $0.actor == actor && $0.node == route.node
+            && $0.attempt != nil && $0.reference?.node == route.node }
+    }
+
+    /// A historical session locator cannot open a terminal or confer control.
+    /// Only a read-only RunLookup and Inspect are issued here.
+    func recovery(actor: String, route: DeviceRoute, entry: TaskEntry) throws -> TaskView {
+        guard actor != route.node, try deliveries(actor: actor, route: route).contains(entry)
+        else { throw TerminalError.staleBinding }
+        let target = Selection(actor: actor, node: route.node, session: entry.session,
+            generation: entry.generation, attachment: UUID().uuidString.lowercased(),
+            write: false, bind: route.bind, hint: route.hint, file: nil, publicRelay: route.publicRelay)
+        return try inspectPersisted(target, entry: entry)
+    }
+
     private func save(_ entry: TaskEntry) throws {
         var all = try entries()
         all.removeAll { $0.request == entry.request }
@@ -257,7 +273,9 @@ actor TaskDirectory {
         let previous = try entries().filter { $0.actor == target.actor && $0.node == target.node }
             .compactMap { $0.attempt?.operation }.max() ?? 0
         guard previous < UInt64.max else { throw TerminalError.invalidFrame }
-        let operation = max(previous + 1, UInt64(Date().timeIntervalSince1970 * 1000))
+        let millis = Date().timeIntervalSince1970 * 1000
+        guard let clock = UInt64(exactly: millis.rounded(.down)) else { throw TerminalError.invalidFrame }
+        let operation = max(previous + 1, clock)
         let attempt = RunAttempt(request: UUID().uuidString.lowercased(), revision: view.revision + 1,
                                  operation: operation)
         let command = ExecutionCommand(kind: "start", draft: source, attempt: attempt,

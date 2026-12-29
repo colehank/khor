@@ -44,12 +44,12 @@ func runDetachedTests(_ list: TaskListController) async {
               pin.selection.attachment == "mobile-view"
         else { throw TerminalError.staleBinding }
         try FileManager.default.removeItem(at: path)
-        try await waitUntil { list.idle && list.targets == [pin.selection] }
-        list.choose(pin.selection)
-        try await waitUntil { list.idle }
         switch pin.phase {
         case "submit":
             step = "fresh"
+            try await waitUntil { list.idle && list.targets == [pin.selection] }
+            list.choose(pin.selection)
+            try await waitUntil { list.idle }
             guard list.entries.isEmpty, !FileManager.default.fileExists(atPath: acceptance.path)
             else { throw TerminalError.staleBinding }
             list.create("Check the isolated service")
@@ -91,18 +91,36 @@ func runDetachedTests(_ list: TaskListController) async {
             guard list.idle, list.terminal == nil, list.current == updated else { throw TerminalError.staleBinding }
             try JSONEncoder().encode(Acceptance(task: original.task, binding: original, attempt: attempt,
                                                 run: receipt.id)).write(to: acceptance, options: .atomic)
-        case "lookup":
+        case "lookup", "lookup-interrupted":
+            let interrupted = pin.phase == "lookup-interrupted"
             step = "recover"
             let prior = try JSONDecoder().decode(Acceptance.self, from: Data(contentsOf: acceptance))
-            guard list.entries.count == 1, let entry = list.entries.first,
-                  entry.attempt == prior.attempt, entry.reference == prior.task
-            else { throw TerminalError.staleBinding }
-            list.inspect(entry)
             try await waitUntil { list.idle }
-            guard let current = list.current, current.binding == nil, current.revision == 2,
-                  current.entry == entry, current.phase == .results,
-                  current.receipt?.id == prior.run, current.receipt?.phase == .completed,
-                  current.receipt?.artifacts == 2
+            guard list.targets.isEmpty else { throw TerminalError.staleBinding }
+            list.manageDevices()
+            try await waitUntil { list.picker?.idle == true && list.picker?.loaded == true }
+            guard let picker = list.picker, picker.actorID == pin.selection.actor else {
+                throw TerminalError.staleBinding
+            }
+            step = "revoked terminal"
+            picker.inspect(DeviceRoute(node: pin.selection.node, bind: pin.selection.bind, hint: pin.selection.hint))
+            try await waitUntil { picker.idle }
+            guard let catalog = picker.catalog, !catalog.resources.contains(where: { $0.kind == "session" })
+            else { throw TerminalError.staleBinding }
+            step = "local receipt journal"
+            picker.loadDeliveries()
+            try await waitUntil { picker.idle }
+            guard picker.deliveries?.count == 1, let entry = picker.deliveries?.first,
+                  picker.delivery == nil, entry.attempt == prior.attempt, entry.reference == prior.task
+            else { throw TerminalError.staleBinding }
+            step = "live receipt"
+            picker.checkDelivery(entry)
+            try await waitUntil { picker.idle }
+            guard let current = picker.delivery, current.binding == nil, current.revision == 2,
+                  picker.shell == nil, list.terminal == nil,
+                  current.entry == entry, current.phase == (interrupted ? .reconcile : .results),
+                  current.receipt?.id == prior.run, current.receipt?.phase == (interrupted ? .reconcile : .completed),
+                  current.receipt?.artifacts == (interrupted ? 0 : 2)
             else { throw TerminalError.staleBinding }
         default:
             throw TerminalError.staleBinding

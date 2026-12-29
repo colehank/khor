@@ -18,7 +18,7 @@ BODY = b"Isolated mobile delivery\n"
 
 
 @contextmanager
-def resources(binary, source, selection):
+def resources(binary, source, selection, *, interrupted=False):
     """Independent fixed exit and progress reader, no user data or shared keys."""
     route = binary / "khor-route"
     root = source.parent
@@ -40,7 +40,9 @@ def resources(binary, source, selection):
             self.send_response(200)
             self.send_header("Content-Length", str(len(BODY)))
             self.end_headers()
-            self.wfile.write(BODY)
+            self.wfile.write(BODY[:1] if interrupted else BODY)
+            self.wfile.flush()
+            self.close_connection = True
 
         def log_message(self, *_):
             pass
@@ -66,7 +68,7 @@ def resources(binary, source, selection):
             exit_host.wait(timeout=10)
 
 
-def check_reader(binary, source, selection, accepted, reader, viewer, release):
+def check_reader(binary, source, selection, accepted, reader, viewer, release, *, interrupted=False):
     task, run_id = accepted["task"], accepted["run"]
     assert task["node"] == selection["node"]
     assert accepted["binding"] == dict(task=task, node=selection["node"], revision=1,
@@ -86,8 +88,8 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release):
             return result["value"]
         return run(client, "call", *details, path)
 
-    # The simulator process has exited. Keep the target blocked until a
-    # separate actor sees that the very same Run is still in progress.
+    # The simulator was terminated or its transport retired. Keep the HTTP
+    # endpoint blocked until a second actor sees the same Run in progress.
     assert action("inspect", task=task)["state"] == "denied"
     action("progress_access", admin=True, task=task, allowed=True)
     active = action("inspect", task=task)["value"]
@@ -101,10 +103,19 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release):
     end = time.monotonic() + 10
     while True:
         observed = action("run", task=task, run=run_id)["value"]
-        if observed["phase"] == "completed":
+        if observed["phase"] == ("needs_reconciliation" if interrupted else "completed"):
             break
         assert time.monotonic() < end and observed["phase"] == "working", "completion missing"
         time.sleep(.05)
+    assert observed["id"] == run_id and observed["operation"] == current["operation"]
+    if interrupted:
+        assert not observed["artifacts"]
+        assert action("inspect", task=task)["value"]["phase"] == "needs_reconciliation"
+        assert action("reconcile", task=task, run=run_id)["state"] == "denied"
+        action("progress_access", admin=True, task=task, allowed=False)
+        assert action("inspect", task=task)["state"] == "denied"
+        action("progress_access", admin=True, task=task, allowed=True)
+        return
     assert len(observed["artifacts"]) == 2
     artifact = observed["artifacts"][0]
     assert artifact["run"] == run_id and artifact["task_revision"] == 2
@@ -127,7 +138,7 @@ def check_reader(binary, source, selection, accepted, reader, viewer, release):
     action("progress_access", admin=True, task=task, allowed=True)
 
 
-def verify(binary, parent):
+def verify(binary, parent, *, interrupted=False):
     bridge = Bridge(binary)
     with devices(binary, parent, tasks=True) as (launch, _, _, permit, source, _):
         selection = launch["selection"]
@@ -142,7 +153,7 @@ def verify(binary, parent):
                 return None
             return json.loads(bytes(page.data[:page.length]))
 
-        with resources(binary, source, selection) as (choice, entered, release, calls, reader, viewer):
+        with resources(binary, source, selection, interrupted=interrupted) as (choice, entered, release, calls, reader, viewer):
             store = call("info")["store"]
             origin = uuid4().hex
             goal = "isolated delivery"
@@ -176,19 +187,25 @@ def verify(binary, parent):
             bridge.task_reset()
             check_reader(binary, source, selection,
                          dict(task=task, binding=binding, attempt=attempt, run=receipt["id"]),
-                         reader, viewer, release)
+                         reader, viewer, release, interrupted=interrupted)
             call("detached", -8, command=start)  # stale draft rejected before mutation
             call("detached", -8, command=dict(query, attempt=dict(attempt, operation=102)))
             missing = call("detached", command=dict(query, attempt=dict(attempt, request=uuid4().hex)))
             assert missing["detached"]["receipt"] is None
             permit(False)
             final = call("detached", command=query)
-            assert final["phase"] == "results_available" and final["binding"] is None
-            assert final["detached"]["receipt"] == dict(receipt, phase="completed", artifacts=2)
+            assert final["binding"] is None
+            if interrupted:
+                assert final["phase"] == "needs_reconciliation"
+                assert final["detached"]["receipt"] == dict(receipt, phase="needs_reconciliation", artifacts=0)
+            else:
+                assert final["phase"] == "results_available"
+                assert final["detached"]["receipt"] == dict(receipt, phase="completed", artifacts=2)
             assert calls == ["/detached"]
             bridge.task_reset()
             print(json.dumps(dict(actors=4, gets=1, original_request=True, unknown_not_substituted=True,
-                                  stale_edit_denied=True, viewer_write_denied=True, delivery_verified=True)))
+                                  stale_edit_denied=True, viewer_write_denied=True, phase=final["phase"],
+                                  delivery_verified=not interrupted)))
 
 
 if __name__ == "__main__":
@@ -197,3 +214,4 @@ if __name__ == "__main__":
     parser.add_argument("parent", type=Path)
     args = parser.parse_args()
     verify(args.binary.resolve(), args.parent.resolve())
+    verify(args.binary.resolve(), args.parent.resolve(), interrupted=True)

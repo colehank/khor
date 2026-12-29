@@ -296,8 +296,12 @@ or authorize a new session. An imported Task ID is query-only here.
 
 The app journals the request ID, operation number and expected revision
 before sending. It never stores the path or grants in that journal.
-Tap the Task again to check the original operation, including after a cold
-launch. An unanswered request remains unconfirmed. The two-step update can
+Tap the Task again to check the original operation. After a cold launch
+open the paired execution device and choose **查看已提交任务**. Checking the
+original request requires live Task authorization, even if the original
+terminal is gone. This screen cannot reopen a Shell. Tap **复制任务引用与执行编号**
+to copy the exact Task JSON and Run ID on two lines. The local pasteboard
+entry expires after 60 seconds. An unanswered request remains unconfirmed. The two-step update can
 leave a ready revision without a Run. A second device needs separate
 progress and exact artifact grants from the owner to verify delivery.
 
@@ -305,8 +309,11 @@ Run `apps/mobile/ios/build.sh detached-test` for a fresh isolated simulator
 with a temporary phone profile, gateway, fixed exit, and CLI viewer. The
 driver terminates the app with the fixed GET outstanding, observes the
 same Run independently, verifies the one delivered artifact body, revokes
-the viewer grants and Shell, and relaunches to look up the original Run.
-`detached-fixture` builds only the simulator control binary. It requires a
+the viewer grants and Shell, removes the bootstrap selection and relaunches
+to look up the original Run. Use `apps/mobile/ios/build.sh detached-blocked-test`
+to close the target after the first byte. Both devices must observe the
+original Run waiting for reconciliation, without a new GET or a claimed
+artifact. `detached-fixture` builds only the simulator control binary. It requires a
 single-use pin for the exact isolated selection and route. Neither command
 is present in `device` or the ordinary simulator app. This lab does not
 cover physical lock/sleep, background execution by iOS, arbitrary commands,

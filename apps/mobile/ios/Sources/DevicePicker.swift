@@ -6,6 +6,9 @@ final class DevicePicker: UITableViewController {
     var onSelect: ((Selection) -> Void)?
     var onRemove: ((String) -> Void)?
     private let directory = DeviceDirectory()
+    private let history = TaskDirectory()
+    private(set) var deliveries: [TaskEntry]?
+    private(set) var delivery: TaskView?
     private(set) weak var inbox: ApprovalInbox?
 
     private var epoch = UUID()
@@ -69,6 +72,8 @@ final class DevicePicker: UITableViewController {
 
     private func clearCatalog() {
         catalog = nil
+        deliveries = nil
+        delivery = nil
         shell = nil
         document = nil
     }
@@ -187,6 +192,34 @@ final class DevicePicker: UITableViewController {
             try Task.checkCancellation()
             picker.routes[route.node] = route
             picker.catalog = snapshot
+        }
+    }
+
+    func loadDeliveries() {
+        guard active, idle, let actorID, let route = catalog?.route,
+              peers.contains(route.node), pending == nil else { return }
+        perform("正在读取本机请求记录…") { picker in
+            let records = try await picker.history.deliveries(actor: actorID, route: route)
+            try Task.checkCancellation()
+            picker.deliveries = records
+            picker.delivery = nil
+        }
+    }
+
+    func checkDelivery(_ entry: TaskEntry) {
+        guard active, idle, let actorID, let route = catalog?.route, peers.contains(route.node),
+              deliveries?.contains(entry) == true, pending == nil else { return }
+        perform("正在按原请求核实进度…") { picker in
+            do {
+                let result = try await picker.history.recovery(actor: actorID, route: route, entry: entry)
+                try Task.checkCancellation()
+                picker.delivery = result
+            } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_REJECTED
+                    || code == KHOR_TRANSPORT_STALE_TASK || code == KHOR_TRANSPORT_REVOKED {
+                try Task.checkCancellation()
+                picker.delivery = nil
+                throw TerminalError.rejected(code)
+            }
         }
     }
 
@@ -360,6 +393,30 @@ final class DevicePicker: UITableViewController {
             }
             result.append((label, rows))
         }
+        var tasks = [Row(title: "查看已提交任务", detail: "只查询进度，无需终端权限",
+                         image: "list.bullet.rectangle") { $0.loadDeliveries() }]
+        if let deliveries {
+            if deliveries.isEmpty { tasks.append(Row(title: "本机尚无提交记录")) }
+            for entry in deliveries {
+                guard let attempt = entry.attempt else { continue }
+                let confirmed = delivery.flatMap { $0.entry == entry ? $0 : nil }
+                tasks.append(Row(title: confirmed?.entry.label ?? "操作 " + String(attempt.operation),
+                    detail: confirmed?.deliveryLabel ?? "点此核实当前进度",
+                    image: "arrow.clockwise") { $0.checkDelivery(entry) })
+            }
+        }
+        if let delivery, let ref = delivery.entry.reference, let receipt = delivery.receipt {
+            tasks.append(Row(title: "复制任务引用与执行编号",
+                detail: "仅本机剪贴板保留 60 秒。查看进度与读取成果仍需分别授权。",
+                image: "doc.on.doc") { picker in
+                guard picker.delivery == delivery,
+                      let body = try? JSONEncoder().encode(ref),
+                      let text = String(data: body, encoding: .utf8) else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text": text + "\n" + receipt.id]],
+                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+            })
+        }
+        result.append(("任务", tasks))
         return result
     }
 

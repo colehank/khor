@@ -171,4 +171,6 @@ After the two builds in the Task section above, run
 isolated working directory. The lab creates four temporary principals and
 a fixed loopback HTTP service. It checks malformed destinations, grant
 withdrawal, immutable route selection, result lookup after losing a reply,
-explicit artifact access, viewer write refusal and one observed GET.
+explicit artifact access and viewer write refusal. It runs the complete
+response and a mid-body disconnect separately, expecting exactly one GET
+in each case and no artifact for the interrupted operation.

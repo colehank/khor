@@ -56,8 +56,9 @@ extension TaskView {
         guard let receipt else {
             return "操作 " + String(attempt.operation) + " · 尚未确认接单，点此核实"
         }
+        let reason = receipt.phase == .reconcile ? "\n执行结果尚未确认，不会自动重发请求。" : ""
         return "操作 " + receipt.operation + " · 第 " + String(receipt.revision)
             + " 版 · " + receipt.phase.label + " · 成果 " + String(receipt.artifacts)
-            + "\n执行记录 " + receipt.id
+            + "\n执行记录 " + receipt.id + reason
     }
 }

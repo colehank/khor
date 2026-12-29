@@ -30,7 +30,7 @@ def exercise(sim, docs, selection, choice, phase):
         simulator("terminate", sim, BUNDLE)
 
 
-def main(sim, binary, evidence):
+def main(sim, binary, evidence, *, interrupted):
     booted = json.loads(simulator("list", "devices", "booted", "-j"))["devices"]
     if not any(row["udid"] == sim and row["name"].startswith("Khor-P45-")
                for entries in booted.values() for row in entries):
@@ -48,13 +48,14 @@ def main(sim, binary, evidence):
         selection = launch["selection"]
         with (support / "mobile-selection.json").open("x") as profile:
             json.dump(selection, profile)
-        with resources(binary, source, selection) as (choice, entered, release, calls, reader, viewer):
+        with resources(binary, source, selection, interrupted=interrupted) as (choice, entered, release, calls, reader, viewer):
             exercise(sim, docs, selection, choice, "submit")
             assert entered.wait(5)
             accepted = json.loads((docs / "accepted.json").read_text())
-            check_reader(binary, source, selection, accepted, reader, viewer, release)
+            check_reader(binary, source, selection, accepted, reader, viewer, release, interrupted=interrupted)
             permit(False)
-            exercise(sim, docs, selection, choice, "lookup")
+            (support / "mobile-selection.json").unlink()
+            exercise(sim, docs, selection, choice, "lookup-interrupted" if interrupted else "lookup")
             assert calls == ["/detached"]
 
             def digest(value):
@@ -64,13 +65,15 @@ def main(sim, binary, evidence):
                            task=digest(accepted["task"]["task"]), executor=digest(selection["node"]),
                            generation=digest(selection["generation"]), run=digest(accepted["run"]),
                            operation=accepted["attempt"]["operation"], revision=2,
-                           offline_progress="working", delivery_verified=True, viewer_write_denied=True,
-                           body_revoked=True, progress_revoked=True, terminal_revoked=True,
+                           offline_progress="working", delivery_verified=not interrupted, viewer_write_denied=True,
+                           phase="needs_reconciliation" if interrupted else "results_available",
+                           body_revoked=not interrupted, progress_revoked=True, terminal_revoked=True,
                            recovered_by_original_request=True, gets=len(calls))
             evidence.mkdir(parents=True, exist_ok=True)
-            (evidence / "detached.json").write_text(json.dumps(outcome) + "\n")
+            name = "detached-blocked.json" if interrupted else "detached.json"
+            (evidence / name).write_text(json.dumps(outcome) + "\n")
             print(json.dumps(outcome))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))
+    main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), interrupted=sys.argv[4] == "detached-blocked-test")

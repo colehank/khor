@@ -16,11 +16,11 @@ case "${1:-test}" in
         extra=(-D KHOR_ENROLL_TEST apps/mobile/ios/Tests/EnrollmentTests.swift) ;;
   enroll-relay-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_ENROLL_TEST -D KHOR_ENROLL_RELAY_LAB apps/mobile/ios/Tests/EnrollmentTests.swift) ;;
-  detached-test|detached-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
+  detached-test|detached-blocked-test|detached-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_DETACHED_TEST apps/mobile/ios/Tests/DetachedTests.swift) ;;
   task-test|task-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_TASK_TEST apps/mobile/ios/Tests/TaskTests.swift) ;;
-  *) echo "Usage: $0 [test|remote-test|enroll-test|enroll-relay-fixture|approval-test|detached-test|detached-fixture|task-test|task-fixture|simulator|device]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [test|remote-test|enroll-test|enroll-relay-fixture|approval-test|detached-test|detached-blocked-test|detached-fixture|task-test|task-fixture|simulator|device]" >&2; exit 2 ;;
 esac
 root="${CARGO_TARGET_DIR:-$PWD/target}"
 app="$root/khor-ios/$sdk/KhorTerminal.app"
@@ -87,9 +87,9 @@ if [[ "${1:-test}" == approval-test ]]; then
 elif [[ "${1:-test}" == enroll-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
   python3 apps/mobile/ios/Tests/enroll_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
-elif [[ "${1:-test}" == detached-test ]]; then
+elif [[ "${1:-test}" == detached-test || "${1:-test}" == detached-blocked-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
-  python3 apps/mobile/ios/Tests/detached_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+  python3 apps/mobile/ios/Tests/detached_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence" "$1"
 elif [[ "${1:-test}" == task-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
   python3 apps/mobile/ios/Tests/task_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
