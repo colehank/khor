@@ -1,10 +1,15 @@
-//! Terminal as a second way to admit a verified GUI row. The owner supplies
+//! Terminal recovery for a verified history, independent of GUI support. The owner supplies
 //! both the identity and the command. No command or cwd crosses the UI API.
 use super::*;
 
 fn selectable(row: &ImportRow) -> bool {
-    row.takeover == Some(true)
-        && row.intent == Some(ImportIntent::Import)
+    let gui = row.takeover == Some(true) && row.intent == Some(ImportIntent::Import);
+    let terminal_only = row.takeover == Some(false)
+        && matches!(
+            row.reason.as_deref(),
+            Some("restore_unsupported" | "adapter_unavailable")
+        );
+    (gui || terminal_only)
         && row.existing_id.is_none()
         && row.archived != Some(true)
         && row.execution == Some(RecoveryExecution::Ended)
@@ -19,10 +24,10 @@ fn mark_existing(row: &mut ImportRow, terminal: SessionId) {
     row.reason = Some("already_managed".into());
 }
 
-/// A verified GUI adapter is necessary, but a terminal may have a distinct
+/// A verified source is necessary, but a terminal may have a distinct
 /// executable. In particular, a stock DSH install need not have a TUI.
 pub(in crate::session_import) struct Builtin {
-    name: &'static str,
+    pub(in crate::session_import) name: &'static str,
     profile: String,
     bin: Option<String>,
 }
@@ -32,7 +37,12 @@ impl Builtin {
         root: &Path,
         snapshot: &Snapshot,
     ) -> Option<Self> {
-        let name = exclusive::provider(snapshot)?;
+        let caps = &snapshot.catalog.capabilities;
+        let name = if caps.initialized && caps.list && !caps.load && !caps.resume {
+            exclusive::writer_provider(snapshot)?
+        } else {
+            exclusive::provider(snapshot)?
+        };
         let profile = snapshot.profile.clone()?;
         let (home, variable, folder) = match name {
             "claude" => (
@@ -384,6 +394,58 @@ mod tests {
         assert_eq!(row.terminal_key, None);
         assert_eq!(row.switch_key, None);
         assert!(!selectable(&row));
+    }
+
+    #[test]
+    fn terminal_can_resume_when_only_gui_recovery_is_unsupported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let row = ImportRow {
+            intent: None,
+            takeover: Some(false),
+            reason: Some("restore_unsupported".into()),
+            ..writable(tmp.path())
+        };
+        assert!(selectable(&row));
+        for reason in [
+            "auth_required",
+            "stale",
+            "owner_unknown",
+            "identity_conflict",
+            "directory_missing",
+            "running_elsewhere",
+        ] {
+            assert!(!selectable(&ImportRow {
+                reason: Some(reason.into()),
+                ..row.clone()
+            }));
+        }
+        for execution in [RecoveryExecution::Unknown, RecoveryExecution::Live] {
+            assert!(!selectable(&ImportRow {
+                execution: Some(execution),
+                ..row.clone()
+            }));
+        }
+        let mut candidate = row;
+        let node = Node::open(tmp.path().to_owned()).unwrap();
+        let src = Source::new(
+            Provider::Pi,
+            candidate.native_id.clone(),
+            tmp.path().into(),
+            tmp.path().join("test"),
+            "example".into(),
+            true,
+        );
+        merge_registry(
+            &node,
+            &mut candidate,
+            &src,
+            true,
+            "verified",
+            &mut HashMap::new(),
+        );
+        assert_eq!(candidate.terminal_key.as_deref(), Some("verified"));
+        assert_ne!(candidate.intent, Some(ImportIntent::Import));
+        assert_eq!(candidate.takeover, Some(false));
     }
 
     #[test]

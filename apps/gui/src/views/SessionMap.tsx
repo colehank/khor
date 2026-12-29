@@ -2,7 +2,7 @@ import {memo,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type Poi
 import type {ImportRow} from '@/api';
 import {MidName} from '@/browse/TabStrip';
 import {GlassCapsule,GlassItem} from '@/components/Glass';
-import {IconBack,IconChevronRight,IconFiles,IconArchiveBox,IconLock,IconMinus,IconFitMap,IconPlus} from '@/components/icons';
+import {IconBack,IconChevronRight,IconFiles,IconArchiveBox,IconMinus,IconFitMap,IconPlus} from '@/components/icons';
 import {sessionKind} from '@/components/SessionFace';
 import {gui} from '@/gen/catalog';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
@@ -11,6 +11,7 @@ import {formatImportBytes,importRowStats} from '@/lib/session-import-stats';
 import {mapLayout,mapLevel,type MapCell,type Workspace} from '@/lib/session-map';
 import {agoOf} from '@/words';
 import {useMapMotion} from './session-map-motion';
+import {ImportStatus,importStatusLabel,QuickImportMenu} from './SessionImportControls';
 import '@/styles/session-map.css';
 
 type Props={
@@ -234,8 +235,8 @@ const MapNodes=memo(function MapNodes({region,home,selected,onSelect,names,detai
     const archived=archivedImportRow(row);
     const stats=importRowStats(row);
     const time=days===null?'':agoOf(clock-at);
-    const sub=[time,stats,archived&&gui.import_archived,row.existing_id&&gui.import_existing].filter(Boolean).join(' · ');
-    return <button key={key} type="button" data-map-node={key} data-map-parent={cell.key} aria-pressed={selected===key}
+    const sub=[time,stats,archived&&gui.import_archived,importStatusLabel(row)].filter(Boolean).join(' · ');
+    return <QuickImportMenu key={key} row={row}><button type="button" data-map-node={key} data-map-parent={cell.key} aria-pressed={selected===key}
       data-map-dim={dim&&cell.group!==workspace||undefined}
       className="session-map-node" onClick={()=>onSelect(row)}
       style={{left:x,top:y-top,width:hit,height}}
@@ -245,12 +246,12 @@ const MapNodes=memo(function MapNodes({region,home,selected,onSelect,names,detai
           style={{width:size,height:size,'--disk-opacity':days===null?.8:.6+.4/(1+days/22)} as CSSProperties}>
           {sessionKind('observe',row.agent,'color').glyph('size-full object-contain')}
           {archived&&<IconArchiveBox className="session-map-archive"/>}
-          {row.existing_id&&<IconLock className="session-map-lock"/>}
+          <ImportStatus row={row} at="map"/>
         </span>
       </span>
       {names&&<span className="session-map-name w-full text-callout">{title}</span>}
       {details&&<span className="w-full truncate text-caption text-muted-foreground">{[time,stats].filter(Boolean).join(' · ')}</span>}
-    </button>;
+    </button></QuickImportMenu>;
   };
   if(!names||inline)return region.nodes.map(node=>render(node));
   let offset=0;

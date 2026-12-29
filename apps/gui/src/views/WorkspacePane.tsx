@@ -114,8 +114,6 @@ export function WorkspacePane({
   arrange,
   onNewSession,
   onOpenWorktree,
-  opened,
-  onOpenedSeen,
   back = false,
   onBackSeen,
   reveal,
@@ -190,28 +188,7 @@ export function WorkspacePane({
       so it owns this. */
   onNewSession: (machine: string, dir: string) => void;
   onOpenWorktree?: (path: string) => void;
-  /** The session the wizard just opened **from this column**, or `null`
-      (2026-09-16 ruling 34:「在工作区新建的 session, 直接弹到了 session
-      页面去打开, 应该是在工作区就地打开」— the user).
-   *
-   * **The shell hands it down rather than the column keeping it**,
-   * because the wizard is the shell's sheet: this pane asks for it to
-   * open and does not see it close. What arrives is an id, and what
-   * this column does with it is open the sessions and mark that row —
-   * it is this project's session, made from this project's screen, and
-   * a landing change would take somebody away from the files they were
-   * standing in. */
-  opened: string | null;
-  /** …and this column has taken it. **A one-shot, not a value that
-      stays true**: without it the id would still be sitting in the
-      shell's state the next time any workspace opened, and every one of
-      them would come up standing on somebody else's session (measured
-      on the narrow face, where it opened the wrong screen). */
-  onOpenedSeen: () => void;
-  /** **Back from the new tab this column's ＋ opened** (UX-45): the ＋ is
-      a new tab now, so this pane was left and is drawn again — with its
-      sessions column up, where the person pressed (取消 or 创建 alike).
-      A one-shot like `opened`. */
+  /** Return to the workspace sessions column after cancelling creation. */
   back?: boolean;
   onBackSeen?: () => void;
   /** A file this shell was asked to show, from outside this pane
@@ -219,12 +196,11 @@ export function WorkspacePane({
       **sessions** landing, whose workspace is this one). Absolute, with
       the line the sentence named where it named one.
 
-      **Stamped, and a one-shot like `opened` above it**: pressing the
+      **Stamped and consumed once**: pressing the
       same path twice is two requests and the second has to move the
       view again, and an unclaimed value would reopen that file the next
       time any workspace mounted. */
   reveal: { path: string; line: number | null; at: number } | null;
-  /** …and this column has taken it (`onOpenedSeen`'s reason). */
   onRevealSeen: () => void;
   narrow: boolean;
   /** **The tree is the list column's** (UX-23 §2), wide: `on` while the
@@ -449,27 +425,6 @@ export function WorkspacePane({
   });
   const contentScope=picked?{session:picked,mobile:narrow,faces:sessionFaces,onSelectSession:selectSession,
     onCloseSession:closeSessionTab,onNewSession:newSession,onClose:()=>setSessionSide(picked,{open:false})}:null;
-  /** …and the one the wizard just made here, marked on the list until
-      somebody presses a row. **Not `picked`**: `picked` is 「this column
-      is standing in that session」 and opens its detail, while this is
-      「that one is yours, it is the new one」 — the row a person looks
-      for when the wizard closes. A fresh session has nothing in it to
-      read yet, so putting the column inside it would be a back arrow
-      over an empty conversation. */
-  const [made, setMade] = useState<string | null>(null);
-  useEffect(() => {
-    if (opened === null) return;
-    setMade(opened);
-    // The column has to be on screen for the mark to be seen — and on
-    // narrow it is a screen (33), which is the same sentence there.
-    setSidebarView("sessions");
-    sessionTabs.open(opened);
-    showSessionDetail(true);
-    // Standing in some other session, the new row is behind a back
-    // arrow; the list is where it is visible.
-    onOpenedSeen();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened]);
   const [git, setGit] = useState<GitStatus | null>(null);
   // Keep the last header facts through detach so restoring a log does not
   // grow an initially empty header after its reading position was restored.
@@ -744,8 +699,6 @@ export function WorkspacePane({
     }
     if (declaredNarrow.current === false) return;
     declaredNarrow.current = false;
-    // Back from this column's new tab, or a session made there: the
-    // column is where the person was (UX-45).
     setSessionDetailOpen(picked !== null);
     if (back) { setSidebarView("sessions"); onBackSeen?.(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1306,7 +1259,7 @@ export function WorkspacePane({
 
   const workspaceSessionList = (
     <ScrollArea bar="var(--band-h)" data-ws-sessions-list className="min-h-0 flex-1">
-      <SessionsList rows={mine} devices={devices} query={query} words={words} selected={picked ?? made}
+      <SessionsList rows={mine} devices={devices} query={query} words={words} selected={picked}
         onSelect={(row) => { sessionTabs.open(row.id); showSessionDetail(true); }}
         onChildSession={(parent,child)=>{const id=delegatedSessionId(parent,child);rememberDelegatedSession(id,child);sessionTabs.open(parent.id);sessionTabs.open(id);showSessionDetail(true);}}
         onPin={onPin} onClose={onClose} pinFailed={pinFailed} closeRefused={closeRefused} showVia={false} />

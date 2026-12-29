@@ -1,13 +1,13 @@
 import {agentBrand,agentPresentation} from "@/lib/acp-session";
 import {isLabReadOnly} from '@/lib/backend-context';
 import {useAgentDiscovery} from '@/hooks/use-agent-discovery';
-import {importFailure} from '@/lib/session-import-feedback';
+import {importFailure,importHint} from '@/lib/session-import-feedback';
 import {isImportApplying,markImportApplying} from '@/lib/session-import-progress';
 import {useFocusedPage} from "@/lib/focused-page";
 import {createContext,lazy,Suspense,useCallback,useContext,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {useCommittedCallback} from '@/hooks/use-committed-callback';
-import {ImportConfirm,OpenImported,ImportBackControl,ImportMachineControl,ImportAgentControl,ImportSearchControl,ImportQueryField,ImportArrangementControl,ImportActionControls} from '@/views/SessionImportControls';
+import {ImportConfirm,ImportDirectory,ImportStatus,ImportBackControl,ImportMachineControl,ImportAgentControl,ImportSearchControl,ImportQueryField,ImportArrangementControl,ImportActionControls,QuickImportContext,QuickImportMenu,rememberImportMode} from '@/views/SessionImportControls';
 import {agentFleet,sessionImport,type DeviceRow,type ImportCatalog,type ImportRow} from '@/api';
 import {importMachineAway} from '@/components/ImportPicker';
 import {ListPane} from '@/components/ListPane';
@@ -22,8 +22,8 @@ import {SegmentedControl} from '@/components/ui/segmented-control';
 import {importRowStats} from '@/lib/session-import-stats';
 import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
-import {archivedImportRow,workspaceLabel,importAction,importModes,type ImportMode,type ImportView,canPreviewImport,importAgentChoices,importRows,importRowKey,importWorkspaces,importRefreshChoices,importPreviewRevision,importPreviewRefreshRequired} from '@/lib/session-import';
-import {readImportCatalog,refreshImportCatalog,receiveImportCatalog,type ImportSource} from '@/lib/session-import-source';
+import {archivedImportRow,canRelocateImport,importFreshMs,importRunning,managedImportId,workspaceLabel,importAction,importModes,type ImportMode,type ImportView,canPreviewImport,importAgentChoices,importRows,importRowKey,importWorkspaces,importRefreshChoices,importPreviewRevision,importPreviewRefreshRequired} from '@/lib/session-import';
+import {disconnectImportAgent,readImportCatalog,refreshImportCatalog,receiveImportCatalog,type ImportSource} from '@/lib/session-import-source';
 import {createImportExcerpts} from '@/lib/session-import-excerpts';
 import {openImportPreview,readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent';
@@ -118,11 +118,12 @@ function ImportExcerpt({revision,excerpts,load,scroll}:{
   return <span ref={element} data-import-message title={text||undefined} dir="auto">{text}</span>;
 }
 
-export function SessionImportSidebar({initialView='list',devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onClosePreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange,previewActionTarget}:{
+export function SessionImportSidebar({initialView='list',devices,pane,narrow,watchCatalog,preview,onCancel,onPreview,onClosePreview,onSyncPreview,onImported,onFailure,onOpen,fullPage=false,embedded=false,machine:controlledMachine,onMachineChange,previewActionTarget,onBusyChange}:{
   devices:DeviceRow[];pane:PaneWidth|null;narrow:boolean;watchCatalog:boolean;preview:ImportPreview|null;fullPage?:boolean;embedded?:boolean;
   machine?:string;onMachineChange?:(id:string)=>void;
   initialView?:ImportView;
   previewActionTarget?:HTMLElement|null;
+  onBusyChange?:(busy:boolean)=>void;
   onSyncPreview:(previous:ImportPreview,next:ImportPreview)=>void;
   onFailure:(key:string,issue:string)=>void;
   onCancel:()=>void;onPreview:(preview:ImportPreview)=>void;onClosePreview?:()=>void;onImported:(choice:Choice,id:string)=>void;onOpen?:(id:string)=>void;
@@ -146,12 +147,19 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
   useEffect(()=>{setMapWorkspace(null);},[home,query]);
   const [expandedWorkspaces,setExpandedWorkspaces]=useState<Set<string>>(new Set());
   const [expandedArchives,setExpandedArchives]=useState<Set<string>>(new Set());
-  const [refreshing,setRefreshing]=useState(false),[batch,setBatch]=useState(false);
+  const [refreshing,setRefreshing]=useState(false),[submitting,setSubmitting]=useState<Choice[]|null>(null);
+  const batch=submitting!==null;
+  useEffect(()=>{
+    if(!batch||!onBusyChange)return;
+    onBusyChange(true);
+    return ()=>onBusyChange(false);
+  },[batch,onBusyChange]);
   // Preserve the list while checking an older snapshot. A slow provider
   // must not block rows already confirmed by another provider.
   const [checking,setChecking]=useState<ReadonlySet<string>>(new Set());
-  const focus=preview?.home===home?preview.row.agent:agent;
-  useAgentDiscovery(watchCatalog&&!offline&&!batch&&!refreshing?home:null,focus);
+  const lastCheck=useRef(new Map<string,number>());
+  // While previewing, only the selected provider needs a fresh verdict.
+  useAgentDiscovery(watchCatalog&&!offline&&!batch&&!refreshing&&!preview?home:null,agent);
   const [picked,setPicked]=useState(new Map<string,Choice>());
   const [error,setError]=useState<string|null>(null);
   const [imported,setImported]=useState(0),[failures,setFailures]=useState<Record<string,string>>({});
@@ -164,7 +172,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
   const scroll=useRef<HTMLDivElement>(null);
   const source=!offline&&home===queriedHome&&home?sources[home]:undefined,catalog=source?.catalog;
   const agents=useMemo(()=>catalog?importAgentChoices(catalog,source?.fleet??null):[],[catalog,source?.fleet]);
-  // A refreshed source may not yet include the completed read-only admission.
+  // A refreshed source may not yet include the completed import.
   // Sort with the same receipt that owns the row's displayed imported state.
   // The flat list uses chronological order. importWorkspaces applies its
   // own outstanding-first order to each group without changing this array.
@@ -195,6 +203,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
   useEffect(()=>{live.current=true;return()=>{live.current=false;epoch.current++;};},[]);
 
   const checkSource=async(selected:string,agent:string,generation:number)=>{
+    lastCheck.current.set(agent,performance.now());
     try{
       const fresh=await refreshImportCatalog(selected,agent);
       if(generation===epoch.current)setSources(was=>receiveImportCatalog(was,selected,fresh));
@@ -202,7 +211,9 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
       if(generation!==epoch.current)return;
       // A failed refresh can still change which sessions are readable or importable.
       const failed=await readImportCatalog(selected).catch(()=>null);
-      if(generation===epoch.current&&failed)setSources(was=>receiveImportCatalog(was,selected,failed));
+      if(generation===epoch.current)setSources(was=>failed
+        ?receiveImportCatalog(was,selected,failed)
+        :disconnectImportAgent(was,selected,agent));
     }finally{
       if(generation===epoch.current)setChecking(was=>{
         const next=new Set(was);next.delete(agent);return next;
@@ -238,7 +249,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
     finally{if(generation===epoch.current){setChecking(new Set());setRefreshing(false);}}
   };
   useEffect(()=>{
-    epoch.current++;setQueriedHome(null);setChecking(new Set());setRefreshing(false);setError(null);
+    epoch.current++;lastCheck.current.clear();setQueriedHome(null);setChecking(new Set());setRefreshing(false);setError(null);
     if(home&&!offline)void refresh(home);
     return()=>{epoch.current++;};
     // Reachability is part of the request lifetime: offline cached rows never render.
@@ -256,7 +267,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
         const refreshed=new Set(catalog.agents.filter(agent=>agent.at_ms!==previous.agents.find(old=>old.agent===agent.agent)?.at_ms).map(agent=>agent.agent));
         const next={...was};
         for(const row of catalog.rows){
-          if(refreshed.has(row.agent)||row.existing_id&&!row.legacy_readonly)delete next[importRowKey(home,row)];
+          if(refreshed.has(row.agent)||managedImportId(row))delete next[importRowKey(home,row)];
         }
         return next;
       });
@@ -264,7 +275,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
         if(!was.size)return was;
         const next=new Map(was);
         for(const row of catalog.rows){
-          if(row.existing_id&&!row.legacy_readonly)next.delete(importRowKey(home,row));
+          if(managedImportId(row))next.delete(importRowKey(home,row));
         }
         return next.size===was.size?was:next;
       });
@@ -285,21 +296,21 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
   },[]);
   const message=useCallback((home:string,row:ImportRow)=>{
     const agent=catalog?.agents.find(item=>item.agent===row.agent);
-    if(checking.has(row.agent)||row.preview_on_demand||!canPreviewImport(row,agent))return;
+    if((refreshing&&checking.has(row.agent))||row.preview_on_demand||!canPreviewImport(row,agent))return;
     const revision=importPreviewRevision(home,row,agent);
-    return <ImportExcerpt key={revision} revision={revision} excerpts={excerpts} scroll={scroll}
+    return <ImportExcerpt key={importRowKey(home,row)} revision={revision} excerpts={excerpts} scroll={scroll}
       load={async signal=>readImportMessage(await getPreview(home,row,revision),signal)}/>;
-  },[catalog,checking,excerpts,getPreview]);
+  },[catalog,refreshing,checking,excerpts,getPreview]);
   const showPreview=useCommittedCallback((row:ImportRow)=>{
     if(!home||offline)return;
     const sameRow=preview&&preview.home===home&&importRowKey(home,preview.row)===importRowKey(home,row);
     if(!embedded&&sameRow&&onClosePreview){onClosePreview();return;}
-    const watching=row.legacy_readonly&&(row.execution==='live'||row.reason==='running_elsewhere');
     // A row click is always a lightweight selection. Even an already
     // imported Khor row first renders its latest-message peek. Opening the
     // full conversation remains an explicit action from that peek.
-    if(row.existing_id&&(!row.legacy_readonly||watching)){
-      if(!fullPage||!embedded){onOpen?.(row.existing_id);return;}
+    const id=managedImportId(row);
+    if(id){
+      if(!fullPage||!embedded){onOpen?.(id);return;}
       const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
       const key=importRowKey(home,row);
       // Leave the revision unset so the catalog effect performs the bounded
@@ -314,7 +325,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
     const refreshRequired=source&&sourceAgent
       ?importPreviewRefreshRequired(source.catalog,sourceAgent,row,performance.now()-source.receivedAt)
       :row.reason==='adapter_unavailable'||row.reason==='restore_unsupported'||row.reason==='stale';
-    if(!batch&&!checking.has(row.agent)&&refreshRequired){
+    if(!batch&&!checking.has(row.agent)&&(refreshRequired||importRunning(row)||row.reason==='owner_unknown')){
       setChecking(was=>new Set(was).add(row.agent));
       void checkSource(home,row.agent,epoch.current);
     }else if(!checking.has(row.agent)&&!canPreviewImport(row,sourceAgent)){
@@ -361,8 +372,8 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
     });
     return()=>{stopped=true;};
   },[catalog,checking,failures,home,offline,error,batch,preview,previewKey,getPreview,syncPreview]);
-  // Only the selected row of the current machine can be admitted in Atlas.
-  // Never retain an invisible selection after filtering or closing a preview.
+  // The preview action follows the visible selection. A context action
+  // carries its own row and must never borrow that selection.
   const openAtlasRow=useCommittedCallback((row:ImportRow)=>{
     setImported(0);
     showPreview(row);
@@ -374,15 +385,37 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
   const selected=embedded
     ? visibleSelection&&home?[{home,row:activeRow}]:[]
     : [...picked.values()];
-  const eligible=selected.filter(choice=>{
+  const isEligible=(choice:Choice)=>{
     if(choice.home===home&&checking.has(choice.row.agent))return false;
     const machine=devices.find(device=>device.id===choice.home),catalog=sources[choice.home]?.catalog;
     const row=catalog?.rows.find(row=>importRowKey(choice.home,row)===importRowKey(choice.home,choice.row));
     return machine&&!importMachineAway(machine)&&row&&!admitted.current.has(importRowKey(choice.home,row))&&importAction(row,catalog?.agents.find(agent=>agent.agent===row.agent))==='import';
-  });
+  };
+  const eligible=selected.filter(isEligible);
   const readOnly=isLabReadOnly();
   const activeSource=catalog?.agents.find(agent=>agent.agent===activeRow?.agent);
   const modes=activeRow?importModes(activeRow,activeSource):[];
+  const previewChecking=!!activeRow&&checking.has(activeRow.agent);
+  const previewAgent=activeRow?.agent;
+  const managed=activeRow&&managedImportId(activeRow);
+  const recheckPreview=useCommittedCallback(()=>{
+    if(!previewAgent||!home||offline||previewChecking||batch||refreshing||document.hidden)return;
+    setChecking(was=>new Set(was).add(previewAgent));
+    void checkSource(home,previewAgent,epoch.current);
+  });
+  useEffect(()=>{
+    if(!home||!watchCatalog||offline||batch||refreshing||previewChecking||!previewAgent||managed||!source||!activeSource)return;
+    // Age by the host's clock plus elapsed local time. A failed check must
+    // never become an immediate retry loop, even with a frozen snapshot.
+    const now=performance.now();
+    const age=activeSource.at_ms===null?importFreshMs:source.catalog.at_ms-activeSource.at_ms+now-source.receivedAt;
+    const last=lastCheck.current.get(previewAgent);
+    const delay=age>=importFreshMs||age<0
+      ?last===undefined?0:Math.max(0,last+importFreshMs-now)
+      :importFreshMs-age;
+    const timer=window.setTimeout(recheckPreview,delay);
+    return ()=>window.clearTimeout(timer);
+  },[home,previewAgent,managed,activeSource,source,watchCatalog,offline,batch,refreshing,previewChecking,recheckPreview]);
   // Some providers grant a native resume without a read-only history API.
   // Only a positive import verdict may proceed in that case. A failed read
   // from a provider that does support preview still requires a fresh check.
@@ -391,30 +424,52 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
     (canPreviewImport(activeRow,activeSource)?!!preview.locator&&!preview.issue:
       !!activeSource&&modes.length>0&&!failures[preview.id]);
   const canImport=!readOnly&&eligible.length>0&&(!embedded||currentPreview);
-  const apply=async(mode?:ImportMode)=>{
-    if(!canImport||applying.current)return;
-    applying.current=true;setBatch(true);setError(null);setImported(0);
-    setFailures(was=>Object.fromEntries(Object.entries(was).filter(([key])=>!eligible.some(choice=>importRowKey(choice.home,choice.row)===key))));
-    for(const choice of eligible){
+  const relocate=!!activeRow&&canRelocateImport(activeRow);
+  const canMove=relocate&&selected.length===1&&!!home&&!!activeSource&&activeSource.status==='sessions'&&
+    !readOnly&&!offline&&!previewChecking&&!batch&&!preview?.pending;
+  const apply=async(mode?:ImportMode,direct?:Choice,cwd?:string)=>{
+    if(!live.current||readOnly||applying.current)return;
+    if(cwd!==undefined){
+      if(!canMove||!activeRow||!cwd||cwd===activeRow.cwd)throw new Error(gui.import_directory_unavailable);
+    }else if(direct){
+      if(!embedded||!mode||home!==direct.home||offline||!rows.includes(direct.row)||!isEligible(direct)||
+         !importModes(direct.row,catalog?.agents.find(agent=>agent.agent===direct.row.agent)).includes(mode)){
+        setError(gui.import_source_changed);
+        return;
+      }
+      rememberImportMode(direct.row.agent,mode);
+    }else if(!canImport)return;
+    const targets=cwd!==undefined?selected:direct?[direct]:eligible;
+    let moveError:string|undefined;
+    applying.current=true;setSubmitting(targets);setError(null);setImported(0);
+    setFailures(was=>Object.fromEntries(Object.entries(was).filter(([key])=>!targets.some(choice=>importRowKey(choice.home,choice.row)===key))));
+    for(const choice of targets){
       if(!live.current)break;
       const key=importRowKey(choice.home,choice.row),row=sources[choice.home]?.catalog.rows.find(row=>importRowKey(choice.home,row)===key);
-      if(!row||isImportApplying(choice.home,row.agent,row.native_id))continue;
+      if(!row||isImportApplying(choice.home,row.agent,row.native_id)){
+        if(cwd!==undefined)moveError=gui.import_source_changed;
+        else if(embedded)setError(row?gui.import_switch_busy:gui.import_source_changed);
+        continue;
+      }
       markImportApplying(choice.home,row.agent,row.native_id,true);
       try{
         const source=sources[choice.home]?.catalog.agents.find(agent=>agent.agent===row.agent);
         const action=importAction(row,source);let id:string;
-        if(action==='import'){
-          if(embedded&&(!mode||!importModes(row,source).includes(mode)))throw new Error(gui.import_source_changed);
+        const move=cwd!==undefined?{original:row.cwd,cwd}:undefined;
+        if(move?canRelocateImport(row):action==='import'){
+          if(!move&&embedded&&(!mode||!importModes(row,source).includes(mode)))throw new Error(gui.import_source_changed);
           const terminalKey=mode==='TUI'&&source?.source!=='native-cli'?row.terminal_key:undefined;
-          const delivery=JSON.stringify([key,terminalKey]);
-          const token=deliveries.current.get(delivery)??await claimImportIntent(choice.home,row.agent,row.native_id,'import',terminalKey);
+          const route=move??terminalKey;
+          const delivery=JSON.stringify([key,route]);
+          const token=deliveries.current.get(delivery)??await claimImportIntent(choice.home,row.agent,row.native_id,'import',route);
           deliveries.current.set(delivery,token);
           const identity={agent:row.agent,native_id:row.native_id,token};
-          const reply=await sessionImport(choice.home,terminalKey
+          const reply=await sessionImport(choice.home,move
+            ?{kind:'apply_in_directory',...identity,...move}:terminalKey
             ?{kind:'apply_terminal',...identity,terminal_key:terminalKey}
             :{kind:'apply',...identity,intent:'import'});
           if(reply.kind!=='imported'||reply.home!==choice.home||reply.intent!=='import')throw new Error(gui.import_source_changed);id=reply.id;
-          await settleImportIntent(choice.home,row.agent,row.native_id,'import',token,terminalKey).then(()=>deliveries.current.delete(delivery),()=>undefined);
+          await settleImportIntent(choice.home,row.agent,row.native_id,'import',token,route).then(()=>deliveries.current.delete(delivery),()=>undefined);
         }else throw new Error(gui.import_source_changed);
         if(!live.current)break;
         admitted.current.set(key,id);
@@ -424,14 +479,20 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
       }catch(error){
         if(live.current){
           const issue=importFailure(error,row);
+          if(cwd!==undefined){moveError=issue;continue;}
           setFailures(was=>({...was,[key]:issue}));
+          if(direct)setError(issue);
           onFailure(key,issue);
         }
       }
       finally{markImportApplying(choice.home,row.agent,row.native_id,false);}
     }
-    applying.current=false;if(live.current)setBatch(false);
+    applying.current=false;if(live.current)setSubmitting(null);
+    if(moveError)throw new Error(moveError);
   };
+  const quickApply=useCommittedCallback((home:string,row:ImportRow,mode:ImportMode)=>void apply(mode,{home,row}));
+  const quickImport=useMemo(()=>embedded&&catalog?{catalog,checking,readOnly,busy:batch,run:quickApply}:null,
+    [embedded,catalog,checking,readOnly,batch,quickApply]);
 
   const ordered=useMemo(()=>embedded?[]:arrange==='workspace'
     ? workspaces.flatMap(group=>group.rows.map(row=>({row,group:group.cwd||unknownDirectory})))
@@ -455,10 +516,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
       return {id:key,group,pinned:false,face:{machine:face},mark:sessionKind('observe',row.agent,'color'),title:row.title,
         name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
         sub:message(home!,row),
-        // Keep the retired sidebar renderer consistent with Atlas. The right
-        // column is temporal first, then source facts. Unknown facts simply
-        // leave the lower corner empty instead of showing a guessed dash.
-        corners:{top:Number.isFinite(updatedAt)?<ImportAge at={updatedAt}/>:undefined,bottom:stats||undefined},
+        corners:{top:managedImportId(row)?gui.import_existing:Number.isFinite(updatedAt)?<ImportAge at={updatedAt}/>:undefined,bottom:stats||undefined},
         menu:[],onOpen:()=>void showPreview(row),rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
         after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={action!=='import'||batch}
           onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
@@ -473,8 +531,8 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
   const notice=error&&<div data-import-error role="alert" className="session-import-directory-error text-callout text-state-failed"><span className="min-w-0 flex-1">{error}</span><Button size="sm" variant="ghost" onClick={reload}>{gui.import_recheck}</Button></div>;
   const modernList=useMemo(()=>{
     if(!embedded||view==='map')return null;
-    if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{notice}<span>{gui.import_refreshing}</span></div>;
-    if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{notice}<span>{empty}</span></div>;
+    if(loading)return <div data-import-list className="session-import-directory-empty" role="status">{gui.import_refreshing}</div>;
+    if(!workspaces.length)return <div data-import-list className="session-import-directory-empty">{empty}</div>;
     const timeline=view==='time';
     const previewVisible=activeRow&&(timeline||workspaces.some(group=>expandedWorkspaces.has(group.cwd)&&
       group.rows.includes(activeRow)&&(!archivedImportRow(activeRow)||expandedArchives.has(group.cwd))));
@@ -485,9 +543,13 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
       const mark=sessionKind('observe',row.agent,'color');
       const stats=importRowStats(row);
       const archived=archivedImportRow(row);
+      const imported=!!managedImportId(row);
+      const runningHint=importRunning(row)?gui.import_external_readonly:undefined;
       const openRow=()=>openAtlasRow(row);
       return <div key={key} className={`session-import-entry${previewKey===key?' is-selected':''}`} data-import-row={key}>
+        <QuickImportMenu row={row}>
         <button type="button" role={timeline?'option':'treeitem'} aria-level={timeline?undefined:archived?3:2}
+          title={runningHint} aria-description={runningHint}
           aria-selected={previewKey===key} tabIndex={focusKey===key?0:-1} onKeyDown={event=>importTreeRowKeyDown(event,openRow)}
           className="session-import-entry-main" onClick={openRow}>
           <span data-import-session-icon title={agentPresentation(row.agent).name} className="session-import-session-icon" aria-hidden="true">{mark.glyph('size-full object-contain')}</span>
@@ -500,14 +562,18 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
               {timeline?row.cwd:message(home!,row)}
             </small>
           </span>
-          <span className="session-import-entry-state">{Number.isFinite(updatedAt)&&<span data-import-updated><ImportAge at={updatedAt}/></span>}{stats&&<small data-import-stats title={importRowStatsTitle(row)}>{stats}</small>}</span>
+          <span className="session-import-entry-state">
+            {imported?<ImportStatus row={row} at="list"/>:
+              Number.isFinite(updatedAt)&&<span data-import-updated><ImportAge at={updatedAt}/></span>}
+            {stats&&<small data-import-stats title={importRowStatsTitle(row)}>{stats}</small>}
+          </span>
         </button>
+        </QuickImportMenu>
       </div>;
     };
-    if(timeline)return <>{notice}<div data-import-list className="session-import-directory session-creation-content-measure"
-      role="listbox" aria-label={gui.import_recent}>{rows.map(renderRow)}</div></>;
+    if(timeline)return <div data-import-list className="session-import-directory session-creation-content-measure"
+      role="listbox" aria-label={gui.import_recent}>{rows.map(renderRow)}</div>;
     return <div data-import-list className="session-import-directory session-creation-content-measure" role="tree" aria-label={gui.import_title}>
-      {notice}
       {workspaces.map(group=>{
         const open=expandedWorkspaces.has(group.cwd);
         const toggleWorkspace=(head:HTMLElement)=>{
@@ -562,7 +628,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
         </section>;
       })}
     </div>;
-  },[embedded,view,rows,workspaces,loading,empty,notice,expandedWorkspaces,expandedArchives,home,previewKey,activeRow,openAtlasRow,unknownDirectory,language]);
+  },[embedded,view,rows,workspaces,loading,empty,expandedWorkspaces,expandedArchives,home,previewKey,activeRow,openAtlasRow,unknownDirectory,language]);
   const cancel=useCommittedCallback(onCancel),submit=useCommittedCallback(()=>{void apply();});
   const pickMachine=useCallback((id:string)=>{setAgent('');setMachine(id);onMachineChange?.(id);},[onMachineChange]);
   const toggleSearch=useCallback(()=>{setQuery('');setSearching(value=>!value);},[]);
@@ -606,13 +672,17 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
     }
     setView(next);
   };
+  const previewBusy=submitting?.some(choice=>importRowKey(choice.home,choice.row)===previewKey)??false;
   const previewAction=embedded&&previewActionTarget?createPortal(
-    home&&activeRow?.existing_id&&!activeRow.legacy_readonly&&onOpen?
-      <OpenImported key={activeRow.existing_id} row={activeRow} home={home} readOnly={readOnly} onOpen={onOpen}
-        onSwitched={id=>onImported({home,row:activeRow},id)}/>:
-    <ImportConfirm key={JSON.stringify([previewKey,activeRow?.agent])} agent={activeRow?.agent??''} modes={modes} device={device}
+    managed&&onOpen?
+      <Button data-import-confirm data-import-open variant="primary" size="auto" disabled={batch} onClick={()=>onOpen(managed)}>{gui.web_open}</Button>:
+    home&&activeRow&&relocate?
+      <ImportDirectory key={JSON.stringify([previewKey,activeRow.cwd])} home={home} disabled={!canMove} onApply={cwd=>apply('GUI',undefined,cwd)}/>:
+    <ImportConfirm checking={previewChecking} running={!!activeRow&&importRunning(activeRow)}
+      hint={activeRow&&!modes.length?(activeRow.archived?gui.import_archived:importHint(activeRow)):undefined}
+      key={JSON.stringify([previewKey,activeRow?.agent])} agent={activeRow?.agent??''} modes={modes} device={device}
       onRecheck={async()=>{if(home)await refresh(home,true);}}
-      enabled={canImport} busy={batch} readOnly={readOnly} onApply={apply}/>,previewActionTarget):null;
+      enabled={canImport&&(!batch||previewBusy)} busy={previewBusy} readOnly={readOnly} onApply={apply}/>,previewActionTarget):null;
   if(fullPage) return <div data-import-page aria-busy={refreshing||checking.size>0} data-import-view={view} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
     {/* The unified creation tab owns machine and mode in its shared header.
         Tree and map share discovery, search, selection and the import action. */}
@@ -632,8 +702,9 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
         <ImportSearchControl language={language} searching={searching} onToggle={toggleSearch}/>
       </div>
     </div>}
+    {embedded&&notice&&<div className="shrink-0 px-page"><div className="session-creation-content-measure mx-auto">{notice}</div></div>}
+    <QuickImportContext.Provider value={quickImport}>
     {embedded&&view==='map'?<>
-      {notice}
       {loading||!home||!workspaces.length?<div role="status" className="session-import-directory-empty">{loading?gui.import_refreshing:empty}</div>:
         <Suspense fallback={<div role="status" className="session-import-directory-empty">{gui.import_refreshing}</div>}>
           <SessionMap key={home} home={home} groups={workspaces} selected={previewKey} onSelect={openAtlasRow} onClearSelection={onClosePreview}
@@ -643,6 +714,7 @@ export function SessionImportSidebar({initialView='list',devices,pane,narrow,wat
     </>:<ScrollArea key={view} ref={scroll} data-import-scroll className="min-h-0 min-w-0 flex-1 px-page" viewportClassName="h-full min-h-0" bar="var(--band-h)">
       <div className={`${embedded?'mx-auto session-creation-content-measure':'mx-auto w-full max-w-measure'} pb-nav-room`}><ImportClock.Provider value={Date.now()}>{embedded?modernList:list}</ImportClock.Provider></div>
     </ScrollArea>}
+    </QuickImportContext.Provider>
   </div>;
   const head=<SideSeat>{headContent}</SideSeat>;
   return <ListPane mark="data-import-sidebar" name={gui.import_title} pane={pane} narrow={narrow} seat="side" head={head}

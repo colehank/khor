@@ -80,10 +80,30 @@ export const canPreviewImport=(row:ImportRow,agent:ImportAgent|undefined)=>{
   if(row.preview===false)return false;
   return !!agent?.read;
 };
+export const managedImportId=(row:ImportRow)=>row.legacy_readonly?null:row.existing_id;
+
+export function importRunning(row:ImportRow){
+  return !managedImportId(row)&&(row.execution==='live'||row.reason==='running_elsewhere'||row.reason==='thread_active_writer');
+}
+
+// The host can verify a terminal-only route even if the GUI adapter cannot
+// load this history. Never infer one from CLI installation or a stale key.
+function terminalOnly(row:ImportRow){
+  return !!row.terminal_key&&!row.existing_id&&row.execution==='ended'&&row.takeover===false&&
+    (row.reason==='restore_unsupported'||row.reason==='adapter_unavailable');
+}
+
+export function canRelocateImport(row:ImportRow){
+  // Only an execution home can report a confirmed missing directory on a
+  // relocatable source. Unavailable and unknown directories do not qualify.
+  return row.reason==='directory_missing'&&row.execution==='ended'&&!row.existing_id&&
+    !archivedImportRow(row)&&!!row.cwd;
+}
+
 export function importAction(row:ImportRow,agent:ImportAgent|undefined){
-  if(row.existing_id&&!row.legacy_readonly)return 'open';
-  if(!archivedImportRow(row)&&row.takeover===true&&row.intent==='import'&&row.execution!=='live')return 'import';
-  if(row.existing_id)return 'open';
+  if(managedImportId(row))return 'open';
+  if(!archivedImportRow(row)&&!importRunning(row)&&agent?.status!=='failed'&&
+     (row.takeover===true&&row.intent==='import'&&!row.reason||terminalOnly(row)))return 'import';
   if(canPreviewImport(row,agent))return 'preview';
   return 'unavailable';
 }
@@ -98,7 +118,7 @@ export function switchTarget(id:string):ImportMode|undefined{
 // while a second route on an ACP row needs its explicit owner-issued binding.
 export function importModes(row:ImportRow,source:ImportAgent|undefined):ImportMode[]{
   if(!source||source.agent!==row.agent||importAction(row,source)!=='import')return [];
-  if(source.source==='native-cli')return ['TUI'];
+  if(source.source==='native-cli'||terminalOnly(row))return ['TUI'];
   return row.terminal_key?['GUI','TUI']:['GUI'];
 }
 

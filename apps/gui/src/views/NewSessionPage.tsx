@@ -62,6 +62,7 @@ async function createSession({launch, target, cwd, title, token, environment, se
 export function NewSessionPage({
   onCancel,
   onOpened,
+  onBusyChange,
   machine: picked = '',
   dir: at = '',
   sidebar,
@@ -76,6 +77,7 @@ export function NewSessionPage({
   hideMachine?: boolean;
   onCancel: () => void;
   onOpened: (id: string) => void;
+  onBusyChange?: (busy:boolean) => void;
   machine?: string;
   dir?: string;
   sidebar?:{pane:PaneWidth|null;narrow:boolean};
@@ -102,6 +104,11 @@ export function NewSessionPage({
   const [pending, setPending] = useState(false),
     [opening, setOpening] = useState(false),
     [error, setError] = useState<string | null>(null);
+  useEffect(()=>{
+    if(!opening||!onBusyChange)return;
+    onBusyChange(true);
+    return ()=>onBusyChange(false);
+  },[opening,onBusyChange]);
   const [manage, setManage] = useState(false),
     [edit, setEdit] = useState<LaunchPreset | null>(null),
     [saving, setSaving] = useState(false),

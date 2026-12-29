@@ -4,20 +4,21 @@ import assert from 'node:assert/strict';
 const code=['session-cwd','session-import'].map(name=>readFileSync('src/lib/'+name+'.ts','utf8').replace(/^import .*$/gm,'')).join('\n');
 const {importAction,canPreviewImport,importModes}=new Function(stripTypeScriptTypes(code,{mode:'strip'}).replace(/^export /gm,'')+'\nreturn {importAction,canPreviewImport,importModes};')();
 const agent={read:true},base={intent:null,execution:'unknown',existing_id:null};
-for(const [row,expected]of [[base,'preview'],[{...base,intent:'import'},'preview'],[{...base,intent:'import',takeover:false},'preview'],[{...base,intent:'import',takeover:true},'import'],[{...base,intent:'import',takeover:true,execution:'live'},'preview'],[{...base,existing_id:'gui/owned'},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true,intent:'import',takeover:true},'import'],[{...base,preview:false},'unavailable']])assert.equal(importAction(row,agent),expected);
+for(const [row,expected]of [[base,'preview'],[{...base,intent:'import'},'preview'],[{...base,intent:'import',takeover:false},'preview'],[{...base,intent:'import',takeover:true},'import'],[{...base,intent:'import',takeover:true,execution:'live'},'preview'],[{...base,existing_id:'gui/owned'},'open'],[{...base,existing_id:'observe/old',legacy_readonly:true},'preview'],[{...base,existing_id:'observe/old',legacy_readonly:true,intent:'import',takeover:true},'import'],[{...base,preview:false},'unavailable']])assert.equal(importAction(row,agent),expected);
 assert.equal(canPreviewImport({...base,preview:false},agent),false);
 assert.equal(canPreviewImport({...base,preview:false,reason:'stale'},agent),true);
 assert.equal(canPreviewImport({...base,preview:true},{read:false}),true);
 console.log('PASS import verdict: explicit takeover, preview, legacy upgrade and managed-open capabilities remain independent');
 // Run the actual component's serial commit handler with a per-row failure.
 const sidebar=readFileSync('src/views/SessionImportSidebar.tsx','utf8');
-const applyBody=sidebar.slice(sidebar.indexOf('  const apply=async('),sidebar.indexOf('\n  const ordered='));
+const applyBody=sidebar.slice(sidebar.indexOf('  const apply=async('),sidebar.indexOf('\n  const quickApply='));
 const rows=[{...base,agent:'fixture',native_id:'first',title:'First',intent:'import',takeover:true},{...base,agent:'fixture',native_id:'second',title:'Second',intent:'import',takeover:true}];
 const importRowKey=(home,row)=>JSON.stringify([home,row.agent,row.native_id]);
 let picked=new Map(rows.map(row=>[importRowKey('home',row),{home:'home',row}])),failures={};
 const imported=[],calls=[];
 const previewFailures=[];
-const ctx={embedded:false,importModes,isImportApplying:()=>false,markImportApplying(){},canImport:true,eligible:[...picked.values()],applying:{current:false},previewEpoch:{current:0},setBatch(){},setError(){},setImported(){},setFailures(next){failures=next(failures)},sources:{home:{catalog:{rows,agents:[]}}},deliveries:{current:new Map()},claimImportIntent:async()=>String(calls.length),sessionImport:async(home,action)=>{calls.push(action);if(action.native_id==='first')throw Error('ownership changed');return{kind:'imported',home,id:'gui/second',intent:'import'}},gui:{import_source_changed:'source changed'},settleImportIntent:async()=>{},live:{current:true},admitted:{current:new Map()},setPicked(next){picked=next(picked)},setSources(){},onImported(choice,id){imported.push(id)},onFailure:(key,issue)=>previewFailures.push([key,issue]),importFailure:error=>error.message,importAction,importRowKey};
+const ctx={embedded:false,importModes,isImportApplying:()=>false,markImportApplying(){},canImport:true,eligible:[...picked.values()],applying:{current:false},previewEpoch:{current:0},setSubmitting(){},setError(){},setImported(){},setFailures(next){failures=next(failures)},sources:{home:{catalog:{rows,agents:[]}}},deliveries:{current:new Map()},claimImportIntent:async()=>String(calls.length),sessionImport:async(home,action)=>{calls.push(action);if(action.native_id==='first')throw Error('ownership changed');return{kind:'imported',home,id:'gui/second',intent:'import'}},gui:{import_source_changed:'source changed'},settleImportIntent:async()=>{},live:{current:true},admitted:{current:new Map()},setPicked(next){picked=next(picked)},setSources(){},onImported(choice,id){imported.push(id)},onFailure:(key,issue)=>previewFailures.push([key,issue]),importFailure:error=>error.message,importAction,importRowKey};
+ctx.readOnly=false;
 const apply=new Function('ctx','with(ctx){'+stripTypeScriptTypes(applyBody,{mode:'strip'}).replace('const apply=','return ')+'}') (ctx);
 await apply();
 assert.deepEqual(previewFailures,[[importRowKey("home",rows[0]),"ownership changed"]]);
@@ -53,3 +54,29 @@ await apply('TUI');
 assert.equal(calls.length,before+1);
 assert.equal(calls.at(-1).kind,'apply','native terminals have a dedicated provider identity');
 console.log('PASS import modes, explicit terminal binding, stale choice rejection and native CLI');
+
+// A context action has a separate target even when another row has a preview.
+const direct={home:'home',row:dual};
+const catalog={agents:[adapter],rows:[rows[0],dual]};
+const messages=[],preferences=[];
+Object.assign(ctx,{home:'home',rows:catalog.rows,catalog,offline:false,canImport:false,
+  eligible:[{home:'home',row:rows[0]}],isEligible:()=>true,setError:value=>messages.push(value),
+  rememberImportMode:(agent,mode)=>preferences.push([agent,mode])});
+ctx.sources.home.catalog=catalog;
+const start=calls.length;
+ctx.readOnly=true;await apply('TUI',direct);ctx.readOnly=false;
+ctx.offline=true;await apply('TUI',direct);ctx.offline=false;
+await apply('TUI',{...direct,home:'other'});
+await apply('TUI',{...direct,row:{...dual,terminal_key:'previous'}});
+await apply('TUI',{...direct,row:rows[0]});
+assert.equal(calls.length,start,'readonly, offline, wrong machine, expired row and missing routes cannot submit');
+assert.deepEqual(preferences,[]);
+await Promise.all([apply('TUI',direct),apply('GUI',direct)]);
+assert.equal(calls.length,start+1);
+assert.equal(calls.at(-1).native_id,dual.native_id);
+assert.equal(calls.at(-1).terminal_key,dual.terminal_key);
+assert.deepEqual(preferences,[[dual.agent,'TUI']]);
+await apply('GUI',{...direct,row:rows[0]});
+assert.equal(messages.at(-1),'ownership changed','quick failures surface outside a preview');
+assert.equal(ctx.applying.current,false);
+console.log('PASS quick import: explicit target, mode, duplicate, stale and failure guards');

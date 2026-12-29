@@ -55,6 +55,7 @@ const stubs={
   '@/components/ui/dialog':exportsFor('Dialog DialogContent DialogFooter TaskOverlay TaskActions DialogHeader DialogTitle'),
   '@/components/ui/checkbox':exportsFor('Checkbox'),
   '@/components/ui/action-menu':exportsFor('ActionMenu'),
+  '@/components/ui/context-menu':exportsFor('AppContextMenu'),
   '@/components/ui/segmented-control':exportsFor('SegmentedControl'),
   '@/components/Avatar':exportsFor('MachineAvatar'),
   './AccountUsageSetup':exportsFor('AccountUsageSetup'),
@@ -68,10 +69,11 @@ const stubs={
   '@/components/Glass':exportsFor('GlassCircle'),
   '@/components/HeaderIdentity':exportsFor('HeaderTitle'),
   '@/components/BrandIcons':'export const sessionMark=()=>"SyntheticGlyph";',
-  '@/components/icons':exportsFor('IconBack IconCheck IconClose IconFiles IconHistory IconSearch IconReload IconChevronDown IconChevronRight IconArchiveBox IconSessionTree IconSessionMap'),
+  '@/components/icons':exportsFor('IconBack IconCheck IconClose IconFiles IconHistory IconSearch IconReload IconChevronDown IconChevronRight IconArchiveBox IconSessionTree IconSessionMap IconChat IconTerminal'),
   '@/hooks/use-list-reading':'export const ListReadingContext={};',
 
   '@/lib/session-import-preview':'export const openImportPreview=(...args)=>globalThis.__asyncTransport.preview(...args);export const readImportMessage=async()=>{throw Error("Unexpected excerpt");};',
+  '@/components/DirPicker':exportsFor('DirPicker'),
   '@/lib/session-import-intent':'export const claimImportIntent=async()=>{throw Error("Unexpected admission");};export const settleImportIntent=async()=>{};',
   '@/words':'export const ago=value=>String(value);export const agoOf=ago;',
 };
@@ -342,7 +344,8 @@ try{
       const items=f.find(value=>value.type==='SideList').props.rows;
       const hosted=items.find(item=>item.title==='a'),limited=items.find(item=>item.title==='b');
       assert.equal(hosted.rowData['data-import-intent'],'open');
-      assert.equal(hosted.corners.top,undefined,'an unknown time has no placeholder');
+      assert.equal(hosted.corners.top,'import_existing','a managed terminal shows the imported label even when running');
+      assert.equal(limited.corners.top,undefined,'an unknown time has no placeholder');
       assert.equal(typeof hosted.onOpen,'function');
       assert.equal(hosted.sub,undefined,'scrolling must not unpack an archived transcript');
       assert.equal(hosted.after.props.disabled,true);
@@ -382,6 +385,22 @@ try{
       assert.equal(intent('b'),'unavailable');
       f.reply(b,catalog(now+2));await f.flush();
       assert.equal(intent('b'),'import');
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','disconnected source keeps readable history and drops cached write routes',async()=>{
+    const initial=catalog(1);
+    initial.rows[0].terminal_key='cached-route';
+    const f=await catalogFixture({initial});
+    try{
+      const [a,b]=f.requests.filter(request=>request.action.kind==='refresh');
+      f.reply(b,catalog(2));await f.flush();
+      a.reject(Error('Disconnected'));await f.flush();
+      f.requests.find(request=>request.action.kind==='read'&&!request.initial).reject(Error('Disconnected'));
+      await f.flush();
+      const item=name=>f.find(node=>node.type==='SideList').props.rows.find(row=>row.title===name);
+      assert.equal(item('a').rowData['data-import-intent'],'preview');
+      assert(item('a').after.props.disabled);
+      assert.equal(item('b').rowData['data-import-intent'],'import');
     }finally{await f.cleanup();}
   });
   await check('catalog','parallel refresh 200 then 100 keeps the newest full catalog',async()=>{

@@ -75,7 +75,7 @@ if (runtime.mode === 'frontend') {
     localStorage.setItem('khor.place', JSON.stringify({landing, screen: 'list'}));
   }
   const deviceRows=realData?await fetch('/__real_data/devices',{method:'POST',body:'{}'}).then(async response=>{if(!response.ok)throw new Error('Local reads unavailable');return await response.json() as DeviceRow[];}).catch(()=>[]):undefined;
-  const fixture = createLabFixture(true, {deviceRows,settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
+  const fixture = createLabFixture(true, {deviceRows,importStorage:atlas?localStorage:undefined,missingDirectory:atlas&&query.get('missing-directory')==='1',settings:true,origin: location.origin, content: ['content', 'page'].includes(runtime.scene), items, machines,pageSize, longHistory:query.get('history')==='long', notices:query.get('notices')==='1',noticeBurst:query.get('notices')==='burst', page:runtime.scene==='page',khorSession,dsh:runtime.scene==='dsh',claudeCode:runtime.scene==='claude',codexAcp:runtime.scene==='codex',relayPaths:query.get('relay-paths')==='1'});
   // Exercise the normal streaming path over existing history. Hold the last
   // frame on request so the return button can be inspected at any time.
   const reply = query.get('reply');

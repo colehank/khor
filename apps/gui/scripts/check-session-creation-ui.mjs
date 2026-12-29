@@ -171,6 +171,181 @@ async function checkLaunchPicker(page,mobile){
 
 const base=process.env.CREATION_BASE??'http://127.0.0.1:25001/?theme=dark&scene=atlas&items=5';
 
+// Drive the real shell and fixture transport, including the SDK touch gesture.
+async function checkQuickImport(page,mobile){
+  const draft='new-tab:create';
+  const plus=page.getByRole('button',{name:'新会话',exact:true}).filter({visible:true}).first();
+  const row=id=>page.locator('[data-import-row*="'+id+'"] .session-import-entry-main');
+  const action=mode=>page.locator('[data-quick-import="'+mode+'"]:visible');
+  const radio=name=>page.getByRole('radio',{name,exact:true}).first();
+  const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));
+  const before=async()=>{
+    await plus.click();
+    await page.locator('[data-session-creation-tab]').waitFor();
+  };
+  const finish=async prefix=>{
+    await page.locator('[data-session-creation-tab]').waitFor({state:'detached'});
+    await page.waitForFunction(prefix=>{
+      const current=JSON.parse(localStorage.getItem('khor.sessions.tabs'));
+      return current.active?.startsWith(prefix)&&!current.tabs.includes('new-tab:create');
+    },prefix);
+    return state();
+  };
+  const hold=async entry=>{
+    await entry.scrollIntoViewIfNeeded();
+    const box=await entry.boundingBox(),touch=await page.context().newCDPSession(page);
+    try{
+      await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]});
+      await action('GUI').waitFor();
+      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    }finally{await touch.detach();}
+  };
+  // Delay just the receipt. The fixture lives in page fetch, before routing.
+  const pauseReceipt=()=>page.evaluate(()=>{
+    const original=window.fetch;
+    window.fetch=async (input,init)=>{
+      const request=new Request(input,init);
+      if(new URL(request.url).pathname==='/api/session_import'&&(await request.clone().json()).action.kind==='apply_terminal'){
+        window.fetch=original;
+        return new Promise(resolve=>{
+          window.completeQuick=ok=>{
+            delete window.completeQuick;
+            resolve(ok?original(input,init):Response.json('Session import refused: identity_conflict',{status:400}));
+          };
+        });
+      }
+      return original(input,init);
+    };
+  });
+  await page.goto(base);
+  await before();
+  if(mobile){
+    await radio('导入').click();
+    await page.locator('.session-import-workspace-head').first().waitFor();
+    await radio('时间').click();
+    await hold(row('original-a'));
+    assert.equal(await page.locator('[data-import-preview-sheet]').count(),0);
+    await pauseReceipt();
+    await action('TUI').tap();
+    await page.waitForFunction(()=>!!window.completeQuick);
+    await page.locator('[data-pill-progress]:visible,[data-deck-strip-loading]:visible').first().waitFor();
+    await page.evaluate(()=>window.completeQuick(true));
+    const {active,tabs}=await finish('tui/');
+    assert.deepEqual(tabs,[active]);
+    await page.locator('[data-terminal]:visible').first().waitFor();
+    assert.equal(await page.locator('[data-import-preview-sheet]').count(),0);
+    return;
+  }
+  await page.locator('[data-new-session-create]:enabled').click();
+  const created=await finish('gui/');
+  assert.deepEqual(created.tabs,[created.active]);
+  await page.locator('[data-pane-new]:visible').first().click();
+  await radio('导入').click();
+  await page.locator('.session-import-workspace-head').first().click();
+  await page.locator('[data-side-row]').filter({hasText:'AI Elements · 组件总览'}).first().click();
+  await page.locator('[data-tab-open="new-tab:create"]:visible').click();
+  await row('original-a').waitFor();
+  const original=await state();
+  assert.equal(original.tabs.indexOf(draft),1);
+  assert.equal(original.tabs.length,3);
+  await row('external-running').click({button:'right'});
+  assert.equal(await action('GUI').count(),0,'an occupied source has no quick actions');
+  await row('generic-history').click({button:'right'});
+  await action('GUI').waitFor();
+  assert(await action('TUI').isDisabled(),'a missing terminal route is not an import option');
+  await page.keyboard.press('Escape');
+  await action('GUI').waitFor({state:'hidden'});
+  assert.deepEqual(await state(),original);
+  assert.equal(await page.locator('[data-import-preview-panel]').count(),0);
+  await row('external-running').click();
+  await page.locator('[data-import-preview-header] [data-import-confirm]:disabled').waitFor();
+  assert.equal(await row('external-running').getAttribute('aria-description'),'其他宿主运行中');
+  assert.equal(await row('external-running').locator('[data-icon="session-activity"],[data-import-existing],[class*="animate-pulse"]').count(),0);
+  assert.equal(await page.locator('[data-import-preview-header] [data-import-confirm]').innerText(),'运行中');
+  await row('original-a').click({button:'right'});
+  await action('GUI').click();
+  const imported=await finish('observe/');
+  assert.deepEqual(imported.tabs,[created.active,imported.active,original.tabs[2]],'the chosen row replaces only the middle draft tab');
+  await page.locator('[data-chat-surface]:visible').first().waitFor();
+  assert.equal(await page.locator('[data-import-preview-panel]').count(),0);
+  const calls=await page.evaluate(async()=>await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json());
+  assert.deepEqual(calls.filter(c=>c.action.kind.startsWith('apply')).map(c=>c.action.native_id),['original-a']);
+  await page.locator('[data-pane-new]:visible').first().click();
+  await radio('导入').click();
+  await page.locator('.session-import-workspace-head').first().click();
+  const existing=row('original-a').locator('.session-import-entry-state > [data-import-existing]');
+  const checkLabel=async()=>{
+    await existing.scrollIntoViewIfNeeded();
+    await page.waitForFunction(()=>{
+      const row=document.querySelector('[data-import-row*="original-a"] .session-import-entry-main');
+      const label=row?.querySelector('.session-import-entry-state > [data-import-existing]');
+      return label?.innerText==='已导入'&&Math.abs(row.getBoundingClientRect().right-label.getBoundingClientRect().right)<1;
+    },undefined,{timeout:4000});
+  };
+  await checkLabel();
+  assert.equal(await row('original-a').locator('[data-icon="session-activity"],[data-import-updated],[data-import-existing] svg').count(),0);
+  assert(await row('original-a').locator('[data-import-stats]').isVisible());
+  assert.equal(await page.getByText(/旧版只读/).count(),0);
+  await radio('时间').click();
+  await checkLabel();
+  assert.equal(await row('original-b').locator('[data-import-existing]').count(),0,'same title in another directory is a different source');
+  await row('original-a').click({button:'right'});
+  assert.equal(await action('GUI').count()+await action('TUI').count(),0,'managed rows cannot be quick-imported again');
+  await row('original-a').click();
+  await page.locator('[data-import-preview-header] [data-import-existing]').filter({hasText:'已导入'}).waitFor();
+  assert.equal(await page.locator('[data-import-confirm]:enabled').innerText(),'打开');
+  assert.equal(await page.locator('[data-import-mode-menu],[data-import-split]').count(),0);
+  await page.locator('[data-import-confirm]:enabled').click();
+  assert.deepEqual(await finish('observe/'),imported,'opening an existing session focuses its original tab exactly once');
+
+  await page.reload();
+  await page.locator('[data-pane-new]:visible').first().click();
+  await radio('导入').click();
+  await page.locator('.session-import-workspace-head').first().click();
+  await existing.waitFor();
+  await row('original-a').click();
+  await page.locator('[data-import-confirm]:enabled').click();
+  assert.equal((await finish('observe/')).active,imported.active);
+  assert.equal(await page.locator('[data-side-row^="observe/"]').filter({hasText:'项目讨论'}).count(),1);
+  await page.locator('[data-chat-surface]:visible').first().waitFor();
+  // Start the independent TUI test with a fresh simulated machine.
+  await page.evaluate(()=>localStorage.removeItem('khor.lab.identity'));
+  await page.goto(base);
+  await before();
+  await radio('导入').click();
+  await page.locator('.session-import-workspace-head').first().waitFor();
+  await radio('图').click();
+  await page.locator('[data-map-cell*="Claude"]').first().click();
+  const node=page.locator('[data-map-node*="original-a"]');
+  await node.click({button:'right'});
+  await action('TUI').waitFor();
+  assert.equal(await page.locator('[data-import-preview-panel]').count(),0);
+  const beforeFailure=await state();
+  await pauseReceipt();
+  await action('TUI').click();
+  await page.locator('[data-tab="new-tab:create"] [data-tab-progress]').waitFor();
+  await page.waitForFunction(()=>!!window.completeQuick);
+  assert.deepEqual(await state(),beforeFailure);
+  await page.evaluate(()=>window.completeQuick(false));
+  await page.locator('[data-import-error]').waitFor();
+  assert.deepEqual(await state(),beforeFailure,'a failed import retains the draft and selected graph');
+  await node.click({button:'right'});
+  await pauseReceipt();
+  await action('TUI').click();
+  await page.waitForFunction(()=>!!window.completeQuick);
+  await page.locator('[data-side-row]').filter({hasText:'AI Elements · 组件总览'}).first().click();
+  const other=await state();
+  assert.notEqual(other.active,draft);
+  await page.evaluate(()=>window.completeQuick(true));
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')).tabs.some(id=>id.startsWith('tui/')));
+  const done=await state();
+  assert.equal(done.active,other.active,'the receipt does not steal focus after the user switched tabs');
+  assert.equal(done.tabs.findIndex(id=>id.startsWith('tui/')),other.tabs.indexOf(draft));
+  assert(!done.tabs.includes(draft));
+  await page.locator('[data-tab-open^="tui/"]:visible').click();
+  await page.locator('[data-terminal]:visible').first().waitFor();
+}
+
 async function checkImportSwitch(page){
   const showImport=async()=>{
     await page.locator('[data-pane-new]:visible').first().click();
@@ -210,21 +385,95 @@ async function checkImportSwitch(page){
   assert(await gui.isVisible()&&!await tui.count(),'cancel leaves GUI running');
   await showImport();
   await entry('original-a').click();
-  await menu.click();
-  await page.locator('[data-import-switch="TUI"]').click();
+  await page.locator('[data-import-open]:enabled').click();
+  await gui.click({button:'right'});
+  await page.getByText('切换到 TUI',{exact:true}).first().click();
   await confirm.click();
   await tui.waitFor();
   await gui.waitFor({state:'hidden'});
   await showImport();
+  await entry('original-a').locator('.session-import-entry-state > [data-import-existing]').waitFor();
+  await page.getByRole('radio',{name:'图',exact:true}).click();
+  await page.locator('[data-map-cell*="Claude"]').first().click();
+  const node=page.locator('[data-map-node*="original-a"]');
+  await node.locator('[data-import-existing] > svg').waitFor();
+  assert.equal(await node.locator('[data-icon="session-activity"],[class*="animate-pulse"]').count(),0);
+  assert.equal(await node.locator('[data-import-existing]').innerText(),'');
+  await page.getByRole('radio',{name:'工作区',exact:true}).click();
+  if(!await entry('original-a').count())await page.locator('.session-import-workspace-head').first().click();
   await entry('original-a').click();
-  await page.setViewportSize({width:390,height:850});
-  await page.locator('[data-import-preview-deck] [data-import-mode-menu]:enabled').click();
-  await page.locator('[data-import-switch="GUI"]').click();
+  await page.setViewportSize({width:320,height:850});
+  await page.locator('[data-import-preview-deck] [data-import-existing]').filter({hasText:'已导入'}).waitFor();
+  assert.equal(await page.locator('[data-import-preview-deck] [data-import-confirm]').innerText(),'打开');
+  assert(await page.locator('[data-import-preview-pill] [data-import-existing]').evaluate(mark=>{
+    const pill=mark.closest('[data-import-preview-pill]').getBoundingClientRect(),bounds=mark.getBoundingClientRect();
+    return bounds.left>=pill.left&&bounds.right<=pill.right&&bounds.top>=pill.top&&bounds.bottom<=pill.bottom;
+  }),'the status fits inside the narrow preview pill');
+  assert.equal(await page.locator('[data-import-preview-deck] [data-import-mode-menu]').count(),0);
+  await page.locator('[data-import-preview-deck] [data-import-open]').click();
+  await page.setViewportSize({width:1280,height:850});
+  await tui.click({button:'right'});
+  await page.getByText('切换到 GUI',{exact:true}).first().click();
   await confirm.click();
   await dialog.waitFor({state:'hidden'});
-  await page.setViewportSize({width:1280,height:850});
   await gui.waitFor();
   assert.equal(await tui.count(),0,'returning to GUI retires the TUI row');
+}
+async function checkImportRecovery(page,mobile){
+  const row=id=>page.locator('[data-import-row*="'+id+'"] .session-import-entry-main');
+  const review=page.locator(mobile?'[data-import-preview-sheet]':'[data-import-preview-panel]');
+  const calls=()=>page.evaluate(async()=>await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json());
+  const finished=prefix=>page.waitForFunction(prefix=>{
+    const state=JSON.parse(localStorage.getItem('khor.sessions.tabs'));
+    return state.active?.startsWith(prefix)&&!state.tabs.includes('new-tab:create');
+  },prefix);
+  await page.goto(base+'&tab=import&missing-directory=1');
+  await page.locator('.session-import-workspace-head').first().click();
+  if(!mobile){
+    // The first check sees the writer. Age that one answer to exercise the
+    // 60 s expiry without sleeping for a minute. Only the next check is idle.
+    await page.evaluate(()=>{
+      const original=window.fetch;
+      let checks=0;
+      window.fetch=async(input,init)=>{
+        const request=new Request(input,init);
+        if(!new URL(request.url).pathname.endsWith('/session_import'))return original(input,init);
+        const {action}=await request.clone().json();
+        const response=await original(input,init);
+        if(action.kind!=='refresh'||action.agent!=='codex-acp')return response;
+        const reply=await response.json();
+        if(++checks===1)reply.value.agents.find(a=>a.agent===action.agent).at_ms=reply.value.at_ms-58_500;
+        else Object.assign(reply.value.rows.find(r=>r.native_id==='external-running'),{execution:'ended',intent:'import',takeover:true});
+        return Response.json(reply);
+      };
+    });
+    await row('external-running').click();
+    await review.locator('[data-import-confirm]:disabled').filter({hasText:'运行中'}).waitFor();
+    await review.locator('[data-import-mode="GUI"]:enabled').waitFor({timeout:6000});
+    assert.equal(await row('external-running').getAttribute('aria-description'),null);
+    assert.equal((await calls()).filter(c=>c.action.kind==='refresh'&&c.action.agent==='codex-acp').length,2);
+    assert.equal((await calls()).filter(c=>c.action.kind.startsWith('apply')).length,0);
+    await row('terminal-only').click();
+    await review.locator('[data-import-mode="TUI"]:enabled').click();
+    await finished('tui/');
+    const writes=(await calls()).filter(c=>c.action.kind.startsWith('apply'));
+    assert.deepEqual(writes.map(c=>[c.action.kind,c.action.native_id,c.action.terminal_key]),[['apply_terminal','terminal-only','lab-terminal-only']]);
+  }else{
+    await page.locator('.session-import-workspace-head').nth(1).click();
+    await row('original-b').click();
+    await review.locator('[data-import-relocate]:enabled').click();
+    const path=page.locator('input[data-dir-picker-path],[data-dir-picker-path] input');
+    await path.fill('/preview/other');
+    await page.locator('[data-dir-picker-take]').click();
+    await page.locator('[data-dir-picker-refused]').waitFor();
+    assert.equal((await calls()).filter(c=>c.action.kind.startsWith('apply')).length,0);
+    await path.fill('/preview/replacement');
+    await page.locator('[data-dir-picker-take]').click();
+    await finished('observe/');
+    const writes=(await calls()).filter(c=>c.action.kind.startsWith('apply'));
+    assert.deepEqual(writes.map(c=>[c.action.kind,c.action.native_id,c.action.original,c.action.cwd]),
+      [['apply_in_directory','original-b','/preview/other','/preview/replacement']]);
+  }
 }
 const browser=await chromium.launch({channel:'chrome',headless:true});
 const page=await browser.newPage({viewport:{width:1280,height:850}});
@@ -273,7 +522,7 @@ try{
   assert.equal(await page.locator('[data-import-select]').count(),0,'Atlas rows keep import as an explicit preview action instead of an empty selection point');
   assert.equal(await page.locator('[role="tree"] [role="treeitem"][tabindex="0"]').count(),1,'Atlas tree exposes one roving keyboard tab stop');
   const importAction=page.locator('[data-import-confirm]:visible');
-  assert.equal(await importAction.count(),0,'import requires an open preview');
+  assert.equal(await importAction.count(),0,'the preview button stays hidden until a preview opens');
   const firstTreeRow=page.locator('[data-import-row] [role="treeitem"]').first();
   await firstTreeRow.focus();await firstTreeRow.press('ArrowDown');
   assert.equal(await page.locator('[data-import-row] [role="treeitem"]').nth(1).evaluate(node=>node===document.activeElement),true,'tree rows support keyboard navigation');
@@ -448,5 +697,20 @@ try{
     });
     assert(compactGeometry&&compactGeometry.gap>0&&compactGeometry.offset<1&&compactGeometry.endDelta<1&&compactGeometry.workspaceLeftDelta<1&&compactGeometry.workspaceWidthDelta<1,'390px header and workspace stay aligned without control overlap');
   }finally{await compact.close();}
-  console.log('Session creation UI: unified new/import tab, shared machine, single plus route and cleanup passed');
+  for(const touch of [false,true]){
+    const quick=await browser.newPage({viewport:{width:touch?390:1440,height:844},isMobile:touch,hasTouch:touch});
+    const errors=[];
+    quick.on('pageerror',error=>errors.push(error.message));
+    try{
+      await checkQuickImport(quick,touch);
+      assert.deepEqual(errors,[]);
+    }finally{await quick.close();}
+  }
+  for(const touch of [false,true]){
+    const recovery=await browser.newPage({viewport:{width:touch?390:1440,height:844},isMobile:touch,hasTouch:touch});
+    recovery.on('pageerror',error=>errors.push(error.message));
+    try{await checkImportRecovery(recovery,touch);}finally{await recovery.close();}
+  }
+  assert.deepEqual(errors,[]);
+  console.log('Session creation UI: unified tab, quick import, mode switch, refresh, TUI-only and directory recovery passed');
 }finally{await browser.close();}

@@ -2584,6 +2584,7 @@ new-session-attach = "Connect"
 new-session-attached = "Connected"
 new-session-byhand = "Install it yourself, then connect it from the command line."
 import-mode = "Import mode"
+import-as = "Import as {0}"
 import-switch-mode = "Switch to {0}"
 import-switch-title = "Switch this session to {0}?"
 import-switch-body = "The current client will close. Save any unsent text first. The new client will resume the original session in its working directory."
@@ -3688,8 +3689,6 @@ content-collapse-sheet = "Reduce content panel"
 chat-reasoning-summary = "Reasoning summary"
 
 history-tools-loaded = "Loaded tool calls"
-
-import-legacy-readonly = "Legacy read-only"
 
 import-directory-deleted = "The session directory “{0}” was deleted."
 import-change-directory = "Change working directory"

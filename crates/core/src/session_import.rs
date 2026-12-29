@@ -159,7 +159,7 @@ pub struct ImportRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub size_bytes: Option<u64>,
-    /// Optional terminal alternative for a writable GUI import. Bound to
+    /// Verified terminal recovery, independent of GUI load support. Bound to
     /// the source and workspace, never a command supplied by the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

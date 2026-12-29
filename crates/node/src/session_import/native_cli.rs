@@ -317,6 +317,11 @@ fn registry_row(catalog: &ImportCatalog, src: &Source) -> Option<usize> {
 
 fn protected(other: &ImportRow) -> bool {
     other.existing_id.is_some()
+        || other.terminal_key.is_some()
+        || matches!(
+            other.reason.as_deref(),
+            Some("identity_conflict" | "auth_required" | "running_elsewhere")
+        )
         || other.archived == Some(true)
         || other.takeover == Some(true)
         || other.execution == Some(RecoveryExecution::Live)
@@ -360,7 +365,12 @@ impl Node {
             // unrelated custom registration intact, even with the same title.
             if let Some(i) = registry_row(&catalog, src) {
                 alternative::merge_registry(
-                    self, &mut catalog.rows[i], src, *installed, key, &mut switch_snapshots,
+                    self,
+                    &mut catalog.rows[i],
+                    src,
+                    *installed,
+                    key,
+                    &mut switch_snapshots,
                 );
                 let row = &catalog.rows[i];
                 // Prefer a previewable native archive over an ACP listing
@@ -411,13 +421,21 @@ impl Node {
                     .updated
                     .clone()
                     .or_else(|| crate::adaptor::modified_at(&src.path)),
-                existing_id: existing,
                 intent: can_resume.then_some(ImportIntent::Import),
-                reason: if src.archived == Some(true) {
+                reason: if existing.is_some() {
+                    Some("already_managed".into())
+                } else if src.archived == Some(true) {
                     Some("archived".into())
+                } else if !src.idle {
+                    Some("running_elsewhere".into())
+                } else if !src.cwd.is_dir() {
+                    Some("directory_unavailable".into())
+                } else if !*installed {
+                    Some("runtime_missing".into())
                 } else {
-                    (!src.idle).then(|| "running_elsewhere".into())
+                    None
                 },
+                existing_id: existing,
                 execution: None,
                 preview: Some(true),
                 takeover: Some(can_resume),

@@ -180,10 +180,14 @@ export function useSessionTabs(
   const become = useCallback((draft: string, id: string) => {
     touched.current.set(id, Date.now());
     setState((was) => {
-      if (was.tabs.includes(id)) return { tabs: was.tabs.filter((t) => t !== draft), active: id };
       const at = was.tabs.indexOf(draft);
+      // A delayed creation receipt belongs to its draft. Keep a later
+      // selection and never reopen a draft the user already closed.
+      if (isNewTab(draft) && at < 0) return was;
+      const active = isNewTab(draft) && was.active !== draft ? was.active : id;
+      if (was.tabs.includes(id)) return { tabs: was.tabs.filter((t) => t !== draft), active };
       if (at < 0) return { tabs: [...was.tabs, id], active: id };
-      return { tabs: was.tabs.map((t) => (t === draft ? id : t)), active: id };
+      return { tabs: was.tabs.map((t) => (t === draft ? id : t)), active };
     });
   }, []);
 

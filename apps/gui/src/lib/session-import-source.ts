@@ -11,9 +11,9 @@ function currentRows(catalog:ImportCatalog){
     const source=sources.get(row.agent);
     if(source?.status==='failed'){
       const reason=source.authenticated===false?'auth_required':row.execution==='live'?'running_elsewhere':'stale';
-      return {...row,reason,intent:null,takeover:false,switch_key:undefined};
+      return {...row,reason,intent:null,takeover:false,terminal_key:undefined,switch_key:undefined};
     }
-    if(row.reason==='restore_unsupported'&&source?.create===false&&!source.load&&!source.resume&&!source.fork){
+    if(!row.terminal_key&&row.reason==='restore_unsupported'&&source?.create===false&&!source.load&&!source.resume&&!source.fork){
       return {...row,reason:source.cli===false?'runtime_missing':'adapter_unavailable',intent:null,takeover:false};
     }
     return row;
@@ -26,6 +26,16 @@ export function receiveImportCatalog(sources:Record<string,ImportSource>,home:st
   const previous=sources[home];
   if(catalog.home!==home||(previous&&catalog.at_ms<previous.catalog.at_ms)||(!previous&&fleet===undefined))return sources;
   return {...sources,[home]:{catalog:{...catalog,rows:currentRows(catalog)},receivedAt:performance.now(),fleet:fleet===undefined?previous?.fleet??null:fleet}};
+}
+
+/** Neither the refresh nor the fallback read reached the host. Preserve the
+ * reading surface, without renewing any cached action or snapshot timestamp. */
+export function disconnectImportAgent(sources:Record<string,ImportSource>,home:string,agent:string){
+  const current=sources[home];
+  if(!current)return sources;
+  const catalog={...current.catalog,agents:current.catalog.agents.map(item=>
+    item.agent===agent?{...item,status:'failed'}:item)};
+  return {...sources,[home]:{...current,catalog:{...catalog,rows:currentRows(catalog)}}};
 }
 
 const refreshing=new Map<string,Promise<ImportCatalog>>();

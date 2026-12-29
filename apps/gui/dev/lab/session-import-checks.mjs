@@ -136,13 +136,13 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     assert(keylines.every(line=>Number.isFinite(line.left)&&Number.isFinite(line.right))&&Math.max(...rightKeylines)-Math.min(...rightKeylines)<=1,'Atlas tree metadata shares the toolbar right keyline');
     assert(Math.max(...leftKeylines)-Math.min(...leftKeylines)<=1,'Atlas workspace root shares the machine capsule left keyline');
     assert(await page.locator('.session-import-session-icon').count()>0,'Atlas import uses compact session type marks');
-    assert.equal(await list.locator('[data-import-row*="legacy-readonly"] [aria-level="2"]').count(),1,'stale catalog entries stay with active siblings');
+    assert.equal(await list.locator('[data-import-row*="terminal-only"] [aria-level="2"]').count(),1,'terminal histories stay with active siblings');
     const archivedGroup=page.locator('[data-import-page]:visible .session-import-archive-head').first();
     assert.equal(await archivedGroup.locator('[data-icon="archive-box"]').count(),1);
     await archivedGroup.click();
     const archivedEntry=page.locator('.session-import-archive-rows [data-import-row]');
     assert.equal(await archivedEntry.count(),1);
-    const activeBox=await list.locator('[data-import-row*="legacy-readonly"]').first().boundingBox();
+    const activeBox=await list.locator('[data-import-row*="terminal-only"]').first().boundingBox();
     const archivedBox=await archivedEntry.boundingBox();
     assert(archivedBox.x>activeBox.x&&Math.abs(archivedBox.x+archivedBox.width-activeBox.x-activeBox.width)<=1,'archive steps in without moving the right keyline');
     await page.screenshot({path:`${out}/${name}-archive.png`});
@@ -445,7 +445,9 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     assert.deepEqual(await workspacePaths(),allPaths);
     assert.equal(await nodes.count(),7,'clearing a filter keeps this zoom');
     assert.equal(await nodes.locator('[data-unknown]').count(),1,'missing storage stays identifiable');
-    assert.equal(await nodes.locator('.session-map-lock').count(),1,'existing session is marked');
+    assert.match(await previewNode.getAttribute('aria-label'),/其他宿主运行中/);
+    assert.equal(await nodes.locator('[data-icon="session-activity"],[class*="animate-pulse"]').count(),0,'no activity glyph overlays a graph node');
+    assert.equal(await nodes.locator('[data-import-existing="managed"]').count(),0);
     assert(await nodes.evaluateAll(items=>items.every(node=>{
       const disk=node.querySelector('.session-map-disk'),style=getComputedStyle(disk);
       const mark=disk.querySelector(':scope > img, :scope > svg:not([data-icon])');
@@ -669,22 +671,24 @@ export async function checkSessionWatch(browser,{port,report,engine,width,theme}
   await page.goto(`http://127.0.0.1:${port}/app/?scene=list&machines=3&data=fixture&environment=${encodeURIComponent(environment)}`);
   await page.locator('html[data-lab-source="fixture"]').waitFor();
   assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
-  await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]:visible').click();
-  const list=page.locator('[data-import-sidebar]'),row=list.locator('[data-import-row*="legacy-readonly"]').first();await row.waitFor();
-  assert.equal(await row.getAttribute('data-import-intent'),'open');assert(await row.locator('[data-import-select]').isDisabled());
-  await row.locator('[data-side-open]').click();
-  await page.locator('[data-chat-scroll]:visible').filter({hasText:'正在检查后台任务的执行结果。'}).waitFor();
-  if(width<500)assert.equal(await page.locator('[data-session-header]:visible').count(),1,'Readonly GUI uses the ordinary conversation header');
-  assert.equal(await page.locator('[data-chat-input]:visible,[data-chat-send]:visible').count(),0);
-  assert.equal(await page.locator('[data-chat-box] [data-readonly-note]:visible').count(),1,'The observation explanation lives in the shared composer');
-  assert.equal(await page.locator('[data-chat-box] [data-chat-readonly]:visible').count(),1,'Read-only status uses the same input surface');
-  assert.equal(await page.locator('[data-chat-scroll] [data-readonly-note]').count(),0,'Status never becomes transcript content');
-  const measure=await page.locator('[data-chat-box]:visible').evaluate(box=>({box:box.clientWidth,text:box.querySelector('[data-chat-readonly]').getBoundingClientRect().width}));
-  assert(measure.text>measure.box*.7,'Readonly text keeps the reading width instead of falling into the attachment grid slot');
-  await page.waitForFunction(async()=>{const calls=await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json();return calls.some(call=>call.action.kind==='follow');});
+  await page.locator('[data-pane-new]:visible').first().click();
+  await page.getByRole('radio',{name:'导入',exact:true}).click();
+  await page.locator('.session-import-workspace-head').first().click();
+  const row=page.locator('[data-import-row*="external-running"]');
+  await row.locator('[aria-description="其他宿主运行中"]').waitFor();
+  assert.equal(await row.locator('[data-icon="session-activity"],[class*="animate-pulse"],[data-import-existing]').count(),0);
+  const tabs=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));
+  const before=await tabs();
+  await row.locator('.session-import-entry-main').click();
+  const review=page.locator(width<760?'[data-import-preview-sheet]':'[data-import-preview-panel]');
+  await review.locator('[data-chat-scroll]').filter({hasText:'正在检查后台任务的执行结果。'}).waitFor();
+  assert.equal(await review.locator('[data-chat-input],[data-chat-send],[data-readonly-note]').count(),0);
+  await review.locator('[data-import-confirm]:disabled').filter({hasText:'运行中'}).waitFor();
+  assert.equal(await review.locator('[data-icon="session-activity"]').count(),0,'the action already shows the live writer');
+  assert.deepEqual(await tabs(),before,'preview is temporary and leaves the creation tab active');
   const calls=await page.evaluate(async()=>await(await fetch('/api/__ai_preview/import-calls',{method:'POST',body:'{}'})).json());
-  assert.equal(calls.filter(call=>call.action.kind==='observe').length,0);assert.equal(calls.filter(call=>call.action.kind==='apply').length,0);
-  const tabs=await page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));assert(tabs.active.startsWith('observe/lab-watch-'));
+  assert(calls.some(call=>call.action.kind==='preview'&&call.action.native_id==='external-running'));
+  assert(!calls.some(call=>['observe','follow','switch_mode'].includes(call.action.kind)||call.action.kind.startsWith('apply')));
   await page.screenshot({path:path.join(report,name+'.png')});
  }catch(error){errors.push(String(error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
  finally{await context.close();}

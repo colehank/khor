@@ -1,20 +1,22 @@
-import {memo,useState} from 'react';
-import type {DeviceRow,ImportRow} from '@/api';
-import {switchTarget} from '@/lib/session-import';
+import {createContext,memo,useContext,useState,type ReactNode} from 'react';
+import type {DeviceRow,ImportRow,ImportCatalog} from '@/api';
+import {importModes,importRunning,managedImportId} from '@/lib/session-import';
 import type {ImportMode,importAgentChoices} from '@/lib/session-import';
 import {importMachineAway} from '@/components/ImportPicker';
 import {MachineFace} from '@/components/SessionFace';
 import {sessionMark} from '@/components/BrandIcons';
 import {GlassCircle} from '@/components/Glass';
+import {DirPicker} from '@/components/DirPicker';
 import {Button} from '@/components/ui/button';
 import {PopupButton} from '@/components/ui/popup-button';
 import {ActionMenu} from '@/components/ui/action-menu';
+import {AppContextMenu} from '@/components/ui/context-menu';
 import {SearchField} from '@/components/ui/input';
 import {SegmentedControl} from '@/components/ui/segmented-control';
-import {IconBack,IconClose,IconFiles,IconHistory,IconSearch,IconReload,IconChevronDown} from '@/components/icons';
+import {IconBack,IconClose,IconFiles,IconHistory,IconSearch,IconReload,IconChevronDown,IconChat,IconTerminal,IconCheck} from '@/components/icons';
 import {agentPresentation} from '@/lib/acp-session';
 import {gui} from '@/gen/catalog';
-import {ImportModeSetup,SessionModeSwitch} from './SessionModeSwitch';
+import {ImportModeSetup} from './SessionModeSwitch';
 
 type Localized={language:string};
 // Catalog getters are not context: language remains an explicit memo input.
@@ -68,41 +70,77 @@ export function ImportActions({refreshing,batch,refreshDisabled,canImport,import
 }
 export const ImportActionControls=memo(ImportActions);
 
-export function OpenImported({row,home,readOnly,onOpen,onSwitched}:{
-  row:ImportRow;home:string;readOnly:boolean;onOpen:(id:string)=>void;onSwitched:(id:string)=>void;
-}){
-  const [switching,setSwitching]=useState(false);
-  const id=row.existing_id;
-  if(!id)return null;
-  const target=switchTarget(id);
-  const open=<Button data-import-confirm variant="primary" size="auto" onClick={()=>onOpen(id)}>{gui.web_open}</Button>;
-  if(!row.switch_key||!target||row.archived||readOnly)return open;
-  return <div data-import-split role="group" aria-label={gui.import_mode}>
-    {open}
-    <ActionMenu align="end" label={gui.import_mode}
-      trigger={<Button data-import-mode-menu aria-label={gui.import_mode} variant="primary" size="auto"><IconChevronDown/></Button>}
-      items={[{label:gui.import_switch_mode(target),mark:{'data-import-switch':target},onSelect:()=>setSwitching(true)}]}/>
-    {switching&&<SessionModeSwitch home={home} id={id} initial={row} onClose={()=>setSwitching(false)} onSwitched={onSwitched}/>}
-  </div>;
+export function importStatusLabel(row:ImportRow){
+  if(managedImportId(row))return gui.import_existing;
+  return importRunning(row)?gui.import_external_readonly:null;
+}
+
+export function ImportStatus({row,at}:{row:ImportRow;at:'list'|'map'|'preview'}){
+  if(!managedImportId(row))return null;
+  if(at==='map')return <span data-import-existing="managed" data-import-status-at="map" aria-hidden="true"><IconCheck/></span>;
+  return <span data-import-existing="managed" data-import-status-at={at}
+    className="whitespace-nowrap text-caption font-body text-muted-foreground">{gui.import_existing}</span>;
+}
+
+export function ImportDirectory({home,disabled,onApply}:{home:string;disabled:boolean;onApply:(cwd:string)=>Promise<void>}){
+  const [open,setOpen]=useState(false);
+  return <>
+    <Button data-import-confirm data-import-relocate variant="glass" size="auto" disabled={disabled}
+      onClick={()=>setOpen(true)}>{gui.dir_picker}</Button>
+    {open&&<DirPicker fixed machine={home} open={open} onOpenChange={setOpen}
+      title={gui.import_change_directory} confirm={gui.import_as('GUI')}
+      onPick={({path})=>onApply(path)}/>}
+  </>;
+}
+
+const preferenceKey=(agent:string)=>'khor.import.mode.'+agent;
+export function rememberImportMode(agent:string,mode:ImportMode){
+  try{localStorage.setItem(preferenceKey(agent),mode);}catch{/* Storage is optional. */}
+}
+
+export const QuickImportContext=createContext<{
+  catalog:ImportCatalog;checking:ReadonlySet<string>;busy:boolean;readOnly:boolean;
+  run:(home:string,row:ImportRow,mode:ImportMode)=>void;
+}|null>(null);
+
+/** The same SDK gesture owns secondary clicks and touch holds on both
+ * surfaces. Only individual sessions with an import route get a menu. */
+export function QuickImportMenu({row,children}:{row:ImportRow;children:ReactNode}){
+  const quick=useContext(QuickImportContext);
+  if(!quick)return children;
+  const source=quick.catalog.agents.find(agent=>agent.agent===row.agent);
+  const modes=importModes(row,source);
+  if(!modes.length)return children;
+  const disabled=quick.busy||quick.readOnly||quick.checking.has(row.agent);
+  return <AppContextMenu className="contents" aria-label={gui.import_mode}
+    contentProps={{'data-quick-import-menu':true}}
+    items={(['GUI','TUI'] as const).map(mode=>({
+      label:gui.import_as(mode),icon:mode==='GUI'?<IconChat/>:<IconTerminal/>,
+      mark:{'data-quick-import':mode},disabled:disabled||!modes.includes(mode),
+      onSelect:()=>quick.run(quick.catalog.home,row,mode),
+    }))}>{children}</AppContextMenu>;
 }
 
 /** Only a deliberate menu choice changes the preference. Visiting an agent
  * with one route should never overwrite a user's last dual-mode choice. */
-export function ImportConfirm({agent,modes,readOnly,enabled,busy,onApply,device,onRecheck}:{
+export function ImportConfirm({agent,modes,readOnly,enabled,busy,onApply,device,onRecheck,checking,running,hint}:{
   agent:string;modes:ImportMode[];readOnly:boolean;enabled:boolean;busy:boolean;onApply:(mode:ImportMode)=>void;
+  checking?:boolean;running?:boolean;hint?:string;
   device?:DeviceRow;onRecheck:()=>Promise<void>;
 }){
   const [setup,setSetup]=useState<ImportMode|null>(null);
-  const key='khor.import.mode.'+agent;
   const [preferred,setPreferred]=useState<ImportMode>(()=>{
-    try{return localStorage.getItem(key)==='TUI'?'TUI':'GUI';}catch{return 'GUI';}
+    try{return localStorage.getItem(preferenceKey(agent))==='TUI'?'TUI':'GUI';}catch{return 'GUI';}
   });
   const mode=modes.includes(preferred)?preferred:modes[0];
   const disabled=!enabled||busy||!mode;
   const variant=enabled?'primary':'glass';
-  const confirm=<Button data-import-confirm data-import-mode={mode} title={readOnly?gui.import_preview:undefined}
-    variant={variant} size="auto" disabled={disabled} loading={busy} onClick={()=>mode&&onApply(mode)}>
-    {mode?gui.import_sessions+' '+mode:gui.import_sessions}
+  // Keep the live-writer state legible until a new verdict replaces it.
+  // A spinner alongside the label would resize the capsule on every check.
+  const loading=busy||!!checking&&!running;
+  const confirm=<Button data-import-confirm data-import-mode={mode} title={running?gui.import_external_readonly:readOnly?gui.import_preview:hint}
+    variant={variant} size="auto" disabled={disabled} loading={loading} onClick={()=>mode&&onApply(mode)}>
+    <span className={loading?'sr-only':undefined}>{running?gui.recovery_live:mode?gui.import_sessions+' '+mode:gui.import_sessions}</span>
   </Button>;
   if(!modes.length)return confirm;
   const selector=<Button data-import-mode-menu aria-label={gui.import_mode} variant={variant} size="auto" disabled={disabled}><IconChevronDown/></Button>;
@@ -113,7 +151,7 @@ export function ImportConfirm({agent,modes,readOnly,enabled,busy,onApply,device,
         label:value,role:'menuitemradio',checked:value===mode,mark:{'data-import-mode-option':value},
         onSelect:()=>{
           setPreferred(value);
-          try{localStorage.setItem(key,value);}catch{/* Preference remains local to this preview. */}
+          rememberImportMode(agent,value);
         },
       }:{
         label:gui.import_mode_setup(value),mark:{'data-import-mode-setup':value},

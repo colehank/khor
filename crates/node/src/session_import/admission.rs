@@ -339,7 +339,10 @@ impl Node {
             .into_iter()
             .find(|row| row.agent == agent && row.native_id == native_id)
             .ok_or("This session is archived, already managed, or no longer listed")?;
-        if row.intent != Some(requested) {
+        // A freshly issued terminal key is an independent route. Never turn
+        // it into permission for a plain GUI apply, fork, or relocation.
+        let verified_terminal = terminal_key.is_some() && terminal_key == row.terminal_key;
+        if row.intent != Some(requested) && !verified_terminal {
             return Err(format!(
                 "Session import is unavailable: {}",
                 row.reason.as_deref().unwrap_or("action_changed")

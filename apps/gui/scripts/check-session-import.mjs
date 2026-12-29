@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const bundled=await build({entryPoints:['src/lib/session-import.ts'],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent'});
-const {archivedImportRow,importAction,importModes,importRows,importWorkspaces,importAgentChoices,discoveredImportAgents,importRefreshChoices,importPreviewRefreshRequired,importPreviewRevision}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const {archivedImportRow,importAction,importRunning,importModes,importRows,importWorkspaces,importAgentChoices,discoveredImportAgents,importRefreshChoices,importPreviewRefreshRequired,importPreviewRevision}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const mapBundle=await build({entryPoints:['src/lib/session-map.ts'],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent'});
 const {diskSize,mapLayout}=await import('data:text/javascript;base64,'+Buffer.from(mapBundle.outputFiles[0].text).toString('base64'));
 assert(diskSize(0n)<diskSize(1024n)&&diskSize(1024n)<diskSize(3145728n)&&diskSize(3145728n)<diskSize(6442450944n));
@@ -95,6 +95,15 @@ const agent={agent:'codex-acp',read:true};
 const archivedControl={...row,archived:true,intent:'import',takeover:true,terminal_key:'old'};
 assert.equal(importAction(archivedControl,agent),'preview','archive stays read-only even with stale control fields');
 assert.deepEqual(importModes(archivedControl,agent),[]);
+const cliOnly={...row,agent:agent.agent,execution:'ended',intent:null,takeover:false,terminal_key:'verified',reason:'restore_unsupported'};
+assert.deepEqual(importModes(cliOnly,agent),['TUI'],'a verified TUI route is independent of GUI recovery');
+assert.deepEqual(importModes({...cliOnly,reason:'adapter_unavailable'},agent),['TUI']);
+for(const reason of ['stale','owner_unknown','identity_conflict','auth_required','directory_missing']){
+  assert.deepEqual(importModes({...cliOnly,reason,takeover:true,intent:'import'},agent),[],'a refusal supersedes cached routes');
+}
+for(const change of [{terminal_key:null},{execution:'unknown'},{execution:'live'},{existing_id:'observe/id'},{reason:'identity_conflict'},{reason:'stale'},{reason:'auth_required'},{archived:true}]){
+  assert.deepEqual(importModes({...cliOnly,...change},agent),[],'no alternate route for '+JSON.stringify(change));
+}
 for(const reason of ['stale','owner_unknown','running_elsewhere',null]){
   assert.equal(archivedImportRow({...row,reason}),false,'unknown archive status remains visible');
   assert.equal(archivedImportRow({...row,reason,archived:false}),false,'a stale catalog is not an archive');
@@ -104,6 +113,8 @@ assert.equal(importAction({...row,intent:'import',takeover:true},agent),'import'
 assert.equal(importAction({...row,intent:'fork',execution:'live'},agent),'preview','watch an external writer; never silently fork it');
 assert.equal(importAction({...row,intent:'import',execution:'live'},agent),'preview','positive writer evidence wins over a conflicting old intent');
 assert.equal(importAction({...row,existing_id:'observe/already'},agent),'open','existing full identity opens without a duplicate admission');
+assert.equal(importRunning({...row,existing_id:'observe/already',execution:'live'}),false,'a managed writer is not an external host');
+assert.equal(importRunning({...row,execution:'live'}),true,'an external writer still blocks import');
 assert.equal(importAction(row,agent),'preview','unknown owner is preview-only');
 assert.equal(importAction({...row,intent:'import'},agent),'preview','old hosts without a takeover verdict cannot grant control');
 assert.equal(importAction({...row,existing_id:'observe/legacy',legacy_readonly:true,takeover:true,intent:'import'},agent),'import','eligible legacy observations can upgrade in place');
@@ -181,12 +192,14 @@ assert.notEqual(importPreviewRevision('A',row,agent),importPreviewRevision('A',{
 const custom={...agent,agent:'custom',status:'failed',at_ms:10,source:'custom',version:'2.0',authenticated:false,load:true};
 const snapshot={home:'A',at_ms:10,agents:[nativeOnly,custom],rows:[
   {...row,reason:'restore_unsupported'},
-  {...row,agent:'custom',takeover:true,intent:'import'},
+  {...row,agent:'custom',takeover:true,intent:'import',terminal_key:'cached',switch_key:'cached-switch'},
 ]};
 const current=receiveImportCatalog({},'A',snapshot,null).A.catalog;
 assert.deepEqual(current.agents,[nativeOnly,custom]);
 assert.equal(current.rows[0].reason,'adapter_unavailable');
 assert.equal(current.rows[1].reason,'auth_required');
+assert.equal(current.rows[1].terminal_key,undefined);
+assert.equal(current.rows[1].switch_key,undefined);
 assert.equal(importAction(current.rows[1],custom),'preview','a readable failed source cannot grant takeover');
 const first=refreshImportCatalog('A','opaque'),joined=refreshImportCatalog('A','opaque'),other=refreshImportCatalog('B','opaque');
 assert.equal(first,joined);assert.equal(requests.length,2);

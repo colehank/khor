@@ -231,12 +231,11 @@
   transition:transform var(--dur-180) ease-out,opacity var(--dur-180) ease-out;
 }
 .session-map-disk[data-unknown] > img { filter:saturate(.5); }
-.session-map-archive { left:0; translate:-38% 38%; }
-.session-map-lock { right:0; translate:38% 38%; }
-.session-map-archive,
-.session-map-lock {
+.session-map-archive {
   position:absolute;
+  left:0;
   bottom:0;
+  translate:-38% 38%;
   width:clamp(var(--text-caption),60%,var(--icon-mark));
   height:clamp(var(--text-caption),60%,var(--icon-mark));
   padding:var(--hair);
@@ -244,6 +243,16 @@
   color:var(--foreground);
   background:var(--canvas-solid);
 }
+[data-import-status-at="map"] {
+  position:absolute;
+  top:0;
+  right:0;
+  width:var(--icon-mark);
+  height:var(--icon-mark);
+  translate:72% -50%;
+  color:var(--muted-foreground);
+}
+[data-import-status-at="map"] > svg { width:100%; height:100%; }
 .session-map-node:hover .session-map-disk,
 .session-map-node:focus-visible .session-map-disk { transform:scale(1.12); opacity:1; }
 .session-map-node:is([aria-pressed=true],:focus-visible) .session-map-disk {

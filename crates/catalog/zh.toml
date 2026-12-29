@@ -3954,6 +3954,7 @@ new-session-byhand = "需自行安装，再用命令行接入"
 # 2026-10-09 起是一次搜索(IMPORT-BRIEF,负责人:「用户可能不期望按目录选,而可以搜索机器上的
 # 会话」):搜索会话、可搜索的机器多选框，点一行就导入并打开。
 import-mode = "导入方式"
+import-as = "导入为 {0}"
 import-switch-mode = "切换到 {0}"
 import-switch-title = "切换到 {0} 继续会话？"
 import-switch-body = "将关闭当前客户端。请先保存未发送的内容。新客户端会在原目录继续同一条会话。"
@@ -6262,8 +6263,6 @@ content-collapse-sheet = "缩小内容面板"
 chat-reasoning-summary = "推理摘要"
 
 history-tools-loaded = "已加载工具调用"
-
-import-legacy-readonly = "旧版只读"
 
 import-directory-deleted = "会话所在目录「{0}」已删除"
 import-change-directory = "更改运行目录"

@@ -185,7 +185,7 @@ function sample(index: number): Frame[] {
   ];
 }
 
-export function createLabFixture(terminal = true, options: {atlas?:typeof import('./atlas/catalog').createCatalog;deviceRows?:DeviceRow[];origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
+export function createLabFixture(terminal = true, options: {importStorage?:Storage;missingDirectory?:boolean;atlas?:typeof import('./atlas/catalog').createCatalog;deviceRows?:DeviceRow[];origin?: string; content?: boolean; items?:number; machines?:number; page?:boolean;pageSize?:number;settings?:boolean;notices?:boolean;noticeBurst?:boolean;longHistory?:boolean;khorSession?:string;dsh?:boolean;claudeCode?:boolean;codexAcp?:boolean;relayPaths?:boolean} = {}) {
   const ids = defaultIds.map((id,index)=>index===4 ? options.khorSession??id : index===3&&options.dsh?'gui/dsh-review':id);
   const devices = options.deviceRows?structuredClone(options.deviceRows):labDevices(device,options.machines ?? 3);
   if (options.relayPaths) {
@@ -200,7 +200,13 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
   const savedLaunches=new Map<string,{id:string;name:string;command:string}>();
   const importFrames=new Map<string,Frame[]>();
   const snapshotReaders=new Map<string,ReturnType<typeof canonicalChatFixture>>();
-  const imports = sessionImportFixture(devices.map(device=>device.id));
+  const imports = sessionImportFixture(devices.map(device=>device.id),options.importStorage,options.missingDirectory);
+  const prepareImportedHistory=(id:string,native:string)=>{
+    const messages:Record<string,string>={'original-a':'撤销和重做的浏览器测试已通过。','original-b':'准备整理另一个项目的目录。','external-running':'正在检查后台任务的执行结果。','terminal-only':'终端命令已运行完毕。'};
+    importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(messages[native]??'已加载自定义智能体上下文。'))]);
+    snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+  };
+  for(const item of imports.rows())if(item.intent==='import')prepareImportedHistory(item.id,item.native_id);
   const pairing = pairingFixture(devices, labDevices(device, 6));
   const navigation = navigationFixture(devices, options.origin ?? 'http://127.0.0.1:23776', options.content ?? false, options.items ?? 3, options.page ?? false);
   const atlas = options.atlas?.(devices);
@@ -594,18 +600,12 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
         }
         return id;
       }
-      if(path==='session_content'&&String(body.id).startsWith('observe/lab-watch-legacy-')&&!snapshotReaders.has(String(body.id))){
-        const id=String(body.id);importFrames.set(id,[boot(),update('agent_message_chunk',text('正在检查后台任务的执行结果。'))]);
-        snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
-      }
       if(path==='follow_observation')return imports.request(imports.rows().find(row=>row.id===String(body.id))?.home??device.id,{kind:'follow',id:String(body.id)});
       if(path==='session_import'){
         const reply=imports.request(String(body.home),body.action);
-        if((reply.kind==='imported'||reply.kind==='observed'||reply.kind==='previewed')&&!snapshotReaders.has(reply.id)){
+        if((reply.kind==='imported'||reply.kind==='previewed')&&!snapshotReaders.has(reply.id)){
           const id=reply.id;
-          const messages:Record<string,string>={'original-a':'撤销和重做的浏览器测试已通过。','original-b':'准备整理另一个项目的目录。','external-running':'正在检查后台任务的执行结果。','legacy-readonly':'正在检查后台任务的执行结果。'};
-          importFrames.set(id,[boot(),update('user_message_chunk',text('保留已有的项目上下文。')),update('agent_message_chunk',text(messages[body.action.native_id]??'已加载自定义智能体上下文。'))]);
-          snapshotReaders.set(id,canonicalChatFixture({projectTurns:projectFixtureTurns,ids:[id],bindingPrefix:'import-fixture',takeFrames:()=>importFrames.get(id)?.splice(0)??[]}));
+          prepareImportedHistory(id,body.action.native_id);
         }
         return reply;
       }
@@ -625,7 +625,7 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
       }
       if(snapshotReaders.has(String(body.id))){
         const id=String(body.id);
-        if(path==='session_content'){const observing=imports.rows().some(row=>row.id===id&&row.intent==='observe');return {kind:'available',binding:'import-fixture:'+id,following:observing,read_refresh:observing||undefined,capture:null};}
+        if(path==='session_content')return {kind:'available',binding:'import-fixture:'+id,following:false,capture:null};
         if(path==='chat_say'){importFrames.get(id)?.push(update('user_message_chunk',text(String(body.text))),update('agent_message_chunk',text('此回复只属于新分支。')));return null;}
         const projected=snapshotReaders.get(id)!.answer(path,body);
         if(projected){try{return structuredClone(projected.value);}finally{projected.finish?.();}}
@@ -721,12 +721,14 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
       }
       if (navigation.handles(path)) return structuredClone(navigation.request(path, body));
       if (path === 'face_note') return null;
-      if (terminal && (body.id === 'shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell') && path === 'attachment_begin' && body.kind === 'terminal') {
+      const labTerminal=terminal&&(body.id==='shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell'||
+        (String(body.id).startsWith('tui/')&&imports.rows().some(row=>row.id===body.id&&row.intent==='import')));
+      if (labTerminal && path === 'attachment_begin' && body.kind === 'terminal') {
         const lease = 'terminal-fixture-' + ++terminalLeaseNumber;
         terminalLeases.add(lease);
         return lease;
       }
-      if (terminal && (body.id === 'shell/layout-lab'||createdSessions.get(String(body.id))?.kind==='shell') && path.startsWith('term_')) {
+      if (labTerminal && path.startsWith('term_')) {
         if (path === 'term_ended') return null;
         if (!terminalLeases.has(body.lease)) throw new Error('Unknown fixture terminal attachment');
         if (path === 'term_leave') terminalLeases.delete(body.lease);
@@ -810,7 +812,12 @@ export function createLabFixture(terminal = true, options: {atlas?:typeof import
               via: null, via_face: null, home: devices[i%Math.max(1,devices.length)]?.name??device.name, execution_home: devices[i%Math.max(1,devices.length)]?.id??device.id, place:labRoot(devices[i%Math.max(1,devices.length)])+'/project', doing: null, mux: false, ended: null}));
             if (terminal) rows.push({...rows[0], id: 'shell/layout-lab', kind: 'shell', title: '终端 · 布局试验',
               category: 'shell', activity:[], pinned:false, attachable: true, last: '隔离终端示例'});
-            for(const imported of imports.rows())rows.push({...rows[0],id:imported.id,title:imported.title,kind:imported.intent==='observe'?'observe':imported.id.startsWith('tui/')?'tui':'gui',category:imported.agent,content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',can_control:imported.intent!=='observe',hosted:imported.intent!=='observe',pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            for(const imported of imports.rows()){
+              const kind=imported.id.startsWith('tui/')?'tui':'gui';
+              rows.push({...rows[0],id:imported.id,title:imported.title,kind,category:imported.agent,attachable:terminal&&kind==='tui',
+                content_locator:'import-locator:'+imported.id,observation_owner:imported.home,imported:imported.intent==='import',
+                can_control:true,hosted:true,pinned:false,unread:0,last:'导入的历史会话',execution_home:imported.home});
+            }
             const template = rows[0];
             if (atlas) rows.length = 0;
             for(const session of createdSessions.values())rows.push({...template,id:session.id,title:session.title,kind:session.kind,category:session.agent,place:session.cwd,home:session.home.name,execution_home:session.home.id,face:session.home.face,at_ms:session.at_ms,pinned:false,unread:0,word:'idle',attachable:session.kind==='shell',last:'隔离新建会话 · 不执行命令'});

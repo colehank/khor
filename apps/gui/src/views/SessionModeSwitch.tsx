@@ -66,16 +66,15 @@ export function ImportModeSetup({agent,device,mode,onRecheck,onClose}:{
 
 /** The actual target is determined by the host's current binding. The
  * client only submits the generation it was shown, never a resume command. */
-export function SessionModeSwitch({home,id,initial,onClose,onSwitched}:{
-  home:string;id:string;initial?:ImportRow;onClose:()=>void;onSwitched:(id:string)=>void;
+export function SessionModeSwitch({home,id,onClose,onSwitched}:{
+  home:string;id:string;onClose:()=>void;onSwitched:(id:string)=>void;
 }){
   const target=switchTarget(id);
-  const [row,setRow]=useState(initial);
+  const [row,setRow]=useState<ImportRow>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const submitting=useRef(false);
   useEffect(()=>{
-    if(initial)return;
     let ignore=false;
     void readImportCatalog(home).then(catalog=>{
       if(ignore)return;
@@ -84,7 +83,7 @@ export function SessionModeSwitch({home,id,initial,onClose,onSwitched}:{
       else setError(gui.import_restore_unsupported);
     },()=>{if(!ignore)setError(gui.import_source_changed);});
     return ()=>{ignore=true;};
-  },[home,id,initial]);
+  },[home,id]);
   if(!target)return null;
   const submit=async()=>{
     if(submitting.current||!row?.switch_key||row.existing_id!==id||row.legacy_readonly||archivedImportRow(row)||isLabReadOnly())return;

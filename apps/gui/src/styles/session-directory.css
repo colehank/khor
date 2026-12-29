@@ -115,6 +115,10 @@
   min-height:var(--glass-btn);
   padding-inline:var(--gap-row);
 }
+/* Open has no GUI/TUI suffix. Let the title use that space. */
+[data-import-preview-action] [data-import-open] {
+  min-width:var(--glass-btn);
+}
 [data-import-split] { display:inline-flex; align-items:stretch; }
 [data-import-split] [data-import-confirm] {
   border-start-end-radius:0;
@@ -250,6 +254,7 @@
 .session-import-entry-main strong {
   font-weight:var(--font-weight-label);
 }
+[data-import-status-at="preview"] { line-height:1; }
 .session-import-entry-main small {
   color:var(--muted-foreground);
 }
@@ -336,6 +341,10 @@
     text-align:left;
   }
   .session-import-entry-state small { white-space:normal; }
+  .session-import-entry-main:has([data-import-existing]) { grid-template-columns:auto minmax(0,1fr) auto; }
+  .session-import-entry-state:has([data-import-existing]) { display:contents; }
+  .session-import-entry-state [data-import-existing] { align-self:start; }
+  .session-import-entry-state [data-import-existing] + small { grid-column:2 / -1; }
   .session-import-entry-state:empty { display:none; }
   .session-import-entry-main:has(.session-import-entry-state:empty) .session-import-entry-name { grid-row:span 2; }
 }

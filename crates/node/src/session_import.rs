@@ -529,7 +529,11 @@ impl Node {
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
             let exclusive_provider = exclusive::provider(&snapshot);
             let terminal = native_cli::alternative::Builtin::from_snapshot(self.root(), &snapshot);
-            let external = if exclusive_provider.is_none() {
+            let writer_provider = terminal
+                .as_ref()
+                .map(|route| route.name)
+                .or(exclusive_provider);
+            let external = if writer_provider.is_none() {
                 self.external_import_executions(agent)?
             } else {
                 Default::default()
@@ -582,12 +586,12 @@ impl Node {
                 {
                     continue;
                 }
-                let identity_agent = exclusive_provider.unwrap_or(agent);
+                let identity_agent = writer_provider.unwrap_or(agent);
                 let execution = self.import_execution_with_external(
                     identity_agent,
                     &row.id,
                     &activity.running,
-                    exclusive_provider
+                    writer_provider
                         .map(|provider| {
                             if provider == "claude" {
                                 claude_writers
@@ -598,7 +602,7 @@ impl Node {
                             }
                         })
                         .or_else(|| external.get(&row.id).copied()),
-                    exclusive_provider.is_some(),
+                    writer_provider.is_some(),
                 )?;
                 let (mut intent, mut reason) = intent(&caps, &row, execution, fresh);
                 let existing_id = provider
@@ -629,7 +633,7 @@ impl Node {
                     || failure
                         .as_ref()
                         .is_some_and(|f| f.reason == discovery::LOGIN)
-                    || (exclusive_provider == Some("dsh")
+                    || (writer_provider == Some("dsh")
                         && *dsh_missing.get_or_init(|| dsh_auth::missing(self.root())))
                 {
                     intent = None;
@@ -647,7 +651,17 @@ impl Node {
                     intent = None;
                     reason = Some("owner_unknown".into());
                 }
-                if intent == Some(ImportIntent::Import) {
+                // Both a GUI handoff and a terminal-only recovery need the
+                // original physical directory, even when ACP cannot resume.
+                if intent == Some(ImportIntent::Import)
+                    || execution == RecoveryExecution::Ended
+                        && (terminal.is_some()
+                            || native_cli::alternative::registry_provider(agent, spec).is_some())
+                        && matches!(
+                            reason.as_deref(),
+                            Some("restore_unsupported" | "adapter_unavailable")
+                        )
+                {
                     let current = workspace_keys
                         .entry(row.cwd.clone())
                         .or_insert_with(|| binding::directory_key(&row.cwd));
