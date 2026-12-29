@@ -18,7 +18,7 @@ use std::{
 
 pub const ZED_WORKSPACE_VERSION: u32 = 1;
 const MAX_RESOURCE: usize = 512;
-pub(super) const MAX_CONTENT: usize = 128 * 1024;
+pub(super) const MAX_CONTENT: usize = khor_workbench::git::DOCUMENT_LIMIT;
 const MAX_LEASES: usize = 64;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -335,40 +335,6 @@ impl ZedRegistry {
         Ok(source)
     }
 
-    fn save(&self, peer: DeviceId, request: &ZedWorkspaceSave) -> Result<ZedWorkspaceDocument> {
-        check_version(request.version)?;
-        if request.content.len() > MAX_CONTENT {
-            return invalid("Zed document exceeds size limit");
-        }
-        let source = self.lease_source(
-            peer,
-            &request.resource,
-            &request.generation,
-            &request.lease,
-            true,
-        )?;
-        let git =
-            GitWorkspace::open_published(source).map_err(|e| format!("Zed workspace: {e:?}"))?;
-        let (_, path) = parse_resource(&request.resource)?;
-        let target = document_target(&request.node, path, &request.generation)?;
-        let remote = git
-            .save(&SaveRequest {
-                target,
-                expected_revision: request.expected_revision.clone(),
-                content: request.content.clone(),
-            })
-            .map_err(|e| format!("Zed save failed: {e:?}"))?;
-        Ok(ZedWorkspaceDocument {
-            version: ZED_WORKSPACE_VERSION,
-            node: request.node.clone(),
-            resource: request.resource.clone(),
-            generation: request.generation.clone(),
-            lease: request.lease.clone(),
-            revision: remote.revision,
-            content: remote.content,
-        })
-    }
-
     fn diff(&self, peer: DeviceId, request: &ZedWorkspaceDiff) -> Result<ZedWorkspaceDiffReply> {
         check_version(request.version)?;
         let source = self.lease_source(
@@ -476,7 +442,49 @@ impl PeerHost {
         request: ZedWorkspaceSave,
     ) -> Result<ZedWorkspaceDocument> {
         check_node(&request.node, self.id)?;
-        self.zed_registry(true)?.save(peer, &request)
+        check_version(request.version)?;
+        if request.content.len() > MAX_CONTENT {
+            return invalid("Zed document exceeds size limit");
+        }
+        // Drop the registry lock during Git and filesystem work. An expired
+        // or replaced grant must not survive a slow staging write.
+        let admitted_source = || -> Result<PathBuf> {
+            Ok(self
+                .zed_registry(true)?
+                .lease_source(
+                    peer,
+                    &request.resource,
+                    &request.generation,
+                    &request.lease,
+                    true,
+                )?
+                .to_owned())
+        };
+        let source = admitted_source()?;
+        let git =
+            GitWorkspace::open_published(&source).map_err(|e| format!("Zed workspace: {e:?}"))?;
+        let (_, path) = parse_resource(&request.resource)?;
+        let target = document_target(&request.node, path, &request.generation)?;
+        let save = SaveRequest {
+            target,
+            expected_revision: request.expected_revision,
+            content: request.content,
+        };
+        let remote = git
+            .save_if(&save, || admitted_source().is_ok_and(|live| live == source))
+            .map_err(|e| format!("Zed save failed: {e:?}"))?;
+        if admitted_source()? != source {
+            return invalid("Zed workspace changed before confirmation");
+        }
+        Ok(ZedWorkspaceDocument {
+            version: ZED_WORKSPACE_VERSION,
+            node: request.node,
+            resource: request.resource,
+            generation: request.generation,
+            lease: request.lease,
+            revision: remote.revision,
+            content: remote.content,
+        })
     }
 
     pub(super) fn zed_diff(

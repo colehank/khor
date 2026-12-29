@@ -4072,6 +4072,7 @@ name = "khor-workbench"
 version = "0.1.0"
 dependencies = [
  "khor-resource-graph",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
