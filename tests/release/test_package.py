@@ -1,9 +1,25 @@
 import copy
+import fnmatch
+import tomllib
 import tempfile
 import unittest
 from pathlib import Path
 from check_package import check, digest
 from materials import ROOT, inventory
+
+
+class WorkspaceLayoutTest(unittest.TestCase):
+    def test_workspace_globs_only_select_manifests(self):
+        workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']
+        excluded = workspace.get('exclude', [])
+        for member in workspace['members']:
+            for path in ROOT.glob(member):
+                relative = path.relative_to(ROOT).as_posix()
+                if any(fnmatch.fnmatchcase(relative, pattern) for pattern in excluded):
+                    continue
+                with self.subTest(member=relative):
+                    self.assertTrue((path / 'Cargo.toml').is_file(),
+                                    'Python-only checks belong under tests, not a Cargo member glob')
 
 
 class PackageTest(unittest.TestCase):
