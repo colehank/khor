@@ -58,3 +58,31 @@ with tempfile.TemporaryDirectory(prefix="khor-boot-guard-") as directory:
                 assert "boot_complete=unknown user_setup=unknown provisioned=unknown" in result.stdout
             assert "synthetic-summary" in result.stdout
 print("boot guard: zero palette, late update, partial/malformed/failed query, incomplete setup and recovery passed")
+
+# Execute only the real read-only summary parser. These are vocabulary/privacy
+# controls, not simulated HOME, onStop or warm-return acceptance.
+summary = source[source.index('probe_summary() {'):source.index('\n\nawait_phase()')]
+summary_harness = r'''
+set -euo pipefail
+package=synthetic
+adb() {
+ case "$*" in
+  *files/lifecycle*) printf '%s' "$stage";;
+  *files/summary*) echo 'focus=0 frames=44 width=1080 height=2400 range=1 changed=1 down=1 move=13 up=1 cancel=0 resume=1 pause=1 stop=0';;
+  *) return 0;;
+ esac
+}
+'''
+for stage in ('pause-enter', 'suspend-begin', 'suspend-complete', 'hidden-begin',
+              'hidden-complete', 'pause-exit', 'stop-enter', 'stop-exit',
+              'resume-enter', 'private-text-not-a-stage'):
+    result = subprocess.run(['bash', '-c', summary_harness + summary + '\nprobe_summary\n'],
+                            env={'PATH': '/usr/bin:/bin', 'stage': stage},
+                            text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'pause=1 stop=0' in result.stdout
+    if stage == 'private-text-not-a-stage':
+        assert stage not in result.stdout, result.stdout
+    else:
+        assert 'Terminal lifecycle: ' + stage in result.stdout, result.stdout
+print('lifecycle summary: fixed stages retained; unknown text excluded; no lifecycle verdict simulated')
