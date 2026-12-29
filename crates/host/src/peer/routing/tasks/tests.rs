@@ -205,14 +205,37 @@ async fn body_expiry_does_not_revive_when_the_hosts_wall_clock_origin_moves_back
     store
         .grant_body(&owner, &principal, reference, now, Some(now + 1))
         .unwrap();
+    let raw = host.task_body(&store, &principal, reference).unwrap();
+    let mut body = TaskReply::from_result(None, Ok(raw));
+    assert_eq!(
+        body.verified_artifact(&done.artifacts[0]).unwrap(),
+        b"evidence"
+    );
+    // Both the old body and the new independent status have strict, distinct schemas.
+    let status = host.task_body_check(&store, &principal, reference).unwrap();
+    assert_eq!(status, json!({"reference":reference, "display_ms":1000}));
+    let mut other = done.artifacts[0].clone();
+    other.run.push('x');
+    assert!(body.verified_artifact(&other).is_none());
+    body.value.as_mut().unwrap()["bytes_base64"] = json!("ZmFicmljYXRl");
+    assert!(body.verified_artifact(&done.artifacts[0]).is_none());
+    body.value = Some(status);
+    assert!(body.verified_artifact(&done.artifacts[0]).is_none());
+    *host.catalog_highwater.lock().unwrap() = now * 1000 + 987;
+    assert_eq!(
+        host.task_body_check(&store, &principal, reference).unwrap()["display_ms"],
+        13
+    );
     assert!(host.task_body(&store, &principal, reference).is_ok());
     *host.catalog_highwater.lock().unwrap() = (now + 1) * 1000;
     assert_eq!(host.task_now().unwrap(), now + 1);
     assert!(host.task_body(&store, &principal, reference).is_err());
+    assert!(host.task_body_check(&store, &principal, reference).is_err());
     // This changes only a private Host fixture, never the operating system clock.
     host.catalog_clock = (std::time::UNIX_EPOCH, std::time::Instant::now());
     assert_eq!(host.task_now().unwrap(), now + 1);
     assert!(host.task_body(&store, &principal, reference).is_err());
+    assert!(host.task_body_check(&store, &principal, reference).is_err());
     store
         .grant_body(&owner, &principal, reference, now + 1, Some(now + 2))
         .unwrap();
@@ -221,6 +244,7 @@ async fn body_expiry_does_not_revive_when_the_hosts_wall_clock_origin_moves_back
         .grant_body(&owner, &principal, reference, now + 1, None)
         .unwrap();
     assert!(host.task_body(&store, &principal, reference).is_err());
+    assert!(host.task_body_check(&store, &principal, reference).is_err());
 }
 
 #[test]
@@ -291,4 +315,26 @@ fn unsupported_review_preflight_does_not_downgrade_to_legacy_approval() {
             .state,
         "unknown"
     );
+}
+
+#[test]
+fn only_validated_removal_returns_explicit_task_denial() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("source");
+    let source = PeerHost::initialize(&path).unwrap();
+    let user = PeerHost::initialize(&root.path().join("caller"))
+        .unwrap()
+        .id;
+    let read =
+        || TaskReply::from_result(None, source.task_principal(Some(user)).map(|_| Value::Null));
+    source.set_pair(user, true).unwrap();
+    assert_eq!(read().state, "confirmed");
+    source.set_pair(user, false).unwrap();
+    assert_eq!(read().state, "denied");
+    assert!(source.admission(user).is_err());
+    let pairs = path.join("peers.json");
+    std::fs::write(&pairs, b"{").unwrap();
+    assert_eq!(read().state, "unknown");
+    std::fs::remove_file(pairs).unwrap();
+    assert_eq!(read().state, "unknown");
 }

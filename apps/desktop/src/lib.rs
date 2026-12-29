@@ -8,6 +8,8 @@ pub mod browser_client;
 pub mod editor_client;
 #[cfg(unix)]
 pub mod local_sessions;
+#[cfg(all(unix, feature = "task-results"))]
+pub mod receipt_client;
 pub mod terminal_grid;
 #[cfg(all(test, unix))]
 mod test_process;

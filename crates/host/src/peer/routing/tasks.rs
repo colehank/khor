@@ -4,6 +4,7 @@ use durable::{ArtifactKind, ArtifactRef, Definition, Principal, RunPhase, TaskRe
 use khor_task_store::{Output, Store};
 pub use khor_task_store::{SessionBinding, durable};
 use serde_json::{Value, json};
+mod activity;
 #[cfg(unix)]
 mod admin;
 mod coordination;
@@ -52,6 +53,13 @@ pub enum TaskAction {
     Lookup {
         request: String,
     },
+    Context {
+        task: TaskRef,
+    },
+    Activity {
+        task: TaskRef,
+        run: String,
+    },
     Inspect {
         task: TaskRef,
     },
@@ -86,6 +94,9 @@ pub enum TaskAction {
     Body {
         reference: ArtifactRef,
     },
+    BodyCheck {
+        reference: ArtifactRef,
+    },
     ProgressAccess {
         task: TaskRef,
         allowed: bool,
@@ -101,7 +112,8 @@ pub enum TaskAction {
     },
 }
 impl TaskAction {
-    /// Only client-side Task binding operations are enabled on Windows.
+    /// Windows action files are restricted to client-side Task binding.
+    /// The read-only result command never accepts an action file.
     #[cfg(windows)]
     pub fn terminal_file(path: &Path, target: &str) -> Result<Self> {
         use khor_protocol::private_records;
@@ -166,6 +178,46 @@ pub struct TaskReply {
     pub error: Option<durable::Error>,
 }
 impl TaskReply {
+    /// Verify only the exact body selected from an authenticated run.
+    /// The bytes cannot authorize a fresh read or another artifact.
+    pub fn verified_artifact(&self, artifact: &durable::Artifact) -> Option<Vec<u8>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        if self.state != "confirmed"
+            || self.error.is_some()
+            || self.request.is_some()
+            || artifact.byte_len > durable::MAX_BODY as u64
+        {
+            return None;
+        }
+        let body = self.value.as_ref()?;
+        if body.as_object()?.len() != 2 {
+            return None;
+        }
+        let reference: ArtifactRef = serde_json::from_value(body.get("reference")?.clone()).ok()?;
+        let text = body.get("bytes_base64")?.as_str()?;
+        if reference != artifact.reference || text.len() > 4 * durable::MAX_BODY.div_ceil(3) {
+            return None;
+        }
+        let output = Output {
+            kind: artifact.kind,
+            bytes: STANDARD.decode(text).ok()?,
+        };
+        if output.bytes.len() as u64 != artifact.byte_len
+            || output
+                .version(
+                    &reference.task,
+                    &artifact.run,
+                    artifact.task_revision,
+                    &artifact.input_version,
+                )
+                .ok()?
+                != reference.version
+        {
+            return None;
+        }
+        Some(output.bytes)
+    }
+
     /// Reject older authorities before sending any new operation.
     fn review_preflight(self, action: &TaskAction) -> Option<Self> {
         if self.state != "confirmed" {
@@ -287,7 +339,8 @@ impl PeerHost {
                 admission: durable::fingerprint(&(
                     "task-admission-v1",
                     peer.to_string(),
-                    self.admission(peer)?,
+                    self.paired_admission(peer)?
+                        .ok_or(durable::Error::NotVisible)?,
                 ))?,
             }),
             _ => Err(durable::Error::NotVisible.into()),
@@ -309,7 +362,8 @@ impl PeerHost {
         self.task_blocking(move |store, host| {
             // Resolve the current peer admission first so an unpaired peer is
             // rejected even when the task creator was a different device.
-            host.admission(peer)?;
+            host.paired_admission(peer)?
+                .ok_or(durable::Error::NotVisible)?;
             let creator = store.task_creator(&task)?;
             let creator_device: DeviceId = creator
                 .device
@@ -322,7 +376,8 @@ impl PeerHost {
                 let current_creator = durable::fingerprint(&(
                     "task-admission-v1",
                     creator_device.to_string(),
-                    host.admission(creator_device)?,
+                    host.paired_admission(creator_device)?
+                        .ok_or(durable::Error::NotVisible)?,
                 ))?;
                 if current_creator != creator.admission {
                     return Err(durable::Error::NotVisible.into());
@@ -379,6 +434,8 @@ impl PeerHost {
                 binding: SessionBinding { task, .. },
             }
             | TaskAction::Session { task, .. }
+            | TaskAction::Context { task }
+            | TaskAction::Activity { task, .. }
             | TaskAction::Inspect { task }
             | TaskAction::Revise { task, .. }
             | TaskAction::Start { task, .. }
@@ -388,6 +445,7 @@ impl PeerHost {
             | TaskAction::Abandon { task, .. }
             | TaskAction::ProgressAccess { task, .. } => Some(task),
             TaskAction::Body { reference }
+            | TaskAction::BodyCheck { reference }
             | TaskAction::BodyAccess { reference, .. }
             | TaskAction::BodyGrant { reference, .. } => Some(&reference.task),
             _ => None,
@@ -426,7 +484,7 @@ impl PeerHost {
                     if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
                     serde_json::to_value(value)?
                 },
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"body_check":1,"task_activity":1,"task_context":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }
@@ -443,6 +501,8 @@ impl PeerHost {
                 TaskAction::Lookup { request } => {
                     serde_json::to_value(store.lookup(&principal, &request)?)?
                 }
+                TaskAction::Context { task } => host.visible_task(&store, &principal, peer, &task)?,
+                TaskAction::Activity { task, run } => host.task_activity(&store, &principal, peer, &task, &run)?,
                 TaskAction::Inspect { task } => {
                     serde_json::to_value(store.inspect(&principal, &task)?)?
                 }
@@ -493,6 +553,7 @@ impl PeerHost {
                     store.grant_body(&principal, &target, &reference, now, until)?;
                     json!({"updated":true})
                 }
+                TaskAction::BodyCheck { reference } => host.task_body_check(&store, &principal, &reference)?,
                 TaskAction::Body { reference } => host.task_body(&store, &principal, &reference)?,
                 _ => return Err(durable::Error::Invalid.into()),
             };
