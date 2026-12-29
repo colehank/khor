@@ -383,7 +383,7 @@ def continuous_automation(adb, serial, keyboard, deadline):
                 process.wait()
 
 
-def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connection=None, geometry=None):
+def tap_ime_key(adb, focused, live, snapshot, target, keyboard, label, connection=None, geometry=None, *, deadline=None, family=None):
     target = target() if callable(target) else target
     x, y = automation_target(target, label)
     if geometry is not None: geometry.check(target)

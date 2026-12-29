@@ -412,6 +412,32 @@ class SystemImeControls(unittest.TestCase):
         row['fixed_keys'][-1]['kind'] = 'english-us-token'
         self.assertEqual(gboard_diagnostics(row)['fixed_keys'][-1]['kind'], 'english-us-token')
 
+    def test_per_key_empty_tree_waits_for_two_new_complete_trees_before_one_touch(self):
+        base = self.gboard_tree()
+        incomplete = dict(base, request='a', status='qwerty-incomplete', recognized_labels=0,
+                          row_matches=[0, 0, 0], row_layouts=[0, 0, 0], layout_count=0,
+                          fixed_keys=[], layout_rejection='rows-incomplete', row_rejections=['missing-label'] * 3)
+        ready = dict(base, request='a', status='key-ready', key=base['layout'][0], provider='gboard-qwerty-key')
+        reports = iter((incomplete, ready, ready))
+        observed, taps = [], []
+        keyboard = 'com.google.android.inputmethod.latin/.LatinIME'
+        def target():
+            row = next(reports)
+            observed.append(row['status'])
+            return row
+        def adb(*args):
+            if args == ('shell', 'dumpsys', 'input_method'):
+                return self.ime_state(current=keyboard, selected=keyboard)
+            if args[:4] == ('shell', 'input', 'touchscreen', 'tap'):
+                self.assertEqual(observed, ['qwerty-incomplete', 'key-ready', 'key-ready'])
+                taps.append(args)
+                return ''
+            self.fail('unexpected test command')
+        with contextlib.redirect_stdout(io.StringIO()), patch('system_ime.time.monotonic', return_value=0), patch('system_ime.time.sleep'):
+            tap_ime_key(adb, Mock(), lambda _: True, self.activity_state, target, keyboard, 'a',
+                        geometry=KeyboardGeometryGuard(tree_signature(base)), deadline=10, family='gboard-package')
+        self.assertEqual(len(taps), 1)
+
     def test_keyboard_must_have_two_fresh_stable_whole_trees_before_any_touch(self):
         now = [0.0]
         rows = iter((self.tree(status='virtual-keys-missing', virtual_keys=0, text_entry_keys=0),
