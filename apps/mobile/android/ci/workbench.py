@@ -202,7 +202,10 @@ def exercise(binary, root):
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
         press("新建任务")
         tap(visible(lambda n: n["class"] == "android.widget.EditText")[0])
-        text("clipboard-sentinel")
+        # Recopy the same text through a user edit control. It must lose the
+        # app's private descriptor marker even though the body is identical.
+        adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+        visible(lambda n: n["class"] == "android.widget.EditText" and n["text"] == pasted)
         adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
         adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_C")
         if keyboard_visible():
@@ -212,7 +215,7 @@ def exercise(binary, root):
         press("新建任务")
         tap(visible(lambda n: n["class"] == "android.widget.EditText")[0])
         adb("shell", "input", "keyevent", "KEYCODE_PASTE")
-        visible(lambda n: n["class"] == "android.widget.EditText" and n["text"] == "clipboard-sentinel")
+        visible(lambda n: n["class"] == "android.widget.EditText" and n["text"] == pasted)
         if keyboard_visible():
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
         press("取消")

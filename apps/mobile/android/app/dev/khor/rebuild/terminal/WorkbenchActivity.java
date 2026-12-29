@@ -351,20 +351,36 @@ public final class WorkbenchActivity extends MobileScreen {
     static final class ReferenceClipboard {
         private static final Handler timer = new Handler(android.os.Looper.getMainLooper());
         private static Runnable pending;
-        static boolean matches(long expected, long current, String expectedText, CharSequence currentText) {
-            return expected >= 0 && expected == current && currentText != null && expectedText.contentEquals(currentText);
-        }
-        static void expire(android.content.ClipboardManager clipboard, String text, long stamp) {
-            if (pending != null) timer.removeCallbacks(pending);
-            pending = () -> {
+        private static final String OWNER = "dev.khor.reference-owner";
+        static void copy(android.content.Context context, String text) {
+            try {
+                android.content.ClipboardManager clipboard = context.getApplicationContext()
+                        .getSystemService(android.content.ClipboardManager.class);
+                if (clipboard == null) return;
+                String token = java.util.UUID.randomUUID().toString();
+                android.content.ClipData clip = android.content.ClipData.newPlainText("Khor 任务引用", text);
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                extras.putString(OWNER, token);
+                clip.getDescription().setExtras(extras);
+                clipboard.setPrimaryClip(clip);
+                android.content.ClipDescription written = clipboard.getPrimaryClipDescription();
+                if (pending != null) timer.removeCallbacks(pending);
                 pending = null;
-                android.content.ClipDescription description = clipboard.getPrimaryClipDescription();
-                android.content.ClipData data = clipboard.getPrimaryClip();
-                if (description != null && data != null && data.getItemCount() == 1
-                        && matches(stamp, description.getTimestamp(), text, data.getItemAt(0).getText()))
-                    clipboard.clearPrimaryClip();
-            };
-            timer.postDelayed(pending, 60_000);
+                if (written == null || written.getExtras() == null
+                        || !token.equals(written.getExtras().getString(OWNER))) return;
+                long stamp = written.getTimestamp();
+                pending = () -> {
+                    pending = null;
+                    try {
+                        android.content.ClipDescription current = clipboard.getPrimaryClipDescription();
+                        if (current != null && current.getExtras() != null
+                                && ClipboardOwnership.matches(token, stamp, current.getExtras().getString(OWNER), current.getTimestamp()))
+                            clipboard.clearPrimaryClip();
+                    } catch (RuntimeException unavailable) { /* System may refuse background access. */ }
+                };
+                timer.postDelayed(pending, 60_000);
+            } catch (RuntimeException unavailable) { /* Clipboard is optional; retain the current page. */ }
         }
     }
 
@@ -382,18 +398,13 @@ public final class WorkbenchActivity extends MobileScreen {
                 if (tasks != origin) return;
                 JSONObject ref = verified.ref;
                 if (!origin.selected.optString("node").equals(ref.optString("node"))) return;
+                for (String key : new String[]{"node", "store", "task"}) {
+                    if (ref.optString(key).isEmpty() || !task.ref.optString(key).equals(ref.optString(key))) return;
+                }
                 // Copy the three-field locator only, never the task response or grants.
                 String text = fields("node", ref.optString("node"), "store", ref.optString("store"),
                         "task", ref.optString("task")).toString();
-                android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
-                android.content.ClipData clip = android.content.ClipData.newPlainText("Khor 任务引用", text);
-                android.os.PersistableBundle extras = new android.os.PersistableBundle();
-                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
-                clip.getDescription().setExtras(extras);
-                clipboard.setPrimaryClip(clip);
-                android.content.ClipDescription written = clipboard.getPrimaryClipDescription();
-                long stamp = written == null ? -1 : written.getTimestamp();
-                ReferenceClipboard.expire(clipboard, text, stamp);
+                ReferenceClipboard.copy(getApplicationContext(), text);
             });
         });
         MobileTask store = tasks;
