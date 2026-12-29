@@ -574,7 +574,10 @@ def evidence_summary(row):
         result[key] = row[key] if type(row.get(key)) is bool else 'unknown'
     for key, maximum in (('bytes', 3), ('events', 16), ('resume', 4), ('pause', 4), ('stop', 4),
                          ('composing_calls', 10000), ('commit_calls', 10000),
-                         ('finish_calls', 10000), ('key_calls', 10000)):
+                         ('finish_calls', 10000), ('key_calls', 10000),
+                         *[(name,10000) for name in ('commit_retired_calls','commit_invalid_calls',
+                           'submit_context_calls','empty_calls','native_rejected_calls','sink_rejected_calls',
+                           'accepted_calls','editor_created_calls','editor_retired_calls','close_calls')]):
         if key.endswith('_calls') and key not in row: continue
         value = row.get(key)
         result[key] = value if type(value) is int and 0 <= value <= maximum else 'out-of-range'

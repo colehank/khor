@@ -169,12 +169,16 @@ final class TerminalView extends View {
     }
 
     boolean submit(TerminalInput caller, String value) {
-        if (!write || caller == null || caller != editor || value.length() > 1024) return false;
-        if (value.isEmpty()) return true;
+        if (!write || caller == null || caller != editor || value.length() > 1024) {
+            observeInput(6); return false;
+        }
+        if (value.isEmpty()) { observeInput(7); return true; }
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 1024) return false;
         byte[] accepted = Ghostty.input(handle, binding.authority, bytes);
-        if (accepted != null && sink.enqueue(binding, accepted)) return true;
+        if (accepted == null) observeInput(8);
+        else if (sink.enqueue(binding, accepted)) { observeInput(10); return true; }
+        else observeInput(9);
         // A full or uncertain sink cannot inherit further writes or replay input.
         write = false;
         Ghostty.access(handle, binding.authority, false);

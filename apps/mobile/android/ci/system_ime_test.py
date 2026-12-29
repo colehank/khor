@@ -17,6 +17,11 @@ class SystemImeControls(unittest.TestCase):
         row = self.activity_state(composing_calls=2, commit_calls=0, finish_calls=1, key_calls=0)
         summary = evidence_summary(row)
         self.assertEqual(summary['composing_calls'], 2)
+        row.update(commit_retired_calls=3, submit_context_calls=0, accepted_calls=0, editor_created_calls=2)
+        safe=evidence_summary(row)
+        self.assertEqual(safe['commit_retired_calls'],3)
+        self.assertEqual(safe['editor_created_calls'],2)
+        self.assertNotIn('text',safe)
         for value in (-1, 10001, True, 'private'):
             self.assertEqual(evidence_summary(dict(row, commit_calls=value))['commit_calls'], 'out-of-range')
 

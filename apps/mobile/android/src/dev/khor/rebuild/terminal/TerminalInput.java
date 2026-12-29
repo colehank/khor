@@ -13,9 +13,11 @@ final class TerminalInput extends BaseInputConnection {
     TerminalInput(TerminalView view) {
         super(view, true);
         this.view = view;
+        view.observeInput(11);
     }
 
     void retire() {
+        if (!retired) view.observeInput(12);
         retired = true;
         getEditable().clear();
     }
@@ -28,7 +30,8 @@ final class TerminalInput extends BaseInputConnection {
 
     @Override public boolean commitText(CharSequence text, int cursor) {
         view.observeInput(1);
-        if (retired || text == null) return false;
+        if (retired) { view.observeInput(4); return false; }
+        if (text == null) { view.observeInput(5); return false; }
         Editable pending = getEditable();
         pending.clear();
         Selection.setSelection(pending, 0);

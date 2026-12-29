@@ -193,6 +193,53 @@ public final class ProbeActivity extends Activity {
         terminal.postOnAnimation(this::awaitFrame);
     }
 
+    /** A candidate InputConnection is not a new business authorization. */
+    private void inputConnectionGenerationControls() {
+        phase("ime-generation");
+        TerminalView view = new TerminalView(this);
+        ArrayList<byte[]> delivered = new ArrayList<>();
+        TerminalView.Binding[] ticket = new TerminalView.Binding[1];
+        try {
+            view.lifecycle(true);
+            ticket[0] = view.attach(71, true, (binding, bytes) -> binding == ticket[0] && delivered.add(bytes));
+            check(ticket[0] != null, "ime-generation-attach");
+            InputConnection served = view.onCreateInputConnection(new EditorInfo());
+            InputConnection candidate = view.onCreateInputConnection(new EditorInfo());
+            check(served != null && candidate != null && served != candidate, "ime-generation-candidates");
+            // The second query may be abandoned by IMM. It must not retire
+            // the first object which the actual keyboard can still be using.
+            check(served.setComposingText("pending", 1) && delivered.isEmpty()
+                    && served.commitText("a", 1) && served.finishComposingText()
+                    && delivered.size() == 1 && Arrays.equals(delivered.get(0), new byte[]{97}),
+                    "ime-generation-original-delivery");
+            check(candidate.setComposingText("discarded", 1), "ime-generation-preedit");
+            candidate.closeConnection();
+            check(delivered.size() == 1 && !candidate.commitText("x", 1)
+                    && !candidate.finishComposingText() && served.commitText("b", 1)
+                    && delivered.size() == 2 && Arrays.equals(delivered.get(1), new byte[]{98}),
+                    "ime-generation-close-no-commit");
+            InputConnection auxiliary = view.onCreateInputConnection(new EditorInfo());
+            check(served.setComposingText("old-a", 1) && auxiliary.setComposingText("old-b", 1),
+                    "ime-generation-two-preedits");
+            check(view.hold(ticket[0]) && !served.commitText("x", 1) && !auxiliary.commitText("x", 1)
+                    && ((android.view.inputmethod.BaseInputConnection)served).getEditable().length() == 0
+                    && ((android.view.inputmethod.BaseInputConnection)auxiliary).getEditable().length() == 0
+                    && delivered.size() == 2, "ime-generation-whole-retired");
+            ticket[0] = view.attach(72, true, (binding, bytes) -> binding == ticket[0] && delivered.add(bytes));
+            check(ticket[0] != null && !served.commitText("x", 1) && !auxiliary.finishComposingText(),
+                    "ime-generation-no-revival");
+            InputConnection fresh = view.onCreateInputConnection(new EditorInfo());
+            check(fresh.setComposingText("c", 1)
+                    && fresh.commitText(((android.view.inputmethod.BaseInputConnection)fresh).getEditable(), 1)
+                    && fresh.finishComposingText() && delivered.size() == 3
+                    && Arrays.equals(delivered.get(2), new byte[]{99}), "ime-generation-editable-alias-once");
+            view.revoke(ticket[0]);
+            check(!fresh.commitText("x", 1) && !fresh.finishComposingText()
+                    && delivered.size() == 3 && view.onCreateInputConnection(new EditorInfo()) == null,
+                    "ime-generation-revoke");
+        } finally { view.close(); }
+    }
+
     private void begin() {
         started = true;
         phase("binding");
@@ -204,6 +251,7 @@ public final class ProbeActivity extends Activity {
             @Override public void boundary(TerminalView.Binding ticket) { orderingBoundaries++; }
         });
         check(owner != null, "attach");
+        inputConnectionGenerationControls();
         phase("ime");
         stale = terminal.onCreateInputConnection(new EditorInfo());
         check(stale != null && stale.setComposingText("zhong", 1)
