@@ -32,17 +32,16 @@ fn lock_contended(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bo
 /// Exclusive owner of one private-store lock. Moving the guard transfers
 /// ownership; sharing it requires retaining the whole guard (for example Arc).
 /// The underlying descriptor is deliberately not exposed or clonable.
-pub struct RecordLock(File);
+pub struct RecordLock {
+    _owner: File,
+}
 
+#[cfg(unix)]
 impl Drop for RecordLock {
     fn drop(&mut self) {
         // CLOEXEC does not close a fork child's descriptor until exec. End the
         // logical ownership now, even if that child still holds the description.
-        // Windows keeps its existing close-based private-record lock lifetime.
-        #[cfg(unix)]
-        let _ = self.0.unlock();
-        #[cfg(windows)]
-        let _ = &self.0;
+        let _ = self._owner.unlock();
     }
 }
 
@@ -182,7 +181,7 @@ impl PrivateStore {
             .open(self.path(name)?)?;
         Self::checked(&file)?;
         file.try_lock()?;
-        Ok(RecordLock(file))
+        Ok(RecordLock { _owner: file })
     }
 
     /// One sharing gateway per peer data directory, independent of Runtime path.
@@ -254,7 +253,8 @@ impl PrivateStore {
 
     #[cfg(windows)]
     fn record_lock(&self, name: &str) -> Result<RecordLock> {
-        super::windows_io::lock(&self.path(name)?, MAX_RECORD).map(RecordLock)
+        super::windows_io::lock(&self.path(name)?, MAX_RECORD)
+            .map(|file| RecordLock { _owner: file })
     }
 
     #[cfg(windows)]
@@ -410,7 +410,7 @@ mod tests {
         // inherited by fork, without needing timing or an actual child process.
         let owner = std::sync::Arc::new(store.lock().unwrap());
         let retained = owner.clone();
-        let inherited = owner.0.try_clone().unwrap();
+        let inherited = owner._owner.try_clone().unwrap();
         let error = store.lock().err().expect("second owner admitted");
         assert!(lock_contended(error.as_ref()));
         drop(owner);
@@ -453,7 +453,7 @@ mod tests {
                 store.session_lock("fixture").unwrap(),
             ),
         ] {
-            let inherited = owner.0.try_clone().unwrap();
+            let inherited = owner._owner.try_clone().unwrap();
             assert!(store.record_lock(name).is_err());
             drop(owner);
             let successor = store.record_lock(name).unwrap();
