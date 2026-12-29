@@ -225,5 +225,32 @@ private func runInputFlowControls() async throws {
         else { consecutive = 0 }
     }
     guard await backend.payloads == Array(repeating: Data([13]), count: 16) else { throw TerminalError.invalidFrame }
+    let before = await backend.payloads.count
+    // These are all pending on this MainActor turn; control bytes separate
+    // commands. Invalid UTF-8 and multi-byte text are not byte-truncated.
+    let chunks = [Data("你".utf8), Data("好".utf8), Data([13]), Data([27,91,65]), Data("a".utf8), Data("b".utf8)]
+    for bytes in chunks { try session.send(bytes, for: binding) }
+    for _ in 0..<240 {
+        if await backend.payloads.count >= before + 4 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let combined = await backend.payloads
+    guard Array(combined.dropFirst(before)) == [Data("你好".utf8), Data([13]), Data([27,91,65]), Data("ab".utf8)] else { throw TerminalError.invalidFrame }
+    guard !RemoteTransport.mergeable(Data([0xff])), !RemoteTransport.mergeable(Data([127])),
+          !RemoteTransport.mergeable(Data("x\ny".utf8)), RemoteTransport.mergeable(Data("中文".utf8)) else { throw TerminalError.invalidFrame }
+    for text in ["\u{200D}", "\u{2028}", "\u{2029}"] {
+        guard !RemoteTransport.mergeable(Data(text.utf8)) else { throw TerminalError.invalidFrame }
+    }
+    let sizeStart = await backend.payloads.count
+    for _ in 0..<2 { try session.send(Data(repeating: 65, count: 700), for: binding) }
+    for _ in 0..<240 {
+        if await backend.payloads.count >= sizeStart + 2 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let sizes = await backend.payloads
+    guard Array(sizes.dropFirst(sizeStart)).map(\.count) == [700, 700] else { throw TerminalError.invalidFrame }
+    // Capacity stays 32 original events even though dequeue will coalesce them.
+    for _ in 0..<32 { try session.send(Data([65]), for: binding) }
+    guard (try? session.send(Data([66]), for: binding)) == nil else { throw TerminalError.invalidFrame }
 }
 #endif

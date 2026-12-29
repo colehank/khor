@@ -209,7 +209,10 @@ final class RemoteTransport: TerminalTransport {
     private var pause: Task<Void, Never>?
     private var route: UInt64 = 0
     private var cursor: UInt64 = 0
-    private var input: [Data] = []
+    private struct QueuedInput { let bytes: Data; let joinsPrevious: Bool }
+    private var input: [QueuedInput] = []
+    private var mergeTail = false
+    private var writesSinceRead = 0
     private var mustSuspend = false
     private var readingFile = false
     private var monitor: NWPathMonitor?
@@ -257,6 +260,8 @@ final class RemoteTransport: TerminalTransport {
         task?.cancel()
         pause?.cancel()
         input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
         opening = UUID()
     }
 
@@ -299,15 +304,30 @@ final class RemoteTransport: TerminalTransport {
         pause?.cancel()
     }
 
+    // Only adjacent unsent plain text is compatible. CR/LF, escape, delete,
+    // bracketed paste and every Unicode control stay independent commands.
+    static func mergeable(_ bytes: Data) -> Bool {
+        guard !bytes.isEmpty, let text = String(data: bytes, encoding: .utf8) else { return false }
+        return !text.unicodeScalars.contains {
+            switch $0.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return true
+            default: return false
+            }
+        }
+    }
+
     func enqueue(_ write: TerminalWrite, for binding: TerminalBinding) throws {
         guard session?.binding == binding, session?.state == .ready(.control),
               !mustSuspend, route != 0 else { throw TerminalError.staleBinding }
         switch write {
         case .input(let data):
             guard input.count < 32, data.count <= 1024 else { throw TerminalError.disconnected }
-            input.append(data)
+            let compatible = Self.mergeable(data)
+            input.append(QueuedInput(bytes: data, joinsPrevious: compatible && mergeTail))
+            mergeTail = compatible
             pause?.cancel()
         case .resize, .response:
+            mergeTail = false
             // The remote protocol currently has no device-reply or resize
             // action. Never translate those events into Shell input.
             break
@@ -316,6 +336,8 @@ final class RemoteTransport: TerminalTransport {
 
     func disconnect(_ binding: TerminalBinding) {
         input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
         mustSuspend = true
         retryCount = 0
         pause?.cancel()
@@ -435,6 +457,8 @@ final class RemoteTransport: TerminalTransport {
         }
         guard session.binding == current else { return }
         input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
         if session.state == .ready(.control) { try session.setAccess(.observe, for: current) }
 #if KHOR_DEVICE_QA
         DeviceQA.record(.receiptUnknown)
@@ -487,7 +511,15 @@ final class RemoteTransport: TerminalTransport {
                         continue
                     }
                     if !unresolved && !input.isEmpty {
-                        let bytes = input.removeFirst()
+                        var bytes = input.removeFirst().bytes
+                        // Preserve the original 32-event capacity. Coalesce only
+                        // after dequeue, never mutate in-flight or unknown bytes.
+                        while let next = input.first, next.joinsPrevious,
+                              bytes.count + next.bytes.count <= 1024 {
+                            bytes.append(input.removeFirst().bytes)
+                        }
+                        if input.isEmpty { mergeTail = false }
+                        writesSinceRead += 1
                         unresolved = true
                         let confirmed: Bool
                         do {
@@ -503,6 +535,8 @@ final class RemoteTransport: TerminalTransport {
                             // here was before the executor offered a number.
                             unresolved = false
                             input.removeAll()
+                            mergeTail = false
+                            writesSinceRead = 0
                             try session.setAccess(.observe, for: current)
                             status = .inputRefused
                             continue
@@ -511,9 +545,12 @@ final class RemoteTransport: TerminalTransport {
                         unresolved = !confirmed
                         if unresolved { try await verify(session, current) }
                         delay = 40
-                        continue
+                        // Drain a bounded burst, not the entire queue. Reading
+                        // after each key would add one slow RPC to every key.
+                        if writesSinceRead < 8 && !input.isEmpty { continue }
                     }
                     let output = try await client.read(cursor, on: route)
+                    writesSinceRead = 0
                     guard session.binding == current else { continue }
                     guard !output.gap, output.start == cursor,
                           output.next >= cursor, output.next - cursor == UInt64(output.bytes.count)

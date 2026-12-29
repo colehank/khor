@@ -425,3 +425,35 @@ local operations. Near-limit replies still omit metadata rather than fail.
 The simulator controls cover the five-second boundary, changed path, first read,
 key operations, lifecycle reservation and mailbox bound. Normal builds compile
 out the sampler, mailbox, metadata decoder and writer.
+
+### Input burst fairness regression
+
+On the authorized macOS simulator build host, from a clean checkout:
+
+```
+bash apps/mobile/ios/build.sh remote-test
+```
+
+`RemoteTests.swift::runInputFlowControls` uses the actual RemoteTransport drive
+with a separate actor backend. Sixteen queued CR commands must retain their
+individual payloads and permit a read after at most eight write RPCs. This is a
+negative control for the previous drain-first loop, not evidence of real network
+latency. The same run then checks adjacent Chinese commits coalesce, CR/escape
+stay separate, invalid UTF-8/control classification, and the original 32-event
+queue capacity. Existing delayed receipt/reconnect/revocation controls still run.
+
+To reproduce red independently, use baseline `841e0c928` plus test-only commit
+`24c9a9c24`; run the same command in an exclusive checkout. It must fail at the
+new burst control (16 writes before a read). To reproduce green, use the fixed
+branch and run the identical command with a fresh test root per the existing
+smoke harness. Do not count a build or a zero-test run as regression execution.
+Neither simulator run was executed in the source-only workspace.
+
+Only already queued same-binding compatible text coalesces at dequeue, ≤1024
+bytes. Queue admission still counts original events (32). CR/LF, escape, delete,
+Unicode Cc/Cf/Zl/Zp scalars, invalid UTF-8, resize and terminal-response events are boundaries.
+There is no batching timer. A pending/unknown write is never modified or replayed;
+new binding/disconnect clears queued events. Eight RPCs is the maximum write
+burst, not a requirement to wait for eight keys; an empty queue reads immediately.
+A read can still take its original protocol timeout. Slow-read results must pass
+the existing post-await binding and authority checks before display.
