@@ -2,6 +2,7 @@
 //! The peer record remains readable by old releases. Clock evidence never
 //! grants authority. It can only reject a grant in that record.
 use super::*;
+use crate::peer::peer_relay::diagnostics::{Refusal, checked, refusal};
 use std::sync::{Mutex, OnceLock};
 
 const DRIFT_MS: u64 = 2_000;
@@ -124,26 +125,44 @@ impl Anchor {
     // Use wall time to validate continuity only. An adjustment inside the
     // allowed drift must never move expiry backwards or revive an expired TTL.
     fn logical_time(&self, boot: &str, wall: u64, elapsed: u64) -> Option<u64> {
-        let age = elapsed.checked_sub(self.elapsed)?;
-        let expected = self.wall.checked_add(age)?;
+        let age = elapsed.checked_sub(self.elapsed).or_else(|| {
+            refusal(Refusal::ClockElapsedRegressed);
+            None
+        })?;
+        let expected = self.wall.checked_add(age).or_else(|| {
+            refusal(Refusal::ClockOverflow);
+            None
+        })?;
+        if self.fenced {
+            refusal(Refusal::ClockFenced);
+        } else if self.boot != boot {
+            refusal(Refusal::ClockBootMismatch);
+        } else if wall.abs_diff(expected) > DRIFT_MS {
+            refusal(Refusal::ClockDrift);
+        }
         (!self.fenced && self.boot == boot && wall.abs_diff(expected) <= DRIFT_MS)
             .then_some(expected)
     }
 
     fn read(store: &PrivateStore, epoch: &str) -> Result<Self> {
-        let evidence: Evidence = store.read_relay_clock()?.ok_or(FENCED)?;
+        let evidence: Evidence = checked(Refusal::ClockEvidenceRead, store.read_relay_clock())?
+            .ok_or(FENCED)
+            .inspect_err(|_| refusal(Refusal::ClockEvidenceMissing))?;
         let anchor = evidence.anchor;
-        if anchor.epoch != epoch
-            || evidence.digest != khor_protocol::digest(&serde_json::to_vec(&anchor)?)
-        {
+        if anchor.epoch != epoch {
+            refusal(Refusal::ClockEpochMismatch);
+            return error(FENCED);
+        }
+        if evidence.digest != khor_protocol::digest(&serde_json::to_vec(&anchor)?) {
+            refusal(Refusal::ClockDigestMismatch);
             return error(FENCED);
         }
         Ok(anchor)
     }
 
     fn verified_now(&self) -> Result<u64> {
-        let (wall, elapsed) = sample()?;
-        self.logical_time(boot()?, wall, elapsed)
+        let (wall, elapsed) = checked(Refusal::ClockSampling, sample())?;
+        self.logical_time(checked(Refusal::ClockBootRead, boot())?, wall, elapsed)
             .ok_or_else(|| FENCED.into())
     }
 
@@ -183,21 +202,31 @@ impl Guard {
 
     pub(super) fn check(&self, record: &PairRecord) -> Result<u64> {
         let scope = record.forwarding.as_ref().ok_or("forwarding disabled")?;
-        let mut anchor = self.anchor.lock().map_err(|_| FENCED)?;
+        let mut anchor = self
+            .anchor
+            .lock()
+            .map_err(|_| FENCED)
+            .inspect_err(|_| refusal(Refusal::ClockMutex))?;
         if anchor.epoch != scope.epoch {
             // Only an explicit owner reset may replace a fenced epoch.
             // Do not hold the hot-path mutex across a blocking disk read.
             let observed = anchor.epoch.clone();
             drop(anchor);
             let replacement = Anchor::read(&self.store, &scope.epoch)?;
-            anchor = self.anchor.lock().map_err(|_| FENCED)?;
+            anchor = self
+                .anchor
+                .lock()
+                .map_err(|_| FENCED)
+                .inspect_err(|_| refusal(Refusal::ClockMutex))?;
             if anchor.epoch == observed {
                 *anchor = replacement;
             } else if anchor.epoch != scope.epoch {
+                refusal(Refusal::ClockReplacementRace);
                 return error(FENCED);
             }
         }
         if anchor.fenced {
+            refusal(Refusal::ClockFenced);
             return error(FENCED);
         }
         if let Ok(now) = anchor.verified_now() {
@@ -205,7 +234,10 @@ impl Guard {
         }
         anchor.fenced = true;
         drop(anchor);
-        retire(&self.store, self.node, &scope.epoch)?;
+        checked(
+            Refusal::ClockRetire,
+            retire(&self.store, self.node, &scope.epoch),
+        )?;
         error(FENCED)
     }
 
@@ -250,7 +282,14 @@ pub(super) fn issue(store: &PrivateStore, record: &mut PairRecord) -> Result<Res
         Err(e) if terminal::contended(e.as_ref()) => {
             Anchor::read(store, epoch).and_then(|a| a.verified_now())
         }
-        _ => error(FENCED),
+        Ok(_) => {
+            refusal(Refusal::ClockOwnerAbsent);
+            error(FENCED)
+        }
+        Err(_) => {
+            refusal(Refusal::ClockOwnerProbeError);
+            error(FENCED)
+        }
     };
     if now.is_err() {
         invalidate(record)?;

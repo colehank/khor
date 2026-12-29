@@ -259,3 +259,39 @@ permission/protocol refusal with no retry, original completion priority, progres
 cancellation followed by a new stalled revision, Ready cancellation's spent
 budget/old revision, and the original deadline. Existing exact Input, revoke,
 cancel, receipt identity and four real-UDP competitors remain required.
+
+## Precise refusal observations without changing authorization
+
+The service emits bounded (256/process), opt-in `peer_refusal.check` observations
+from an enum only. It preserves original errors and boolean decisions. Reports
+separate request/scope shape, disabled service, identity read/change, record
+read/missing/invalid, missing grant, actor/scope mismatch, not-yet-valid/expired
+grant, pairing-admission change and terminal-grant change. Target validation
+separates absent terminal service, session read/generation, Node metadata/read
+call/refusal/output format and a genuinely exited session. `candidate-refusals.json`
+contains only those fixed checks and a fixed middle/target/client-or-admin role.
+The administrative grant commands are observed too; no request identity or
+record content is retained. Unknown observation words fail fixture parsing.
+
+Clock checks distinguish evidence I/O/missing data, epoch/digest mismatch, failed
+sampling, boot read/change, continuous elapsed regression/overflow, wall drift,
+already fenced state, replacement epoch race, missing/unusable clock owner,
+mutex failure and retirement failure. No wall/boot values or epoch identifiers
+are logged. The 2-second clock-drift rule, fencing, evidence format, record
+transactions and grant deadlines are unchanged. M and B independently validate
+read-only timed grants; using both does not consume either TTL or decrement a
+shared grant count. Issuance holds the existing administrator transaction;
+Guard protects its local anchor and retirement invalidates only the observed
+epoch. Explicit reset or loss of continuity can still correctly reject an old
+record. Current coarse upstream-Ready failures do not prove such a race.
+
+`candidate-server-trace.json` now distinguishes `preparation_failed`,
+`serving_error` and `serving_completed`. Normal outer closure after serving is
+recorded as completion with no failure category. An `outer_closed` boolean records whether the old outer connection was already
+closed when an error was returned; this does not infer who cancelled it. Errors during established
+forwarding are retained as serving errors, rather than mislabeled as preparation
+failures. The fixture does not turn any authorization refusal into success and
+keeps the same strict handoff assertions and time limits. Use the precise check
+and role to establish whether the 30ms grant-check failure is true expiry,
+clock fencing, pairing/terminal withdrawal, missing authority or another record
+failure before proposing a behavioral repair.
