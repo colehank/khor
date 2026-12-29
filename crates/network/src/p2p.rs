@@ -29,7 +29,7 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-pub use store::{Identity, PrivateStore};
+pub use store::{Identity, PrivateStore, RecordLock};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 
 use std::{

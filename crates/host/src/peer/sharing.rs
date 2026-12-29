@@ -284,7 +284,7 @@ fn validate_target(target: SocketAddr) -> Result<()> {
 }
 pub(super) struct Gateway {
     epoch: String,
-    _owner: std::fs::File,
+    _owner: khor_network::p2p::RecordLock,
     runtime: PathBuf,
     wall: u64,
     started: Instant,

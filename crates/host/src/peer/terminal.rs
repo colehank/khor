@@ -21,7 +21,10 @@ pub(super) fn contended(error: &(dyn std::error::Error + Send + Sync + 'static))
         .downcast_ref::<std::io::Error>()
         .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
 }
-pub(super) fn admin_session_lock(store: &PrivateStore, session: &str) -> Result<File> {
+pub(super) fn admin_session_lock(
+    store: &PrivateStore,
+    session: &str,
+) -> Result<khor_network::p2p::RecordLock> {
     let deadline = Instant::now() + REQUEST;
     loop {
         if Instant::now() >= deadline {
@@ -77,6 +80,14 @@ pub(super) struct Gateway {
     pub(super) runtime: PathBuf,
     _owner: File,
     active: Mutex<Registry>,
+}
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        // Gateway is Arc-owned; only its final owner may release this lock.
+        // Do not wait for unrelated fork children to exec or close their copy.
+        #[cfg(unix)]
+        let _ = self._owner.unlock();
+    }
 }
 impl Gateway {
     pub(super) fn catalog_writer_attached(&self, session: &str) -> Result<bool> {
@@ -1014,7 +1025,7 @@ impl PeerHost {
         scope: &Scope,
         deadline: Instant,
         live: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<File> {
+    ) -> Result<khor_network::p2p::RecordLock> {
         loop {
             let permit =
                 tokio::time::timeout_at(deadline.into(), self.io.clone().acquire_owned()).await??;
