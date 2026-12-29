@@ -288,7 +288,7 @@ public final class SystemImeAutomation extends Instrumentation {
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
     }
 
-    private static JSONArray bounds(GboardLayout.Key key) {
+    private static JSONArray bounds(GboardLayout.Key key) throws org.json.JSONException {
         return new JSONArray(new int[]{key.left, key.top, key.right, key.bottom});
     }
 
