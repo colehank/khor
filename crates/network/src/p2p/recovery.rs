@@ -103,10 +103,13 @@ impl RecoveryObserver {
         *self.0.borrow()
     }
     pub fn request_handoff(&self, revision: u64) {
-        self.0.send_modify(|state| {
+        self.0.send_if_modified(|state| {
             if state.stalled && state.revision == revision && !state.handoff {
                 state.handoff = true;
                 state.handoff_at = Some(tokio::time::Instant::now());
+                true
+            } else {
+                false
             }
         });
     }
@@ -1174,6 +1177,33 @@ mod observer_tests {
         };
         assert_eq!(error.to_string(), "test permission denied");
         assert_eq!(permissions.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ineffective_ready_does_not_notify_watchers() {
+        let observer = RecoveryObserver::default();
+        let mut changes = observer.subscribe();
+        observer.request_handoff(0);
+        assert!(
+            !changes.has_changed().unwrap(),
+            "Ready without a stall notified"
+        );
+        observer.stalled();
+        changes.borrow_and_update();
+        let revision = observer.state().revision;
+        observer.request_handoff(revision.wrapping_add(1));
+        assert!(!changes.has_changed().unwrap(), "stale Ready notified");
+        observer.request_handoff(revision);
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        for _ in 0..1024 {
+            observer.request_handoff(revision);
+            assert!(!changes.has_changed().unwrap(), "duplicate Ready notified");
+        }
+        observer.progress();
+        changes.borrow_and_update();
+        observer.request_handoff(revision);
+        assert!(!changes.has_changed().unwrap(), "cancelled Ready notified");
     }
 
     #[test]
