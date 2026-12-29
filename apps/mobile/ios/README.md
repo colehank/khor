@@ -93,11 +93,15 @@ device replies and energy use remain separate acceptance items.
    the public ID. The private key stays in the installation's private store.
    Have the other operator verify and admit that public ID, for example
    with `khor-peer pair "$store" "$phone_id"` on an isolated executor.
-2. Choose **添加执行设备** and provide the executor's public ID, local bind
-   address and executor address. Direct access needs an explicit local
-   unicast IP with port zero and a reachable peer IP and port. A provisioned
-   relay-only policy requires `relay` for both. The form accepts no secret,
-   trust token, command or private key. Network-policy setup remains external.
+2. Choose **添加执行设备** and provide the executor's public ID. On a fresh
+   installation choose **直连** for an explicit local unicast IP with port
+   zero and a reachable peer IP and port, or **公共中继** for the HTTPS
+   relay origin agreed with the executor. The public relay can observe
+   connection addresses and traffic volume. The origin applies to the
+   current selection only. Select a route again when reopening the picker.
+   A provisioned network policy takes precedence. Relay-only policies require `relay` for both. The form accepts no secret,
+   trust token, command or private key. An invalid or disabled local policy
+   cannot be bypassed through the public relay form.
 3. Check the full ID returned on the confirmation page against the trusted
    device. Confirm within 60 seconds. Cancellation or leaving the app before
    confirmation discards the pending local admission. The operator can remove
@@ -114,6 +118,40 @@ It captures `device-picker.png` only on the new disposable simulator. It
 also checks terminal withdrawal, task progress without terminal authority
 and local pair removal. This does not exercise physical touches or a remote
 approval flow. All paired IDs and session IDs in the capture are disposable.
+
+### Separate relay-only enrollment fixture
+
+Run `apps/mobile/ios/build.sh enroll-relay-fixture` to build the test app
+under `target/khor-ios/enroll-relay-fixture/`. The command does not install
+or launch it. Use only a newly created disposable simulator. Keep the
+execution Host, grants and paired identities isolated, and keep the relay
+operator's own configuration on the executor. Never transfer signing
+material, auth tokens or a device secret.
+
+Use the same step markers as [the local driver](Tests/enroll_smoke.py).
+Before launching with the one-use lab nonce, put the known executor pin in
+`Documents/expected-relay.json`. Its fields are the independent public
+`node`, `bind` and `hint` both set to `relay`, and `publicRelay` set to
+the credential-free HTTPS origin. The fixture consumes the pin before
+publishing its disposable actor to the driver. Supply an identical
+`Documents/peer.json` after the remote operator admits that actor. Mismatch
+or a pre-provisioned network file fails the test. The fixture creates the
+Task only after separate terminal and file grants. Record stage outcomes
+without device IDs and dispose of both isolated identities and the simulator.
+This route does not exercise a physical phone, its radios or keyboard.
+
+### Physical acceptance still required
+
+Use a development-signed isolated installation and a separate execution
+Host. Operate the normal picker without test files. Confirm the public
+identity, verify the empty catalog, then issue time-limited terminal and
+file grants on the Host. Select those resources, create and bind a Task,
+and compare the returned session and generation on the Host. Enter a
+Chinese phrase with marked-text composition and verify exactly one delivery.
+Lock and unlock, move between Wi-Fi and cellular with the same process and
+check that old callbacks cannot type. Test a file read, withdraw the
+terminal grant, and verify the screen clears while Task progress remains
+available. Remove the pairing and retire the test grants and identities.
 
 ## Task workbench
 
