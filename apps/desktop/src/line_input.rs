@@ -71,6 +71,7 @@ pub struct LineInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    field_offset: Option<Pixels>,
     is_selecting: bool,
     revision: u64,
     limit_rejected: bool,
@@ -81,6 +82,7 @@ impl LineInput {
     pub fn field(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
         let mut input = Self::new(cx);
         input.placeholder = placeholder.into();
+        input.field_offset = Some(px(0.));
         input
     }
     #[cfg(any(feature = "browser", all(feature = "task-results", feature = "qa")))]
@@ -119,6 +121,7 @@ impl LineInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            field_offset: None,
             is_selecting: false,
             revision: 0,
             limit_rejected: false,
@@ -363,7 +366,7 @@ impl LineInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        line.closest_index_for_x(position.x - bounds.left() + self.field_offset.unwrap_or_default())
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -624,15 +627,10 @@ impl EntityInputHandler for LineInput {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
+        let origin = bounds.left() - self.field_offset.unwrap_or_default();
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + last_layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + last_layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            point(origin + last_layout.x_for_index(range.start), bounds.top()),
+            point(origin + last_layout.x_for_index(range.end), bounds.bottom()),
         ))
     }
 
@@ -660,7 +658,8 @@ impl EntityInputHandler for LineInput {
         if last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index =
+            last_layout.closest_index_for_x(line_point.x + self.field_offset.unwrap_or_default());
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -669,7 +668,23 @@ struct TextElement {
     input: Entity<LineInput>,
 }
 
+// Only editable fields pan. Raw terminal input and the session composer keep
+// their existing drawing and event paths. Keep the same origin for drawing,
+// selection, pointer hit-testing and the input method candidate window.
+fn field_offset(previous: Option<Pixels>, cursor: Pixels, end: Pixels, width: Pixels) -> Pixels {
+    let Some(previous) = previous else {
+        return px(0.);
+    };
+    let visible = (width - px(2.)).max(px(0.));
+    previous
+        .min(cursor)
+        .min(end - visible)
+        .max(cursor - visible)
+        .max(px(0.))
+}
+
 struct PrepaintState {
+    offset: Pixels,
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -771,12 +786,19 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = line.x_for_index(cursor);
+        let offset = field_offset(
+            input.field_offset,
+            cursor_pos,
+            line.x_for_index(input.content.len()),
+            bounds.size.width,
+        );
+        let left = bounds.left() - offset;
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
+                        point(left + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
                     crate::appearance::Palette::system(window.appearance()).accent,
@@ -786,14 +808,8 @@ impl Element for TextElement {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.end),
-                            bounds.bottom(),
-                        ),
+                        point(left + line.x_for_index(selected_range.start), bounds.top()),
+                        point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
                     crate::appearance::Palette::system(window.appearance()).selected,
                 )),
@@ -801,6 +817,7 @@ impl Element for TextElement {
             )
         };
         PrepaintState {
+            offset,
             line: Some(line),
             cursor,
             selection,
@@ -828,7 +845,7 @@ impl Element for TextElement {
         }
         let line = prepaint.line.take().unwrap();
         line.paint(
-            bounds.origin,
+            point(bounds.left() - prepaint.offset, bounds.top()),
             window.line_height(),
             gpui::TextAlign::Left,
             None,
@@ -844,6 +861,7 @@ impl Element for TextElement {
         }
 
         self.input.update(cx, |input, _cx| {
+            input.field_offset = input.field_offset.map(|_| prepaint.offset);
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
         });
@@ -918,6 +936,7 @@ impl Render for LineInput {
                     .h(px(CONTROL))
                     .w_full()
                     .px(px(GAP_IN))
+                    .when(self.field_offset.is_some(), |field| field.overflow_hidden())
                     .child(TextElement { input: cx.entity() }),
             )
             .children(self.limit_rejected.then(|| {
@@ -976,6 +995,46 @@ pub fn install(cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+    #[test]
+    fn caret_and_selection_follow_an_editable_viewport_only() {
+        let shift = |old: f32, caret: f32, width: f32| {
+            field_offset(Some(px(old)), px(caret), px(500.), px(width))
+        };
+        assert_eq!(shift(0., 500., 102.), px(400.));
+        assert_eq!(shift(400., 450., 102.), px(400.));
+        assert_eq!(shift(400., 175., 102.), px(175.));
+        assert_eq!(shift(175., 0., 102.), px(0.));
+        assert_eq!(shift(400., 500., 520.), px(0.));
+        assert_eq!(field_offset(None, px(500.), px(500.), px(102.)), px(0.));
+    }
+    #[cfg(any(feature = "browser", feature = "task-results"))]
+    #[gpui::test]
+    fn long_field_keeps_unicode_selection_and_composition(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| LineInput::field("任务", cx));
+        window
+            .update(cx, |input, window, cx| {
+                let text = "中🙂".repeat(320);
+                input.replace_text_in_range(None, &text, window, cx);
+                assert_eq!(input.cursor_offset(), text.len());
+                input.move_to(0, window, cx);
+                input.select_to(text.len(), window, cx);
+                assert_eq!(input.range_to_utf16(&input.selected_range), 0..960);
+                input.replace_and_mark_text_in_range(
+                    Some(958..960),
+                    "新🙂",
+                    Some(1..3),
+                    window,
+                    cx,
+                );
+                assert!(input.composing());
+                assert_eq!(input.range_to_utf16(&input.selected_range), 959..961);
+                input.replace_text_in_range(None, "字", window, cx);
+                assert_eq!(input.text(), format!("{}中字", "中🙂".repeat(319)));
+                input.move_to(0, window, cx);
+                assert_eq!(input.cursor_offset(), 0);
+            })
+            .unwrap();
+    }
     #[gpui::test]
     fn terminal_composition_emits_only_committed_unicode_and_rejects_multiline(
         cx: &mut TestAppContext,
