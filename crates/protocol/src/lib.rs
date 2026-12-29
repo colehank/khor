@@ -566,34 +566,75 @@ pub fn check_private_dir(path: &Path) -> Result<()> {
 /// truncating its contents. NFS exclusive flock requires a writable descriptor.
 #[cfg(unix)]
 pub fn private_lock_held(path: &Path) -> Result<bool> {
+    Ok(matches!(
+        probe_lock(path, ProbeKind::Exclusive)?,
+        Probe::Contended
+    ))
+}
+
+/// Observe a pre-existing exclusive publisher. A shared guard excludes the
+/// publisher while reconciling disk state but cannot interfere with other readers.
+/// None means a writer is present. Missing or unsafe locks are not evidence of exit.
+#[cfg(unix)]
+pub fn receipt_read_guard(path: &Path) -> Result<Option<File>> {
+    match probe_lock(path, ProbeKind::Reader)? {
+        Probe::Missing => fail("missing receipt owner lock"),
+        Probe::Acquired(guard) => Ok(Some(guard)),
+        Probe::Contended => Ok(None),
+    }
+}
+
+#[cfg(unix)]
+enum ProbeKind {
+    Exclusive,
+    Reader,
+}
+#[cfg(unix)]
+enum Probe {
+    Missing,
+    Acquired(File),
+    Contended,
+}
+#[cfg(unix)]
+fn probe_lock(path: &Path, kind: ProbeKind) -> Result<Probe> {
     use rustix::fs::{Mode, OFlags, open};
+    let reader = matches!(kind, ProbeKind::Reader);
+    let access = if reader { OFlags::RDONLY } else { OFlags::RDWR };
     let safe = |m: &fs::Metadata| {
-        m.is_file() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0
+        m.is_file()
+            && (!reader || m.nlink() == 1)
+            && m.uid() == rustix::process::geteuid().as_raw()
+            && m.mode() & 0o077 == 0
     };
     let before = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Probe::Missing),
         Err(e) => return Err(e.into()),
         Ok(m) if safe(&m) => m,
         Ok(_) => return fail("unsafe owner lock"),
     };
     let file = File::from(open(
         path,
-        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
         Mode::empty(),
     )?);
     let same = |m: &fs::Metadata| safe(m) && m.dev() == before.dev() && m.ino() == before.ino();
     if !same(&file.metadata()?) {
         return fail("owner lock changed on open");
     }
-    let held = match file.try_lock() {
-        Ok(()) => false,
-        Err(fs::TryLockError::WouldBlock) => true,
+    let attempt = if reader {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    let result = match attempt {
+        Ok(()) => Probe::Acquired(file),
+        Err(fs::TryLockError::WouldBlock) => Probe::Contended,
         Err(error) => return Err(error.into()),
     };
     if !same(&fs::symlink_metadata(path)?) {
         return fail("owner lock changed during probe");
     }
-    Ok(held)
+    Ok(result)
 }
 #[cfg(unix)]
 pub fn lock(path: &Path) -> Result<File> {

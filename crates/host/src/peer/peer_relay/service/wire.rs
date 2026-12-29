@@ -172,8 +172,7 @@ impl PeerHost {
                 }
                 let record: PairRecord = store.read_record()?.ok_or("pairing record missing")?;
                 record.validate(node)?;
-                let now = millis()?;
-                let clock = Gateway::clock(&clock, &record, now)?;
+                let now = clock.check(&record)?;
                 let grant = record
                     .forwarding
                     .as_ref()
@@ -182,7 +181,11 @@ impl PeerHost {
                     .ok_or("forwarding not authorized")?
                     .clone();
                 let deadline = Instant::now() + Duration::from_millis(grant.until - now);
-                Ok((grant, clock.epoch, deadline))
+                Ok((
+                    grant,
+                    record.forwarding.ok_or("forwarding disabled")?.epoch,
+                    deadline,
+                ))
             })
             .await
     }
