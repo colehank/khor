@@ -252,3 +252,42 @@ async fn an_idle_editor_checks_the_same_lease_without_reopening_or_renewing_it()
     );
     lab.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authorized_editor_can_discover_the_exact_workspace_generation() {
+    let (lab, _route, request) = setup(false).await;
+    let catalog = lab
+        .a
+        .connect(&lab.ae, lab.c.id(), lab.ce.addresses()[0])
+        .await
+        .unwrap();
+    let visible = catalog.catalog().await.unwrap();
+    assert!(visible.sources_confirmed);
+    let matches: Vec<_> = visible
+        .entries
+        .iter()
+        .filter(|e| e.kind == "workspace")
+        .collect();
+    assert_eq!(matches.len(), 1);
+    let entry = matches[0];
+    assert_eq!(entry.node, request.node);
+    assert_eq!(entry.resource, "scope");
+    assert_eq!(entry.capability, "edit");
+    assert_eq!(entry.generation, request.generation);
+    assert_eq!(entry.availability, "available");
+    assert_eq!(entry.evidence.as_deref(), Some("workspace_present"));
+    lab.c
+        .revoke_zed_workspace("scope", Some(lab.a.id()))
+        .unwrap();
+    assert!(
+        catalog
+            .catalog()
+            .await
+            .unwrap()
+            .entries
+            .iter()
+            .all(|e| e.kind != "workspace")
+    );
+    catalog.close();
+    lab.close().await;
+}
