@@ -102,14 +102,39 @@ pub(crate) struct WorkspacePublication {
     pub id: String,
     pub generation: String,
     pub source: PathBuf,
-    pub grants: Vec<(DeviceId, u64)>,
+    pub grants: Vec<WorkspaceAccess>,
+}
+
+pub(crate) struct WorkspaceAccess {
+    pub subject: String,
+    pub id: String,
+    pub gateway: String,
+    pub until_ms: u64,
 }
 
 pub(crate) fn workspace_publications(
-    root: &Path,
-    node: DeviceId,
+    host: &PeerHost,
+    live: bool,
 ) -> Result<Vec<WorkspacePublication>> {
-    let record = load(root, node)?;
+    let root = host.catalog_root.as_ref().ok_or("catalog disabled")?;
+    let record = load(root, host.id)?;
+    if live {
+        require_live_gateway(root)?;
+        if host
+            .catalog_gateway
+            .lock()
+            .map_err(|_| "catalog gateway poisoned")?
+            .as_deref()
+            != Some(record.gateway.as_str())
+        {
+            return error("catalog gateway changed");
+        }
+    }
+    let pairing: Option<PairRecord> = host.store.read_record()?;
+    if let Some(pairing) = &pairing {
+        pairing.validate(host.id)?;
+    }
+    let now = authorization_time(now_ms()?, host.catalog_minimum()?)?;
     Ok(record
         .publications
         .into_iter()
@@ -117,13 +142,22 @@ pub(crate) fn workspace_publications(
         .map(|publication| {
             let grants = publication
                 .grants
-                .into_iter()
+                .iter()
                 .filter_map(|grant| {
-                    grant
-                        .subject
-                        .parse::<DeviceId>()
-                        .ok()
-                        .map(|subject| (subject, grant.until_ms))
+                    let pairing = pairing.as_ref()?;
+                    let admission = pairing.admissions.get(&grant.subject)?;
+                    let peer = grant.subject.parse::<DeviceId>().ok()?;
+                    if !pairing.peers.contains(&grant.subject)
+                        || !allowed(&publication, host.id, peer, admission, now)
+                    {
+                        return None;
+                    }
+                    Some(WorkspaceAccess {
+                        subject: grant.subject.clone(),
+                        id: grant.id.clone(),
+                        gateway: grant.gateway.clone(),
+                        until_ms: grant.until_ms,
+                    })
                 })
                 .collect();
             WorkspacePublication {
