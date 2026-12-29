@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import time
+from startup_barrier import read_ready, release_receipt
 
 if not __debug__:
     raise RuntimeError('run without Python -O; assertions are acceptance checks')
@@ -49,9 +50,18 @@ command = [sys.executable, '-B', '-S', str(local)]
 command += [str(args.peer.resolve()), str(args.node.resolve()), str(wrapper), str(args.relay.resolve()), str(args.udp_gate.resolve())]
 command += [str(root/'logs'), str(root/'runtime'), args.direction, 'startup-receipt']
 if args.family=='ipv6': command.append('ipv6')
+synchronized = args.mode=='revoke' and not baseline
+parent_fds=[]; child_fds=[]
+if synchronized:
+    notify_read,notify_write=os.pipe()
+    release_read,release_write=os.pipe()
+    parent_fds=[notify_read,release_write];child_fds=[notify_write,release_read]
+    command.append(f'startup-revoke-fds={notify_write},{release_read}')
 started = time.monotonic(); entered = observed = released = None; revoked = False
+receipt_ready=False; receipt_at=revoked_at=None;fixture_error=None
 with (root/'case.log').open('wb') as output:
-    process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=environment)
+    process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=environment,pass_fds=child_fds)
+    for fd in child_fds:os.close(fd)
     try:
         while True:
             now = time.monotonic()
@@ -60,29 +70,74 @@ with (root/'case.log').open('wb') as output:
             if observed is None:
                 try: observed = json.loads(observation.read_text())
                 except (FileNotFoundError,json.JSONDecodeError): pass
-            if observed is not None and args.mode=='revoke' and not revoked:
+            if synchronized and not receipt_ready and read_ready(notify_read):
+                receipt_ready=True;receipt_at=time.monotonic()
+            effect_ready=False
+            if args.mode=='revoke':
+                try: effect=(root/'runtime/counter').read_bytes()
+                except FileNotFoundError: effect=None
+                if effect is not None:
+                    assert effect in (b'',b'X'), 'startup input effect was repeated'
+                    effect_ready=effect==b'X'
+            if (observed is not None and entered is not None and args.mode=='revoke' and not revoked
+                    and effect_ready and (not synchronized or receipt_ready)):
+                assert observed.get('ok') is True and observed.get('state')=='unknown'
                 caller=json.loads(subprocess.check_output([str(args.peer.resolve()),'id',str(root/'runtime/caller')]))['id']
                 sessions=list((root/'runtime/runtime/sessions').iterdir())
                 assert len(sessions)==1
                 subprocess.run([str(args.peer.resolve()),'revoke-terminal',str(root/'runtime/server'),caller,sessions[0].name],check=True,capture_output=True,timeout=5)
-                revoked=True
+                revoked=True;revoked_at=time.monotonic()
+            now=time.monotonic()
             if (entered is not None and observed is not None and released is None and args.mode!='timeout'
-                    and now-entered >= args.hold_ms/1000):
-                release.touch(); released = now
+                    and (args.mode!='revoke' or revoked) and now-entered >= args.hold_ms/1000):
+                if synchronized:
+                    release_receipt(release_write,ready=receipt_ready,entered=entered is not None,
+                                    initial=observed,revoked=revoked)
+                release.touch(); released = time.monotonic()
             if process.poll() is not None: break
             if now-started > 30: raise TimeoutError('isolated receipt fixture exceeded total bound')
             time.sleep(.002)
         code = process.wait()
+    except Exception as error:
+        fixture_error=error
     finally:
         release.touch()
         if process.poll() is None:
             process.terminate()
             try: process.wait(timeout=10)
             except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=3)
-assert entered is not None and isinstance(observed,dict) and observed.get('ok') is True and observed.get('state')=='unknown', 'real unknown receipt was not observed'
+        for fd in parent_fds:os.close(fd)
+    code=process.returncode
+# Preserve failed prerequisites too: a missing first reply, denied Input and
+# delivered Input are different outcomes, never synthetic unknown receipts.
+prerequisites=dict(exit=code,fixture_error=type(fixture_error).__name__ if fixture_error else None,
+                   publication_entered=entered is not None,
+                   initial_observation=observed,revoked=revoked,receipt_captured=receipt_ready,
+                   publication_entered_ms=(entered-started)*1000 if entered else None,
+                   receipt_captured_ms=(receipt_at-started)*1000 if receipt_at else None,
+                   revoked_ms=(revoked_at-started)*1000 if revoked_at else None,
+                   publication_expired=Path(str(gate)+'.expired').exists())
+try:
+    child_failure=json.loads((root/'logs/failure.json').read_text())
+except FileNotFoundError:
+    child_failure=None
+if child_failure is not None:
+    prerequisites.update(child_phase=child_failure.get('phase'),child_error=child_failure.get('error'))
+try:
+    dispatch_observation=json.loads((root/'logs/dispatch-observation.json').read_text())
+except FileNotFoundError:
+    dispatch_observation=None
+if dispatch_observation is not None:prerequisites['dispatch']=dispatch_observation
+(root/'startup-prerequisites.json').write_text(json.dumps(prerequisites,indent=2)+'\n')
+if fixture_error is not None:raise fixture_error
+assert entered is not None and isinstance(observed,dict) and observed.get('ok') is True and observed.get('state')=='unknown', 'real unknown receipt was not observed; inspect startup-prerequisites.json'
+assert not prerequisites['publication_expired'], 'publication barrier expired'
+if dispatch_observation is not None:
+    assert not dispatch_observation.get('gate_errors'), 'typed IPC barrier failed; inspect startup-prerequisites.json'
 report = {'mode':args.mode,'family':args.family,'direction':args.direction,'exit':code,
           'initial_input_ok':True,'initial_input_state':'unknown','baseline_assert_unchanged':baseline,
-          'publication_pause_ms':(released-entered)*1000 if released is not None else None}
+          'publication_pause_ms':(released-entered)*1000 if released is not None else None,
+          'receipt_captured':receipt_ready,'revoked_before_release':revoked_at is not None and released is not None and revoked_at<released}
 if args.expect=='success':
     assert code==0, 'original recovery assertions failed after receipt confirmation'
     confirmation=json.loads((root/'logs/startup-confirmation.json').read_text())

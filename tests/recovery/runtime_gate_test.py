@@ -9,6 +9,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from runtime_gate import RuntimeGate
+from startup_barrier_test import check as check_startup_barrier
 
 if not __debug__:
     raise RuntimeError('run without Python -O')
@@ -92,4 +93,5 @@ with tempfile.TemporaryDirectory() as temp, socket.socket() as backend:
         verify(gate, backend, dict(session=session['id'], generation=session['generation']))
     finally:
         gate.close()
+check_startup_barrier()
 print('RuntimeGate WriteOffer scope, legacy Read and negative controls passed')

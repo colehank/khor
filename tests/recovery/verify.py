@@ -18,6 +18,7 @@ from relay_gate import RelayGate
 from runtime_gate import RuntimeGate
 from effect import wait_for_effect
 from receipt import confirm_delivery
+from startup_barrier import receipt_captured
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]
@@ -122,6 +123,12 @@ try:
     counter=runtime_root/'counter'
     command=f"printf X >> '{counter}'; printf 'RECOVERY_%s\\n' \"$((20+22))\"\n".encode()
     phase='input_reply'
+    revoke_fds=[arg.split('=',1)[1] for arg in sys.argv[9:] if arg.startswith('startup-revoke-fds=')]
+    assert len(revoke_fds)<=1
+    if revoke_fds:
+        assert startup_receipt and runtime_gate is not None
+        notify_fd,release_fd=map(int,revoke_fds[0].split(','))
+        startup_hold=receipt_captured(notify_fd,release_fd,session['generation'],hashlib.sha256(command).hexdigest())
     initial_started=time.monotonic();initial_deadline=initial_started+5
     startup_input_submissions=1;initial_receipt_queries=0
     before,_=act(client,{'op':'input','request':'1','bytes':list(command)},within=max(0,initial_deadline-time.monotonic()))
@@ -132,7 +139,12 @@ try:
     def query_initial_receipt(request,within):
         global initial_receipt_queries
         initial_receipt_queries+=1
-        return act(client,{'op':'receipt','request':request},within=within)[0]
+        reply=act(client,{'op':'receipt','request':request},within=within)[0]
+        if revoke_fds and initial_receipt_queries==1:
+            # The real receipt has reached this client. Do not block local
+            # Runtime IPC: the server serializes its reply with revocation.
+            startup_hold(reply,request,min(initial_deadline,time.monotonic()+1.8))
+        return reply
     if initial_input_ok and initial_input_state=='unknown':phase='input_confirmation'
     try:
         confirm_delivery(before,'1',session['generation'],hashlib.sha256(command).hexdigest(),initial_deadline,query_initial_receipt)
@@ -409,6 +421,6 @@ finally:
             except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
     if runtime_gate:runtime_gate.close()
     if startup_receipt and runtime_gate:
-        (root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1'))})+'\n')
+        (root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1')),'events':runtime_gate.events,'gate_errors':runtime_gate.errors})+'\n')
     gate.close()
     for file,mapping in gates:mapping.close();file.close()

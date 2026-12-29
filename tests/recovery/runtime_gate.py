@@ -6,7 +6,12 @@ import secrets
 import socket
 import struct
 import threading
+import time
 from relay_gate import exact
+
+
+class BarrierTimeout(RuntimeError):
+    """A fixture prerequisite failed, not an ordinary cancelled IPC client."""
 
 
 class RuntimeGate:
@@ -19,7 +24,7 @@ class RuntimeGate:
         target=self.root/'sessions'/session['id'];target.mkdir(mode=0o700,parents=True)
         (target/'session.json').write_bytes((runtime/'sessions'/session['id']/'session.json').read_bytes())
         self.barriers={};self.pause=None;self.pause_cursor=None;self.entered=threading.Event();self.release=threading.Event();self.closed=False
-        self.slots=threading.BoundedSemaphore(4);self.calls=[];self.receipts=[];self.errors=[];self.on_read=None
+        self.slots=threading.BoundedSemaphore(4);self.calls=[];self.receipts=[];self.events=[];self.errors=[];self.on_read=None
         self.thread=threading.Thread(target=self.accept,daemon=True);self.thread.start()
 
     def pause_operation(self, kind, request=None, cursor=None):
@@ -77,20 +82,34 @@ class RuntimeGate:
             if kind=='WriteOffer' and set(scope)!={'session','generation'}:
                 raise ValueError('fixture IPC writer preflight requires only the session scope')
             self.calls.append((kind,scope.get('request')))
+            def observe(event, reply=None):
+                item=dict(event=event,kind=kind,request=scope.get('request'),at=time.monotonic())
+                if reply is not None:
+                    item['ok']=reply.get('ok')
+                    body=reply.get('value')
+                    state=body.get('state') if isinstance(body,dict) else None
+                    item['state']=state if state in ('unknown','delivered') else 'other'
+                self.events.append(item)
+            observe('admitted')
             if kind=='Read' and self.on_read is not None:self.on_read(scope)
             with socket.create_connection(('127.0.0.1',self.original['port']),2) as backend:
                 backend.settimeout(2);backend.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
-                value['cookie']=self.original['cookie'];self.write(backend,value);reply=self.read(backend)
+                value['cookie']=self.original['cookie'];self.write(backend,value)
+                observe('node_request_sent')
+                reply=self.read(backend)
+                observe('node_reply_received',reply)
             if kind=='Receipt':
                 self.receipts.append(dict(request=scope['request'],ok=reply.get('ok'),**{key:reply.get('value',{}).get(key) for key in ['state','digest','generation']}))
             barrier=self.barriers.get((kind,scope.get('request'),scope.get('cursor')))
             if barrier is not None:
+                deadline=time.monotonic()+1.8
                 barrier[0].set()
-                if not barrier[1].wait(1.8):raise TimeoutError('fixture typed operation barrier not released')
+                if not barrier[1].wait(max(0,deadline-time.monotonic())):raise BarrierTimeout('fixture typed operation barrier not released')
             if self.pause==(kind,scope.get('request')) and (self.pause_cursor is None or scope.get('cursor')==self.pause_cursor):
                 self.entered.set()
-                if not self.release.wait(1.8): raise TimeoutError('fixture IPC barrier not released')
+                if not self.release.wait(1.8): raise BarrierTimeout('fixture IPC barrier not released')
             self.write(client,reply)
+            observe('client_reply_sent',reply)
         except (OSError,EOFError): pass
         except Exception as error: self.errors.append(type(error).__name__)
         finally: client.close();self.slots.release()
