@@ -164,8 +164,10 @@ class FixtureCleanup:
                     report['confirmed']+=1
                     target=dict(session=session_id,generation=session['generation'])
                     self._scope()
-                    # A retained final Read can prove an earlier successful End.
-                    cursor=0
+                    # Probe the tail rather than draining retained output through
+                    # dozens of CLI processes. EOF still requires a final Read,
+                    # followed by independent original-process exit proof.
+                    cursor=(1 << 64)-1
                     try:output=self._invoke({'Read':dict(target,cursor=cursor)},remaining())
                     except (OSError,RuntimeError,ValueError):output={}
                     try:self._invoke({'End':target},remaining())
@@ -181,7 +183,6 @@ class FixtureCleanup:
                             if all(self._stamp(session[key]) is None for key in stamps):
                                 report['intentional_crash_exit_confirmed']=True
                                 break
-                        cursor=output.get('next',cursor)
                         try:output=self._invoke({'Read':dict(target,cursor=cursor)},remaining())
                         except (OSError,RuntimeError,ValueError):output={}
                         if output.get('exited') is not True:remaining();time.sleep(.02)
