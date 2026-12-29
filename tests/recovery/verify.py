@@ -19,6 +19,8 @@ from runtime_gate import RuntimeGate
 from effect import wait_for_effect
 from receipt import confirm_delivery
 from startup_barrier import receipt_captured
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'peer-relay'))
+from create_receipt import create_session
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]
@@ -101,8 +103,10 @@ try:
     cfg=config/'auto.json';cfg.write_text(json.dumps({'mode':'auto_direct_relay','relay_url':gate.url,'token_file':'relay.token'}))
     runtime=runtime_root/'runtime';runtime.mkdir(mode=0o700)
     node_process=launch([node,'serve',runtime,host]);wait(lambda:(runtime/'node.json').exists())
-    session=call([node,'request',runtime,json.dumps({'Create':{'request':'recovery-session','cwd':str(runtime_root),'program':'/bin/sh','args':['-i']}})])[0]
-    assert session['ok'];session=session['value'];sessions.append(session);phase='session_created'
+    # Creation has one durable request identity too. A nonzero CLI exit may
+    # carry the exact pending outcome; reconcile it only by CreateReceipt.
+    session=create_session(node,runtime,dict(request='recovery-session',cwd=str(runtime_root),program='/bin/sh',args=['-i']),sessions.append)
+    phase='session_created'
     a,b=[runtime_root/x for x in ['caller','server']]
     aid,bid=[call(cli('init',data))[0]['id'] for data in [a,b]]
     call(cli('pair',a,bid));call(cli('pair',b,aid))
