@@ -16,10 +16,7 @@ impl Store {
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, &meta, principal, &binding.task)?;
-        if !self.is_owner(principal) && head.creator != *principal {
-            return Err(Error::NotVisible);
-        }
+        let head = self.controlled_head(&records, &meta, principal, &binding.task)?;
         let key = format!("session:{}:{}", binding.task.task, binding.revision);
         if head.revision != binding.revision {
             return Err(Error::Conflict);
@@ -58,10 +55,7 @@ impl Store {
         let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
         let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
-        let head = self.head(&records, &meta, principal, task)?;
-        if !self.is_owner(principal) && head.creator != *principal {
-            return Err(Error::NotVisible);
-        }
+        let head = self.controlled_head(&records, &meta, principal, task)?;
         let binding: Option<SessionBinding> = get(
             &records,
             &format!("session:{}:{}", task.task, head.revision),

@@ -78,14 +78,14 @@ def verify(route_bin, task_bin, interposer, parent):
             time.sleep(.03)
         raise AssertionError(message)
     files_lock = threading.Lock()
-    def rpc(action, admin=False):
+    def rpc(action, admin=False, caller=None):
         # One send only. Any following loop in this test contains only read operations.
         nonlocal serial
         with files_lock:
             serial += 1
             path = root / f'action-{serial}.json'
         path.write_text(json.dumps(action)); os.chmod(path, 0o600)
-        return run(task_bin, 'admin', b, path) if admin else run(task_bin, 'call', a, '127.0.0.1:0', bid, baddr, path)
+        return run(task_bin, 'admin', b, path) if admin else run(task_bin, 'call', caller or a, '127.0.0.1:0', bid, baddr, path)
     def confirmed(action, admin=False):
         reply = rpc(action, admin)
         assert reply['state'] == 'confirmed', reply
@@ -153,13 +153,25 @@ def verify(route_bin, task_bin, interposer, parent):
         blocked = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
         assert blocked['run']['state'] == 'denied', blocked
         confirmed({'op':'progress_access','task':task,'allowed':True}, True)
+        def check_read_only(request):
+            assert rpc({'op':'inspect','task':task}, caller=d)['value']['revision'] == 1
+            change = definition('/viewer-edit')
+            change['input']['source']['device'] = did
+            assert rpc({'op':'revise','task':task,'revision':1,'request':request,
+                        'definition':change}, caller=d)['state'] == 'denied'
+        check_read_only('progress-only')
         confirmed({'op':'body_grant','reference':reference,'device':did,'ttl_seconds':30}, True)
+        check_read_only('with-body')
         cross_device = run(task_bin, 'result', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'], '0')
         assert cross_device['run']['state'] == 'confirmed', cross_device
         assert cross_device['body']['state'] == 'confirmed', cross_device
         assert base64.b64decode(cross_device['body']['value']['bytes_base64']) == b'\xff' * 32768
         takeover = run(task_bin, 'takeover', d, '127.0.0.1:0', bid, baddr, task_ref, original['id'])
         assert takeover['state'] == 'confirmed' and takeover['value']['phase'] == 'completed', takeover
+        run(route_bin, 'revoke', b, did)
+        run(route_bin, 'pair', b, did)
+        assert rpc({'op':'body','reference':reference}, caller=d)['state'] == 'denied'
+        check_read_only('after-repair')
         assert counts == ['/maximum']
         assert rpc({'op':'body','reference':reference})['state'] == 'denied'
         private = confirmed({'op':'body','reference':reference},True)
@@ -202,6 +214,10 @@ def verify(route_bin, task_bin, interposer, parent):
         accepted3 = start(task3,'uncertain-run',3)
         uncertain = done(task3,accepted3['run']['id'])
         assert uncertain['phase'] == 'needs_reconciliation'
+        confirmed({'op':'progress_access','task':task3,'allowed':True}, True)
+        viewed = rpc({'op':'run','task':task3,'run':uncertain['id']}, caller=d)
+        assert viewed['value']['phase'] == 'needs_reconciliation'
+        assert rpc({'op':'reconcile','task':task3,'run':uncertain['id']}, caller=d)['state'] == 'denied'
         assert confirmed({'op':'reconcile','task':task3,'run':uncertain['id']})['phase'] == 'needs_reconciliation'
         assert not start(task3,'uncertain-run',3)['applied']
         assert counts.count('/uncertain') == 1
@@ -240,7 +256,7 @@ def verify(route_bin, task_bin, interposer, parent):
         print(json.dumps({'device_processes':3,'business_gets':len(counts),'max_body':32768,
                           'crash_reconciled_original_id':True,'detached_client_completed':True,'native_first_reply_discarded':True,
                           'unknown_not_replayed':True,'concurrent_submissions':8,
-                          'separate_progress_and_body':True,'expired_body_denied':True,'repaired_old_access':False}))
+                          'viewer_control_denied':True,'separate_progress_and_body':True,'expired_body_denied':True,'repaired_old_access':False}))
     finally:
         release.set()
         for process in processes:
