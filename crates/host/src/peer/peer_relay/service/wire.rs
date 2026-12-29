@@ -1,6 +1,7 @@
 //! Two authenticated outer legs carry opaque inner QUIC datagrams. The middle
 //! chooses only the fixed target in its local grant, never a caller-supplied URL.
 use super::*;
+use crate::peer::peer_relay::diagnostics::{Refusal, checked, refusal};
 use khor_network::p2p::{
     Connection, RecvStream, SendStream,
     carrier::{Attachment, CarrierEndpoint},
@@ -152,31 +153,40 @@ impl PeerHost {
         hello: &Hello,
     ) -> Result<(Grant, String, Instant)> {
         if hello.version != 1 || !khor_protocol::valid_id(&hello.grant) {
+            refusal(Refusal::RequestShape);
             return error("invalid forwarding request");
         }
-        hello.scope.validate()?;
+        checked(Refusal::ScopeShape, hello.scope.validate())?;
         let store = self.store.clone();
         let node = self.id;
         let gateway = self
             .forwarding
             .clone()
-            .ok_or("forwarding service disabled")?;
+            .ok_or("forwarding service disabled")
+            .inspect_err(|_| refusal(Refusal::ServiceDisabled))?;
         let grant_id = hello.grant.clone();
         let scope = hello.scope.clone();
         let clock = gateway.clock.clone();
         gateway
             .checks
             .run(move || {
-                if store.identity()?.id() != node {
+                if checked(Refusal::IdentityRead, store.identity())?.id() != node {
+                    refusal(Refusal::IdentityChanged);
                     return error("identity changed");
                 }
-                let record: PairRecord = store.read_record()?.ok_or("pairing record missing")?;
-                record.validate(node)?;
-                let now = clock.check(&record)?;
+                let record: PairRecord = checked(Refusal::RecordRead, store.read_record())?
+                    .ok_or("pairing record missing")
+                    .inspect_err(|_| refusal(Refusal::RecordMissing))?;
+                checked(Refusal::RecordInvalid, record.validate(node))?;
+                let now = checked(Refusal::ClockCheck, clock.check(&record))?;
                 let grant = record
                     .forwarding
                     .as_ref()
                     .and_then(|r| r.grants.iter().find(|g| g.id == grant_id))
+                    .or_else(|| {
+                        refusal(Refusal::GrantMissing);
+                        None
+                    })
                     .filter(|g| g.allows(&record, actor, &scope, now))
                     .ok_or("forwarding not authorized")?
                     .clone();
@@ -270,13 +280,18 @@ impl PeerHost {
         &self,
         outer: &Connection,
     ) -> Result<()> {
+        let mut phase = "accept_stream";
+        let result: Result<()> = async {
         let actor = outer.remote_id();
         let ready_by = tokio::time::Instant::now() + REQUEST;
         let (mut send, mut recv) = tokio::time::timeout_at(ready_by, outer.accept_bi()).await??;
+        phase = "hello_header";
         let hello: Hello = tokio::time::timeout_at(ready_by, read_header(&mut recv)).await??;
+        phase = "grant_check";
         let (grant, epoch, until) =
             tokio::time::timeout_at(ready_by, self.forwarding_grant(actor, &hello)).await??;
         let deadline = until.min(Instant::now() + Duration::from_secs(300));
+        phase = "slot_admission";
         let slot = tokio::time::timeout_at(ready_by, self.forwarding_slot()).await??;
         match &grant.role {
             Role::Middle { hint, target_grant } => {
@@ -290,6 +305,7 @@ impl PeerHost {
                     .clone()
                     .ok_or("forwarding endpoint not ready")?;
                 let target = canonical(&grant.scope.target)?;
+                phase = "middle_connect";
                 let upstream =
                     tokio::time::timeout_at(ready_by, dialer.connect(target, validate_hint(hint)?))
                         .await??;
@@ -298,13 +314,16 @@ impl PeerHost {
                     let (mut to_target, mut from_target) = tokio::time::timeout_at(ready_by, upstream.open_bi()).await??;
                     let target_hello=Hello { version:1, grant:target_grant.clone(), scope:hello.scope.clone() };
                     tokio::time::timeout_at(ready_by, write_header(&mut to_target, &target_hello)).await??;
+                    phase = "target_ready";
                     let ready: Ready=tokio::time::timeout_at(ready_by, read_header(&mut from_target)).await??;
                     ready.check(target_grant, &hello.scope)?;
+                    phase = "middle_grant_recheck";
                     let (_, current, _) = tokio::time::timeout_at(ready_by, self.forwarding_grant(actor, &hello)).await??;
                     if current!=epoch { return error("forwarding epoch changed during connect"); }
                     let deadline=deadline.min(Instant::now()+Duration::from_millis(ready.remaining_ms));
                     tokio::time::timeout_at(ready_by, write_header(&mut send, &Ready { version:1,
                         grant:hello.grant.clone(), scope:hello.scope.clone(), remaining_ms:remaining(deadline)? })).await??;
+                    phase = "serving";
                     tokio::select! {
                         result = self.forward_frames(actor,&hello,&epoch,deadline,&mut recv,&mut to_target) => result,
                         result = self.forward_frames(actor,&hello,&epoch,deadline,&mut from_target,&mut send) => result,
@@ -319,11 +338,12 @@ impl PeerHost {
                 result
             }
             Role::Target { terminal_grant } => {
+                phase = "target_terminal_check";
                 // Verify both Node and Host, not just an old session.json.
                 let runtime = self
                     .terminal
                     .as_ref()
-                    .ok_or("terminal service disabled")?
+                    .ok_or("terminal service disabled").inspect_err(|_| refusal(Refusal::TerminalServiceDisabled))?
                     .runtime
                     .clone();
                 let scope = hello.scope.clone();
@@ -332,25 +352,28 @@ impl PeerHost {
                     ready_by,
                     tokio::task::spawn_blocking(move || {
                         let _permit = permit;
-                        let current = terminal::session(&runtime, &scope.session)?;
+                        let current = checked(Refusal::SessionRead, terminal::session(&runtime, &scope.session))?;
                         if current.generation != scope.generation {
+                            refusal(Refusal::SessionGeneration);
                             return error("terminal generation changed");
                         }
                         let endpoint: khor_protocol::Endpoint =
-                            khor_protocol::load(&runtime.join("node.json"))?;
-                        let reply = khor_protocol::call(
+                            checked(Refusal::NodeRecordRead, khor_protocol::load(&runtime.join("node.json")))?;
+                        let reply = checked(Refusal::NodeCall, khor_protocol::call(
                             &endpoint,
                             khor_protocol::Op::Read {
                                 session: scope.session,
                                 generation: scope.generation,
                                 cursor: u64::MAX,
                             },
-                        )?;
+                        ))?;
                         if !reply.ok {
+                            refusal(Refusal::NodeRefused);
                             return error("terminal unavailable");
                         }
-                        let output: khor_protocol::Output = serde_json::from_value(reply.value)?;
+                        let output: khor_protocol::Output = checked(Refusal::NodeOutputInvalid, serde_json::from_value(reply.value).map_err(Into::into))?;
                         if output.exited {
+                            refusal(Refusal::SessionExited);
                             return error("terminal exited");
                         }
                         Ok(())
@@ -398,10 +421,12 @@ impl PeerHost {
                     send,
                     deadline.saturating_duration_since(Instant::now()),
                 )?);
+                phase = "target_inner_handshake";
                 let result=async {
                     let incoming=tokio::time::timeout_at(ready_by,endpoint.incoming()).await?.ok_or("carrier closed")?;
                     let connection=tokio::time::timeout_at(ready_by,DirectEndpoint::handshake(incoming)).await??;
                     if connection.remote_id()!=canonical(&hello.scope.source)? { return error("inner source mismatch"); }
+                    phase = "serving";
                     tokio::select! {
                         result=inner.serve_terminal_connection(&connection,connection.remote_id())=>result,
                         result=self.forwarding_watch(actor,&hello,&epoch,deadline)=>result,
@@ -414,7 +439,34 @@ impl PeerHost {
                 result
             }
         }
+        }.await;
+        if let Err(error) = &result {
+            static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *TRACE
+                .get_or_init(|| std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1"))
+            {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"peer_candidate_server":{
+                        "stage":phase,"outer_closed":outer.close_reason().is_some(),"outcome":if phase == "serving" { "serving_error" } else { "preparation_failed" },"failure":khor_network::p2p::candidate_setup_failure(error.as_ref())
+                    }})
+                );
+            }
+        }
+        if result.is_ok()
+            && phase == "serving"
+            && std::env::var("KHOR_DIAG_TRACE").is_ok_and(|value| value == "1")
+        {
+            eprintln!(
+                "{}",
+                serde_json::json!({"peer_candidate_server":{
+                    "stage":"serving","outcome":"serving_completed"
+                }})
+            );
+        }
+        result
     }
+
     pub async fn terminal_via(
         &self,
         endpoint: &DirectEndpoint,

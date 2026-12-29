@@ -7,8 +7,8 @@ mod recovery;
 mod recovery_tests;
 mod reprobe;
 pub use recovery::{
-    DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot, RouteEvidence,
-    is_transport_failure,
+    CandidateSetupFailure, DeliveryState, Exchange, RecoveryObserver, RecoverySnapshot,
+    RouteEvidence, candidate_setup_failure, is_transport_failure,
 };
 mod store;
 #[cfg(windows)]
