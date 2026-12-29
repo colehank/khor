@@ -336,7 +336,8 @@ impl PeerHost {
                 admission: durable::fingerprint(&(
                     "task-admission-v1",
                     peer.to_string(),
-                    self.admission(peer)?,
+                    self.paired_admission(peer)?
+                        .ok_or(durable::Error::NotVisible)?,
                 ))?,
             }),
             _ => Err(durable::Error::NotVisible.into()),
@@ -358,7 +359,8 @@ impl PeerHost {
         self.task_blocking(move |store, host| {
             // Resolve the current peer admission first so an unpaired peer is
             // rejected even when the task creator was a different device.
-            host.admission(peer)?;
+            host.paired_admission(peer)?
+                .ok_or(durable::Error::NotVisible)?;
             let creator = store.task_creator(&task)?;
             let creator_device: DeviceId = creator
                 .device
@@ -371,7 +373,8 @@ impl PeerHost {
                 let current_creator = durable::fingerprint(&(
                     "task-admission-v1",
                     creator_device.to_string(),
-                    host.admission(creator_device)?,
+                    host.paired_admission(creator_device)?
+                        .ok_or(durable::Error::NotVisible)?,
                 ))?;
                 if current_creator != creator.admission {
                     return Err(durable::Error::NotVisible.into());

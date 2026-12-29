@@ -261,18 +261,26 @@ impl PeerHost {
     }
 
     pub(super) fn admission(&self, peer: DeviceId) -> Result<String> {
+        self.paired_admission(peer)?
+            .ok_or_else(|| "routing peer not paired".into())
+    }
+
+    /// Only a validated record can establish an explicit absence. A missing,
+    /// unreadable or malformed store is not evidence of a revocation.
+    pub(super) fn paired_admission(&self, peer: DeviceId) -> Result<Option<String>> {
         if peer == self.id {
-            return Ok("owner".into());
+            return Ok(Some("owner".into()));
         }
         let record: PairRecord = self.store.read_record()?.ok_or("not paired")?;
         record.validate(self.id)?;
         if !record.peers.contains(&peer.to_string()) {
-            return error("routing peer not paired");
+            return Ok(None);
         }
         record
             .admissions
             .get(&peer.to_string())
             .cloned()
+            .map(Some)
             .ok_or_else(|| "routing admission missing".into())
     }
 

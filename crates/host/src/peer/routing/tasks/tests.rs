@@ -316,3 +316,25 @@ fn unsupported_review_preflight_does_not_downgrade_to_legacy_approval() {
         "unknown"
     );
 }
+
+#[test]
+fn only_validated_removal_returns_explicit_task_denial() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("source");
+    let source = PeerHost::initialize(&path).unwrap();
+    let user = PeerHost::initialize(&root.path().join("caller"))
+        .unwrap()
+        .id;
+    let read =
+        || TaskReply::from_result(None, source.task_principal(Some(user)).map(|_| Value::Null));
+    source.set_pair(user, true).unwrap();
+    assert_eq!(read().state, "confirmed");
+    source.set_pair(user, false).unwrap();
+    assert_eq!(read().state, "denied");
+    assert!(source.admission(user).is_err());
+    let pairs = path.join("peers.json");
+    std::fs::write(&pairs, b"{").unwrap();
+    assert_eq!(read().state, "unknown");
+    std::fs::remove_file(pairs).unwrap();
+    assert_eq!(read().state, "unknown");
+}
