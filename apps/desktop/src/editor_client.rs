@@ -25,6 +25,16 @@ const UNCONFIRMED: &str = "未能确认文件权限或连接，已停止读写";
 const WRITE: Duration = Duration::from_secs(3);
 const REQUEST: u64 = 800 * 1024; // One 128 KiB document with worst-case JSON escaping.
 
+// Fixed vocabulary only: never serialize document content or target identity.
+fn observe(exercise: bool, phase: &str) {
+    #[cfg(feature = "qa")]
+    if exercise {
+        eprintln!("khor-editor-qa:{phase}");
+    }
+    #[cfg(not(feature = "qa"))]
+    let _ = (exercise, phase);
+}
+
 pub struct Editor {
     shutdown: Option<oneshot::Sender<()>>,
 }
@@ -106,9 +116,11 @@ async fn serve(
     input: &mut ChildStdin,
     output: &mut ChildStdout,
     initial: Value,
+    exercise: bool,
     done: &mut oneshot::Receiver<()>,
 ) -> Result<()> {
     send(input, &initial).await?;
+    observe(exercise, "editor_initial_sent");
     let mut output = BufReader::new(output).take(REQUEST);
     let mut bytes = Vec::new();
     let mut next_check = tokio::time::Instant::now() + CHECK;
@@ -123,13 +135,20 @@ async fn serve(
             },
             read=output.read_until(b'\n',&mut bytes)=>{
                 let count=read.map_err(|_|"编辑器已断开")?;
-                if count==0 && bytes.is_empty() { return Ok(()); }
+                if count==0 && bytes.is_empty() { observe(exercise, "child_stream_closed"); return Ok(()); }
                 if bytes.last()!=Some(&b'\n') { return Err("编辑器请求超限"); }
                 let request:Value=serde_json::from_slice(&bytes).map_err(|_|"无效编辑器请求")?;
                 bytes.clear();
                 output.set_limit(REQUEST);
                 match document.apply(&request).await {
-                    Ok(response)=>response,
+                    Ok(response)=>{
+                        match response["state"].as_str() {
+                            Some("saved") => observe(exercise, "save_confirmed"),
+                            Some("diff") => observe(exercise, "diff_confirmed"),
+                            _ => {},
+                        }
+                        response
+                    },
                     Err(_)=>break,
                 }
             }
@@ -138,11 +157,17 @@ async fn serve(
     }
     // The editor can still show an unsaved draft for copying. Do not attempt
     // a new grant, repeat a save, or choose a different executor.
+    observe(exercise, "unconfirmed_access_draft_kept");
     send(input, &json!({"state":"unconfirmed_access"})).await?;
     Err(UNCONFIRMED)
 }
 
 async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<()> {
+    #[cfg(feature = "qa")]
+    let exercise = config.exercise;
+    #[cfg(not(feature = "qa"))]
+    let exercise = false;
+    observe(exercise, "opening");
     let binary = companion(&std::env::current_exe().map_err(|_| "无法定位工作台")?)?;
     khor_protocol::private_dir(&config.cache).map_err(|_| "编辑器缓存目录不可用")?;
     let cache = tempfile::Builder::new()
@@ -162,6 +187,7 @@ async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<(
         opened=timeout(Duration::from_secs(16),Document::open(config.selection))=>
             opened.map_err(|_|"打开文件超时")?.map_err(|_|"无法打开文件，请检查目标、版本与授权")?,
     };
+    observe(exercise, "opened");
     let mut initial = document.snapshot("opened");
     initial["file"] = json!(target.resource);
     initial["node"] = json!(target.node);
@@ -185,7 +211,16 @@ async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<(
     };
     let mut input = child.stdin.take().ok_or("编辑器输入不可用")?;
     let mut output = child.stdout.take().ok_or("编辑器输出不可用")?;
-    let result = serve(&mut document, &mut input, &mut output, initial, &mut done).await;
+    let result = serve(
+        &mut document,
+        &mut input,
+        &mut output,
+        initial,
+        exercise,
+        &mut done,
+    )
+    .await;
+    observe(exercise, "serve_returned");
     let closed = document.close().await;
     if result == Err(UNCONFIRMED) {
         // The owner endpoint has already been released. Keep the disabled
@@ -204,6 +239,7 @@ async fn run(config: Configuration, mut done: oneshot::Receiver<()>) -> Result<(
             return Err("编辑器未正常关闭");
         }
     };
+    observe(exercise, "child_exited");
     result?;
     if !status.success() {
         return Err("编辑器异常退出");

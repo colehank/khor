@@ -13,6 +13,29 @@ from pathlib import Path
 SAMPLE = "khor-editor-sample\n"
 
 
+PHASES = {
+    "opening", "opened", "editor_initial_sent", "save_confirmed", "diff_confirmed",
+    "unconfirmed_access_draft_kept", "child_stream_closed", "serve_returned", "child_exited",
+}
+
+
+def readiness(errors, latest, captured):
+    """Only fixed phase tokens enter diagnostics, never raw child output."""
+    phases = [line.removeprefix("khor-editor-qa:")
+              for line in errors.splitlines()
+              if line.startswith("khor-editor-qa:")
+              and line.removeprefix("khor-editor-qa:") in PHASES]
+    if latest and latest.get("result") == "编辑窗口已关闭":
+        state = "workbench_closed" if latest.get("image_ready") else "workbench_image_missing"
+    elif "unconfirmed_access_draft_kept" in phases:
+        state = "unconfirmed_access_draft_kept"
+    elif "diff_confirmed" in phases and not captured:
+        state = "no_image_after_diff_confirmation"
+    else:
+        state = phases[-1] if phases else "no_editor_phase_observed"
+    return {"phase": state, "observed": phases, "editor_image": captured}
+
+
 def run(root, name, node, generation):
     if not __debug__:
         raise RuntimeError("run without -O")
@@ -67,8 +90,9 @@ def run(root, name, node, generation):
                 if latest and latest.get("result") == "编辑窗口已关闭" and latest["image_ready"]:
                     break
                 time.sleep(0.1)
-            assert latest and latest["task_count"] == 1 and latest["active_task"] is not None, latest
-            assert latest.get("result") == "编辑窗口已关闭", latest.get("result")
+            diagnostic = readiness((lab / "stderr").read_text(errors="replace"), latest, capture.exists())
+            assert latest and latest["task_count"] == 1 and latest["active_task"] is not None, diagnostic
+            assert latest.get("result") == "编辑窗口已关闭", diagnostic
             assert latest["image_ready"] and latest["glyph_pixels"] > 0
             for image in (capture, lab / "workbench.png"):
                 subprocess.run([desktop, "--verify-image", image], check=True, timeout=8)
