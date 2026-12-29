@@ -5,7 +5,8 @@
 //! deliberately depends only on the backend-neutral `khor-terminal` contract
 //! so a mobile renderer can use libghostty-vt without owning a PTY or identity.
 
-use khor_terminal::{GridSnapshot, TerminalEngine};
+use khor_terminal::TerminalEngine;
+pub use khor_terminal::{CellFlags, GridSnapshot, TerminalColor};
 
 pub use khor_theme::{Appearance, Color, Density, Material, Palette, Spacing, Theme};
 

@@ -575,11 +575,14 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, endpoint::presets};
+    use iroh::SecretKey;
+    #[cfg(unix)]
+    use iroh::{Endpoint, EndpointAddr, RelayMode, endpoint::presets};
     use std::future::poll_fn;
     use tokio::io::{duplex, split};
     const TTL: Duration = Duration::from_secs(30);
 
+    #[cfg(unix)] // Requires a Unix private-directory fixture.
     #[tokio::test]
     async fn carrier_endpoint_close_stops_live_links_and_refuses_reuse() {
         let directory = tempfile::tempdir().unwrap();
@@ -1010,6 +1013,7 @@ mod tests {
         assert!(links.transport().bind().is_ok());
     }
 
+    #[cfg(unix)]
     async fn outer(key: &SecretKey, ip: std::net::IpAddr) -> super::super::Result<Endpoint> {
         Ok(Endpoint::builder(presets::Minimal)
             .secret_key(key.clone())
@@ -1020,6 +1024,7 @@ mod tests {
             .bind()
             .await?)
     }
+    #[cfg(unix)]
     async fn connection(
         a: &Endpoint,
         b: &Endpoint,
@@ -1031,6 +1036,7 @@ mod tests {
         });
         Ok((client?, server?))
     }
+    #[cfg(unix)]
     async fn native_two_legs(ip: std::net::IpAddr) -> super::super::Result<()> {
         let data = tempfile::tempdir()?;
         let a_identity =
@@ -1119,6 +1125,7 @@ mod tests {
         b.close().await;
         Ok(())
     }
+    #[cfg(unix)] // Requires a Unix private-directory fixture.
     #[tokio::test]
     async fn two_real_quic_legs_preserve_inner_identity_without_ip_or_relay_fallback() {
         for ip in [

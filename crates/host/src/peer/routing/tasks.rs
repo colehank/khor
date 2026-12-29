@@ -4,14 +4,16 @@ use durable::{ArtifactKind, ArtifactRef, Definition, Principal, RunPhase, TaskRe
 use khor_task_store::{Output, Store};
 pub use khor_task_store::{SessionBinding, durable};
 use serde_json::{Value, json};
+#[cfg(unix)]
 mod admin;
 mod coordination;
 mod delegation;
 mod execution;
 pub use coordination::CoordinationAction;
 pub use delegation::{DelegationAction, EffectOffer};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+#[cfg(unix)]
 pub use admin::TaskAdmin;
 
 pub(in crate::peer) struct Service {
@@ -20,6 +22,7 @@ pub(in crate::peer) struct Service {
     execution: Arc<Semaphore>,
     receipts: Arc<Semaphore>,
     jobs: std::sync::Mutex<JoinSet<()>>,
+    #[cfg(unix)]
     admin: admin::Listener,
 }
 
@@ -98,6 +101,48 @@ pub enum TaskAction {
     },
 }
 impl TaskAction {
+    /// Only client-side Task binding operations are enabled on Windows.
+    #[cfg(windows)]
+    pub fn terminal_file(path: &Path, target: &str) -> Result<Self> {
+        use khor_protocol::private_records;
+        use std::io::Read;
+        const LIMIT: u64 = 128 * 1024;
+        let _pins =
+            private_records::pin_runtime(path.parent().ok_or("private directory required")?)?;
+        let file = private_records::open(path, LIMIT)?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return error("task action file exceeded budget");
+        }
+        let action: Self =
+            serde_json::from_slice(&bytes).map_err(|_| "invalid private task action")?;
+        let allowed = match &action {
+            Self::Info | Self::Lookup { .. } | Self::Session { .. } => true,
+            Self::BindSession { binding } => binding.node == target,
+            Self::Submit { definition, .. } => definition
+                .execution
+                .as_ref()
+                .is_some_and(|e| e.node == target && e.capability == "terminal"),
+            _ => false,
+        };
+        if !allowed {
+            return error("Windows client supports only terminal task binding operations");
+        }
+        Ok(action)
+    }
+
+    fn requires_review(&self) -> bool {
+        matches!(
+            self,
+            Self::Coordination {
+                action: CoordinationAction::RequestApproval { .. }
+                    | CoordinationAction::ApprovalInbox { .. }
+                    | CoordinationAction::ReviewStatus { .. }
+                    | CoordinationAction::ResolveReview { .. }
+            }
+        )
+    }
     fn request(&self) -> Option<String> {
         let request = match self {
             Self::Delegation { action } => return action.request(),
@@ -121,6 +166,27 @@ pub struct TaskReply {
     pub error: Option<durable::Error>,
 }
 impl TaskReply {
+    /// Reject older authorities before sending any new operation.
+    fn review_preflight(self, action: &TaskAction) -> Option<Self> {
+        if self.state != "confirmed" {
+            return Some(Self {
+                request: action.request(),
+                ..self
+            });
+        }
+        match self
+            .value
+            .as_ref()
+            .and_then(|v| v.get("approval_inbox"))
+            .and_then(Value::as_u64)
+        {
+            Some(1) => None,
+            _ => Some(Self::from_result(
+                action.request(),
+                Err(durable::Error::Unsupported.into()),
+            )),
+        }
+    }
     fn unknown(request: Option<String>) -> Self {
         Self {
             state: "unknown".into(),
@@ -164,12 +230,20 @@ pub struct HttpInput {
     pub path: String,
 }
 
+/// Opaque local identity/pairing fence. It is never a grant or a wire credential.
+#[derive(PartialEq, Eq)]
+pub struct TaskAdmission(Principal);
+
 impl PeerHost {
+    pub fn task_admission(&self, peer: DeviceId) -> Result<TaskAdmission> {
+        self.task_principal(Some(peer)).map(TaskAdmission)
+    }
     pub fn initialize_tasks(&self, path: &Path) -> Result<()> {
         let store = Store::initialize(path, &self.id.to_string())?;
         store.close()?;
         Ok(())
     }
+    #[cfg(unix)]
     pub fn with_tasks(mut self, path: &Path) -> Result<Self> {
         if self.routing_endpoint.is_none() {
             return error("task execution needs the selected routing endpoint");
@@ -352,7 +426,7 @@ impl PeerHost {
                     if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
                     serde_json::to_value(value)?
                 },
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }
@@ -431,6 +505,13 @@ impl PeerHost {
     }
 }
 impl RoutingClient {
+    /// A negative result requires a fresh dial. A positive result never
+    /// substitutes for the authorization and policy checks in request().
+    pub fn task_channel_open(&self, peer: DeviceId) -> bool {
+        self.connection.remote_id() == peer
+            && self.connection.close_reason().is_none()
+            && self.connection.check_policy().is_ok()
+    }
     // Keep exchange failures distinct from an authenticated application's reply.
     // The public client retains its established HTTP-denial presentation below.
     async fn task_reply(&self, action: &TaskAction) -> Result<TaskReply> {
@@ -443,6 +524,17 @@ impl RoutingClient {
     }
     /// One send; uncertainty preserves the original caller request number. No business retry.
     pub async fn task(&self, action: &TaskAction) -> TaskReply {
+        if action.requires_review()
+            && let Some(reply) = self
+                .task_once(&TaskAction::Info)
+                .await
+                .review_preflight(action)
+        {
+            return reply;
+        }
+        self.task_once(action).await
+    }
+    async fn task_once(&self, action: &TaskAction) -> TaskReply {
         let tag = action.request();
         let result = self.task_reply(action).await;
         match result {

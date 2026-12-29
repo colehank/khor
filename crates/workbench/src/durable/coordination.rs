@@ -163,3 +163,51 @@ pub struct ApproveManifest {
     pub request: String,
     pub until: u64,
 }
+
+/// Re-read by the host after admission to the writer. Never supplied over the wire.
+pub struct ApprovalBinding {
+    pub actor: Principal,
+    pub approver: Option<Principal>,
+    pub proof: Option<String>,
+    pub target_proof: Option<String>,
+    pub now: u64,
+}
+impl ApprovalBinding {
+    pub fn context(&self) -> ApprovalContext<'_> {
+        ApprovalContext {
+            actor: &self.actor,
+            approver: self.approver.as_ref(),
+            body_authority: self.proof.as_deref(),
+            target_authority: self.target_proof.as_deref(),
+            now: self.now,
+        }
+    }
+}
+
+/// Only the exact grant holder sees their own decision. No admission proof,
+/// private goal, body, credential or permission for another operation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReviewOutcome {
+    Pending,
+    Approved { decision: String },
+    Declined,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalReview {
+    pub request: String,
+    pub manifest: String,
+    pub revision: u64,
+    pub artifact: ArtifactRef,
+    pub content_digest: String,
+    pub byte_len: u64,
+    pub target: DelegatedTarget,
+    pub operation: String,
+    pub until: u64,
+    pub checked_at: u64,
+    pub outcome: ReviewOutcome,
+    /// Pending may be answered, or a past approval is still effective.
+    pub applicable: bool,
+}

@@ -1,0 +1,176 @@
+#if KHOR_REMOTE_TEST && targetEnvironment(simulator)
+import UIKit
+
+@MainActor
+private func eventually(_ ready: () -> Bool) async throws {
+    for _ in 0..<240 {
+        if ready() { return }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    throw TerminalError.disconnected
+}
+
+@MainActor
+func runRemoteTests(controller: TerminalController, transport: RemoteTransport) async {
+    let root = URL.documentsDirectory
+    let session = controller.session
+    let result = root.appendingPathComponent("remote-result")
+    var step = "authentication"
+    do {
+        try await eventually { session.state == .ready(.control) }
+        guard let first = session.binding else { throw TerminalError.disconnected }
+        step = "submit"
+        // The echo of the command cannot itself satisfy the output assertion.
+        let command = "printf X >> side-effect; printf 'MOBILE_%s\\n' READY\r"
+        try session.send(Data(command.utf8), for: first)
+        step = "PTY output"
+        try await eventually {
+            controller.refresh()
+            return controller.canvas.viewport?.cells.map(\.text).joined().contains("MOBILE_READY") == true
+        }
+        step = "file"
+        let a = try await transport.readFile(offset: 0, for: first)
+        guard !a.eof, a.bytes.count == 16384 else { throw TerminalError.invalidFrame }
+        step = "suspend"
+        session.setActive(false)
+        guard controller.canvas.viewport == nil, controller.input.text.isEmpty else { throw TerminalError.invalidFrame }
+        try await Task.sleep(for: .milliseconds(100))
+        session.setActive(true)
+        step = "resume"
+        try await eventually { session.state == .ready(.control) }
+        guard let second = session.binding, second != first, second.authority == first.authority
+        else { throw TerminalError.staleBinding }
+        guard (try? await transport.readFile(offset: 0, for: first)) == nil,
+              (try? session.send(Data([65]), for: first)) == nil else { throw TerminalError.staleBinding }
+        step = "continued file"
+        let b = try await transport.readFile(offset: UInt64(a.bytes.count), for: second)
+        guard b.eof, a.revision == b.revision, a.length == 20480,
+              a.bytes + b.bytes == (0..<20480).map({ UInt8(truncatingIfNeeded: $0) })
+        else { throw TerminalError.invalidFrame }
+        step = "network callback"
+        transport.pathChanged()
+        try await eventually { session.state == .ready(.control) && session.binding != second }
+        guard let latest = session.binding else { throw TerminalError.disconnected }
+        step = "fresh output"
+        try session.send(Data("printf 'AFTER_%s\\n' RESUME\r".utf8), for: latest)
+        try await eventually {
+            controller.refresh()
+            return controller.canvas.viewport?.cells.map(\.text).joined().contains("AFTER_RESUME") == true
+        }
+        let view = controller.view!
+        view.layoutIfNeeded()
+        controller.canvas.layer.displayIfNeeded()
+        let image = UIGraphicsImageRenderer(bounds: view.bounds).pngData { renderer in
+            view.layer.render(in: renderer.cgContext)
+        }
+        try image.write(to: root.appendingPathComponent("remote.png"), options: .atomic)
+        step = "revocation"
+        try Data().write(to: root.appendingPathComponent("revoke"), options: .atomic)
+        try await eventually { session.state == .detached }
+        guard session.binding == nil, controller.canvas.viewport == nil,
+              (try? session.send(Data([65]), for: latest)) == nil else { throw TerminalError.staleBinding }
+        step = "delay, unknown, reconnect and revoke controls"
+        try await runRecoveryControls()
+        try Data("PASS".utf8).write(to: result, options: .atomic)
+    } catch {
+        // Keep only the stage in artifacts. Never emit identities or payloads.
+        try? Data(("FAIL " + step).utf8).write(to: result, options: .atomic)
+    }
+}
+/// Fault injection is separate from the real PTY and file assertions above.
+/// One bounded fixture can exercise timing that would otherwise require NFS.
+private actor DelayedReceipts: RemoteOperations {
+    private var opens = 0
+    private var route: UInt64 = 1
+    private(set) var writes = 0
+    private(set) var checks = 0
+    private(set) var reconnects = 0
+    private var unavailable = false
+    private var revoked = false
+    private var manual = false
+
+    func interrupt() { unavailable = true }
+    func restore() { unavailable = false }
+    func revoke() { revoked = true }
+    func resolve() { manual = true }
+
+    func open() throws -> (UInt64, UInt64, Bool) {
+        opens += 1
+        if opens == 1 { throw TerminalError.rejected(Int32(KHOR_TRANSPORT_REJECTED)) }
+        return (1, route, true)
+    }
+    func suspend() {}
+    func reconnect() throws -> (UInt64, Bool) {
+        reconnects += 1
+        if unavailable { throw TerminalError.rejected(Int32(KHOR_TRANSPORT_UNAVAILABLE)) }
+        route += 1
+        return (route, true)
+    }
+    func checkReceipt() -> Bool {
+        checks += 1
+        return writes == 1 ? checks >= 3 : manual
+    }
+    func type(_ bytes: Data, on expected: UInt64) -> Bool {
+        writes += 1
+        return false
+    }
+    func read(_ cursor: UInt64, on expected: UInt64) throws -> TerminalOutput {
+        if revoked { throw TerminalError.rejected(Int32(KHOR_TRANSPORT_REVOKED)) }
+        if unavailable { throw TerminalError.rejected(Int32(KHOR_TRANSPORT_UNAVAILABLE)) }
+        let bytes = cursor == 0 ? Array("history".utf8) : []
+        return TerminalOutput(start: cursor, next: cursor + UInt64(bytes.count),
+                              bytes: bytes, gap: false, exited: false)
+    }
+    func file(_ offset: UInt64, on expected: UInt64) throws -> RemoteFile { throw TerminalError.disconnected }
+    func close() {}
+}
+
+@MainActor
+private func runRecoveryControls() async throws {
+    let backend = DelayedReceipts()
+    let link = RemoteTransport(client: backend)
+    let session = try TerminalSession(transport: link)
+    let controller = TerminalController(session: session)
+    controller.loadViewIfNeeded()
+    controller.onRetry = { [weak link] in link?.retry() }
+    link.onStatus = { [weak controller] state in controller?.displayStatus(state) }
+    link.start(session, watchPath: false)
+    defer { link.stop() }
+    try await eventually { link.status == .refused }
+    guard session.binding == nil else { throw TerminalError.staleBinding }
+    link.retry()
+    try await eventually { link.status == .ready }
+    guard let original = session.binding else { throw TerminalError.disconnected }
+    try session.send(Data([65]), for: original)
+    try await eventually { link.status == .verifying }
+    try await eventually { link.status == .ready }
+    guard await backend.writes == 1, await backend.checks == 3,
+          await backend.reconnects == 0, session.binding == original else { throw TerminalError.staleBinding }
+    try session.send(Data([66]), for: original)
+    try await eventually { link.status == .unknown }
+    guard await backend.checks == 8, await backend.writes == 2, session.state == .ready(.observe),
+          (try? session.send(Data([67]), for: original)) == nil else { throw TerminalError.staleBinding }
+    await backend.resolve()
+    link.retry()
+    try await eventually { link.status == .ready && session.state == .ready(.control) }
+    controller.refresh()
+    await backend.interrupt()
+    try await eventually { link.status == .unavailable && session.state == .reconnecting }
+    for _ in 0..<70 {
+        if await backend.reconnects == 3 { break }
+        try await Task.sleep(for: .milliseconds(40))
+    }
+    guard await backend.reconnects == 3, session.binding != nil,
+          controller.canvas.viewport?.cells.map(\.text).joined().contains("history") == true
+    else { throw TerminalError.disconnected }
+    await backend.restore()
+    link.retry()
+    try await eventually { link.status == .ready }
+    guard session.binding != original, await backend.writes == 2,
+          (try? session.send(Data([67]), for: original)) == nil else { throw TerminalError.staleBinding }
+    await backend.revoke()
+    try await eventually { link.status == .revoked }
+    guard session.binding == nil, controller.canvas.viewport == nil, await backend.writes == 2
+    else { throw TerminalError.staleBinding }
+}
+#endif

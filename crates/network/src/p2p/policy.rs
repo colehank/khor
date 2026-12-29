@@ -3,11 +3,14 @@ use super::*;
 use serde::Deserialize;
 use std::{
     fmt,
-    fs::OpenOptions,
     io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path},
     str::FromStr,
+};
+#[cfg(unix)]
+use std::{
+    fs::OpenOptions,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
 use zeroize::Zeroizing;
 
@@ -36,6 +39,7 @@ pub struct NetworkConfig {
     relay: Option<Arc<RelaySettings>>,
     observe_discovery: bool,
 }
+#[derive(PartialEq, Eq)]
 struct RelaySettings {
     automatic: bool,
     url: iroh::RelayUrl,
@@ -186,6 +190,11 @@ impl NetworkConfig {
             .and_then(|r| r.ca.as_ref())
             .map(|ca| iroh::tls::CaTlsConfig::custom_roots([ca.clone().into()]))
     }
+    /// Discard transports when the loaded policy or its auxiliary files change.
+    /// This cannot substitute for same_instance when attaching an endpoint.
+    pub fn same_configuration(&self, other: &Self) -> bool {
+        self.observe_discovery == other.observe_discovery && self.relay == other.relay
+    }
     pub(super) fn same_instance(&self, other: &Self) -> bool {
         match (&self.relay, &other.relay) {
             (None, None) => true,
@@ -237,22 +246,30 @@ fn sibling(parent: &Path, name: &str) -> Result<std::path::PathBuf> {
     Ok(parent.join(name))
 }
 fn read_private(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .map_err(|_| std::io::Error::other("network configuration file cannot be opened"))?;
-    let m = file.metadata()?;
-    if !m.is_file()
-        || m.uid() != rustix::process::geteuid().as_raw()
-        || m.nlink() != 1
-        || m.mode() & 0o077 != 0
-        || m.len() > limit
-    {
-        return error(
-            "network configuration files must be private regular files within size limits",
-        );
-    }
+    #[cfg(windows)]
+    let mut file = super::windows_io::open(path, limit)?;
+    #[cfg(unix)]
+    let mut file = {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+            )
+            .open(path)
+            .map_err(|_| std::io::Error::other("network configuration file cannot be opened"))?;
+        let m = file.metadata()?;
+        if !m.is_file()
+            || m.uid() != rustix::process::geteuid().as_raw()
+            || m.nlink() != 1
+            || m.mode() & 0o077 != 0
+            || m.len() > limit
+        {
+            return error(
+                "network configuration files must be private regular files within size limits",
+            );
+        }
+        file
+    };
     let mut data = Zeroizing::new(Vec::new());
     Read::take(&mut file, limit + 1).read_to_end(&mut data)?;
     if data.len() as u64 > limit {
@@ -261,10 +278,37 @@ fn read_private(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
     Ok(data)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod qad_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn unchanged_policy_does_not_transfer_ownership_or_ignore_rotations() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+        let write = |name: &str, data: &[u8]| -> Result<()> {
+            let file = root.join(name);
+            std::fs::write(&file, data)?;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+            Ok(())
+        };
+        write("network.json", br#"{"mode":"relay_only","relay_url":"https://relay.example/","token_file":"key","ca_file":"root"}"#)?;
+        write("key", b"one")?;
+        write("root", b"first")?;
+        let load = || NetworkConfig::load(&root.join("network.json"));
+        let policy = load()?;
+        let same = load()?;
+        assert!(policy.same_configuration(&same));
+        assert!(!policy.same_instance(&same));
+        write("key", b"two")?;
+        assert!(!policy.same_configuration(&load()?));
+        write("key", b"one")?;
+        write("root", b"second")?;
+        assert!(!policy.same_configuration(&load()?));
+        Ok(())
+    }
 
     #[test]
     fn qad_is_explicit_nonzero_and_only_for_automatic_mode() -> Result<()> {

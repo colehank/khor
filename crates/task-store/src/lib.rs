@@ -376,7 +376,7 @@ impl Store {
         let tx = self.db.begin_write().map_err(|_| Error::Storage)?;
         let mut records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
         let mut meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
-        let mut head = self.head(&records, &meta, principal, task)?;
+        let mut head = self.controlled_head(&records, &meta, principal, task)?;
         if let Some(index) = get::<RequestIndex>(&records, &key)? {
             if index.fingerprint != expected || index.task != *task {
                 return Err(Error::Conflict);
@@ -511,6 +511,23 @@ impl Store {
         }
         Ok(head)
     }
+
+    // Progress sharing and body grants cannot delegate control. Keep this check
+    // in the same transaction as the edit, including idempotent request lookups.
+    fn controlled_head(
+        &self,
+        records: &impl ReadableTable<&'static str, &'static [u8]>,
+        meta: &impl ReadableTable<&'static str, &'static [u8]>,
+        principal: &Principal,
+        task: &TaskRef,
+    ) -> Result<Head, Error> {
+        let head = self.head(records, meta, principal, task)?;
+        if !self.is_owner(principal) && head.creator != *principal {
+            return Err(Error::NotVisible);
+        }
+        Ok(head)
+    }
+
     fn load_head(
         &self,
         records: &impl ReadableTable<&'static str, &'static [u8]>,

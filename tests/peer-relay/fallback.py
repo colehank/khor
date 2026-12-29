@@ -24,6 +24,9 @@ if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=map(lambda p:str(Path(p).resolve()),sys.argv[1:6])
 root=Path(sys.argv[6]).resolve();root.mkdir(mode=0o700);os.umask(0o077)
 case=sys.argv[7] if len(sys.argv)>7 else 'fallback'
+legacy_preflight=sys.argv[8:]==['--legacy-read-preflight']
+if sys.argv[8:] and not (legacy_preflight and case=='preflight-then-input'):
+    raise ValueError('unknown fallback fixture option')
 if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
     raise ValueError('unknown fallback fixture')
 created_sessions=[]
@@ -230,7 +233,7 @@ try:
                 wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
                 print(json.dumps({'case':case,'passed':True,'original_receipt_observed':True,'rejection':'input_receipt_binding_mismatch'}));sys.exit(0)
             else:
-                ready_entered,ready_release=runtime_gate.pause_operation('Read',cursor=2**64-1)
+                ready_entered,ready_release=runtime_gate.pause_write_ready(legacy_read=legacy_preflight)
                 input_entered,input_release=runtime_gate.pause_operation('Input','2')
                 at=time.monotonic()
                 client.stdin.write((json.dumps(next_command)+'\n').encode());client.stdin.flush()

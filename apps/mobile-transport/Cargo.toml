@@ -1,0 +1,30 @@
+[package]
+name = "khor-mobile-transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+# Only the C exports opt in to the unsafe no_mangle attribute.
+[lints.rust]
+unsafe_code = "deny"
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
+[features]
+default = []
+native = ["p2p", "dep:khor-mobile-ffi", "khor-mobile-ffi/libghostty-vt"]
+p2p = ["khor-host/tasks", "dep:khor-protocol", "dep:khor-workbench", "dep:serde", "dep:serde_json", "dep:tokio"]
+
+[target.'cfg(unix)'.dependencies]
+khor-mobile-ffi = { path = "../mobile-ffi", default-features = false, optional = true }
+khor-host = { workspace = true, optional = true }
+khor-workbench = { workspace = true, optional = true }
+khor-protocol = { path = "../../crates/protocol", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true }

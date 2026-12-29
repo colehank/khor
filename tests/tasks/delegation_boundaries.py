@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 sys.dont_write_bytecode=True
 from delegation import Lab, BODY, wait
 
@@ -97,11 +98,72 @@ def controls():
         assert 10 < calls[-1][1] < 11
 
 
+def check_probe_backend():
+    # Bind diagnostics to the reviewed Linux redb header/sync sequence.
+    lock = (Path(__file__).resolve().parents[2] / 'Cargo.lock').read_text()
+    pinned = ('name = "redb"\nversion = "5.0.1"\n'
+              'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+              'checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"')
+    assert lock.count('name = "redb"') == 1 and pinned in lock, 'recheck redb commit and grow probes'
+
+
+def gate_control(parent, gate):
+    # Only the diagnostic mode needs proof that the pinned target exposes
+    # pwrite64. Use private files, and pre-release each synthetic barrier.
+    with tempfile.TemporaryDirectory(dir=parent) as name:
+        root = Path(name).resolve()
+        for mode in ('before', 'commit-before', 'commit-after', 'growth'):
+            armed = root / 'commit.armed'
+            entered = root / 'commit.entered'
+            (root / 'commit.release').touch()
+            database = root / ('control-' + mode)
+            env = dict(os.environ, LD_PRELOAD=str(gate), KHOR_TASK_TEST_GATE=str(root/'commit'),
+                       KHOR_TASK_TEST_DATABASE=str(database), KHOR_TASK_TEST_MODE=mode)
+            subprocess.run([sys.executable, '-BS', '-c', GATE_TEST, str(database), mode],
+                           env=env, check=True, timeout=8)
+            entered.unlink()
+            armed.unlink()
+
+
+GATE_TEST = """
+import os, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+mode = sys.argv[2]
+fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+entered = path.parent / 'commit.entered'
+assert os.pwrite(fd, b'x'*320, 0) == 320
+(path.parent / 'commit.armed').touch()
+os.fdatasync(fd)
+if mode == 'before':
+    assert entered.exists()
+else:
+    assert not entered.exists()  # Pre-arm header must not count.
+    other = os.open(str(path)+'.other', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    os.pwrite(other, b'x'*320, 0)
+    os.fdatasync(other)
+    os.pwrite(fd, b'x'*320, 4096)
+    os.pwrite(fd, b'x'*319, 0)
+    os.fsync(fd)
+    assert not entered.exists()
+    os.ftruncate(fd, 16384)
+    os.fdatasync(fd)
+    if mode != 'growth':
+        assert not entered.exists()  # Grow sync is distinct from commit.
+        os.pwrite(fd, b'x'*320, 0)
+        os.fdatasync(fd)
+    assert entered.exists()
+"""
+
+
 def verify(route,task,parent,gate,probe_held=False):
+    if probe_held:
+        check_probe_backend()
+        gate_control(parent,gate)
     lab=Lab(route,task,parent,gate)
     try:
         for mode in ('before','after'):
-            clear(lab);lab.restart('b',mode);lab.grant_input()
+            clear(lab);lab.restart('b',('commit-' if probe_held else '')+mode);lab.grant_input()
             manifest,decision=lab.new('cancel-dispatch-'+mode)
             status={'op':'delegation','action':{'op':'status','manifest':manifest['id']}}
             operation=manifest['binding']['operation']
