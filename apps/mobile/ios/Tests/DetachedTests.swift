@@ -122,6 +122,36 @@ func runDetachedTests(_ list: TaskListController) async {
                   current.receipt?.id == prior.run, current.receipt?.phase == (interrupted ? .reconcile : .completed),
                   current.receipt?.artifacts == (interrupted ? 0 : 2)
             else { throw TerminalError.staleBinding }
+            if !interrupted {
+                step = "original artifact page without terminal authority"
+                let table = picker.tableView!
+                var row: IndexPath?
+                for section in 0..<picker.numberOfSections(in: table) {
+                    for index in 0..<picker.tableView(table, numberOfRowsInSection: section) {
+                        let path = IndexPath(row: index, section: section)
+                        let cell = picker.tableView(table, cellForRowAt: path)
+                        if let content = cell.contentConfiguration as? UIListContentConfiguration,
+                           content.text == "查看原任务成果" { row = path }
+                    }
+                }
+                guard let row else { throw TerminalError.staleBinding }
+                picker.tableView(table, didSelectRowAt: row)
+                try await waitUntil { picker.artifactPage?.idle == true
+                    && picker.artifactPage?.artifacts.count == 2 }
+                guard let page = picker.artifactPage, picker.delivery == current,
+                      page.pending == nil, page.result == nil, picker.shell == nil,
+                      page.artifacts.allSatisfy({ $0.run == prior.run && $0.reference.task == prior.task
+                        && $0.task_revision == prior.attempt.revision && $0.byte_len > 0 })
+                else { throw TerminalError.staleBinding }
+                let rows = page.artifacts
+                khor_transport_task_reset()
+                page.refresh()
+                page.setActive(false)
+                try await Task.sleep(for: .milliseconds(500))
+                guard page.artifacts == rows, page.pending == nil, picker.delivery == current,
+                      list.terminal == nil else { throw TerminalError.staleBinding }
+                picker.navigationController?.popViewController(animated: false)
+            }
             step = "copy verified Run reference"
             picker.copyReference(current)
             try await waitUntil { picker.idle }

@@ -10,6 +10,7 @@ final class DevicePicker: UITableViewController {
     private(set) var deliveries: [TaskEntry]?
     private(set) var delivery: TaskView?
     private(set) weak var inbox: ApprovalInbox?
+    private(set) weak var artifactPage: TaskArtifacts?
 
     private var epoch = UUID()
     private var job: Task<Void, Never>?
@@ -58,6 +59,7 @@ final class DevicePicker: UITableViewController {
     func setActive(_ value: Bool) {
         active = value
         inbox?.setActive(value)
+        artifactPage?.setActive(value)
         if value {
             loadIdentity()
         } else {
@@ -217,10 +219,23 @@ final class DevicePicker: UITableViewController {
             } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_REJECTED
                     || code == KHOR_TRANSPORT_STALE_TASK || code == KHOR_TRANSPORT_REVOKED {
                 try Task.checkCancellation()
-                picker.delivery = nil
                 throw TerminalError.rejected(code)
             }
         }
+    }
+
+    func showArtifacts() {
+        guard active, idle, let actorID, let route = catalog?.route,
+              peers.contains(route.node), let delivery, delivery.canContinueArtifacts,
+              navigationController?.topViewController === self else { return }
+        let entry = delivery.entry
+        let target = Selection(actor: actorID, node: route.node, session: entry.session,
+            generation: entry.generation, attachment: UUID().uuidString.lowercased(), write: false,
+            bind: route.bind, hint: route.hint, file: nil,
+            publicRelay: route.publicRelay, publicRelayMode: route.publicRelayMode)
+        let page = TaskArtifacts(directory: history, target: target, task: delivery)
+        artifactPage = page
+        navigationController?.pushViewController(page, animated: true)
     }
 
     static func referenceText(expected: TaskView, verified: TaskView, actor: String, node: String) throws -> String {
@@ -438,6 +453,10 @@ final class DevicePicker: UITableViewController {
                     detail: confirmed?.deliveryLabel ?? "点此核实当前进度",
                     image: "arrow.clockwise") { $0.checkDelivery(entry) })
             }
+        }
+        if delivery?.canContinueArtifacts == true {
+            tasks.append(Row(title: "查看原任务成果", detail: "同一执行与版本，不要求恢复终端权限",
+                image: "doc.text") { $0.showArtifacts() })
         }
         if let delivery, delivery.entry.reference != nil {
             tasks.append(Row(title: delivery.receipt == nil ? "复制任务引用" : "复制任务引用与执行编号",

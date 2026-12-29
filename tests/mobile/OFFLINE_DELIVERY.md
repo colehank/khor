@@ -227,3 +227,29 @@ This is a headless shared-ABI integration gate, not native UI or physical-phone
 acceptance. It dispatches no publication and does not give the creator the
 reviewer's private status. The prior `headless-review` mode remains the CLI
 counterpart control. The same pure fixture unit-test command above covers both.
+
+
+## iOS original artifact continuation
+
+Normal Task history and the device's original-request recovery page both expose
+“查看原任务成果” only for a mobile-created completed original Run. It lists
+bounded metadata through the same creator ABI without opening or restoring a
+terminal. Foreground refresh never prepares. Permission failures retain the
+last rows disabled until a fresh read; neither this page nor its errors replaces
+the parent Task, Session or local Shell. An original pending preparation locator
+is saved before the write and is queried by its same request after uncertainty.
+No body, route credential or replayable Start is journaled.
+
+Normal builds honestly report that no production publication target is currently
+discoverable. The existing test-only publisher is native-private and must not be
+presented as a general resource or inferred from a GET route. A synthetic target
+can be injected only in `KHOR_DETACHED_TEST` Simulator code, using the exact
+locator returned by the existing owner's Configure action. This is not a new
+authorization or a production input file.
+
+The existing `bash apps/mobile/ios/build.sh detached-test` now also taps the
+original artifact row after offline recovery with terminal authority withdrawn,
+checks both real original artifacts, and invalidates an in-flight refresh while
+retaining the parent and prior metadata. `detached-blocked-test` keeps its
+original reconciliation condition and never exposes completed-artifact actions.
+Simulator compilation and execution remain acceptance-host work.
