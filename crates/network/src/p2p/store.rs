@@ -293,6 +293,17 @@ impl PrivateStore {
         self.write_bytes("sharing.json", &serde_json::to_vec(&record)?)
     }
 
+    /// Check an existing record under the same cross-process lock as an update.
+    /// The callback has no write access. Missing state cannot be synthesized.
+    pub fn check_record_locked<T: DeserializeOwned>(
+        &self,
+        check: impl FnOnce(&T) -> Result<()>,
+    ) -> Result<()> {
+        let _lock = self.lock()?;
+        let record = self.read_record()?.ok_or("missing pairing record")?;
+        check(&record)
+    }
+
     /// Serializes local administrator updates across processes. Reads see an atomic snapshot.
     pub fn update_record<T: Serialize + DeserializeOwned + Default>(
         &self,
