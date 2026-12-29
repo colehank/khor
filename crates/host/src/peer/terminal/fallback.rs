@@ -81,6 +81,52 @@ fn recoverable_handoff_failure(error: &(dyn std::error::Error + Send + Sync + 's
         || khor_network::p2p::is_transport_failure(error)
 }
 
+// Keep the observation and candidate future independently injectable so the
+// foreground race can be verified without a live transport or timing fixture.
+async fn prepare_candidates<T, F, Fut>(
+    mut changes: tokio::sync::watch::Receiver<khor_network::p2p::DeliveryState>,
+    mut prepare: F,
+) -> Result<Option<(T, u64)>>
+where
+    F: FnMut(Option<peer_relay::SetupDiagnostics>) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    loop {
+        if changes.borrow_and_update().stalled {
+            break;
+        }
+        changes
+            .changed()
+            .await
+            .map_err(|_| "fallback observation closed")?;
+    }
+    let mut diagnostic = CandidateTrace::begin();
+    let revision = changes.borrow().revision;
+    let cancel_on_progress = async {
+        loop {
+            if changes.borrow().revision != revision {
+                return;
+            }
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+    };
+    let candidate = prepare(diagnostic.report.clone());
+    tokio::pin!(candidate);
+    tokio::select! {
+        biased;
+        _=cancel_on_progress => {
+            diagnostic.outcome = "cancelled_progress";
+            Ok(None)
+        },
+        flow=&mut candidate => {
+            diagnostic.outcome = if flow.is_ok() { "setup_completed" } else { "setup_failed" };
+            flow.map(|flow| Some((flow, revision)))
+        },
+    }
+}
+
 fn active_recovery_action(action: &Action) -> Option<Action> {
     match action {
         Action::Read { cursor } => Some(Action::Read { cursor: *cursor }),
@@ -268,53 +314,21 @@ impl FallbackTerminal {
             generation: binding.scope.generation.clone(),
         };
         let signal = RecoveryObserver::default();
-        let mut changes = signal.subscribe();
-        let prepare = async {
-            loop {
-                if changes.borrow_and_update().stalled {
-                    break;
-                }
-                changes
-                    .changed()
-                    .await
-                    .map_err(|_| "fallback observation closed")?;
-            }
-            let mut diagnostic = CandidateTrace::begin();
-            let revision = signal.state().revision;
-            let cancel_on_progress = async {
-                loop {
-                    if signal.state().revision != revision {
-                        return;
-                    }
-                    if changes.changed().await.is_err() {
-                        return;
-                    }
-                }
-            };
-            let candidate = host.terminal_via_with_options(
+        let middle = self.plan.middle.parse()?;
+        let hint = self.plan.hint.parse()?;
+        let prepare = prepare_candidates(signal.subscribe(), |diagnostics| {
+            host.terminal_via_with_options(
                 &self.endpoint,
-                self.plan.middle.parse()?,
-                self.plan.hint.parse()?,
+                middle,
+                hint,
                 &self.plan.grant,
-                scope,
+                scope.clone(),
                 peer_relay::ConnectOptions {
-                    diagnostics: diagnostic.report.clone(),
+                    diagnostics,
                     prefetch_initial: false,
                 },
-            );
-            tokio::pin!(candidate);
-            tokio::select! {
-                biased;
-                _=cancel_on_progress => {
-                    diagnostic.outcome = "cancelled_progress";
-                    Ok(None)
-                },
-                flow=&mut candidate => {
-                    diagnostic.outcome = if flow.is_ok() { "setup_completed" } else { "setup_failed" };
-                    flow.map(|flow| Some((flow, revision)))
-                },
-            }
-        };
+            )
+        });
         tokio::pin!(prepare);
         let operation = self
             .primary
@@ -501,6 +515,27 @@ impl Drop for FallbackTerminal {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn transient_candidate_failure_does_not_abandon_remaining_request() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut state = khor_network::p2p::DeliveryState::default();
+        state.stalled = true;
+        let (_sender, changes) = tokio::sync::watch::channel(state);
+        let calls = AtomicUsize::new(0);
+        let result = prepare_candidates(changes, |_| async {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into());
+            }
+            Ok(42u8)
+        })
+        .await;
+        assert!(
+            matches!(result, Ok(Some((42, 0)))),
+            "first transient setup failure abandoned the candidate"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
     use super::*;
 
     #[test]
