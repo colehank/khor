@@ -29,13 +29,14 @@ matrix_child=sys.argv[8:]==['--ready-matrix-child'] and case=='ready-race'
 legacy_preflight=sys.argv[8:]==['--legacy-read-preflight']
 if sys.argv[8:] and not (matrix_child or (legacy_preflight and case=='preflight-then-input')):
     raise ValueError('unknown fallback fixture option')
-if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','retired-ip-dual-udp','ready-one-way-loss','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
+if case not in ['fallback','baseline','native-return','relay-return','healthy-slow','ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss','deadline-handoff','unknown-input','revoke','cancel','no-grant','preflight-old-id','conflicting-input','preflight-then-input','cancel-restored','relay-unblock-observe','native-unblock-observe','healthy-500','active-recovery']:
     raise ValueError('unknown fallback fixture')
 if case=='ready-race' and not matrix_child:
     from ready_matrix import run
     sys.exit(run(Path(__file__),[peer,node,host,relay_binary,interposer],root))
 created_sessions=[]
 race_started=time.monotonic();race_times={};preparation_reads=0;preparation_observations=[]
+input_observations=[];input_confirmed=False;input_started=None
 traces={};business_observation=None;business_reply=None;original_entered=None
 children=[];buffers={};session=None;sibling=None;gate=RelayGate();mapping=None;server_mapping=None;runtime_gate=None;fault_at=None;read_arrivals=[];unblocked_ms=None
 
@@ -126,15 +127,15 @@ try:
     # leave the later stale-carrier step exercising the cold-candidate branch.
     initial_udp_fault = case == 'active-recovery'
     path=root/'udp-gate';path.write_bytes(struct.pack('QQQ',
-        (4|(int(baddr.rsplit(':',1)[1])<<16)) if case in ['relay-return','ready-race','retired-ip-dual-udp'] else 0,
+        (4|(int(baddr.rsplit(':',1)[1])<<16)) if case in ['relay-return','ready-race','retired-ip-dual-udp','retired-ip-blocked-control'] else 0,
         0,0))
     with path.open('r+b') as file:mapping=mmap.mmap(file.fileno(),24)
-    client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path),**({'KHOR_DIAG_TRACE':'1'} if case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss'] else {})),capture=True)
+    client=launch([peer,'--network',profile,*([] if case=='baseline' else ['--peer-relay-fallback',fallback]),'terminal',a,'127.0.0.1:0',bid,baddr,session['id'],session['generation'],'fallback-view','write'],dict(os.environ,LD_PRELOAD=interposer,KHOR_TEST_UDP_GATE=str(path),**({'KHOR_DIAG_TRACE':'1'} if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss'] else {})),capture=True)
     attached=receive(client);assert attached['ok']
-    assert any(p['selected'] and p['kind']==('relay' if case in ['relay-return','ready-race','retired-ip-dual-udp'] else 'ip') for p in attached['_network']['after']['paths'])
+    assert any(p['selected'] and p['kind']==('relay' if case in ['relay-return','ready-race','retired-ip-dual-udp','retired-ip-blocked-control'] else 'ip') for p in attached['_network']['after']['paths'])
     original_metadata=json.loads((runtime/'sessions'/session['id']/'session.json').read_text())
     caller_port=int(attached['_network']['after']['local_addresses'][0].rsplit(':',1)[1])
-    if case in ['ready-race','retired-ip-dual-udp']:
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control']:
         # Establish the actual Relay carrier before breaking it. A fast local
         # attach over IP alone need not have a validated Relay alternative.
         mapping[:8]=struct.pack('Q',0)
@@ -198,15 +199,21 @@ try:
         at=time.monotonic();reply=receive(client);elapsed=(time.monotonic()-at)*1000
         assert reply['ok'] and reply['value']['state']=='delivered' and elapsed<5000
     else:
-        until=time.monotonic()+5
+        input_started=time.monotonic()
+        until=input_started+5
+        input_observations.append(dict(operation='input_sent',elapsed_ms=0))
         reply,_=act(client,command,within=5);assert reply['ok']
+        input_observations.append(dict(operation='input',elapsed_ms=round((time.monotonic()-input_started)*1000,3),state=reply['value'].get('state') if reply['value'].get('state') in ('unknown','delivered') else 'other'))
         while reply['value']['state']=='unknown':
             time.sleep(.05);left=until-time.monotonic();assert left>0
+            input_observations.append(dict(operation='original_receipt_sent',elapsed_ms=round((time.monotonic()-input_started)*1000,3)))
             reply,_=act(client,{'op':'receipt','request':'1'},within=left);assert reply['ok']
+            input_observations.append(dict(operation='original_receipt',elapsed_ms=round((time.monotonic()-input_started)*1000,3),state=reply['value'].get('state') if reply['value'].get('state') in ('unknown','delivered') else 'other'))
         assert reply['value']['state']=='delivered'
         assert reply['value']['generation']==session['generation']
         assert reply['value']['digest']==hashlib.sha256(bytes(command['bytes'])).hexdigest()
         wait_for_effect(effect);assert effect.read_bytes()==b'X'
+        input_confirmed=True
         if case=='healthy-500':
             # Cross the 256-wire lease segments with the opt-in controller,
             # preserving the original two-request cost of every input.
@@ -316,7 +323,7 @@ try:
             assert not prepare_release.is_set() and not runtime_gate.errors
             assert b'candidate_ready' not in stderr_bytes(root/f'process-{children.index(client)}.stderr')
             prepare_release.set()
-        elif case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss']:
+        elif case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
             log=root/f'process-{children.index(client)}.stderr';trace=traces[log]
             offset=len(trace.snapshot())
             original_entered,original_release=runtime_gate.pause_operation('Read',cursor=0)
@@ -329,36 +336,36 @@ try:
             assert original_entered.reply['ok'] and original_entered.reply['value']['bytes']
             fault();server_mapping[:8]=struct.pack('Q',4|(caller_port<<16))
             at=time.monotonic();race_times['fault_installed']=at
-            trace.wait(b'candidate_ready',within=4,after=offset)
-            if case=='retired-ip-dual-udp':
-                trace.wait(b'"path_report":"accepted"',within=max(0,at+4-time.monotonic()),after=offset)
+            trace.wait(b'candidate_ready',within=4,after=offset,prerequisite=lambda:not runtime_gate.errors)
+            if case in ['retired-ip-dual-udp','retired-ip-blocked-control']:
+                trace.wait(b'"path_report":"accepted"',within=max(0,at+4-time.monotonic()),after=offset,prerequisite=lambda:not runtime_gate.errors)
             assert not runtime_gate.errors, 'typed original Read barrier failed before candidate Ready'
             # Restore the surviving original carrier in the same-name positive.
             # The retired-IP and one-way controls leave its Relay broken.
-            mapping[:8]=struct.pack('Q',0)
-            if case!='ready-one-way-loss':server_mapping[:8]=struct.pack('Q',0)
+            if case!='retired-ip-blocked-control':mapping[:8]=struct.pack('Q',0)
+            if case not in ['ready-one-way-loss','retired-ip-blocked-control']:server_mapping[:8]=struct.pack('Q',0)
             if case=='ready-race':gate.wedged=False
             business_observation.update(candidate_ready_before_release=True,
-                outbound_udp_restored=True,return_udp_restored=case!='ready-one-way-loss',
+                outbound_udp_restored=case!='retired-ip-blocked-control',return_udp_restored=case not in ['ready-one-way-loss','retired-ip-blocked-control'],
                 configured_relay_restored=case=='ready-race')
             race_times['carriers_restored']=time.monotonic()
             original_release.set();race_times['node_read_released']=time.monotonic()
             reply=receive(client);race_times['business_received']=time.monotonic();business_reply=reply;elapsed=(time.monotonic()-at)*1000
             assert reply['ok'] and elapsed<5000
             business_observation['original_snapshot_matches']=reply['value']==original_entered.reply['value']
-            if case in ['ready-one-way-loss','retired-ip-dual-udp']:
+            if case in ['ready-one-way-loss','retired-ip-dual-udp','retired-ip-blocked-control']:
                 events=[json.loads(line)['business_handoff'] for line in trace.snapshot()[offset:].splitlines() if b'"business_handoff"' in line]
                 assert len(events)==1, 'actual native handoff observation missing or ambiguous'
                 observation=events[0]
                 assert observation['progress_invalidated'] is False, 'native progress invalidated the handoff'
-                if case=='retired-ip-dual-udp':
+                if case in ['retired-ip-dual-udp','retired-ip-blocked-control']:
                     assert observation==dict(original_path_present=False,path_count=1,relay_only=True,progress_invalidated=False), 'retired-IP handoff prerequisite not met'
                 else:
                     assert type(observation['path_count']) is int and observation['path_count']>0, 'one-way loss did not retain a native carrier'
                 business_observation['handoff_prerequisite']=observation
                 assert original_entered.hits==2, 'handoff did not complete the one safe replacement Read'
-                assert gate.wedged and struct.unpack('QQQ',mapping)[0]==0
-                assert (struct.unpack('QQQ',server_mapping)[0]!=0)==(case=='ready-one-way-loss')
+                assert gate.wedged and (struct.unpack('QQQ',mapping)[0]!=0)==(case=='retired-ip-blocked-control')
+                assert (struct.unpack('QQQ',server_mapping)[0]!=0)==(case in ['ready-one-way-loss','retired-ip-blocked-control'])
                 assert reply['_network']['after']['mode']=='peer_relay'
             else:
                 assert original_entered.hits==1, 'the original Read was replaced by a Peer Read'
@@ -419,7 +426,7 @@ try:
             wait(lambda:[slots(d) for d in [a,m,b]]==[0,0,0])
             assert effect.read_bytes()==b'X'
             print(json.dumps({'case':case,'passed':True,'fallback_disabled_or_ungranted':True}));sys.exit(0)
-        if case not in ['native-return','ready-race','retired-ip-dual-udp','ready-one-way-loss','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
+        if case not in ['native-return','ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss','relay-return']:reply,elapsed=act(client,{'op':'read','cursor':0})
         if case in ['native-unblock-observe','relay-return','relay-unblock-observe','healthy-slow']:timer.join(timeout=1)
         assert reply['ok'] and elapsed<5000, reply
     if case=='active-recovery':
@@ -501,10 +508,10 @@ try:
     assert json.loads((runtime/'sessions'/session['id']/'session.json').read_text())==original_metadata
     health,_=act(healthy,{'op':'write_ready'});assert health['ok'] and health['value']['writable'] is True
     health,_=act(healthy,{'op':'read','cursor':0});assert health['ok']
-    if case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss','relay-return','deadline-handoff']:
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss','relay-return','deadline-handoff']:
         observed=stderr_bytes(root/f'process-{children.index(client)}.stderr')
         assert b'candidate_ready' in observed
-        if case in ['deadline-handoff','ready-one-way-loss','retired-ip-dual-udp']:assert b'restored_original_binding' in observed
+        if case in ['deadline-handoff','ready-one-way-loss','retired-ip-dual-udp','retired-ip-blocked-control']:assert b'restored_original_binding' in observed
         else:assert b'restored_original_binding' not in observed
     client.stdin.close();assert client.wait(timeout=7)==0
     healthy.stdin.close();assert healthy.wait(timeout=7)==0
@@ -512,13 +519,18 @@ try:
     if business_observation is not None:business_observation['passed']=True
     print(json.dumps({'case':case,'passed':True,'response_ms':elapsed,'actual_mode':actual_mode,'same_shell':True,'input_once':True,'slots_reclaimed':True,'read_arrivals':read_arrivals,'physical_unblock_ms':unblocked_ms,'native_recovery':actual_mode=='auto_direct_relay'}))
 finally:
-    if case in ['ready-race','retired-ip-dual-udp','ready-one-way-loss']:
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
+        # No bytes, digests, session IDs, cookies or endpoint addresses.
+        events=[] if runtime_gate is None else [dict(event=e['event'],kind=e['kind'],original_request=e.get('request')=='1',elapsed_ms=round((e['at']-race_started)*1000,3),**{k:e[k] for k in ('ok','state') if k in e}) for e in list(runtime_gate.events)]
+        (root/'input-preparation.json').write_text(json.dumps(dict(confirmed=input_confirmed,fault_installed='fault_installed' in race_times,observations=input_observations,runtime_events=events,runtime_gate_errors=[] if runtime_gate is None else list(runtime_gate.errors)),indent=2)+'\n')
+    if case in ['ready-race','retired-ip-dual-udp','retired-ip-blocked-control','ready-one-way-loss']:
         (root/'preparation-observations.json').write_text(json.dumps(dict(reads=preparation_reads,ip_business_ready='ip_business_ready' in race_times,observations=preparation_observations),indent=2)+'\n')
     if business_observation is not None:
         actual=business_reply.get('_network',{}).get('after',{}).get('mode') if business_reply is not None else None
         business_observation.update(actual_mode=actual if actual in ('auto_direct_relay','peer_relay') else None,
             original_read_dispatches=original_entered.hits,runtime_gate_errors=list(runtime_gate.errors),
             input_dispatches=sum(kind=='Input' for kind,_ in runtime_gate.calls))
+        business_observation['fixture_prerequisites']=dict(input_confirmed=input_confirmed,original_read_buffered='node_read_buffered' in race_times,barrier_valid=not runtime_gate.errors,candidate_ready=business_observation['candidate_ready_before_release'])
         business_observation['preparation_reads']=preparation_reads
         business_observation['timing_ms']={name:round((at-race_started)*1000,3) for name,at in race_times.items()}
         business_observation['carrier_events']=[dict(stage=e['stage'],observed_ms=round((e['at']-race_started)*1000,3)) for e in trace.events if e['offset']>=offset]

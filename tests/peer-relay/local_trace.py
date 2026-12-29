@@ -48,15 +48,19 @@ class LocalTrace:
             if self.error:raise self.error
             return bytes(self.data)
 
-    def wait(self, marker, within, after=0):
+    def wait(self, marker, within, after=0, prerequisite=None):
         deadline=time.monotonic()+within
         with self.changed:
             while marker not in self.data[after:]:
+                if prerequisite is not None and not prerequisite():
+                    raise AssertionError('scenario_not_reached: fixture prerequisite invalidated before marker')
                 if self.error:raise self.error
                 if self.closed:raise AssertionError('scenario_not_reached: stderr closed before required marker')
                 remaining=deadline-time.monotonic()
                 if remaining<=0:raise TimeoutError('scenario_not_reached: required marker was not observed')
-                self.changed.wait(remaining)
+                self.changed.wait(min(remaining,.025) if prerequisite is not None else remaining)
+            if prerequisite is not None and not prerequisite():
+                raise AssertionError('scenario_not_reached: fixture prerequisite invalidated at marker')
             if time.monotonic()>=deadline:raise TimeoutError('scenario_not_reached: late marker')
             return bytes(self.data[after:])
 
@@ -73,6 +77,12 @@ def controls():
         os.write(write,b'candidate_');os.write(write,b'ready\n')
         trace.wait(b'candidate_ready',1)
         assert not trace.closed and trace.snapshot()==b'candidate_ready\n'
+        # Even a real marker cannot rescue an invalidated fixture barrier.
+        for marker in (b'candidate_ready', b'not_yet_ready'):
+            try:trace.wait(marker,1,prerequisite=lambda:False)
+            except AssertionError:pass
+            else:raise AssertionError('invalid prerequisite passed')
+        trace.wait(b'candidate_ready',1,prerequisite=lambda:True)
         offset=len(trace.snapshot())
         try:trace.wait(b'candidate_ready',0,after=offset)
         except TimeoutError:pass
