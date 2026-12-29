@@ -354,6 +354,29 @@ public final class WorkbenchActivity extends MobileScreen {
         note("任务库 ID", task.ref.optString("store"));
         note("任务 ID", task.ref.optString("task"));
         action("刷新任务", returnTo);
+        note("复制引用不授予访问", "剪贴板保留 60 秒；系统剪贴板同步取决于设备设置");
+        action("复制任务引用", () -> {
+            MobileTask origin = tasks;
+            perform("正在核实任务引用", (client, epoch) -> origin.inspect(client, epoch, task.locator), verified -> {
+                if (tasks != origin) return;
+                JSONObject ref = verified.ref;
+                if (!origin.selected.optString("node").equals(ref.optString("node"))) return;
+                // Copy the three-field locator only, never the task response or grants.
+                String text = fields("node", ref.optString("node"), "store", ref.optString("store"),
+                        "task", ref.optString("task")).toString();
+                android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+                android.content.ClipData clip = android.content.ClipData.newPlainText("Khor 任务引用", text);
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().setExtras(extras);
+                clipboard.setPrimaryClip(clip);
+                long stamp = clipboard.getPrimaryClipDescription().getTimestamp();
+                new Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    android.content.ClipDescription currentClip = clipboard.getPrimaryClipDescription();
+                    if (currentClip != null && currentClip.getTimestamp() == stamp) clipboard.clearPrimaryClip();
+                }, 60_000);
+            });
+        });
         MobileTask store = tasks;
         if (task.denied) status("当前任务仍可查看，终端权限已失效");
         else if (task.binding != null) action("打开终端", () -> {
