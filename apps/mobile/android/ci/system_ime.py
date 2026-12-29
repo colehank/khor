@@ -456,27 +456,61 @@ def continuous_automation(adb, serial, keyboard, deadline):
                 process.wait()
 
 
-def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection):
+def require_activity_focus(window):
+    if not any('mCurrentFocus=' in line and PACKAGE in line and 'SystemImeActivity' in line for line in window.splitlines()):
+        fail('activity-focus')
+
+
+def initial_context(adb):
+    """Same three ordered post-tree reads, one fixed shell transport startup."""
+    markers=('KHOR_IME_WINDOW_V1','KHOR_IME_STATE_V1','KHOR_IME_METHOD_V1','KHOR_IME_END_V1')
+    command=("set -eu; printf '%s\\n' '"+markers[0]+"'; dumpsys window; "
+             "printf '\\n%s\\n' '"+markers[1]+"'; run-as "+PACKAGE+" cat files/system-ime.json; "
+             "printf '\\n%s\\n' '"+markers[2]+"'; dumpsys input_method; "
+             "printf '\\n%s\\n' '"+markers[3]+"'")
+    raw=adb('shell',command)
+    if not isinstance(raw,str):fail('initial-context-protocol')
+    lines=raw.splitlines()
+    if not lines or lines[0]!=markers[0] or lines[-1]!=markers[-1]:fail('initial-context-protocol')
+    if any(lines.count(marker)!=1 for marker in markers):fail('initial-context-protocol')
+    positions=[lines.index(marker) for marker in markers]
+    if positions!=sorted(positions):fail('initial-context-protocol')
+    parts=['\n'.join(lines[start+1:end]).strip('\n') for start,end in zip(positions,positions[1:])]
+    if any(not part for part in parts):fail('initial-context-protocol')
+    try:row=json.loads(parts[1])
+    except (ValueError,TypeError):fail('initial-context-protocol')
+    if not isinstance(row,dict):fail('initial-context-protocol')
+    return parts[0],row,parts[2]
+
+
+def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection, *, context=None, deadline=None):
     """Before any key only: align the real tree with the already pinned connection.
 
     Pending samples never count as stable trees. No tap, editor restart, new
     connection, retry after input, or deadline exists in this read-only barrier.
     """
+    started=time.monotonic() if context is not None else None
     tree = observer('keyboard')
+    tree_finished=time.monotonic() if context is not None else None
     row, focus_verified, pending = None, False, False
     ownership = dict(verified=False, status='unobserved')
     rejected = True
     try:
-        focused()
+        if context is None:
+            focused()
+            row = snapshot()
+            method = None
+        else:
+            window,row,method=context()
+            require_activity_focus(window)
         focus_verified = True
-        row = snapshot()
         if (row.get('stage') != 'tap-editor'
                 or any(row.get(key) is not True for key in ('focused', 'ime_active', 'accepting'))
                 or row.get('readonly') is not False or type(row.get('ime_visible')) is not bool
                 or any(type(row.get(key)) is not int or row[key] != expected
                        for key, expected in (('bytes', 0), ('events', 0), ('resume', 1), ('pause', 0), ('stop', 0)))):
             fail('ime-connection-changed')
-        method = adb('shell', 'dumpsys', 'input_method')
+        if context is None:method = adb('shell', 'dumpsys', 'input_method')
         # Never let an unbound IME conceal a replaced/missing served connection.
         if connection is None or connection.original is None: fail('input-connection-unconfirmed')
         connection.check(method)
@@ -497,6 +531,12 @@ def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, con
             ownership = dict(verified=False, status=error.label)
         raise
     finally:
+        if context is not None:
+            now=time.monotonic()
+            print(json.dumps(dict(scope='system-latin-input-only',evidence='initial-observation-timing',
+                tree_ms=round((tree_finished-started)*1000,3),post_tree_ms=round((now-tree_finished)*1000,3),
+                remaining_ms=round(max(0,deadline-now)*1000,3) if deadline is not None else None,
+                deadline_exhausted=now>=deadline if deadline is not None else None)),flush=True)
         if pending or rejected:
             report_evidence('initial-ime-rejected' if rejected else 'initial-ime-preparing', row,
                             focus_verified=focus_verified, ownership=ownership)
@@ -686,8 +726,7 @@ def main():
         return wait_state(snapshot, predicate, seconds, failure)
     def focused():
         window = adb('shell', 'dumpsys', 'window')
-        if not any('mCurrentFocus=' in line and PACKAGE in line and 'SystemImeActivity' in line for line in window.splitlines()):
-            fail('activity-focus')
+        require_activity_focus(window)
     def tap_editor(request='editor'):
         focused()
         x, y = prepare_editor(lambda: (focused(), observer(request))[1], request, deadline)
@@ -713,7 +752,8 @@ def main():
             mark('keyboard-tree-ready')
             def initial_tree(request):
                 if request != 'keyboard': fail('observer-protocol')
-                return initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection)
+                return initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection,
+                    context=lambda:initial_context(adb),deadline=focus_until)
             prepared = prepare_keyboard(initial_tree, focus_until, family=family)
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):

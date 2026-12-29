@@ -13,6 +13,83 @@ from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, ow
 
 
 class SystemImeControls(unittest.TestCase):
+    def initial_context_frame(self, *, window=None, row=None, method=None):
+        return '\n'.join(('KHOR_IME_WINDOW_V1',window if window is not None else 'mCurrentFocus='+PACKAGE+'/SystemImeActivity',
+            'KHOR_IME_STATE_V1',json.dumps(self.activity_state() if row is None else row),
+            'KHOR_IME_METHOD_V1',self.ime_state()+self.served_connection() if method is None else method,'KHOR_IME_END_V1'))
+
+    def test_initial_post_tree_context_uses_one_ordered_read_only_adb(self):
+        adb=Mock(return_value=self.initial_context_frame())
+        window,row,method=ime.initial_context(adb)
+        self.assertIn('mCurrentFocus=',window)
+        self.assertEqual(row,self.activity_state())
+        self.assertEqual(method,(self.ime_state()+self.served_connection()).strip('\n'))
+        self.assertEqual(adb.call_count,1)
+        self.assertEqual(adb.call_args.args[0],'shell')
+        command=adb.call_args.args[1]
+        self.assertTrue(command.startswith('set -eu;'))
+        self.assertLess(command.index('dumpsys window'),command.index('run-as '+PACKAGE+' cat files/system-ime.json'))
+        self.assertLess(command.index('cat files/system-ime.json'),command.index('dumpsys input_method'))
+        self.assertNotIn('input tap',command)
+
+    def test_initial_context_rejects_bad_frames_without_a_second_query(self):
+        frame=self.initial_context_frame()
+        for bad in (frame.replace('KHOR_IME_END_V1',''),frame+'\nextra',
+                    frame.replace('KHOR_IME_STATE_V1','KHOR_IME_METHOD_V1'),
+                    frame.replace('KHOR_IME_WINDOW_V1','KHOR_IME_WINDOW_V1\nKHOR_IME_WINDOW_V1'),
+                    self.initial_context_frame(row=[])):
+            adb=Mock(return_value=bad)
+            with self.subTest(kind='frame'),self.assertRaises(EvidenceFailure) as caught:ime.initial_context(adb)
+            self.assertEqual(caught.exception.label,'initial-context-protocol')
+            self.assertEqual(adb.call_count,1)
+        adb=Mock(side_effect=EvidenceFailure('adb-command'))
+        with self.assertRaises(EvidenceFailure) as caught:ime.initial_context(adb)
+        self.assertEqual(caught.exception.label,'adb-command')
+        self.assertEqual(adb.call_count,1)
+
+    def test_batched_post_tree_still_rejects_window_connection_owner_and_state_changes(self):
+        connected=self.ime_state()+self.served_connection()
+        cases=(dict(window='mCurrentFocus=other/.Other'),
+               dict(method=connected.replace('@abc123','@def456')),
+               dict(method=connected.replace('mCurId=system.keyboard/.LatinIME','mCurId=other/.IME')),
+               dict(row=self.activity_state(events=1)),dict(row=self.activity_state(pause=1)),
+               dict(row=self.activity_state(readonly=True)),dict(row=self.activity_state(accepting=False)))
+        for change in cases:
+            guard=InputConnectionGuard();guard.check(connected)
+            adb=Mock(return_value=self.initial_context_frame(**change))
+            focused=Mock();snapshot=Mock();tree=Mock(return_value=self.tree())
+            with self.subTest(change=tuple(change)),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+                ime.initial_keyboard_observation(adb,focused,snapshot,tree,'system.keyboard/.LatinIME',guard,
+                    context=lambda:ime.initial_context(adb),deadline=10)
+            self.assertEqual(adb.call_count,1)
+            self.assertEqual(tree.call_count,1)
+            focused.assert_not_called();snapshot.assert_not_called()
+            self.assertEqual(guard.original,'abc123')
+
+    def test_batched_reads_keep_two_fresh_trees_and_the_same_absolute_budget(self):
+        connected=self.ime_state()+self.served_connection()
+        for budget in (5.1,5.0):
+            now=[0.0];events=[];guard=InputConnectionGuard();guard.check(connected)
+            def tree(request):
+                events.append('whole-tree');now[0]+=2
+                return self.tree()
+            def adb(*args):
+                events.append('post-tree-context');now[0]+=.5
+                return self.initial_context_frame()
+            def query(request):
+                return ime.initial_keyboard_observation(adb,Mock(),Mock(),tree,'system.keyboard/.LatinIME',guard,
+                    context=lambda:ime.initial_context(adb),deadline=budget)
+            with contextlib.redirect_stdout(io.StringIO()),patch('system_ime.time.monotonic',side_effect=lambda:now[0]):
+                if budget==5.1:
+                    result=prepare_keyboard(query,budget,clock=lambda:now[0],pause=lambda _:None)
+                    self.assertEqual(result,tree_signature(self.tree()))
+                else:
+                    with self.assertRaises(EvidenceFailure) as caught:
+                        prepare_keyboard(query,budget,clock=lambda:now[0],pause=lambda _:None)
+                    self.assertEqual(caught.exception.label,'virtual-tree-late')
+            self.assertEqual(events,['whole-tree','post-tree-context']*2)
+            self.assertEqual(now[0],5.0)
+
     def test_input_entry_diagnostics_are_bounded_counts_only(self):
         row = self.activity_state(composing_calls=2, commit_calls=0, finish_calls=1, key_calls=0)
         summary = evidence_summary(row)
