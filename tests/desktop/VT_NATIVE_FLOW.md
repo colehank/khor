@@ -14,7 +14,9 @@ in its newly created Runtime. It contains the original endpoint and the owned
 loopback proxy port. The QA client requires the exact canonical Runtime path,
 original endpoint, generation, and bound port; missing or conflicting settings
 fail closed. Authentication and operation parameters pass through unchanged.
-Keep this private binding with the private run evidence; never publish cookies.
+The fixture removes only its exclusively created binding during cleanup, after
+checking the original device/inode, rejecting symlinks, and matching its bytes. Changed bindings
+are retained with an error. Replies are never printed on assertion failure.
 The original session record must match byte-for-byte after the flow.
 
 ## Validation on 2026-12-29
@@ -39,3 +41,9 @@ no original source or run evidence was overwritten.
 
 Only owned app input and owned window render output are used. No global input,
 permission changes, display capture, or user session data are involved.
+
+Follow-up: assertions use a fixed refusal message, never the reply body. Cleanup
+requires the exclusively created binding's original device/inode, non-symlink
+path, and exact bytes. `run7` was not launched: the preflight found one existing
+desktop process and refused window access. Final Python syntax and diff checks
+passed; the coordinator will rerun the updated harness after window cleanup.

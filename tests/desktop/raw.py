@@ -4,7 +4,7 @@ import json,os,plistlib,signal,socket,struct,subprocess,sys,time
 from pathlib import Path
 if not __debug__:raise RuntimeError('run without Python -O')
 bins,root=map(lambda value:Path(value).resolve(),sys.argv[1:3]);root.mkdir(mode=0o700);os.umask(0o077)
-(root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;session=None;windows=[];serial=0;original=None;extra_images=[];proxy=None
+(root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;session=None;windows=[];serial=0;original=None;proxy_binding=None;proxy_binding_bytes=None;proxy_binding_identity=None;extra_images=[];proxy=None
 minimal={'HOME':str(root/'home'),'TMPDIR':str(root/'tmp'),'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8'}
 def exact(stream,count):
     data=b''
@@ -107,10 +107,15 @@ try:
     record=runtime/'sessions'/session['id']/'session.json';original=record.read_bytes()
     # The desktop proxy changes transport only; session.json remains Host authority.
     proxy=ControlledChannel(json.loads(original)['endpoint'])
-    with (runtime/'qa-proxy-origin.json').open('x') as binding:json.dump({'authority':json.loads(original)['endpoint'],'port':proxy.listener.getsockname()[1]},binding)
+    binding_path=runtime/'qa-proxy-origin.json'
+    proxy_binding_bytes=json.dumps({'authority':json.loads(original)['endpoint'],'port':proxy.listener.getsockname()[1]}).encode()
+    with binding_path.open('xb') as binding:
+        proxy_binding=binding_path
+        created_binding=os.fstat(binding.fileno());proxy_binding_identity=(created_binding.st_dev,created_binding.st_ino)
+        binding.write(proxy_binding_bytes)
     assert record.read_bytes()==original
     offer=act('WriteOffer')['value']['offer']
-    reply=act('InputOffered',request=str(offer['sequence']),offer=offer['nonce'],intent='launch-controlled-real-vim',bytes=list(b"/usr/bin/vi -u NONE -i NONE -n -c 'set number' -c 'syntax on' controlled.rs\n"));assert reply['ok'],reply
+    reply=act('InputOffered',request=str(offer['sequence']),offer=offer['nonce'],intent='launch-controlled-real-vim',bytes=list(b"/usr/bin/vi -u NONE -i NONE -n -c 'set number' -c 'syntax on' controlled.rs\n"));assert reply['ok'],'owned input request rejected'
     wait(lambda:act('ReceiptOffered',request=str(offer['sequence']),intent='launch-controlled-real-vim')['value']['receipt']['state']=='delivered')
     for name,size in [('wide','820x600'),('narrow','400x500')]:
         window={'report':root/f'{name}.json','commands':root/f'{name}-commands.json','image':root/f'{name}-grid.png'};windows.append(window)
@@ -222,6 +227,14 @@ finally:
                 stop_pid(owned['host_pid'],str(runtime/'sessions'/session['id']))
             except Exception as error:errors.append(error)
     finally:
+        if proxy_binding is not None and proxy_binding_bytes is not None:
+            try:
+                current_binding=proxy_binding.lstat()
+                if proxy_binding.is_symlink() or (current_binding.st_dev,current_binding.st_ino)!=proxy_binding_identity or proxy_binding.read_bytes()!=proxy_binding_bytes:
+                    raise RuntimeError('owned proxy binding changed; refusing cleanup')
+                proxy_binding.unlink()
+            except FileNotFoundError:pass
+            except Exception as error:errors.append(error)
         if proxy:proxy.close()
         if node:
             if node.poll() is None:node.terminate()
