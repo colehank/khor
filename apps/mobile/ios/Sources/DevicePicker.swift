@@ -233,7 +233,7 @@ final class DevicePicker: UITableViewController {
         return text + (verified.receipt.map { "\n" + $0.id } ?? "")
     }
 
-    private func copyReference(_ view: TaskView) {
+    func copyReference(_ view: TaskView) {
         guard active, idle, pending == nil, delivery == view, let actorID,
               let route = catalog?.route, peers.contains(route.node),
               view.entry.actor == actorID, view.entry.node == route.node else { return }
