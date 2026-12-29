@@ -397,6 +397,21 @@ impl Identity {
 mod tests {
     use super::*;
 
+    fn private_fixture() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+        // TempDir's default mode follows umask. Request private permissions at
+        // mkdir time, rather than creating a public directory then chmodding it.
+        let root = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        assert_eq!(
+            root.path().metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        root
+    }
+
     #[derive(Default, Serialize, serde::Deserialize)]
     struct Record {
         value: u32,
@@ -404,7 +419,7 @@ mod tests {
 
     #[test]
     fn logical_owner_release_does_not_wait_for_an_inherited_description() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_fixture();
         let store = PrivateStore::initialize(root.path()).unwrap();
         // try_clone shares the same open file description as a descriptor
         // inherited by fork, without needing timing or an actual child process.
@@ -432,7 +447,7 @@ mod tests {
 
     #[test]
     fn store_owner_guards_release_inherited_descriptions() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_fixture();
         let store = PrivateStore::initialize(root.path()).unwrap();
         for (name, owner) in [
             (
@@ -466,12 +481,7 @@ mod tests {
 
     #[test]
     fn update_record_retry_waits_for_transient_admin_lock_contention() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(
-            root.path(),
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .unwrap();
+        let root = private_fixture();
         let store = PrivateStore::initialize(root.path()).unwrap();
         let held = store.lock().unwrap();
         let writer = store.clone();
