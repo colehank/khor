@@ -46,6 +46,7 @@ private struct Command: Encodable {
     var offset: UInt64?
     var bind: String?
     var hint: String?
+    var within_ms: UInt64?
 }
 
 struct TerminalOutput: Decodable {
@@ -106,6 +107,21 @@ protocol RemoteOperations: Actor {
     func read(_ cursor: UInt64, on expected: UInt64) throws -> TerminalOutput
     func file(_ offset: UInt64, on expected: UInt64) throws -> RemoteFile
     func close()
+    func type(_ bytes: Data, on expected: UInt64, batch: UUID, before: ContinuousClock.Instant) throws -> Bool
+    func checkReceipt(batch: UUID, before: ContinuousClock.Instant) throws -> Bool
+    func read(_ cursor: UInt64, on expected: UInt64, before: ContinuousClock.Instant) throws -> TerminalOutput
+}
+
+extension RemoteOperations {
+    // Controlled native peers retain the same blocking boundary. The UI must
+    // reject their late completion even when a backend cannot cancel its call.
+    func type(_ bytes: Data, on expected: UInt64, batch: UUID, before: ContinuousClock.Instant) throws -> Bool {
+        try type(bytes, on: expected)
+    }
+    func checkReceipt(batch: UUID, before: ContinuousClock.Instant) throws -> Bool { try checkReceipt() }
+    func read(_ cursor: UInt64, on expected: UInt64, before: ContinuousClock.Instant) throws -> TerminalOutput {
+        try read(cursor, on: expected)
+    }
 }
 
 actor RemoteClient: RemoteOperations {
@@ -116,6 +132,7 @@ actor RemoteClient: RemoteOperations {
     private var handle: UInt64 = 0
     private var route: UInt64 = 0
     private var pending: UInt64 = 0
+    private var inputBatch: (id: UUID, request: UInt64)?
     private var selection: Selection?
     private var suspended = false
     private var revoked = false
@@ -144,6 +161,7 @@ actor RemoteClient: RemoteOperations {
         qaReadTracker = DeviceQA.ReadTracker()
 #endif
         pending = 0
+        inputBatch = nil
         suspended = false
         revoked = false
         route = reply.route
@@ -208,20 +226,49 @@ actor RemoteClient: RemoteOperations {
     }
 
     func checkReceipt() throws -> Bool {
-        guard pending != 0 else { return true }
-        let original = pending
-        let result = try call(Command(op: "receipt", request: original))
+        guard let original = inputBatch?.request ?? (pending == 0 ? nil : pending) else { return true }
+        return try receipt(original, within: nil)
+    }
+
+    private func remaining(_ deadline: ContinuousClock.Instant) throws -> UInt64 {
+        let remaining = ContinuousClock.now.duration(to: deadline).components
+        let ms = remaining.seconds * 1000 + remaining.attoseconds / 1_000_000_000_000_000
+        guard ms > 0 else { throw TerminalError.rejected(Int32(KHOR_TRANSPORT_UNCONFIRMED)) }
+        return UInt64(min(ms, 5000))
+    }
+
+    private func receipt(_ original: UInt64, within: UInt64?) throws -> Bool {
+        let result = try call(Command(op: "receipt", request: original, within_ms: within))
         let receipt = try JSONDecoder().decode(Receipt.self, from: result)
         return receipt.request == original && receipt.delivered
     }
 
+    func checkReceipt(batch: UUID, before: ContinuousClock.Instant) throws -> Bool {
+        guard let original = inputBatch, original.id == batch else { throw TerminalError.staleBinding }
+        return try receipt(original.request, within: remaining(before))
+    }
+
     func type(_ bytes: Data, on expected: UInt64) throws -> Bool {
+        try type(bytes, on: expected, within: nil, batch: nil)
+    }
+
+    func type(_ bytes: Data, on expected: UInt64, batch: UUID, before: ContinuousClock.Instant) throws -> Bool {
+        // Compute after actor dequeue, not when a UI task joins the lane.
+        let ms: UInt64
+        do { ms = try remaining(before) }
+        catch { throw TerminalError.rejected(Int32(KHOR_TRANSPORT_REJECTED)) } // This Input was not sent.
+        return try type(bytes, on: expected, within: ms, batch: batch)
+    }
+
+    private func type(_ bytes: Data, on expected: UInt64, within: UInt64?, batch: UUID?) throws -> Bool {
         guard route == expected, !suspended, pending == 0 else { throw TerminalError.staleBinding }
         do {
-            let body = try call(Command(op: "input", bytes: Array(bytes)))
+            let body = try call(Command(op: "input", bytes: Array(bytes), within_ms: within))
             let receipt = try JSONDecoder().decode(Receipt.self, from: body)
+            if let batch { inputBatch = (batch, receipt.request) }
             return receipt.delivered && pending == 0
         } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_UNCONFIRMED && pending != 0 {
+            if let batch { inputBatch = (batch, pending) }
             return false
         }
     }
@@ -229,6 +276,12 @@ actor RemoteClient: RemoteOperations {
     func read(_ cursor: UInt64, on expected: UInt64) throws -> TerminalOutput {
         guard route == expected, !suspended else { throw TerminalError.staleBinding }
         let body = try call(Command(op: "read", cursor: cursor))
+        return try JSONDecoder().decode(ResultBody<TerminalOutput>.self, from: body).value
+    }
+
+    func read(_ cursor: UInt64, on expected: UInt64, before: ContinuousClock.Instant) throws -> TerminalOutput {
+        guard route == expected, !suspended else { throw TerminalError.staleBinding }
+        let body = try call(Command(op: "read", cursor: cursor, within_ms: remaining(before)))
         return try JSONDecoder().decode(ResultBody<TerminalOutput>.self, from: body).value
     }
 
@@ -243,6 +296,7 @@ actor RemoteClient: RemoteOperations {
             if !suspended && !revoked { _ = try? call(Command(op: "detach")) }
             _ = khor_transport_close(handle)
             handle = 0
+            inputBatch = nil
         }
     }
 }

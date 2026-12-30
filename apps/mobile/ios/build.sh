@@ -10,9 +10,9 @@ case "${1:-test}" in
   test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
   remote-device-qa-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
-        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift) ;;
+        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift apps/mobile/ios/Tests/InterruptedInputTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
-        extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift) ;;
+        extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift apps/mobile/ios/Tests/InterruptedInputTests.swift) ;;
   approval-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_APPROVAL_TEST apps/mobile/ios/Tests/ApprovalTests.swift) ;;
   enroll-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator

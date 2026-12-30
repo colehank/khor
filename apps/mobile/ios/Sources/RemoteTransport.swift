@@ -219,6 +219,12 @@ final class RemoteTransport: TerminalTransport {
     private var lastPath: NWPath?
     private var retryRequested = false
     private var unresolved = false
+    private struct InputBatch {
+        let id = UUID()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    }
+    private var batch: InputBatch?
+    private var batchTimer: Task<Void, Never>?
     private var retryCount = 0
     private var desiredWrite = false
     private var opening = UUID()
@@ -259,6 +265,9 @@ final class RemoteTransport: TerminalTransport {
         monitor?.cancel()
         task?.cancel()
         pause?.cancel()
+        batchTimer?.cancel()
+        batchTimer = nil
+        batch = nil
         input.removeAll()
         mergeTail = false
         writesSinceRead = 0
@@ -332,6 +341,10 @@ final class RemoteTransport: TerminalTransport {
             // action. Never translate those events into Shell input.
             break
         }
+    }
+
+    func hasUnsentInput(for binding: TerminalBinding) -> Bool {
+        session?.binding == binding && !input.isEmpty
     }
 
     func disconnect(_ binding: TerminalBinding) {
@@ -428,42 +441,101 @@ final class RemoteTransport: TerminalTransport {
         return nil
     }
 
-    private func verify(_ session: TerminalSession, _ current: TerminalBinding) async throws {
+    private func unknown(_ session: TerminalSession, _ current: TerminalBinding, batch id: UUID) {
+        guard batch?.id == id, session.binding == current else { return }
+        // The original in-flight batch remains unknown. These later edits,
+        // however, are definitely unsent and must not disappear behind a
+        // successful explicit check followed by a fresh Return.
+        if !input.isEmpty { session.noteDiscardedInput(for: current) }
+        input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
+        // Expiry is not evidence that the original Input failed. Keep its
+        // number and the real terminal; do not cover an authority/route error.
+        guard case .ready = session.state else { return }
+        if session.state == .ready(.control) {
+            do { try session.setAccess(.observe, for: current) }
+            catch { return }
+        }
+        guard status == .ready || status == .verifying || status == .unknown else { return }
+#if KHOR_DEVICE_QA
+        if status != .unknown { DeviceQA.record(.receiptUnknown) }
+#endif
+        status = .unknown
+    }
+
+    private func beginBatch(_ session: TerminalSession, _ current: TerminalBinding) -> InputBatch {
+        let fresh = InputBatch()
+        batch = fresh
+        batchTimer?.cancel()
+        batchTimer = Task { [weak self] in
+            try? await Task.sleep(until: fresh.deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.unknown(session, current, batch: fresh.id)
+        }
+        return fresh
+    }
+
+    private func confirm(_ session: TerminalSession, _ current: TerminalBinding, batch id: UUID,
+                         before deadline: ContinuousClock.Instant) throws {
+        guard batch?.id == id, session.binding == current, !Task.isCancelled,
+              session.active, !mustSuspend else { return }
+        guard ContinuousClock.now < deadline else {
+            unknown(session, current, batch: id)
+            return
+        }
+        if desiredWrite, session.state != .ready(.control) {
+            try session.setAccess(.control, for: current)
+        }
+        guard batch?.id == id, session.binding == current, session.active, !mustSuspend else { return }
+        guard ContinuousClock.now < deadline else {
+            unknown(session, current, batch: id)
+            return
+        }
+        unresolved = false
+        batchTimer?.cancel()
+        batchTimer = nil
+        batch = nil
+#if KHOR_DEVICE_QA
+        DeviceQA.record(.receiptConfirmed)
+#endif
+        status = .ready
+    }
+
+    private func verify(_ session: TerminalSession, _ current: TerminalBinding, explicit: Bool = false) async throws {
+        guard let original = batch else { return }
+        // A user's explicit check is still a fresh lookup of the same number.
+        // It neither reopens the expired automatic window nor replays keys.
+        let deadline = explicit ? ContinuousClock.now.advanced(by: .seconds(5)) : original.deadline
+        guard ContinuousClock.now < deadline else {
+            unknown(session, current, batch: original.id)
+            return
+        }
 #if KHOR_DEVICE_QA
         DeviceQA.record(.receiptChecking)
 #endif
         status = .verifying
         retryRequested = false
         for delay in [0, 80, 160, 320, 640] {
+            guard ContinuousClock.now.advanced(by: .milliseconds(delay)) < deadline else { break }
             if delay != 0 { await idle(delay) }
-            guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
+            guard batch?.id == original.id, session.binding == current, !Task.isCancelled,
+                  session.active, !mustSuspend else { return }
+            guard ContinuousClock.now < deadline else { break }
             do {
-                let confirmed = try await client.checkReceipt()
-                guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
+                let confirmed = try await client.checkReceipt(batch: original.id, before: deadline)
+                guard batch?.id == original.id, session.binding == current, !Task.isCancelled,
+                      session.active, !mustSuspend else { return }
+                guard ContinuousClock.now < deadline else { break }
                 if confirmed {
-#if KHOR_DEVICE_QA
-        DeviceQA.record(.receiptConfirmed)
-#endif
-                    unresolved = false
-                    if desiredWrite, session.state != .ready(.control) {
-                        try session.setAccess(.control, for: current)
-                    }
-                    status = .ready
+                    try confirm(session, current, batch: original.id, before: deadline)
                     return
                 }
             } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_UNCONFIRMED {
                 continue
             }
         }
-        guard session.binding == current else { return }
-        input.removeAll()
-        mergeTail = false
-        writesSinceRead = 0
-        if session.state == .ready(.control) { try session.setAccess(.observe, for: current) }
-#if KHOR_DEVICE_QA
-        DeviceQA.record(.receiptUnknown)
-#endif
-        status = .unknown
+        unknown(session, current, batch: original.id)
     }
 
     // Keep the fast-backend eight-write ceiling, but hand back the lane after
@@ -511,12 +583,18 @@ final class RemoteTransport: TerminalTransport {
                     retryCount = 0
                     readAt = ContinuousClock.now
                     delay = 40
-                    if unresolved { try await verify(session, current) }
+                    if unresolved {
+                        // The reconnect and original binding were authenticated
+                        // above. Retire the old route error before checking the
+                        // original batch; expiry must expose its existing check.
+                        status = .verifying
+                        try await verify(session, current)
+                    }
                     else { status = .ready }
                 case .ready:
                     guard session.active else { continue }
                     if unresolved && retryRequested {
-                        try await verify(session, current)
+                        try await verify(session, current, explicit: true)
                         continue
                     }
                     if !unresolved && !input.isEmpty
@@ -531,12 +609,13 @@ final class RemoteTransport: TerminalTransport {
                         if input.isEmpty { mergeTail = false }
                         writesSinceRead += 1
                         unresolved = true
+                        let original = beginBatch(session, current)
                         let confirmed: Bool
                         do {
 #if KHOR_DEVICE_QA
                             DeviceQA.record(.inputDispatch)
 #endif
-                            confirmed = try await client.type(bytes, on: route)
+                            confirmed = try await client.type(bytes, on: route, batch: original.id, before: original.deadline)
                         } catch TerminalError.rejected(let code) where code != KHOR_TRANSPORT_REVOKED
                             && code != KHOR_TRANSPORT_STALE_TASK {
                             guard session.binding == current else { continue }
@@ -544,6 +623,15 @@ final class RemoteTransport: TerminalTransport {
                             // and is handled inside the client. Other rejection
                             // here was before the executor offered a number.
                             unresolved = false
+                            batchTimer?.cancel()
+                            batchTimer = nil
+                            batch = nil
+                            // Queued edits are definitely unsent. REJECTED also
+                            // identifies this current pre-offer edit as unsent;
+                            // unknown/revoked/stale keep their original paths.
+                            if !input.isEmpty || code == KHOR_TRANSPORT_REJECTED {
+                                session.noteDiscardedInput(for: current)
+                            }
                             input.removeAll()
                             mergeTail = false
                             writesSinceRead = 0
@@ -551,16 +639,28 @@ final class RemoteTransport: TerminalTransport {
                             status = .inputRefused
                             continue
                         }
-                        guard session.binding == current else { continue }
-                        unresolved = !confirmed
-                        if unresolved { try await verify(session, current) }
+                        guard batch?.id == original.id, session.binding == current else { continue }
+                        if confirmed { try confirm(session, current, batch: original.id, before: original.deadline) }
+                        else { try await verify(session, current) }
                         delay = 40
                         // Always return through cancellation, suspend, binding
                         // and retry checks. A slow batch yields to Read on the
                         // next turn; fast batches retain the eight-write bound.
                         continue
                     }
-                    let output = try await client.read(cursor, on: route)
+                    let output: TerminalOutput
+                    if unresolved, let original = batch, ContinuousClock.now < original.deadline {
+                        do { output = try await client.read(cursor, on: route, before: original.deadline) }
+                        catch TerminalError.rejected(let code) where ContinuousClock.now >= original.deadline
+                            && (code == KHOR_TRANSPORT_UNCONFIRMED || code == KHOR_TRANSPORT_UNAVAILABLE) {
+                            unknown(session, current, batch: original.id)
+                            continue
+                        }
+                    } else {
+                        // After expiry output remains readable on its own live
+                        // authority. It cannot confirm or replay the old Input.
+                        output = try await client.read(cursor, on: route)
+                    }
                     guard !Task.isCancelled, session.active, !mustSuspend,
                           session.binding == current else { continue }
                     guard case .ready = session.state else { continue }

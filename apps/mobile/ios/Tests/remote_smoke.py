@@ -11,12 +11,50 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests/mobile"))
 from transport import devices
+from interrupted_input_summary import capture_interruption_controls
 
 BUNDLE = "dev.khor.rebuild.terminal"
 
 
 def simulator(*args):
     return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=30).strip()
+
+
+def require_batch_proof(row):
+    if not row['passed']:return
+    common={'batch_stopped_after_deadline','late_delivery_did_not_release_queue',
+            'original_input_once','read_progress_after_deadline','original_receipt_number_preserved','no_overdue_poll_started','late_reply_did_not_restore_control'}
+    if row['name'] in ('batch_deadline_blocks_late_return','batch_deadline_skips_overdue_poll'):
+        if (row.get('native_error') or any(row.get(k) is not True for k in common)
+            or row.get('pending_zero_shortcuts')!=0 or row.get('overdue_poll_calls')!=0 or row.get('batch_deadline_ms')!=5000 or not 5800<=row.get('observed_elapsed_ms',-1)<=15000):
+            raise RuntimeError('missing batch proof')
+        completed=row.get('completed_receipt_calls',-1);started=row.get('automatic_receipt_calls',-1)
+        if not 1<=completed<=started<=5:raise RuntimeError('missing batch completion')
+        if row['name']=='batch_deadline_blocks_late_return':
+            if (row.get('late_original_reply_completed') is not True
+                or not 0<=row.get('late_receipt_started_ms',-1)<5000
+                or not 5000<row.get('late_receipt_finished_ms',-1)<=row['observed_elapsed_ms']
+                or row.get('explicit_receipt_calls')!=1
+                or any(row.get(k) is not True for k in ('expired_reconnect_exposes_original_check','explicit_original_check_confirmed','no_replay_after_explicit_check'))):
+                raise RuntimeError('late original reply unobserved')
+        elif (row.get('no_overdue_poll_started') is not True or row.get('overdue_poll_calls')!=0
+            or row.get('four_checks_completed_before_deadline') is not True
+            or completed!=4 or started!=4 or not 0<row.get('last_receipt_finished_ms',-1)<5000
+            or row.get('read_used_remaining_budget') is not True):
+            raise RuntimeError('overdue polling unproven')
+    elif row['name']=='batch_receipt_preserves_authority_scope':
+        if row.get('explicit_refusal_retired') is not True or row.get('changed_binding_preserved') is not True:
+            raise RuntimeError('batch authority proof missing')
+    elif row['name']=='unknown_discard_requires_correction':
+        keys=('held_text_before_suffix','held_return_before_suffix','held_no_discard_prefix','coalesced_text_preserved','original_batch_preserved','next_edit_accepted_without_replay','discarded_text_latched','discarded_return_latched','no_discard_restores_input',
+              'following_return_blocked','notice_until_acknowledged','acknowledgement_sent_no_bytes',
+              'accepted_prefix_preserved','original_binding_preserved','original_input_once',
+              'explicit_original_check_confirmed','no_replay_after_explicit_check')
+        if row.get('native_error') or any(row.get(key) is not True for key in keys):
+            raise RuntimeError('unknown discard proof missing')
+    elif row['name']=='batch_receipt_foreground_rechecks_original':
+        if any(row.get(k) is not True for k in ('background_reply_did_not_enable','foreground_rechecked_original','queued_return_not_replayed')):
+            raise RuntimeError('batch foreground proof missing')
 
 
 def capture_slow_controls(docs, evidence):
@@ -32,13 +70,19 @@ def capture_slow_controls(docs, evidence):
         or value['controlled_backend'] is not True or value['real_network'] is not False
         or value['system_keyboard'] is not False or value['product_session_and_pump'] is not True):
         raise RuntimeError('invalid slow-input report')
-    rows=value['checks']; names={'blocked_confirmation_noop_boundaries','full_queue_preserves_accepted_prefix','overload_blocks_following_return','oversized_edit_blocks_following_return'}
+    rows=value['checks']; names={'blocked_confirmation_noop_boundaries','full_queue_preserves_accepted_prefix','overload_blocks_following_return','oversized_edit_blocks_following_return','batch_deadline_blocks_late_return','batch_deadline_skips_overdue_poll','batch_receipt_preserves_authority_scope','batch_receipt_foreground_rechecks_original','unknown_discard_requires_correction'}
     fields={'name','passed','native_error','payload_order_preserved','queued_text_coalesced','read_before_next_batch','fast_write_budget_preserved',
-            'accepted_prefix_preserved','original_binding_preserved','rejected_edit_visible','terminal_view_preserved','next_edit_accepted_without_replay','following_return_blocked','notice_until_acknowledged','acknowledgement_sent_no_bytes','correction_epoch_scoped','remote_status_preserved','dismissal_did_not_acknowledge','bracketed_paste_preserved','oversized_edit_latched'}
-    if (not isinstance(rows,list) or len(rows)!=4 or {row.get('name') for row in rows if isinstance(row,dict) and isinstance(row.get('name'),str)}!=names
+            'accepted_prefix_preserved','original_binding_preserved','rejected_edit_visible','terminal_view_preserved','next_edit_accepted_without_replay','following_return_blocked','notice_until_acknowledged','acknowledgement_sent_no_bytes','correction_epoch_scoped','remote_status_preserved','dismissal_did_not_acknowledge','bracketed_paste_preserved','oversized_edit_latched','batch_stopped_after_deadline','late_delivery_did_not_release_queue','original_input_once','read_progress_after_deadline','explicit_refusal_retired','changed_binding_preserved','late_original_reply_completed','original_receipt_number_preserved','no_overdue_poll_started','four_checks_completed_before_deadline','late_reply_did_not_restore_control'}
+    metrics={'batch_deadline_ms':5000,'observed_elapsed_ms':15000,'automatic_receipt_calls':5,'completed_receipt_calls':5,'overdue_poll_calls':5,'late_receipt_started_ms':5000,'late_receipt_finished_ms':15000,'last_receipt_finished_ms':15000,'pending_zero_shortcuts':5,'explicit_receipt_calls':5}
+    fields |= {'held_text_before_suffix','held_return_before_suffix','held_no_discard_prefix','coalesced_text_preserved','original_batch_preserved','discarded_text_latched','discarded_return_latched','no_discard_restores_input'}
+    fields |= set(metrics)
+    fields |= {'background_reply_did_not_enable','foreground_rechecked_original','queued_return_not_replayed'}
+    fields |= {'expired_reconnect_exposes_original_check','explicit_original_check_confirmed','no_replay_after_explicit_check','read_used_remaining_budget'}
+    if (not isinstance(rows,list) or len(rows)!=9 or {row.get('name') for row in rows if isinstance(row,dict) and isinstance(row.get('name'),str)}!=names
         or any(not isinstance(row,dict) or not {'name','passed','native_error'}<=set(row)<=fields
-               or any(type(item) is not bool for key,item in row.items() if key!='name') for row in rows)):
+               or any((type(item) is not int or not 0<=item<=metrics[key] or (key=='batch_deadline_ms' and item!=5000)) if key in metrics else type(item) is not bool for key,item in row.items() if key!='name') for row in rows)):
         raise RuntimeError('invalid slow-input report')
+    for row in rows:require_batch_proof(row)
     evidence.mkdir(parents=True,exist_ok=True)
     # Never overwrite an earlier real RED or unrelated evidence.
     descriptor=os.open(evidence/'slow-input-controls.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
@@ -62,6 +106,7 @@ def main(sim, binary, evidence):
             json.dump(launch["selection"], config)
         simulator("launch", sim, BUNDLE)
         captured=False
+        interruption_captured=False
         try:
             deadline = time.monotonic() + 50
             revoked = False
@@ -74,6 +119,9 @@ def main(sim, binary, evidence):
                     if (docs/'slow-input-controls.json').exists():
                         capture_slow_controls(docs,evidence);captured=True
                     elif status=='PASS':raise RuntimeError('missing slow-input controls')
+                    if (docs/'interrupted-input-controls.json').exists():
+                        capture_interruption_controls(docs,evidence);interruption_captured=True
+                    elif status=='PASS':raise RuntimeError('missing interrupted-input controls')
                     if status != "PASS":
                         raise RuntimeError(status)
                     break
@@ -92,7 +140,11 @@ def main(sim, binary, evidence):
                                   revoked="cleared", snapshot=str(evidence / "remote.png"))))
         finally:
             try:
-                if not captured and (docs/'slow-input-controls.json').exists():capture_slow_controls(docs,evidence)
+                try:
+                    if not captured and (docs/'slow-input-controls.json').exists():capture_slow_controls(docs,evidence)
+                finally:
+                    if not interruption_captured and (docs/'interrupted-input-controls.json').exists():
+                        capture_interruption_controls(docs,evidence)
             finally:
                 subprocess.run(["xcrun", "simctl", "terminate", sim, BUNDLE], timeout=15, check=False)
 
