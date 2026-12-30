@@ -343,7 +343,10 @@ fn only_validated_removal_returns_explicit_task_denial() {
 async fn discovery_rechecks_reader_and_creator_admissions() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("host");
-    let host = PeerHost::initialize(&data).unwrap();
+    let host = PeerHost::initialize(&data)
+        .unwrap()
+        .with_catalog(&data)
+        .unwrap();
     let creator = PeerHost::initialize(&root.path().join("creator")).unwrap();
     let reader = PeerHost::initialize(&root.path().join("reader")).unwrap();
     host.set_pair(creator.id, true).unwrap();
