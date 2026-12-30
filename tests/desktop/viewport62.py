@@ -8,7 +8,7 @@ import select
 import subprocess
 import sys
 import time
-from viewport62_evidence import readonly, controller, right_endpoint
+from viewport62_evidence import readonly, controller, right_endpoint, grid_pair, scalars
 from views61_evidence import SessionFrames, require, view_ready
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from owned_process import snapshot, stop_owned_process
@@ -64,17 +64,26 @@ def main():
         serial += 1; pending = commands.with_suffix('.pending')
         pending.write_text(json.dumps({'serial': serial, **values})); pending.replace(commands)
         if ack: wait(lambda: read()['command_serial'] == serial, 'own_command_not_executed')
-    def capture(name):
+    def wait_frame(predicate, label):
+        def sample():
+            frame = read()
+            return frame if predicate(frame) else None
+        return wait(sample, label)
+    def capture(name, predicate=lambda frame: True):
         image = root / (name + '.png'); send(capture_image=str(image))
-        wait(lambda: image.exists() and read().get('image_ready'), 'own_window_image_missing')
+        frame = wait_frame(lambda frame: image.exists() and frame.get('image_ready') and predicate(frame),
+                           'own_window_image_missing_or_wrong_endpoint')
         images.append(image)
+        return frame
     def resize(mode):
         send(viewport62=mode)
-        wait(lambda: abs(read()['width'] - (400 if mode == 'narrow' else 820)) < 2,
-             'own_window_resize_not_observed')
-    def actual_grid():
-        actual = info(); geometry = actual['geometry']
-        return state()['grid_dimensions'] == [geometry['columns'], geometry['rows']] and actual
+        return wait_frame(lambda frame: abs(frame['width'] - (400 if mode == 'narrow' else 820)) < 2,
+                          'own_window_resize_not_observed')
+    def wait_grid(predicate, label):
+        def sample():
+            pair = grid_pair(read(), info())
+            return pair if pair is not None and predicate(pair['frame'], pair['info']) else None
+        return wait(sample, label)
     try:
         with (root / 'node.stderr').open('w') as errors:
             node = subprocess.Popen([str(bins / 'khor-node'), 'serve', str(runtime),
@@ -106,53 +115,74 @@ def main():
         wait(lambda: view_ready(state(), 'text'), 'initial_session_not_ready')
         require(read()['pid'] == desktop.pid, 'unowned_window_report')
         send(grid=True)
-        wait(lambda: view_ready(state(), 'vt') and state()['grid_scroll_max_x'] > 0, 'narrow_vt_not_ready')
-        left = read(); capture('readonly-left')
+        left = wait_frame(lambda frame: view_ready(frame['active_session'], 'vt')
+                          and frame['active_session']['grid_scroll_max_x'] > 0
+                          and frame['active_session']['grid_scroll_x'] == 0, 'narrow_left_endpoint_not_ready')
+        left_image = capture('readonly-left', lambda frame: frame['active_session']['grid_scroll_x'] == 0)
         send(grid_scroll_x=-10000)
-        wait(lambda: right_endpoint(read()), 'horizontal_scroll_not_observed')
-        right = read(); first = readonly(left, right, original, info(), horizontal=True)
-        capture('readonly-right')
+        right = wait(lambda: right_endpoint(read()), 'horizontal_right_endpoint_not_observed')
+        first = readonly(left, right, original, info(), horizontal=True)
+        right_image = capture('readonly-right', right_endpoint)
         resize('wide')
-        wait(lambda: state()['grid_scroll_max_x'] == 0, 'wide_viewport_not_fitted')
-        wide = read(); readonly(left, wide, original, info()); capture('readonly-wide')
+        wide = wait_frame(lambda frame: frame['active_session']['grid_scroll_max_x'] == 0
+                          and frame['active_session']['grid_scroll_x'] == 0, 'wide_viewport_not_fitted')
+        readonly(left, wide, original, info()); capture('readonly-wide')
         resize('narrow')
-        wait(lambda: state()['grid_scroll_max_x'] > 0, 'narrow_viewport_not_restored')
-        narrowed = read(); readonly(left, narrowed, original, info())
+        narrowed = wait_frame(lambda frame: frame['active_session']['grid_scroll_max_x'] > 0
+                              and frame['active_session']['grid_scroll_x'] == 0, 'narrow_left_endpoint_not_restored')
+        readonly(left, narrowed, original, info())
         send(grid_scroll_x=-10000)
-        wait(lambda: right_endpoint(read()), 'restored_horizontal_scroll_not_observed')
-        readonly(narrowed, read(), original, info(), horizontal=True); capture('readonly-right-return')
+        returned = wait(lambda: right_endpoint(read()), 'restored_right_endpoint_not_observed')
+        readonly(narrowed, returned, original, info(), horizontal=True)
+        returned_image = capture('readonly-right-return', right_endpoint)
+        endpoints = {name: scalars(frame) for name, frame in (
+            ('left', left), ('left_image', left_image), ('right', right), ('right_image', right_image),
+            ('wide', wide), ('returned_left', narrowed), ('returned_right', returned), ('returned_image', returned_image))}
         (root / 'readonly.json').write_text(json.dumps({**first, 'scalar_checks_passed': True,
-             'viewport_sizes': [400, 820, 400], 'visual_review_required': True,
+             'endpoints': endpoints, 'viewport_sizes': [400, 820, 400], 'visual_review_required': True,
              'review': 'right edge label must be legible in readonly-right and readonly-right-return images'}))
-        # Independent group: normal explicit control, no business input sent.
-        start = read(); send(controller_action='acquire')
-        wait(lambda: state()['raw_control']['held'] and state()['raw_control']['ready'], 'normal_control_not_acquired')
-        narrow_info = wait(lambda: (value := actual_grid()) and value['geometry']['columns'] < original['geometry']['columns'] and value,
-                           'controlled_narrow_geometry_not_confirmed')
-        checks = [controller(start, read(), narrow_info, 'acquired')]
-        held = read(); send(grid=False)
-        checks.append(controller(held, read(), info(), 'blocked-text'))
-        held = read(); send(records=True)
-        checks.append(controller(held, read(), info(), 'blocked-records'))
+        # Each async phase returns the exact frame paired with matching public
+        # geometry/holder state. Never validate a later independent report read.
+        start = returned_image; send(controller_action='acquire')
+        acquired = wait_grid(lambda frame, actual: frame['active_session']['raw_control']['ready']
+                             and actual['held'] and actual['geometry']['columns'] < original['geometry']['columns'],
+                             'controlled_narrow_geometry_not_confirmed')
+        narrow_info = acquired['info']
+        checks = []
+        def check(before, pair, phase):
+            result = controller(before, pair['frame'], pair['info'], phase)
+            result['frame'] = scalars(pair['frame'])
+            result['public_geometry'] = pair['info']['geometry']
+            result['public_held'] = pair['info']['held']
+            checks.append(result)
+        check(start, acquired, 'acquired')
+        held = acquired['frame']; send(grid=False)
+        blocked = wait_grid(lambda frame, actual: actual['held'], 'held_text_check_not_confirmed')
+        check(held, blocked, 'blocked-text')
+        held = blocked['frame']; send(records=True)
+        blocked = wait_grid(lambda frame, actual: actual['held'], 'held_records_check_not_confirmed')
+        check(held, blocked, 'blocked-records')
         resize('wide')
-        wide_info = wait(lambda: (value := actual_grid()) and value['geometry']['columns'] > narrow_info['geometry']['columns'] and value,
-                         'controlled_wide_geometry_not_observed')
-        checks.append(controller(start, read(), wide_info, 'resized')); capture('controlled-wide')
+        widened = wait_grid(lambda frame, actual: actual['held'] and actual['geometry']['columns'] > narrow_info['geometry']['columns'],
+                            'controlled_wide_geometry_not_observed')
+        check(start, widened, 'resized'); capture('controlled-wide')
         resize('narrow')
-        narrow_info = wait(lambda: (value := actual_grid()) and value['geometry']['columns'] < wide_info['geometry']['columns'] and value,
-                           'controlled_narrow_geometry_not_restored')
-        checks.append(controller(start, read(), narrow_info, 'resized'))
+        narrowed_pair = wait_grid(lambda frame, actual: actual['held'] and actual['geometry']['columns'] < widened['info']['geometry']['columns'],
+                                  'controlled_narrow_geometry_not_restored')
+        check(start, narrowed_pair, 'resized')
         send(controller_action='release')
-        wait(lambda: not state()['raw_control']['held'] and not info()['held'], 'normal_control_not_returned')
+        released = wait_grid(lambda frame, actual: not actual['held'], 'normal_control_not_returned')
         send(grid=False)
-        wait(lambda: view_ready(state(), 'text') and state()['input_focused'], 'text_not_reachable_after_release')
-        checks.append(controller(start, read(), info(), 'released-text'))
+        text_frame = wait_frame(lambda frame: view_ready(frame['active_session'], 'text')
+                                and frame['active_session']['input_focused'], 'text_not_reachable_after_release')
+        check(start, {'frame': text_frame, 'info': info()}, 'released-text')
         send(grid=True)
-        wait(lambda: view_ready(state(), 'vt'), 'grid_not_reachable_after_release')
-        checks.append(controller(start, read(), info(), 'released-grid'))
-        after_release = info(); released_view = read(); resize('wide')
-        wait(lambda: read()['width'] > 800, 'released_observer_resize_missing')
-        readonly(released_view, read(), after_release, info())
+        returned_pair = wait_grid(lambda frame, actual: view_ready(frame['active_session'], 'vt') and not actual['held'],
+                                  'grid_not_reachable_after_release')
+        check(start, returned_pair, 'released-grid')
+        resize('wide')
+        wide_released = wait_frame(lambda frame: frame['width'] > 800, 'released_observer_resize_missing')
+        readonly(returned_pair['frame'], wide_released, returned_pair['info'], info())
         (root / 'controller.json').write_text(json.dumps({'scalar_checks_passed': True, 'checks': checks,
                                                         'business_input_sent': False}))
         send(ack=False, browser_action='close_workspace')

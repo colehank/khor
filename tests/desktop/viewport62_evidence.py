@@ -1,4 +1,5 @@
 """Scalar checks for two separate normal native-window groups."""
+import math
 from views61_evidence import require
 
 
@@ -23,7 +24,7 @@ def readonly(before, after, initial_info, current_info, horizontal=False):
             and a['grid_dimensions'] == b['grid_dimensions'], 'observer_changed_terminal_geometry_or_epoch')
     if horizontal:
         require(b['grid_scroll_max_x'] > 0 and b['grid_scroll_x'] < a['grid_scroll_x']
-                and -b['grid_scroll_x'] <= b['grid_scroll_max_x'] + 1, 'rightward_scroll_not_observed')
+                and b['grid_scroll_x'] == -b['grid_scroll_max_x'], 'rightward_scroll_not_observed')
     return {'same_window_pty': True, 'observer_geometry_unchanged': True,
             'horizontal_scroll_observed': horizontal}
 
@@ -52,5 +53,24 @@ def controller(before, after, info, phase):
 
 
 def right_endpoint(frame):
-    # Extracted original polling predicate, before the endpoint fix.
-    return frame if frame['active_session']['grid_scroll_x'] < -10 else None
+    value = frame['active_session']
+    offset, extent = value['grid_scroll_x'], value['grid_scroll_max_x']
+    return frame if (math.isfinite(offset) and math.isfinite(extent) and extent > 0
+                     and -extent <= offset < 0 and offset == -extent) else None
+
+
+def grid_pair(frame, info):
+    value = frame['active_session']
+    geometry = info['geometry']
+    if (value['grid_open'] and value['grid_loading'] is False
+            and value['grid_dimensions'] == [geometry['columns'], geometry['rows']]
+            and value['raw_control']['held'] is info['held']):
+        return {'frame': frame, 'info': info}
+    return None
+
+
+def scalars(frame):
+    value = frame['active_session']
+    return {'width': frame['width'], 'serial': frame['command_serial'],
+            'geometry': value['grid_dimensions'], 'x': value['grid_scroll_x'],
+            'max_x': value['grid_scroll_max_x'], 'held': value['raw_control']['held']}

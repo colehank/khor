@@ -3,7 +3,7 @@ import ast
 import copy
 from pathlib import Path
 import unittest
-from viewport62_evidence import readonly, controller, right_endpoint
+from viewport62_evidence import readonly, controller, right_endpoint, grid_pair
 
 
 class Evidence(unittest.TestCase):
@@ -28,6 +28,22 @@ class Evidence(unittest.TestCase):
         partial['active_session']['grid_scroll_x'] = -48
         with self.assertRaises(RuntimeError):
             readonly(self.before, partial, self.info, self.info, True)
+    def test_controller_pair_keeps_the_exact_matching_frame(self):
+        matched = grid_pair(self.after, self.info)
+        self.assertIs(matched['frame'], self.after)
+        self.assertIs(matched['info'], self.info)
+        for altered in ({**self.info, 'held': True},
+                        {**self.info, 'geometry': {'columns': 40, 'rows': 12}}):
+            self.assertIsNone(grid_pair(self.after, altered))
+        loading = copy.deepcopy(self.after)
+        loading['active_session']['grid_loading'] = True
+        self.assertIsNone(grid_pair(loading, self.info))
+    def test_near_endpoint_and_nonfinite_are_not_exact_endpoints(self):
+        for offset in (-279, -279.5, float('nan'), float('-inf')):
+            frame = copy.deepcopy(self.after)
+            frame['active_session']['grid_scroll_x'] = offset
+            with self.subTest(offset=offset):
+                self.assertIsNone(right_endpoint(frame))
     def test_normal_readonly_scroll(self):
         self.assertTrue(readonly(self.before, self.after, self.info, self.info, True)['horizontal_scroll_observed'])
     def test_no_actual_scroll_or_extent_cannot_pass(self):

@@ -73,5 +73,27 @@ The private root must not already exist. Run in an unlocked interactive macOS
 session; the fixture does not change privacy permissions or force activation.
 Keep raw private Runtime/reports local; public summaries contain only bounded
 scalar conclusions, with no IDs, content digests or paths. The native build and
-real groups are not run on the source machine; eight pure controls and source
+real groups are not run on the source machine; twelve pure controls and source
 format/diff checks do not establish native success.
+
+## Captured-frame correction
+
+The first native run (`vpa62`) failed at the original rightward-scroll check,
+after only the left image. Its retained final report was width 400, serial 3,
+offset -278 and extent 278, geometry 80×24. This does not establish what exact
+frame the failed check saw. Source review confirms the old polling predicate
+accepted any offset below -10, including the requested -10000 before layout
+clamped it, and then discarded that frame and independently reread the report.
+The extracted original predicate's pure RED also accepted the unclamped value
+and a partial -48 scroll. Neither is a valid right endpoint.
+
+The corrected poll returns the exact report object only when its finite offset
+is **equal to negative extent**, strictly within the positive range. Validation
+and saved endpoint scalars use that returned frame, not a later report read.
+The left endpoint, wide fit and restored left endpoint are similarly captured
+from their actual accepted frames. Image-completion endpoint frames are stored
+separately; images remain the independent glyph gate. Controller resize phases
+likewise return one exact report frame paired with matching public terminal
+geometry/holder state, and save its scalars. The same 20-second polling deadline
+is retained; this is frame convergence, not an extra scroll/input/retry. The
+original native failure is retained and is not claimed as a product failure.
