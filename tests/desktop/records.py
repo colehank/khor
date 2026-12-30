@@ -6,7 +6,7 @@ when requesting its later image. No global input or desktop screenshot is used.
 """
 import json,os,plistlib,signal,socket,struct,subprocess,sys,time
 from pathlib import Path
-from records_reassociation import reassociate, manual_refresh_retained
+from records_reassociation import reassociate, manual_refresh_retained, confirmed_cold_wait, first_association
 bins,source,root=map(lambda value:Path(value).resolve(),sys.argv[1:]);root.mkdir(mode=0o700);os.umask(0o077)
 (root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;owned=[];windows=[];serial=0;passed=False;observation_specs=[]
 minimal={'HOME':str(root/'home'),'TMPDIR':str(root/'tmp'),'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8'}
@@ -70,8 +70,9 @@ try:
         wait(lambda:history.exists() and len(history.read_text().splitlines())==2)
         spec={'native_id':sid,'program':str(adapter),'args':['--adapter'],'home':str(home)}
         observation_specs.append(spec.copy())
-        assert call(endpoint,{'CliObservationConfigure':{**scope,'request':request,'expected':None,'spec':spec}})['ok']
-        wait(lambda:(r:=call(endpoint,{'CliObservationReceipt':{**scope,'request':request}}))['ok'] and r['value']['state']=='configured')
+        if index == 0:
+            assert call(endpoint,{'CliObservationConfigure':{**scope,'request':request,'expected':None,'spec':spec}})['ok']
+            wait(lambda:(r:=call(endpoint,{'CliObservationReceipt':{**scope,'request':request}}))['ok'] and r['value']['state']=='configured')
     for name,size,index in [('other','820x600',1),('wide','820x600',0),('narrow','400x500',0)]:
         session,scope=owned[index];window={'report':root/(name+'.json'),'commands':root/(name+'-commands.json'),'image':root/(name+'.png')};windows.append(window)
         subprocess.run(['open','-n','-o',str(root/(name+'.stdout')),'--stderr',str(root/(name+'.stderr')),'--env','HOME='+str(root/'home'),str(bundle),'--args','--node-data',str(runtime),'--session',session['id'],'--session-generation',session['generation'],'--acceptance-report',str(window['report']),'--acceptance-commands',str(window['commands']),'--window-size',size,'--appearance',('dark' if name=='narrow' else 'light')],check=True,timeout=20)
@@ -80,6 +81,18 @@ try:
         wait(lambda:not state(window)['pending'] and state(window)['input_bytes']==0)
         command(window,text='保留原终端草稿',focus=True)
         command(window,records=True)
+        if index == 1:
+            # The existing independent window first enters the real never-configured
+            # page. An early UI snapshot cannot satisfy a completed Info witness.
+            cold = wait(lambda:(observed:=report(window)) and confirmed_cold_wait(observed.get('active_session')) and observed)
+            request='records-'+str(index);spec=observation_specs[index]
+            assert call(endpoint,{'CliObservationConfigure':{**scope,'request':request,'expected':None,'spec':spec}})['ok']
+            configured = wait(lambda:(r:=call(endpoint,{'CliObservationReceipt':{**scope,'request':request}}))['ok'] and r['value']['state']=='configured' and r)
+            binding=configured['value']['binding']
+            first = wait(lambda:(observed:=report(window)) and observed.get('active_session',{}).get('source')==binding['id']
+                         and observed['active_session'].get('stream_confirmed') and observed['active_session'].get('visible') and observed)
+            cold_result=first_association(cold,first,binding)
+            (root/'cold-first-association.json').write_text(json.dumps(cold_result))
         wait(lambda:state(window).get('profile')=='cli-records' and state(window)['visible'] and state(window)['output_bytes']>0)
         assert state(window)['input_bytes']==len('保留原终端草稿'.encode())
         command(window,capture_image=str(window['image']));wait(lambda:window['image'].exists())
@@ -154,4 +167,4 @@ finally:
     if errors:raise RuntimeError('owned native window cleanup failed') from errors[0]
 for image in [window['image'] for window in windows]:
     subprocess.run([str(bins/'khor-desktop'),'--verify-image',str(image)],check=True,timeout=10,capture_output=True)
-if passed:print(json.dumps({'passed':True,'windows':3,'profiles':2,'readonly_scope_isolation':True,'draft_preserved':True,'transient_recovery':True,'withdraw_clears_only_records':True,'original_pty_input_once':True,'execution_replacement_clears_draft':True,'images_decoded_after_cleanup':3,'normal_reassociation_observed':reassociation['passed'],'actual_manual_refresh_body_retained':True}))
+if passed:print(json.dumps({'passed':True,'windows':3,'profiles':2,'readonly_scope_isolation':True,'draft_preserved':True,'transient_recovery':True,'withdraw_clears_only_records':True,'original_pty_input_once':True,'execution_replacement_clears_draft':True,'images_decoded_after_cleanup':3,'normal_reassociation_observed':reassociation['passed'],'actual_manual_refresh_body_retained':True,'cold_first_association_observed':cold_result['passed']}))

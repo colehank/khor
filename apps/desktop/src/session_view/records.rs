@@ -97,6 +97,8 @@ pub(super) struct RecordsView {
     manual_refresh: Option<serde_json::Value>,
     #[cfg(feature = "qa")]
     replacement_commit: Option<serde_json::Value>,
+    #[cfg(feature = "qa")]
+    cold_wait_confirmations: u64,
 }
 impl RecordsView {
     pub(super) fn new(
@@ -126,6 +128,8 @@ impl RecordsView {
             manual_refresh: None,
             #[cfg(feature = "qa")]
             replacement_commit: None,
+            #[cfg(feature = "qa")]
+            cold_wait_confirmations: 0,
         }
     }
     fn suspend(&mut self) {
@@ -298,12 +302,18 @@ impl RecordsView {
                                 this.handle.is_some() || this.stream.is_some(), this.blocked,
                             ) {
                                 this.revoke(cx);
-                            } else if this.notice != "尚未确认记录来源" {
-                                // A normal Shell may never have had a CLI observation.
-                                // Keep the original active confirmation loop, not a
-                                // revoked state, until an owner first associates one.
-                                this.notice = "尚未确认记录来源";
-                                cx.notify();
+                            } else {
+                                // Only an actual successful Info(None), consumed
+                                // by this active epoch, can produce this QA witness.
+                                #[cfg(feature = "qa")]
+                                { this.cold_wait_confirmations = this.cold_wait_confirmations.saturating_add(1); }
+                                if this.notice != "尚未确认记录来源" {
+                                    // A normal Shell may never have had a CLI observation.
+                                    // Keep the original active confirmation loop, not a
+                                    // revoked state, until an owner first associates one.
+                                    this.notice = "尚未确认记录来源";
+                                    cx.notify();
+                                }
                             }
                         }
                         Ok(Some(fetched)) => {
@@ -461,6 +471,10 @@ impl RecordsView {
         serde_json::json!({"profile":"cli-records","source":self.handle.as_ref().map(|handle|handle.binding().id.clone()),
             "native_id":self.handle.as_ref().map(|handle|handle.binding().native_id.clone()),
             "reloading":self.reloading,
+            "source_seen":self.source_seen,"blocked":self.blocked,
+            "records_active":self.active.load(Ordering::Acquire),
+            "cold_wait_confirmations":self.cold_wait_confirmations,
+            "waiting_for_first_source":self.notice == "尚未确认记录来源" && !self.source_seen,
             "manual_refresh":self.manual_refresh,
             "replacement_commit":self.replacement_commit,
             "fixture_profile0":fixture("PROFILE0"),"fixture_profile1":fixture("PROFILE1"),

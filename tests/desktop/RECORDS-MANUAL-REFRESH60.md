@@ -74,3 +74,38 @@ revocation still immediately retires/clears. No source configuration, grant,
 terminal input or product deadline is changed. The separate inner-reply
 reassociation failure remains outside this manual commit and must not be
 reported as fixed by a passing manual stage.
+
+
+## Real cold page and first normal owner association
+
+The additive cold case reuses the existing `other` window and its original
+Session/profile. Only that profile's original first Configure is deferred:
+its real Shell and synthetic history already exist, but no observation has
+been configured when the normal records toggle is selected. The other two
+windows, manual-refresh stage, normal replacement, explicit withdrawal and
+original-PTY checks remain, with no added window or lowered criterion.
+
+Before the one normal Configure, the same real records page must report
+`cold_wait_confirmations > 0`, `records_active=true`, `source_seen=false`,
+`blocked=false`, the actual first-source waiting notice, no source, no visible
+body and not retired. The QA-only counter
+increments ONLY when a successful public Info(None) result has been consumed
+by the same active UI epoch's cold branch. The initial blank snapshot has zero
+and cannot pass. No sleep, fake result or direct metadata edit creates this
+premise. The normal toggle is available for non-native Runtime Sessions before
+an observation exists; raw control is not held in this fixture.
+
+The owner then submits that profile's original Configure once with expected
+None and unchanged authorized synthetic spec. Only its same request's Receipt
+is queried. Without a second toggle, manual refresh or new window, the page
+must automatically display the first confirmed binding and fixed profile-1
+marker. Window PID, Session generation, original Host/Shell and terminal draft
+must remain identical. `cold-first-association.json` retains only positive
+outcomes and the actual completed-Info observation count, not identities/text.
+A retired or blocked page cannot stand in for this cold waiting state.
+
+Use the SAME native command above with a newly rebuilt matching `qa` desktop
+and fresh root. No new feature, provider ABI or separate driver is introduced.
+Pure `test_records_reassociation.py` adds early-snapshot rejection, cold versus
+withdrawn distinction, original-window/process/draft pins and first configured
+body requirements. Source-only controls do not claim the native cold case passed.

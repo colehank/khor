@@ -4,7 +4,7 @@ import unittest
 import json
 from pathlib import Path
 import tempfile
-from records_reassociation import Retention, EvidenceError, reassociate, manual_refresh_retained
+from records_reassociation import Retention, EvidenceError, reassociate, manual_refresh_retained, confirmed_cold_wait, first_association
 
 
 def rows():
@@ -146,6 +146,55 @@ class ManualRefreshTests(unittest.TestCase):
         for change in [dict(same_focus=False),dict(same_scroll=False),dict(after_fixture=False),dict(reloading=False)]:
             with self.subTest(change=change),self.assertRaises(EvidenceError):
                 manual_refresh_retained(dict(self.observation(),**change),7)
+
+
+class ColdFirstAssociationTests(unittest.TestCase):
+    def cold(self):
+        return dict(pid=123,active_session=dict(profile='cli-records',source=None,source_seen=False,
+            records_active=True,blocked=False,retired=False,visible=False,output_bytes=0,
+            stream_confirmed=False,reloading=False,cold_wait_confirmations=1,waiting_for_first_source=True,
+            session='original-session',generation='original',host_pid=201,shell_pid=301,input_bytes=21))
+
+    def ready(self):
+        value=self.cold()
+        value['active_session'].update(source='fresh',source_seen=True,visible=True,output_bytes=100,
+            stream_confirmed=True,fixture_profile1=True,native_id='same-native')
+        return value
+
+    def binding(self):return dict(id='fresh',generation='original',native_id='same-native')
+
+    def test_completed_cold_info_then_normal_first_binding_on_same_window(self):
+        self.assertTrue(confirmed_cold_wait(self.cold()['active_session']))
+        result=first_association(self.cold(),self.ready(),self.binding())
+        self.assertTrue(result['passed']);self.assertEqual(result['configuration_requests'],1)
+
+    def test_early_snapshot_without_actual_info_result_does_not_pass(self):
+        for counter in [0,None,True,-1]:
+            value=self.cold();value['active_session']['cold_wait_confirmations']=counter
+            self.assertFalse(confirmed_cold_wait(value['active_session']))
+            with self.assertRaises(EvidenceError):first_association(value,self.ready(),self.binding())
+
+    def test_retired_blocked_inactive_or_known_source_is_not_cold_waiting(self):
+        for change in [dict(retired=True),dict(blocked=True),dict(records_active=False),
+                       dict(source_seen=True),dict(reloading=True),dict(source='old'),dict(visible=True),dict(waiting_for_first_source=False)]:
+            value=self.cold()['active_session'];value.update(change)
+            with self.subTest(change=change):self.assertFalse(confirmed_cold_wait(value))
+
+    def test_new_window_session_process_or_draft_cannot_stand_in_for_first_configuration(self):
+        for change in [dict(session='different'),dict(generation='different'),dict(host_pid=999),
+                       dict(shell_pid=999),dict(input_bytes=0),dict(source='different'),dict(fixture_profile1=False)]:
+            value=self.ready();value['active_session'].update(change)
+            with self.subTest(change=change),self.assertRaises(EvidenceError):
+                first_association(self.cold(),value,self.binding())
+        value=self.ready();value['pid']=999
+        with self.assertRaises(EvidenceError):first_association(self.cold(),value,self.binding())
+
+    def test_unconfirmed_config_or_missing_marker_cannot_pass(self):
+        for change in [dict(stream_confirmed=False),dict(visible=False),dict(retired=True),
+                       dict(blocked=True),dict(source_seen=False),dict(output_bytes=0)]:
+            value=self.ready();value['active_session'].update(change)
+            with self.subTest(change=change),self.assertRaises(EvidenceError):
+                first_association(self.cold(),value,self.binding())
 
 
 if __name__=='__main__':unittest.main()

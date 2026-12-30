@@ -174,3 +174,36 @@ def manual_refresh_retained(observation, serial):
     require(observation.get('same_scroll') is True and observation.get('same_focus') is True,
             'manual_refresh_changed_scroll_or_focus')
     require(observation.get('reloading') is True, 'manual_refresh_did_not_start_replacement')
+
+
+def confirmed_cold_wait(value):
+    return (isinstance(value, dict) and value.get('profile') == 'cli-records'
+            and value.get('source') is None and value.get('source_seen') is False
+            and value.get('records_active') is True and value.get('blocked') is False
+            and value.get('waiting_for_first_source') is True
+            and value.get('retired') is False and value.get('visible') is False
+            and value.get('output_bytes') == 0 and value.get('stream_confirmed') is False
+            and value.get('reloading') is False
+            and type(value.get('cold_wait_confirmations')) is int
+            and value['cold_wait_confirmations'] > 0)
+
+
+def first_association(before, after, binding):
+    old, fresh = before['active_session'], after['active_session']
+    require(confirmed_cold_wait(old), 'completed_cold_info_wait_not_observed')
+    require(type(before.get('pid')) is int and before['pid'] == after.get('pid'), 'cold_window_replaced')
+    require(all(old.get(key) is not None and fresh.get(key) == old[key]
+                for key in ('session','generation','host_pid','shell_pid','input_bytes')),
+            'first_association_changed_original_session_or_draft')
+    require(binding.get('generation') == old['generation'] and binding.get('native_id') == fresh.get('native_id')
+            and isinstance(binding.get('id'), str) and fresh.get('source') == binding['id'],
+            'first_association_did_not_use_confirmed_binding')
+    require(fresh.get('profile') == 'cli-records' and fresh.get('visible') is True
+            and fresh.get('retired') is False and fresh.get('blocked') is False
+            and fresh.get('records_active') is True and fresh.get('source_seen') is True
+            and fresh.get('stream_confirmed') is True and fresh.get('fixture_profile1') is True
+            and type(fresh.get('output_bytes')) is int and fresh['output_bytes'] > 0,
+            'first_configuration_not_automatically_displayed')
+    return dict(passed=True, completed_info_none_observations=old['cold_wait_confirmations'],
+                configuration_requests=1, same_window_and_original_session=True,
+                same_host_shell_and_draft=True, first_configured_body_displayed=True)
