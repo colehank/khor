@@ -1,0 +1,37 @@
+# P4.4 offline browser-component lifecycle
+
+Base9274df686. This is UI component coverage, not QUIC/Relay, authorization,
+real network recovery, real user input or pixel/scroll-position evidence.
+The existing model/pipe tests already cover original URL/exit/ticket retention,
+old events after deadline/revocation, explicit-only Retry and bounded cleanup.
+The native controller additionally needs stopped initialization and duplicate-stop
+coverage: transportLost originally cleared expected navigation but did not retire
+its ticket, so later initialization could call the same load() again.
+
+Build only in the executor's existing isolated macOS SDK environment, with a
+fresh owned0700 PROBE_LAB. Keep the currently frozen production binaries separate.
+
+```sh
+python3 -BS tests/browser/build_probe.py --root "$PROBE_LAB" --entry component
+"$PROBE" before-start "$PROBE_LAB"
+"$PROBE" repeat-stop "$PROBE_LAB"
+"$PROBE" after-close "$PROBE_LAB"
+```
+
+Expected original REDs: retired_initialization_started_a_load;
+stop_report_was_not_once. Expected negative PASS: after-close. The actual
+BrowserViewController is linked, not a duplicate test model. The probe never
+mounts a window or runs a page: on .loading it exits synchronously from the event
+callback **before** production WKWebView.load is invoked, including the RED.
+The fixed loopback URL is never contacted. Inputs are only fixed case and this
+owned private rules directory; output contains only reviewed labels/booleans.
+No default store, system proxy, user browser, external host or device is accessed.
+
+The GREEN must make original-ticket stop idempotent and refuse every later load
+for that ticket, including content-rule completion. Only the existing explicit,
+validated navigate/reconnect with a different ticket may re-enable navigation.
+Do not turn the normal soft loading notice into an invented hard timeout. Keep
+all existing original deadlines, native callback identity checks and no replay.
+The independent retry_view fixture remains required for actual retained WebView
+and document/viewport evidence; these offline controls do not claim that result.
+No local SDK/Rust compilation or external execution is performed on MacLab.
