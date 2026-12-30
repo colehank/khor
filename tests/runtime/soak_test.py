@@ -1,16 +1,17 @@
 """Pure controls only; never starts a runtime, PTY or sampler thread."""
-from copy import deepcopy
 import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
 from unittest.mock import patch
 import soak
 
 
 def counts():
-    return dict(input_attempts=0, confirmed_inputs=0, discarded_input_replies=0,
-                successful_reads=0, read_attempts=0)
+    return dict(input_attempts=0, confirmed_inputs=0, successful_reads=0, read_attempts=0)
 
 
 class SoakControls(unittest.TestCase):
@@ -33,8 +34,13 @@ class SoakControls(unittest.TestCase):
         self.assertEqual(result[0]['cpu_ticks_delta'], 20)
         self.assertIsNone(result[1]['pss_slope_kib_per_second'])
         self.assertEqual(result[1]['cpu_ticks_delta'], 0)
+        rows[0]['window'] = 1
+        rows[1]['window'] = 2
+        separate = soak.trend(rows)
+        self.assertEqual(len(separate), 4)
+        self.assertTrue(all(v['pss_slope_kib_per_second'] is None for v in separate))
 
-    def test_discarded_reply_is_reconciled_by_receipt_only_and_eight_reads(self):
+    def test_normal_pending_result_uses_only_original_receipt_and_eight_reads(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'effects.log'
             session = dict(id='original', generation='epoch', shell_pid=42)
@@ -48,10 +54,9 @@ class SoakControls(unittest.TestCase):
                 nonlocal digest
                 calls.append(next(iter(action)))
                 if 'Input' in action:
-                    self.assertTrue(kwargs['discard'])
                     digest = hashlib.sha256(bytes(action['Input']['bytes'])).hexdigest()
                     path.write_text('1 42\n')
-                    return
+                    return dict(ok=False, value=dict(operation='input', state='unknown', request='1', reconcile=dict(Receipt=dict(session='original', generation='epoch', request='1'))))
                 if 'Receipt' in action:
                     return dict(ok=True, value=dict(generation='epoch', digest=digest, state='delivered'))
                 read = calls.count('Read')
@@ -60,12 +65,50 @@ class SoakControls(unittest.TestCase):
                 return dict(ok=True, value=dict(start=start, next=start + len(body), bytes=list(body), gap=False, exited=False))
             totals = counts()
             with patch('soak.wire', side_effect=wire):
-                cursor, result = soak.cycle(Lab(), session, 1, True, path, 0, totals)
+                cursor, result = soak.cycle(Lab(), session, 1, path, 0, totals)
             self.assertEqual(calls, ['Input', 'Receipt'] + ['Read'] * 8)
             self.assertEqual(totals['input_attempts'], 1)
             self.assertEqual(totals['confirmed_inputs'], 1)
             self.assertEqual(result['reads'], 8)
             self.assertEqual(cursor, len(b'SOAK 1 42\r\n'))
+
+    def test_restart_is_normal_lifecycle_with_same_scope_receipt_and_no_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'sessions' / 'original').mkdir(parents=True)
+            session = dict(id='original', generation='epoch', host_pid=40, shell_pid=42)
+            owner = Mock()
+            replacement = SimpleNamespace(pid=20)
+            sampler = SimpleNamespace(lock=threading.Lock(), set_role=Mock())
+            current = {'pid': 10}
+            def ready():
+                current['pid'] = 20
+            receipt = dict(generation='epoch', state='delivered', digest=hashlib.sha256(soak.command(1).encode()).hexdigest())
+            calls = []
+            def call(action):
+                calls.append(action)
+                return dict(session=session) if 'History' in action else receipt
+            lab = SimpleNamespace(root=root, endpoint=lambda: dict(current), start=Mock(return_value=replacement),
+                ready=ready, call=call, target=lambda s, **kw: dict(session=s['id'], generation=s['generation'], **kw))
+            result, row = soak.restart_node(lab, sampler, owner, session, 1, Path('/owned/node-v2'))
+            owner.terminate.assert_called_once()
+            owner.kill.assert_not_called()
+            self.assertEqual(result.pid, 20)
+            self.assertEqual([next(iter(v)) for v in calls], ['History', 'Receipt'])
+            self.assertEqual(row['old_node_pid'], 10)
+            sampler.set_role.assert_called_once_with('node', 20)
+
+    def test_sampler_does_not_adopt_a_reused_owned_pid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sampler = soak.Sampler(Path(directory), 5)
+            sampler.roles = {'node': (10, 'original-start')}
+            sampler.published = 0
+            with patch('soak.identity', return_value='replacement-start'), patch('soak.metrics') as metrics:
+                sampler.sample()
+            metrics.assert_not_called()
+            self.assertEqual(len(sampler.failures), 1)
+            self.assertNotIn('metrics', sampler.rows[0])
+            self.assertEqual(sampler.rows[0]['error'], 'owned_metrics_unavailable')
 
     def test_unknown_initial_transport_is_not_replayed(self):
         class Lab:
@@ -78,7 +121,7 @@ class SoakControls(unittest.TestCase):
             raise TimeoutError('controlled')
         totals = counts()
         with patch('soak.wire', side_effect=failed), self.assertRaises(TimeoutError):
-            soak.cycle(Lab(), dict(shell_pid=42), 1, False, Path('unused'), 0, totals)
+            soak.cycle(Lab(), dict(shell_pid=42), 1, Path('unused'), 0, totals)
         self.assertEqual(len(calls), 1)
         self.assertIn('Input', calls[0])
         self.assertEqual(totals['input_attempts'], 1)
