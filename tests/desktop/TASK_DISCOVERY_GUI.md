@@ -138,3 +138,11 @@ negative controls reject missing/false proof fields, pending operations and
 wrong phases; Rust model tests distinguish explicit refusal from timeout and
 check expiry/reset of the proof observation. These checks are not substitutes
 for running the real services and window.
+
+The desktop now uses the same Task transport through a restricted `read_task`
+observation entry point. Only explicit application `denied` replies with the
+expected `NotVisible` shape establish denial. HTTP503/HTTP errors, transport
+timeout, malformed JSON, malformed denial and request mismatch remain unknown.
+The historical `task` client method keeps its original behavior. The existing
+Host receipt-exchange test covers these real authenticated HTTP exchanges,
+including a delayed response crossing the unchanged request deadline.

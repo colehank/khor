@@ -33,11 +33,21 @@ async fn receipt_exchange_preserves_http_errors_and_checks_response_correlation(
             })
             .unwrap()
         };
-        for (status, body) in [
-            (StatusCode::FORBIDDEN, vec![]),
-            (StatusCode::FORBIDDEN, vec![]),
-            (StatusCode::OK, denied(Some("wrong-request".into()))),
-            (StatusCode::OK, denied(None)),
+        for (status, body, slow) in [
+            (StatusCode::FORBIDDEN, vec![], false),
+            (StatusCode::FORBIDDEN, vec![], false),
+            (StatusCode::OK, denied(Some("wrong-request".into())), false),
+            (StatusCode::OK, denied(None), false),
+            (StatusCode::SERVICE_UNAVAILABLE, denied(None), false),
+            (StatusCode::OK, b"{".to_vec(), false),
+            (
+                StatusCode::OK,
+                br#"{"state":"denied","request":null,"value":null,"error":null}"#.to_vec(),
+                false,
+            ),
+            (StatusCode::OK, denied(Some("wrong-request".into())), false),
+            (StatusCode::OK, denied(None), false),
+            (StatusCode::OK, denied(None), true),
         ] {
             let (send, recv) = connection.accept_bi().await.unwrap();
             let service = service_fn(move |request: Request<Incoming>| {
@@ -48,14 +58,19 @@ async fn receipt_exchange_preserves_http_errors_and_checks_response_correlation(
                         .collect()
                         .await
                         .unwrap();
+                    if slow {
+                        tokio::time::sleep(REQUEST + Duration::from_millis(100)).await;
+                    }
                     Ok::<_, Infallible>(response(status, body))
                 }
             });
-            hyper::server::conn::http1::Builder::new()
+            let served = hyper::server::conn::http1::Builder::new()
                 .keep_alive(false)
                 .serve_connection(TokioIo::new(QuicIo { recv, send }), service)
-                .await
-                .unwrap();
+                .await;
+            if !slow {
+                served.unwrap();
+            }
         }
         finish.await.unwrap();
     });
@@ -79,6 +94,31 @@ async fn receipt_exchange_preserves_http_errors_and_checks_response_correlation(
     let application = client.task_reply(&TaskAction::Info).await.unwrap();
     assert_eq!(application.state, "denied");
     assert_eq!(application.error, Some(durable::Error::NotVisible));
+    for _ in 0..4 {
+        let reply = client.read_task(&TaskAction::Info).await;
+        assert_eq!(
+            reply.state, "unknown",
+            "HTTP503, malformed and mismatched replies are not authorization refusals"
+        );
+    }
+    assert_eq!(client.read_task(&TaskAction::Info).await.state, "denied");
+    assert_eq!(
+        client.read_task(&TaskAction::Info).await.state,
+        "unknown",
+        "exchange deadline is not a refusal"
+    );
+    // A mutation is rejected locally, without consuming a server exchange.
+    assert_eq!(
+        client
+            .read_task(&TaskAction::Submit {
+                store: "store".into(),
+                request: "not-read-api".into(),
+                definition: Definition::default()
+            })
+            .await
+            .state,
+        "unknown"
+    );
     done.send(()).unwrap();
     server.await.unwrap();
     drop(client);

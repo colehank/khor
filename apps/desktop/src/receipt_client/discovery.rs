@@ -163,14 +163,14 @@ impl Settings {
     ) -> Result<Vec<TaskRef>, Failure> {
         self.open_channel(channel, deadline).await?;
         let client = &channel.as_ref().ok_or(Failure::Unavailable)?.client;
-        let info = client.task(&TaskAction::Info).await;
+        let info = client.read_task(&TaskAction::Info).await;
         confirmed(&info)?;
         let value = info.value.ok_or(Failure::Invalid)?;
         let generation = negotiated_store(&value, &self.target())?;
         let node = self.target();
         self.check_within(deadline).await?;
         let reply = client
-            .task(&TaskAction::Discover {
+            .read_task(&TaskAction::Discover {
                 after: after.clone(),
             })
             .await;

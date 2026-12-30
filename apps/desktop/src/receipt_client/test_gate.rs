@@ -119,7 +119,7 @@ impl ReadGate {
             // test RPC bypasses only the local work queue, not server admission.
             let reply = channel
                 .client
-                .task(&context_action(&binding.task, true))
+                .read_task(&context_action(&binding.task, true))
                 .await;
             let context = read_context(reply, &binding.task, true)?;
             settings.check_within(deadline).await?;

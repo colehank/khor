@@ -605,6 +605,34 @@ impl RoutingClient {
         }
         Ok(reply)
     }
+    /// Strict read-only observation: only a validated application reply can
+    /// establish a refusal. HTTP/transport/decoding failures stay unknown.
+    /// The existing `task` method preserves its historical CLI presentation.
+    pub async fn read_task(&self, action: &TaskAction) -> TaskReply {
+        if !matches!(
+            action,
+            TaskAction::Info
+                | TaskAction::Discover { .. }
+                | TaskAction::Context { .. }
+                | TaskAction::Inspect { .. }
+                | TaskAction::Activity { .. }
+                | TaskAction::Run { .. }
+                | TaskAction::Body { .. }
+                | TaskAction::BodyCheck { .. }
+        ) {
+            return TaskReply::unknown(action.request());
+        }
+        match self.task_reply(action).await {
+            Ok(reply)
+                if reply.state != "denied"
+                    || (reply.value.is_none()
+                        && reply.error == Some(durable::Error::NotVisible)) =>
+            {
+                reply
+            }
+            _ => TaskReply::unknown(action.request()),
+        }
+    }
     /// One send; uncertainty preserves the original caller request number. No business retry.
     pub async fn task(&self, action: &TaskAction) -> TaskReply {
         if action.requires_review()

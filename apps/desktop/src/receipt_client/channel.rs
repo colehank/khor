@@ -60,8 +60,11 @@ impl Settings {
             {
                 *supported
             } else {
-                let supported =
-                    supports(client.task(&TaskAction::Info).await, task, "task_context")?;
+                let supported = supports(
+                    client.read_task(&TaskAction::Info).await,
+                    task,
+                    "task_context",
+                )?;
                 self.check_within(deadline).await?;
                 connection.context = Some((task.store.clone(), supported));
                 supported
@@ -77,7 +80,7 @@ impl Settings {
                 *enabled
             } else {
                 let enabled = supports(
-                    client.task(&TaskAction::Info).await,
+                    client.read_task(&TaskAction::Info).await,
                     &locator.task,
                     "task_activity",
                 )?;
@@ -132,7 +135,7 @@ impl Settings {
         let action = context_action(task, supported);
         let sent = Instant::now();
         let mut evidence = trace::Span::start("progress-context");
-        let reply = connection.client.task(&action).await;
+        let reply = connection.client.read_task(&action).await;
         let outcome = trace::reply("progress-context", &reply);
         evidence.end(outcome);
         let context = read_context(reply, task, supported)?;
@@ -161,7 +164,7 @@ impl Settings {
             TaskAction::Run { task, run }
         };
         let sent = Instant::now();
-        let reply = client.task(&action).await;
+        let reply = client.read_task(&action).await;
         confirmed(&reply)?;
         self.check_within(deadline).await?;
         let value = reply.value.ok_or(Failure::Invalid)?;
@@ -204,7 +207,7 @@ impl Settings {
         let check = async {
             let sent = Instant::now();
             let reply = client
-                .task(&TaskAction::BodyCheck {
+                .read_task(&TaskAction::BodyCheck {
                     reference: artifact.reference.clone(),
                 })
                 .await;
@@ -239,12 +242,12 @@ impl Settings {
         // Keep the existing Body wire shape intact. Never send a new
         // operation to an authority without explicit support in Info.
         let current = supports_checks(
-            client.task(&TaskAction::Info).await,
+            client.read_task(&TaskAction::Info).await,
             &artifact.reference.task,
         )?;
         self.check_within(deadline).await?;
         let response = client
-            .task(&TaskAction::Body {
+            .read_task(&TaskAction::Body {
                 reference: artifact.reference.clone(),
             })
             .await;
