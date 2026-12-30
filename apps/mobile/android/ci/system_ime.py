@@ -151,7 +151,7 @@ def automation_target(row, request, *, emit=True):
                 'virtual-keys-missing', 'key-description-unsupported', 'key-disabled-or-invisible',
                 'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed',
                 'editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
-                'editor-node-ambiguous', 'editor-node-disabled-or-invisible',
+                'editor-node-ambiguous', 'editor-node-disabled-or-invisible', 'editor-instance-changed', 'editor-initial-phase-ended',
                 'observer-not-enabled', 'observer-cache-unavailable', 'observer-tree-busy', 'qwerty-incomplete',
                 'qwerty-ambiguous', 'qwerty-invalid-bounds', 'qwerty-case-unsupported', 'qwerty-key-covered', 'qwerty-window-shape'}
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
@@ -193,16 +193,63 @@ def automation_target(row, request, *, emit=True):
 
 
 def prepare_editor(query, request, deadline, *, clock=time.monotonic, pause=time.sleep):
-    """Wait for the observer's editor tree using the existing absolute budget."""
-    while clock() < deadline:
-        row = query()
-        if clock() >= deadline: break
-        if (isinstance(row, dict) and row.get('request') == request and
-                row.get('status') in ('editor-window-missing', 'editor-node-missing', 'observer-tree-busy')):
-            pause(min(.15, max(0, deadline - clock())))
-            continue
-        return automation_target(row, request)
-    fail('editor-readiness-timeout')
+    """Observe initial layout before its one touch; never accept out-of-window geometry."""
+    if request not in ('editor','editor-readonly'):fail('observer-protocol')
+    started=clock();observations=waits=0
+    previous=anchor=None
+    def rectangle(value):
+        return (isinstance(value,list) and len(value)==4 and all(type(v) is int and 0<=v<=16384 for v in value)
+                and value[0]<value[2] and value[1]<value[3])
+    def vertical(first,second):
+        return (first[0]==second[0] and first[2]==second[2] and first[3]-first[1]==second[3]-second[1]
+                and abs(first[1]-second[1])<=16)
+    try:
+        while clock()<deadline:
+            observations+=1;row=query()
+            if clock()>=deadline:break
+            if (isinstance(row,dict) and row.get('request')==request and
+                    row.get('status') in ('editor-window-missing','editor-node-missing','observer-tree-busy')):
+                previous=None
+                pause(min(.15,max(0,deadline-clock())))
+                continue
+            initial=request=='editor'
+            pending=initial and isinstance(row,dict) and row.get('status')=='editor-startup-layout'
+            if initial and isinstance(row,dict) and row.get('status') in ('key-ready','editor-startup-layout'):
+                if row.get('editor_identity_confirmed') is not True or row.get('window_focused') is not True:
+                    fail('editor-instance-changed')
+                if (row.get('request')!=request or row.get('provider')!='terminal-view'
+                        or not rectangle(row.get('key')) or not rectangle(row.get('window'))
+                        or type(row.get('display')) is not int or row['display']!=0
+                        or type(row.get('rotation')) is not int or row['rotation'] not in (0,1,2,3)
+                        or row.get('touch_exploration') is not False):fail('observer-protocol')
+                signature=(tuple(row['key']),tuple(row['window']),row['display'],row['rotation'])
+                if anchor is None:anchor=signature
+                if (signature[2:]!=anchor[2:] or not vertical(anchor[0],signature[0])
+                        or not vertical(anchor[1],signature[1])):fail('editor-layout-unstable')
+                if pending:
+                    key,frame=row['key'],row['window']
+                    if (key[0]!=frame[0] or key[2]!=frame[2] or key[3]-key[1]!=frame[3]-frame[1]
+                            or not 0<abs(key[1]-frame[1])<=16):fail('key-outside-window')
+                    waits+=1;previous=None
+                    pause(min(.15,max(0,deadline-clock())))
+                    continue
+                # The original visibility, bounds, provider and display checks
+                # remain authoritative. Only two identical valid trees may tap.
+                automation_target(row,request,emit=False)
+                if previous==signature:
+                    if clock()>=deadline:break
+                    return automation_target(row,request)
+                previous=signature
+                pause(min(.15,max(0,deadline-clock())))
+                continue
+            return automation_target(row,request)
+        fail('editor-readiness-timeout')
+    finally:
+        now=clock()
+        print(json.dumps(dict(scope='system-latin-input-only',evidence='editor-readiness-timing',
+            request=request,observations=observations,startup_waits=waits,
+            elapsed_ms=round((now-started)*1000,3),remaining_ms=round(max(0,deadline-now)*1000,3),
+            deadline_exhausted=now>=deadline)),flush=True)
 
 
 def geometry_proof(row):
@@ -761,8 +808,16 @@ def main():
         require_activity_focus(window)
     def tap_editor(request='editor'):
         focused()
-        x, y = prepare_editor(lambda: (focused(), observer(request))[1], request, deadline)
-        focused()
+        def before_touch():
+            focused()
+            if request=='editor':
+                row=snapshot();require_activity_report(row)
+                if (row['stage']!='tap-editor' or row['readonly'] is not False
+                        or any(row[key]!=value for key,value in (('bytes',0),('events',0),('resume',1),('pause',0),('stop',0)))):
+                    fail('ime-connection-changed')
+        x, y = prepare_editor(lambda: (before_touch(), observer(request))[1], request, deadline)
+        before_touch()
+        if time.monotonic()>=deadline:fail('editor-readiness-timeout')
         adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
     mark('install-owned-probe')
     with owned_probe(adb, args.apk):

@@ -370,7 +370,8 @@ class SystemImeControls(unittest.TestCase):
     def test_editor_readiness_observes_without_repeating_actions(self):
         now = [0.0]
         rows = iter([self.target(request='editor', status='editor-window-missing'),
-                     self.target(request='editor', provider='terminal-view')])
+                     self.target(request='editor', provider='terminal-view',editor_identity_confirmed=True,window_focused=True),
+                     self.target(request='editor', provider='terminal-view',editor_identity_confirmed=True,window_focused=True)])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(prepare_editor(lambda: next(rows), 'editor', 1,
                 clock=lambda: now[0], pause=lambda n: now.__setitem__(0, now[0] + n)), (20, 30))
@@ -987,18 +988,38 @@ class InitialEditorLayoutRedTest(unittest.TestCase):
             query=Mock(return_value=self.editor('editor-startup-layout',**changed))
             with self.subTest(changed=changed),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
                 prepare_editor(query,changed.get('request','editor'),1,clock=lambda:0)
-            self.assertEqual(query.call_count,1)
+            self.assertEqual(query.call_count,0 if changed.get('request')=='a' else 1)
         for request in ('editor-readonly','a'):
             query=Mock(return_value=self.editor('editor-startup-layout',request=request))
             with self.subTest(request=request),self.assertRaises(EvidenceFailure):
                 prepare_editor(query,request,1,clock=lambda:0)
-            self.assertEqual(query.call_count,1)
+            self.assertEqual(query.call_count,0 if request=='a' else 1)
 
     def test_unconfirmed_ready_editor_identity_must_not_be_touched(self):
         query=Mock(return_value=self.editor(editor_identity_confirmed=False))
         with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
             prepare_editor(query,'editor',1,clock=lambda:0)
         self.assertEqual(query.call_count,1)
+
+
+class InitialEditorDeadlineTest(unittest.TestCase):
+    def test_animation_pending_cannot_extend_absolute_budget_or_authorize_touch(self):
+        now=[0.0]
+        row=InitialEditorLayoutRedTest.editor('editor-startup-layout',key=[0,3,1080,2403],window=[0,16,1080,2416])
+        query=Mock(return_value=row)
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure) as caught:
+            prepare_editor(query,'editor',.3,clock=lambda:now[0],pause=lambda n:now.__setitem__(0,now[0]+n))
+        self.assertEqual(caught.exception.label,'editor-readiness-timeout')
+        self.assertEqual(now[0],.3)
+        self.assertEqual(query.call_count,2)
+
+    def test_two_trees_cannot_hide_changed_rotation_or_general_geometry(self):
+        for change in [dict(rotation=1),dict(window=[0,0,1081,2400]),dict(key=[0,30,1080,2430],window=[0,30,1080,2430])]:
+            query=Mock(side_effect=[InitialEditorLayoutRedTest.editor(),InitialEditorLayoutRedTest.editor(**change)])
+            now=[0.0]
+            with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+                prepare_editor(query,'editor',1,clock=lambda:now[0],pause=lambda n:now.__setitem__(0,now[0]+n))
+            self.assertEqual(query.call_count,2)
 
 
 if __name__ == '__main__': unittest.main()

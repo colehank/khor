@@ -31,6 +31,9 @@ public final class SystemImeAutomation extends Instrumentation {
     private boolean gboard() { return keyboard.equals("com.google.android.inputmethod.latin"); }
     private String family() { return gboard() ? "gboard-package" : keyboard.equals("com.android.inputmethod.latin") ? "aosp-latin-package" : "other-preinstalled"; }
     private UiAutomation automation;
+    private AccessibilityNodeInfo initialEditor, sampledEditor;
+    private int initialEditorWindow = -1;
+    private boolean firstEditorPhase = true, editorIdentityConfirmed, editorWindowFocused;
     private long deadline;
     private int sequence, budget;
     private int nodes, virtualKeys, genericViews, buttons;
@@ -63,6 +66,8 @@ public final class SystemImeAutomation extends Instrumentation {
                 .put("literal_class_keys", literalClassKeys).put("text_entry_keys", textEntryKeys)
                 .put("text_entry_without_click", textEntryWithoutClick)
                 .put("non_entry_click_actions", nonEntryClickActions).put("clickable_without_action", clickableWithoutAction);
+        if (request.equals("editor")) result.put("editor_identity_confirmed", editorIdentityConfirmed)
+                .put("window_focused", editorWindowFocused);
         if (observed != null) {
             JSONArray geometry = new JSONArray(), fixed = new JSONArray();
             for (int[] row : observed.rowGeometry) geometry.put(new JSONArray(row));
@@ -191,6 +196,8 @@ public final class SystemImeAutomation extends Instrumentation {
                 Rect bounds = new Rect();
                 node.getBoundsInScreen(bounds);
                 matches.add(bounds);
+                if (request.equals("editor") && sampledEditor == null)
+                    sampledEditor = AccessibilityNodeInfo.obtain(node);
             }
             for (int i = 0; i < node.getChildCount(); i++)
                 collect(node.getChild(i), owner, request, matches, remaining, keyboard);
@@ -198,6 +205,11 @@ public final class SystemImeAutomation extends Instrumentation {
     }
 
     private void query(String request) throws Exception {
+        editorIdentityConfirmed = editorWindowFocused = false;
+        if (!request.equals("editor")) firstEditorPhase = false;
+        if (request.equals("editor") && !firstEditorPhase) {
+            report(request, "editor-initial-phase-ended", null, null, 0); return;
+        }
         if (request.equals("editor")) {
             // Match the old dump's initial idle barrier, once on this same
             // connection before the keyboard is first shown. No IME restart.
@@ -329,10 +341,41 @@ public final class SystemImeAutomation extends Instrumentation {
             }
             Rect key = matches.get(0), frame = new Rect();
             selected.getBoundsInScreen(frame);
+            if (request.equals("editor")) {
+                if (sampledEditor == null || sampledEditor.getWindowId() != selected.getId()) {
+                    report(request, "editor-instance-changed", null, null, 0); return;
+                }
+                if (initialEditor == null) {
+                    initialEditor = AccessibilityNodeInfo.obtain(sampledEditor);
+                    initialEditorWindow = selected.getId();
+                }
+                editorWindowFocused = selected.isFocused();
+                editorIdentityConfirmed = initialEditorWindow == selected.getId() && initialEditor.equals(sampledEditor);
+                if (!editorIdentityConfirmed || !editorWindowFocused) {
+                    report(request, "editor-instance-changed", null, null, 0); return;
+                }
+            }
             String failure = keyFailure(key, frame, selected, windows);
+            if (request.equals("editor") && "key-outside-window".equals(failure)
+                    && !key.isEmpty() && !frame.isEmpty() && key.left == frame.left && key.right == frame.right
+                    && key.height() == frame.height() && Math.abs(key.top - frame.top) <= 16
+                    && key.left >= 0 && key.top >= 0 && frame.top >= 0
+                    && key.right <= 16384 && key.bottom <= 16384 && frame.bottom <= 16384) {
+                for (AccessibilityWindowInfo window : windows) {
+                    if (window.getDisplayId() != 0 || window.getLayer() <= selected.getLayer()) continue;
+                    Rect covering = new Rect(); window.getBoundsInScreen(covering);
+                    if (Rect.intersects(key, covering)) {
+                        report(request, "key-occluded", null, null, 0); return;
+                    }
+                }
+                report(request, "editor-startup-layout", key, frame, rotation()); return;
+            }
             if (failure != null) { report(request, failure, key, frame, rotation()); return; }
             report(request, "key-ready", key, frame, rotation());
-        } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
+        } finally {
+            if (sampledEditor != null) { sampledEditor.recycle(); sampledEditor = null; }
+            for (AccessibilityWindowInfo window : windows) window.recycle();
+        }
     }
 
     private static JSONArray bounds(GboardLayout.Key key) throws org.json.JSONException {
@@ -392,6 +435,7 @@ public final class SystemImeAutomation extends Instrumentation {
         } catch (Exception failure) {
             try { report("observer", phase, null, null, 0); } catch (Exception ignored) { }
         } finally {
+            if (initialEditor != null) { initialEditor.recycle(); initialEditor = null; }
             // Instrumentation owns this automation connection; finish disconnects it.
             finish(0, new Bundle());
         }
