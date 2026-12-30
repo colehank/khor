@@ -3,6 +3,10 @@ set -euo pipefail
 : "${RUNNER_TEMP:?}"
 target="${CARGO_TARGET_DIR:-target}"
 
+# Apple Ghostty uses the locked XCFramework and verifies its SHA256; no Zig.
+# GHOSTTY_RELEASE_DIR may name the directory containing the matching offline zip.
+# Source/library/prebuilt-URL overrides are separate explicit operator choices.
+
 # Load pinned toolchain
 rustup show active-toolchain
 
@@ -21,6 +25,9 @@ python3 tests/browser/build_probe.py --root "$RUNNER_TEMP/browser-data" --entry 
 # Build ordinary desktop without QA writers
 cargo build --locked -p khor-desktop
 cargo test --locked -p khor-desktop
+# Reuse the warm dependencies; exercise only the explicit fallback factory.
+# --lib does not replace the ordinary desktop binary checked below.
+cargo test --locked -p khor-desktop --features alacritty-compat --lib terminal_grid::selection_tests
 qa_exit_code=0
 "$target/debug/khor-desktop" --node-data "$RUNNER_TEMP/absent-node" --acceptance-report "$RUNNER_TEMP/forbidden-report" || qa_exit_code=$?
 test "$qa_exit_code" -eq 2

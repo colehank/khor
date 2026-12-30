@@ -44,7 +44,7 @@ python3 -BS -m unittest discover -s tests/release -p 'test_*.py'
 | --- | --- | --- |
 | GPUI 桌面、浏览器探针 | 固定 GPUI `72729192efec27c9f1072f5fba3c272dc38ee2fa`；根 Cargo.lock、deny.toml、p41/dependency-review.json | 按真实目标保留 GPUI、zed-font-kit、zed-scap、字形/图像相关传递依赖的原文许可和 NOTICE；根 deny 通过不代替文件收集 |
 | 独立 khor-zed | Zed `3b41dc26161f439597e42a189131869c46775d8c`；build.py 校验源码归档、上游锁、manifest 和 component.lock；--offline --locked 构建 | 必须单独审查组件实际解析图及全部上游 path 包、资源和修改；根 deny 不覆盖此 workspace |
-| libghostty-vt | 根锁固定 ghostty-vt / ghostty-vt-sys `0.9.0+ghostty-vt.1.0.1`；桌面按 ghostty-vt feature 区分；移动端普通 native 经 mobile-ffi 明确启用 libghostty-vt | macOS、Android、iOS 分别保存 sys 构建取得的 Ghostty/Zig/原生静态库来源、校验和、许可证及实际链接证据；Cargo checksum 只证明 crate，不证明另行下载/预编译库 |
+| libghostty-vt | 根锁固定 ghostty-vt / ghostty-vt-sys `0.9.0+ghostty-vt.1.0.1`；macOS 普通默认 Ghostty，显式兼容/测试另记；移动端普通 native 经 mobile-ffi 启用 | Apple 默认使用锁定 XCFramework zip 并核验 SHA-256，无需 Zig，可用 GHOSTTY_RELEASE_DIR 离线提供；分别保存目标 slice、原生库来源/校验、许可及实际链接证据，源码构建路径另记 Zig；Cargo checksum 不证明另行下载/预编译库 |
 | 浏览器与系统界面 | macOS browser 的 apps/desktop/native/browser/BrowserView.swift 使用 WebKit；crates/browser-embed 的 inprocess 探针独立；iOS UIKit | 不以 Wry 的研究或架构禁入词证明实际链接 Wry；以目标解析图/链接命令核实。系统 SDK 版本、运行时依赖及平台分发条款单列 |
 | 字形与视觉 | architecture/desktop.md 说明系统字体、font-kit；iOS TerminalCanvas 使用 UIKit 字体，界面通过 UIImage(systemName:) 取系统图标；p41 已记录字体解析依赖 | 区分调用系统字体与打包字体。逐项列出最终包内字体、图标、主题、语法、图像及其来源/修改/许可原文；未扫描最终包前不声明资源完整 |
 | 本地补丁 | architecture/vendor-policy.md、evidence/vendor-reviews.json、third_party/vte 许可、p24/licenses | 复用 vendor_policy.py 的归档/反向补丁/原文件哈希核对；保留对应源码与变更说明 |

@@ -174,6 +174,7 @@ class RoutingTests(unittest.TestCase):
                           "tests/runtime/owned_process_test.py", f"tests/runtime/controller.py {target}/debug/khor-node {temp}/native-plain-target/debug/khor-session-host",
                           "clippy --locked -p khor-desktop --all-targets --all-features -- -D warnings",
                           "test --locked -p khor-desktop --all-features",
+                          "test --locked -p khor-desktop --features alacritty-compat --lib terminal_grid::selection_tests",
                           "--entry host", "--entry view", "--entry data", "--acceptance-report",
                           "--acceptance-commands", "-m py_compile"):
                 self.assertIn(check, calls)
