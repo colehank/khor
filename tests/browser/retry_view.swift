@@ -128,6 +128,24 @@ final class RetryDriver {
     func command(_ action: String) {
         do {
             switch action {
+            case "retain-position":
+                let current = controller.webView
+                require(current === original && current.superview != nil && window.isVisible)
+                current.evaluateJavaScript("window.scrollTo(0, 300); window.scrollY") { value, error in
+                    guard error == nil, let before = (value as? NSNumber)?.doubleValue,
+                          before > 0, before <= 10000 else { exit(3) }
+                    self.controller.transportLost()
+                    self.require(self.controller.webView === current && current.superview != nil)
+                    current.evaluateJavaScript("window.scrollY") { value, error in
+                        guard error == nil, let after = (value as? NSNumber)?.doubleValue,
+                              abs(after - before) < 0.5 else { exit(3) }
+                        self.inspect("original-page") {
+                            let row: [String: Any] = ["stage":"retained_position", "same_view":true,
+                                "mounted":true, "before_y":Int(before), "after_y":Int(after)]
+                            FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: row) + Data([10]))
+                        }
+                    }
+                }
             case "refresh":
                 let data = controller.webView.configuration.websiteDataStore
                 ticket = "retry.refresh"; responseSeen = false

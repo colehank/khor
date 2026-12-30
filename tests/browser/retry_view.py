@@ -31,7 +31,14 @@ def proof_image(path):
     assert path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
 
 
-def verify(binary, root, native_proof=False):
+def confirm_viewport(row):
+    assert set(row)=={'stage','same_view','mounted','before_y','after_y'}, 'viewport_fields'
+    assert row['stage']=='retained_position' and row['same_view'] is True and row['mounted'] is True, 'viewport_identity'
+    assert all(type(row[k]) is int and 0<row[k]<=10000 for k in ('before_y','after_y')), 'viewport_position_missing'
+    assert row['before_y']==row['after_y'], 'viewport_position_changed'
+
+
+def verify(binary, root, native_proof=False, viewport=False):
     assert sys.platform == 'darwin'
     info = root.lstat()
     assert root.is_dir() and not root.is_symlink() and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
@@ -51,10 +58,11 @@ def verify(binary, root, native_proof=False):
             if number == 2:
                 stalled.set(); assert release.wait(20), 'old request release deadline'
             body = b'original-page' if number == 1 else b'replacement-page' if number == 3 else b'stale-page'
+            if viewport and number==1: body=b'<html><body style="min-height:2000px">original-page</body></html>'
             try:
                 # One sendall-backed write: separate header/body writes can
                 # observe a peer close in between and must not certify release.
-                headers = b'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n'
+                headers = b'HTTP/1.0 200 OK\r\nContent-Type: ' + (b'text/html' if viewport and number==1 else b'text/plain') + b'\r\n'
                 if number == 1: headers += b'Set-Cookie: qa_session=preserved; Path=/\r\n'
                 packet = headers + b'Content-Length: ' + str(len(body)).encode('ascii') + b'\r\n\r\n' + body
                 written = self.wfile.write(packet)
@@ -91,12 +99,20 @@ def verify(binary, root, native_proof=False):
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ)
             assert selector.select(12), f'native stage deadline: {wanted}'
-        value = json.loads(child.stdout.readline()); assert value == dict(stage=wanted), value
+        value = json.loads(child.stdout.readline())
+        if wanted=='retained_position':confirm_viewport(value)
+        else:assert value==dict(stage=wanted), value
         stages.append(wanted)
+        return value
     def command(value): child.stdin.write(value+'\n'); child.stdin.flush()
     try:
         child.stdin.write(json.dumps(configuration)+'\n'); child.stdin.flush()
-        stage('original_loaded'); command('refresh'); stage('refreshed')
+        stage('original_loaded')
+        if viewport:
+            assert target.gets==1 and target.refreshes==0
+            command('retain-position'); stage('retained_position')
+            assert target.gets==1 and target.refreshes==0 and target.posts==0, 'retention_replayed_request'
+        command('refresh'); stage('refreshed')
         command('stall'); stage('retained_stall')
         assert stalled.wait(8), 'stalled HTTP request never actually reached target'
         command('retry'); stage('retained_retry'); stage('replacement_loaded')
@@ -119,7 +135,7 @@ def verify(binary, root, native_proof=False):
         assert target.refreshes == 1 and target.cookie_preserved
         assert target.gets == 3 and target.posts == 0 and not target.invalid_request and all(p.authorized > 0 for p in proxies)
         assert all(set(p.methods) <= {'CONNECT'} for p in proxies)
-        return dict(passed=True, native_component_only=True, gpui_full_window_verified=False, native_pixels='two_same_view_snapshots' if native_proof else None, late_response_sent=target.old_response_sent, stages=stages, target_gets=target.gets+target.refreshes, ordinary_refresh_cookie_preserved=True, proxy_count=2, no_post=True)
+        return dict(passed=True, retained_viewport='same_view_scroll_y' if viewport else None, native_component_only=True, gpui_full_window_verified=False, native_pixels='two_same_view_snapshots' if native_proof else None, late_response_sent=target.old_response_sent, stages=stages, target_gets=target.gets+target.refreshes, ordinary_refresh_cookie_preserved=True, proxy_count=2, no_post=True)
     finally:
         release.set()
         if child.poll() is None: child.kill(); child.wait(timeout=5)
@@ -131,4 +147,5 @@ def verify(binary, root, native_proof=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--binary', type=Path, required=True); parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--native-proof',action='store_true')
-    args = parser.parse_args(); print(json.dumps(verify(args.binary, args.root, args.native_proof)))
+    parser.add_argument('--viewport',action='store_true')
+    args = parser.parse_args(); print(json.dumps(verify(args.binary, args.root, args.native_proof, args.viewport)))

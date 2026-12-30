@@ -35,3 +35,30 @@ all existing original deadlines, native callback identity checks and no replay.
 The independent retry_view fixture remains required for actual retained WebView
 and document/viewport evidence; these offline controls do not claim that result.
 No local SDK/Rust compilation or external execution is performed on MacLab.
+
+## Opt-in retained native viewport
+
+The existing retry_view fixture additionally accepts --viewport. Its original
+synthetic document alone is tall HTML. The public owning WKWebView evaluation
+API sets a fixed synthetic scroll offset, then measures the same view/document
+and its nonzero scrollY before and after transportLost. Only fixed booleans and
+bounded integer offsets enter its extra retained_position stage; no document
+text, URL, credential or user state is logged. An unmounted/replaced view, zero,
+changed/missing position or unexpected field fails. The same expected GET/POST
+counts remain, including one initial GET before/after retention. Its normal
+fixture and all global/stage deadlines are unchanged without the option.
+
+```sh
+python3 -BS tests/browser/test_component_state.py
+python3 -BS tests/browser/test_native_proof.py
+python3 -BS tests/browser/build_probe.py --root "$RETRY_BUILD" --entry retry
+python3 -BS tests/browser/retry_view.py --binary "$RETRY_PROBE" --root "$RETRY_LAB" --viewport
+cargo test --locked --offline -p khor-workbench --lib browser
+cargo test --locked --offline -p khor-desktop --features browser --lib browser_client
+```
+
+RETRY_BUILD and RETRY_LAB are separate fresh owned0700 directories. The native
+fixture uses only its existing private synthetic loopback target/proxies and
+same component; it is not a physical mouse/scroll gesture, pixel screenshot,
+GPUI complete-window test or physical network change proof. This opt-in is a
+component acceptance run for the remote executor, never executed on MacLab.
