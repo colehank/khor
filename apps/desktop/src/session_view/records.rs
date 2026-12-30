@@ -530,15 +530,14 @@ fn fetch(
             }))
         },
     )?;
-    if let Some(fetched) = &mut result {
-        if let Some(previous) = &previous {
-            if fetched.handle.binding() != previous {
-                if !replacement_binding(Some(previous), fetched.handle.binding()) {
-                    return Err(ReadFailure::Revoked);
-                }
-                fetched.replacement = true;
-            }
+    if let Some(fetched) = &mut result
+        && let Some(previous) = &previous
+        && fetched.handle.binding() != previous
+    {
+        if !replacement_binding(Some(previous), fetched.handle.binding()) {
+            return Err(ReadFailure::Revoked);
         }
+        fetched.replacement = true;
     }
     Ok(result)
 }
