@@ -20,19 +20,21 @@ final class DevicePicker: UITableViewController {
     private lazy var refreshButton = UIBarButtonItem(systemItem: .refresh,
         primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
-            if let route = self.catalog?.route { self.inspect(route) }
+            if let route = self.catalog?.route { self.inspect(route, mode: self.catalogMode ?? .configured) }
             else { self.loadIdentity() }
         })
     private lazy var useButton = UIBarButtonItem(systemItem: .done,
         primaryAction: UIAction { [weak self] _ in self?.useSelection() })
     private(set) var actorID: String?
     private(set) var peers: [String] = []
-    private(set) var pending: (route: DeviceRoute, value: PairProposal)?
+    private(set) var pending: (route: DeviceRoute, value: PairProposal, mode: RouteMode?)?
     private(set) var catalog: DeviceCatalog?
     private(set) var shell: DeviceResource?
     private(set) var document: DeviceResource?
     private var message = ""
-    private var routes: [String: DeviceRoute] = [:]
+    private struct RememberedRoute { let route: DeviceRoute; let mode: RouteMode }
+    private var routes: [String: RememberedRoute] = [:]
+    private var catalogMode: RouteMode?
     var idle: Bool { job == nil }
 
     override func viewDidLoad() {
@@ -67,12 +69,14 @@ final class DevicePicker: UITableViewController {
             job?.cancel()
             job = nil
             cancelProposal()
+            routes.removeAll()
             clearCatalog()
             presentedViewController?.dismiss(animated: false)
         }
     }
 
     private func clearCatalog() {
+        catalogMode = nil
         catalog = nil
         deliveries = nil
         delivery = nil
@@ -116,6 +120,7 @@ final class DevicePicker: UITableViewController {
     func loadIdentity(create: Bool = false) {
         guard idle, active, pending == nil, !create || (loaded && actorID == nil) else { return }
         clearCatalog()
+        routes.removeAll()
         loaded = false
         actorID = nil
         peers = []
@@ -129,8 +134,9 @@ final class DevicePicker: UITableViewController {
         }
     }
 
-    func preview(_ route: DeviceRoute) {
+    func preview(_ route: DeviceRoute, mode: RouteMode? = nil) {
         guard active, idle, let actorID, pending == nil, !peers.contains(route.node) else { return }
+        let chosenMode = mode ?? Self.explicitMode(for: route)
         clearCatalog()
         perform("正在验证执行设备…") { picker in
             let result = try await picker.directory.preview(actorID, route: route)
@@ -138,7 +144,7 @@ final class DevicePicker: UITableViewController {
                 picker.discard(actorID, node: route.node, proposal: result.proposal)
                 return
             }
-            picker.pending = (route, result)
+            picker.pending = (route, result, chosenMode)
             picker.expiry = Task { [weak picker] in
                 try? await Task.sleep(for: .seconds(min(result.seconds, 60)))
                 guard !Task.isCancelled, picker?.pending?.value.proposal == result.proposal else { return }
@@ -169,13 +175,14 @@ final class DevicePicker: UITableViewController {
         perform("正在配对…") { picker in
             try await picker.directory.confirm(actorID, node: route.node, proposal: proposal)
             try Task.checkCancellation()
-            picker.routes[route.node] = route
+            picker.rememberVerified(route, mode: current.mode)
             picker.peers.append(route.node)
         }
     }
 
     func remove(_ node: String) {
         guard active, idle, let actorID, peers.contains(node), pending == nil else { return }
+        routes[node] = nil
         clearCatalog()
         perform("正在移除配对…") { picker in
             try await picker.directory.remove(actorID, node: node)
@@ -186,13 +193,16 @@ final class DevicePicker: UITableViewController {
         }
     }
 
-    func inspect(_ route: DeviceRoute) {
+    func inspect(_ route: DeviceRoute, mode: RouteMode? = nil) {
         guard active, idle, let actorID, peers.contains(route.node), pending == nil else { return }
+        let chosenMode = mode ?? Self.explicitMode(for: route)
+        routes[route.node] = nil
         clearCatalog()
         perform("正在读取授权目录…") { picker in
             let snapshot = try await picker.directory.inspect(actorID, route: route)
             try Task.checkCancellation()
-            picker.routes[route.node] = route
+            picker.rememberVerified(route, mode: chosenMode)
+            picker.catalogMode = chosenMode
             picker.catalog = snapshot
         }
     }
@@ -284,13 +294,12 @@ final class DevicePicker: UITableViewController {
     func approvals(_ route: DeviceRoute) {
         guard active, idle, let actorID, pending == nil, peers.contains(route.node),
               navigationController?.topViewController === self else { return }
-        routes[route.node] = route
         let screen = ApprovalInbox(directory: directory, actor: actorID, route: route)
         inbox = screen
         navigationController?.pushViewController(screen, animated: true)
     }
 
-    private enum RouteMode {
+    enum RouteMode {
         case direct, relay, automatic, configured
 
         var publicRelay: Bool { self == .relay || self == .automatic }
@@ -305,31 +314,70 @@ final class DevicePicker: UITableViewController {
         }
     }
 
-    private func routePrompt(_ node: String? = nil) {
+    // Only explicit validated addressing has an inferable mode. Configured
+    // policy is carried separately and never converted into a direct hint.
+    static func explicitMode(for route: DeviceRoute) -> RouteMode? {
+        if let origin = route.publicRelay {
+            let automatic = route.publicRelayMode == .nativeAutoDirectRelay
+            guard DeviceRoute.publicRoute(node: route.node, origin: origin, automatic: automatic) == route
+            else { return nil }
+            return automatic ? .automatic : .relay
+        }
+        guard !route.bind.isEmpty, !route.hint.isEmpty,
+              ![route.bind, route.hint].contains(where: { ["relay", "native-auto"].contains($0) })
+        else { return nil }
+        return .direct
+    }
+
+    private func rememberVerified(_ route: DeviceRoute, mode: RouteMode?) {
+        guard let mode, mode != .configured, Self.explicitMode(for: route) == mode else {
+            routes[route.node] = nil
+            return
+        }
+        routes[route.node] = RememberedRoute(route: route, mode: mode)
+    }
+
+    private func routePrompt(_ node: String? = nil, chooseMode: Bool = false) {
         let path = URL.applicationSupportDirectory.appendingPathComponent("device/network.json")
         if FileManager.default.fileExists(atPath: path.path) {
+            if let node { routes[node] = nil }
             routeFields(node, mode: .configured)
+            return
+        }
+        if !chooseMode, let node, let saved = routes[node] {
+            routeFields(node, mode: saved.mode)
             return
         }
         let dialog = UIAlertController(title: "选择连接方式", message: nil, preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "直连", style: .default) { [weak self] _ in
-            self?.routeFields(node, mode: .direct)
+            self?.editConnection(node, mode: .direct)
         })
         dialog.addAction(UIAlertAction(title: "自动直连与中继", style: .default) { [weak self] _ in
-            self?.routeFields(node, mode: .automatic)
+            self?.editConnection(node, mode: .automatic)
         })
         dialog.addAction(UIAlertAction(title: "公共中继", style: .default) { [weak self] _ in
-            self?.routeFields(node, mode: .relay)
+            self?.editConnection(node, mode: .relay)
         })
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(dialog, animated: true)
+    }
+
+    // The mode chooser calls this same action. Once the user explicitly picks
+    // another mode, a failed/cancelled form cannot fall back to the old route.
+    func editConnection(_ node: String?, mode: RouteMode) {
+        guard active, idle, pending == nil else { return }
+        if let node {
+            guard actorID != nil, peers.contains(node) else { return }
+            routes[node] = nil
+        }
+        routeFields(node, mode: mode)
     }
 
     private func routeFields(_ node: String?, mode: RouteMode) {
         guard active, idle, pending == nil else { return }
         let dialog = UIAlertController(title: node == nil ? "配对执行设备" : "访问已配对设备",
             message: mode.instructions, preferredStyle: .alert)
-        let saved = node.flatMap { routes[$0] }
+        let saved = node.flatMap { routes[$0]?.route }
         var fields: [(String, String?)] = [("执行设备 ID", node)]
         if mode.publicRelay {
             fields.append(("https:// 中继地址", saved?.publicRelay))
@@ -367,16 +415,21 @@ final class DevicePicker: UITableViewController {
                 self.refresh()
                 return
             }
-            if node == nil { self.preview(route) }
+            if node == nil { self.preview(route, mode: mode) }
             else if review { self.approvals(route) }
-            else { self.inspect(route) }
+            else { self.inspect(route, mode: mode) }
         }
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
         dialog.addAction(UIAlertAction(title: node == nil ? "验证" : "终端和文件", style: .default) { _ in
             submit(false)
         })
-        if node != nil {
+        if let node {
             dialog.addAction(UIAlertAction(title: "查看审批", style: .default) { _ in submit(true) })
+            if mode != .configured {
+                dialog.addAction(UIAlertAction(title: "更换连接方式", style: .default) { [weak self] _ in
+                    self?.routePrompt(node, chooseMode: true)
+                })
+            }
         }
         present(dialog, animated: true)
     }

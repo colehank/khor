@@ -5,6 +5,8 @@ enum TerminalError: Error {
     case invalidFrame
     case staleBinding
     case disconnected
+    case inputQueueFull
+    case inputTooLarge
 }
 
 func requireSuccess(_ code: Int32) throws {

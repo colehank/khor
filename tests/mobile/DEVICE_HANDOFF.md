@@ -87,7 +87,15 @@ stage tags ask for these exact confirmations on stdin:
    increment. Use the actual keyboard to type **once**:
    `printf X >> khor-qa-effect` followed by Return. Wait for the App's original
    acknowledgement, then type `input` at the controller. It independently
-   requires exactly one `X` and every original receipt delivered. The normal
+   requires exactly one `X`, every original receipt delivered, and the entire
+   ordered original input stream to match this exact declared synthetic command.
+   Type no correction, extra command, DEL or extra Return in this baseline.
+   A mismatch fails as `InputContractMismatch`, not as a product/network failure.
+   The phone's ordinary typed Return is CR; the separately declared headless
+   command uses LF. Split/coalesced batches are accepted only when their
+   original digests partition the exact expected bytes, in original1..N order.
+   This compares only the already declared synthetic value; it never reads or
+   reconstructs arbitrary keyboard text, or exports raw digests. The normal
    mobile gateway uses legacy `Input`/`Receipt`: exact numbered request,
    generation and digest must match its three-field receipt. If an offered
    record is present, only `ReceiptOffered` with the original intent may confirm
@@ -162,3 +170,21 @@ separate reader grants, prove read-only first, withdraw the phone writer before
 explicit desktop control, and retain the same Shell and no-replay rules.
 Phone reference copying is local-only with 60s expiry; Universal Clipboard
 must not be assumed or enabled as a shortcut.
+
+## Strict synthetic input contract increment
+
+`Fixture.verify` now requires the complete ordered receipt digest stream to be
+an exact contiguous partition of its declared command. Phone typed Return is
+CR; the headless ABI command is LF, selected before dispatch. Batching may vary,
+but missing/extra/reordered bytes, editing corrections, extra commands and
+nonoriginal sequences cannot pass merely because the effect file eventually
+contains X. The last digest validation remains inside the unchanged8s receipt
+observation bound. No controller sends phone Input or rewrites a receipt.
+
+A mismatch has fixed category InputContractMismatch and
+input_contract_verified=false. It means this baseline was not followed, not a
+claim that ordinary editing or DEL is forbidden by the product. Test editing,
+IME, multiline paste and scrolling in their separately declared scenarios;
+do not mix extra commands into this baseline or claim their coverage from it.
+Previously accepted reports without this contract remain only effect/receipt
+checks; do not retroactively label them exact keyboard streams or latency tests.

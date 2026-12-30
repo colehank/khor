@@ -364,3 +364,14 @@ Pure verdict controls:
 ```sh
 python3 -BS apps/mobile/android/ci/creator_test.py
 ```
+
+
+## Native creator plus desktop discovery coordinator
+
+The additive [iOS discovery entry](IOS_DISCOVERY.md) joins the original native
+Simulator creation/offline/recovery flow to the existing real GPUI discovery
+client, without passing Task/Run locators to that desktop or replacing these
+independent authority/approval gates. Its physical-phone procedure uses the
+ordinary signed App and separates operator attestations from server/window
+facts. It does not implement a production publication target or establish an
+unattended iPhone/full-approval verdict.

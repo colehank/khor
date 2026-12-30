@@ -73,6 +73,8 @@ func runRemoteTests(controller: TerminalController, transport: RemoteTransport) 
         try await runLifecycleFlowControls()
         try await runInputFlowControls()
         try await runRecoveryControls()
+        step = "slow input queue and echo controls"
+        try await runSlowInputControls()
         try Data("PASS".utf8).write(to: result, options: .atomic)
     } catch {
         // Keep only the stage in artifacts. Never emit identities or payloads.

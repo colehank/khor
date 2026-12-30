@@ -7,6 +7,8 @@ final class TerminalController: UIViewController {
     let input = TerminalInput()
     private let status = UILabel()
     private var remoteStatus = RemoteStatus.idle
+    private let unsentMessage = "这一笔未送出，后续输入已暂停。系统不会补发，请确认后自行检查并修正命令。"
+    private let retryActionID = UIAction.Identifier("terminal.retry")
     private let retry = UIButton(type: .system)
     var onRetry: (() -> Void)?
     var onBindingChanged: (() -> Void)?
@@ -38,7 +40,6 @@ final class TerminalController: UIViewController {
         viewport.addSubview(canvas)
         let header = UIStackView(arrangedSubviews: [status, retry])
         retry.isHidden = true
-        retry.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
         retry.setContentCompressionResistancePriority(.required, for: .horizontal)
         for item in [header, viewport, controls] { stack.addArrangedSubview(item) }
         status.numberOfLines = 0
@@ -90,8 +91,26 @@ final class TerminalController: UIViewController {
 
     func displayStatus(_ next: RemoteStatus) {
         remoteStatus = next
-        retry.isHidden = !next.canRetry || session.state == .suspended
-        retry.setTitle(next == .unknown ? "核实" : "重试", for: .normal)
+        let correction = next == .ready && session.active && session.state == .ready(.control)
+            ? session.inputCorrection : nil
+        retry.isHidden = correction == nil && (!next.canRetry || session.state == .suspended)
+        retry.setTitle(correction == nil ? (next == .unknown ? "核实" : "重试") : "我来检查修正", for: .normal)
+        retry.removeAction(identifiedBy: retryActionID, for: .touchUpInside)
+        if let correction {
+            retry.addAction(UIAction(identifier: retryActionID) { [weak self] _ in
+                guard let self, self.remoteStatus == .ready, self.session.active,
+                      self.session.inputCorrection == correction,
+                      self.session.binding == correction.binding else { return }
+                do {
+                    try self.session.acknowledgeInputLoss(correction)
+                    self.input.reset(for: correction.binding, preservingTerminalMode: true)
+                    self.displayStatus(.ready)
+                } catch { /* A retired callback cannot change the current view. */ }
+            }, for: .touchUpInside)
+        } else {
+            retry.addAction(UIAction(identifier: retryActionID) { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
+        }
+        input.isEditable = session.state == .ready(.control) && session.inputCorrection == nil
         guard session.state != .suspended else { return }
         switch next {
         case .idle: break
@@ -106,7 +125,8 @@ final class TerminalController: UIViewController {
         case .exited: status.text = "终端已退出"
         case .ready:
             if case .ready(let access) = session.state {
-                status.text = access == .control ? "终端" : "终端 · 只读"
+                status.text = access == .control && session.inputCorrection != nil
+                    ? unsentMessage : (access == .control ? "终端" : "终端 · 只读")
             }
         }
     }
@@ -170,8 +190,14 @@ final class TerminalController: UIViewController {
 
     private func send(_ bytes: Data, _ binding: TerminalBinding) {
         guard binding == session.binding, session.state == .ready(.control) else { return }
-        do { try session.send(bytes, for: binding) }
-        catch {
+        do {
+            try session.send(bytes, for: binding)
+        } catch TerminalError.inputQueueFull, TerminalError.inputTooLarge {
+            if binding == session.binding {
+                status.text = unsentMessage
+                displayStatus(remoteStatus)
+            }
+        } catch {
             if binding == session.binding { status.text = "输入未发送，请检查连接或缩短粘贴内容" }
         }
     }
