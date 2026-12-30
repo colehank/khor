@@ -471,3 +471,54 @@ fn changed_local_authority_still_discards_discovery_and_its_pending_reply() {
     assert!(!lab.ui.discovery_confirmed(lab.now));
     assert!(lab.ui.progress(lab.now).is_none());
 }
+
+#[test]
+fn task_refusal_cannot_accept_a_pre_refusal_page_even_when_no_page_was_visible() {
+    let mut lab = Lab::new();
+    lab.read();
+    let original = lab.run.artifacts[0].reference.task.clone();
+    let (queue, mut discoveries) = mpsc::channel(1);
+    lab.ui.discovery.queue = Some(queue);
+    lab.ui.discover(lab.now);
+    let old = discoveries.try_recv().unwrap();
+    let request = lab.next();
+    assert!(request.response.send(Err(Failure::Denied)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(old.reply.send(Ok(vec![original])).is_err());
+    assert!(!lab.ui.discovery_confirmed(lab.now));
+    let fresh = discoveries.try_recv().unwrap();
+    assert!(fresh.reply.send(Ok(Vec::new())).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.progress_denied() && lab.ui.discovery_confirmed(lab.now));
+    assert!(lab.ui.discovered(lab.now).is_empty());
+}
+
+#[test]
+fn filtering_the_only_refused_task_is_not_a_confirmed_empty_page() {
+    let mut lab = Lab::new();
+    lab.read();
+    let original = lab.run.artifacts[0].reference.task.clone();
+    let (queue, mut discoveries) = mpsc::channel(1);
+    lab.ui.discovery.queue = Some(queue);
+    lab.ui.discover(lab.now);
+    assert!(
+        discoveries
+            .try_recv()
+            .unwrap()
+            .reply
+            .send(Ok(vec![original]))
+            .is_ok()
+    );
+    lab.ui.tick(1, lab.now);
+    let request = lab.next();
+    let old = discoveries.try_recv().unwrap();
+    assert!(request.response.send(Err(Failure::Denied)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.discovered(lab.now).is_empty());
+    assert!(!lab.ui.discovery_confirmed(lab.now));
+    assert!(old.reply.send(Ok(Vec::new())).is_err());
+    let fresh = discoveries.try_recv().unwrap();
+    assert!(fresh.reply.send(Ok(Vec::new())).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.discovery_confirmed(lab.now));
+}

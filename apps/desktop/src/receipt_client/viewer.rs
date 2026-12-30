@@ -87,6 +87,9 @@ impl Viewer {
 
     pub fn clear(&mut self) {
         self.discovery.clear();
+        self.clear_task();
+    }
+    fn clear_task(&mut self) {
         self.terminal.close();
         self.pending = None;
         self.follow = None;
@@ -360,7 +363,7 @@ impl Viewer {
             changed = true;
         }
         if self.follow.as_ref().is_some_and(|f| now >= f.until) {
-            self.clear();
+            self.clear_task();
             self.notice = "自动刷新已暂停，可以按原编号再查";
             return true;
         }
@@ -410,7 +413,16 @@ impl Viewer {
                 self.notice = "暂时无法核实进度，将按原编号重查";
             }
             Err(error) => {
-                self.clear();
+                if error == Failure::Changed {
+                    self.clear();
+                } else {
+                    if error == Failure::Denied
+                        && let Some(follow) = &self.follow
+                    {
+                        self.discovery.denied_task(&follow.locator.task, now);
+                    }
+                    self.clear_task();
+                }
                 self.last_progress_failure = Some(error);
                 self.notice = match error {
                     Failure::Denied => "当前无法访问这次运行，请检查授权",

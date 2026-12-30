@@ -146,3 +146,29 @@ timeout, malformed JSON, malformed denial and request mismatch remain unknown.
 The historical `task` client method keeps its original behavior. The existing
 Host receipt-exchange test covers these real authenticated HTTP exchanges,
 including a delayed response crossing the unchanged request deadline.
+
+### Refusal scopes and independent proofs
+
+The real d1 run exposed a product invalidation error: a new confirmed empty
+Discovery page arrived while the original Run was still within its earlier
+proof. When the independent Run query then returned an explicit refusal,
+Viewer cleared the entire pane, including that newer valid page. The two
+independent proofs could never be observed together. The confirmed-page guard
+was correct and remains required.
+
+A Task refusal now closes its original Task/terminal/body view and removes
+that exact Task from a visible discovery page. Other entries keep only their
+original issue-time deadline. A locally filtered page is not server-confirmed,
+even if filtering left it empty. Pending replies issued before the refusal
+are discarded; they cannot restore a withdrawn row. A new post-refusal metadata
+read may confirm the remaining page, within its original acceptance budget.
+An already confirmed page which did not contain that Task remains valid until
+its own original deadline. Identity/pairing/policy changes, edits and hiding
+still clear the whole associated view. Task follow-window expiry does not
+cancel an independently active discovery list.
+
+The final creator revoke/re-pair checkpoint requires both a genuinely
+confirmed empty page and an explicit progress refusal, alongside no Run or
+preview. No bool guard, deadline or negative control is removed. New model
+controls cover both response orders, sole-row/local-empty distinction,
+unrelated authorized rows, stale in-flight replies and global authority loss.

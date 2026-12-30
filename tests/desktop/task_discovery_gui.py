@@ -236,7 +236,7 @@ def client(args):
         window.state(denied_preview)
         emit('grant_not_revived'); recv('creator_repaired')
         window.send(receipt={'action': 'discover'})
-        window.state(lambda s: confirmed_listing(s, 0)
+        window.state(lambda s: confirmed_listing(s, 0) and s['progress_denied']
                      and not s['phase'] and not s['preview'])
         window.capture('revoked')
         sessions = args.root / 'local-runtime/sessions'

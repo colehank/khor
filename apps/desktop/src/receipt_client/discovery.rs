@@ -12,6 +12,7 @@ struct Pending {
     reply: oneshot::Receiver<Result<Vec<TaskRef>, Failure>>,
 }
 struct Page {
+    server_confirmed: bool,
     until: Instant,
     refresh_at: Instant,
     after: Option<TaskRef>,
@@ -44,7 +45,31 @@ impl List {
             .unwrap_or(&[])
     }
     pub fn confirmed(&self, now: Instant) -> bool {
-        self.visible.as_ref().is_some_and(|page| now < page.until)
+        self.visible
+            .as_ref()
+            .is_some_and(|page| page.server_confirmed && now < page.until)
+    }
+    pub fn denied_task(&mut self, task: &TaskRef, now: Instant) {
+        // No response issued before this refusal may reintroduce its Task.
+        let pending = self.pending.take();
+        if let Some(page) = &mut self.visible {
+            let count = page.rows.len();
+            page.rows.retain(|row| row != task);
+            if page.rows.len() != count {
+                page.server_confirmed = false;
+            }
+            // Other rows retain only their original issue-time proof. A real
+            // post-refusal response is required to confirm a filtered page.
+            page.refresh_at = now;
+        } else if let Some(pending) = pending
+            && now < pending.accept_until.min(pending.deadline)
+        {
+            self.issue(
+                now,
+                pending.after,
+                pending.accept_until.min(pending.deadline),
+            );
+        }
     }
     pub fn start(&mut self, now: Instant) {
         self.page(now, None);
@@ -102,6 +127,7 @@ impl List {
                 Ok(Ok(rows)) => {
                     let pending = self.pending.take().unwrap();
                     self.visible = Some(Page {
+                        server_confirmed: true,
                         until: pending.deadline,
                         refresh_at: pending.deadline - BUDGET / 2,
                         after: pending.after,
