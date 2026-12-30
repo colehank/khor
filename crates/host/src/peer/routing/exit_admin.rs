@@ -98,12 +98,30 @@ pub(in crate::peer) struct Admin {
     checks: Arc<Semaphore>,
     state: std::sync::atomic::AtomicU8,
 }
-struct Serving(Arc<Admin>, Arc<exit_fence::Registry>);
+struct Serving {
+    // Fields drop in declaration order after Drop::drop. The bound listener
+    // must close before releasing its owner and unlinking its NFS-backed name.
+    listener: UnixListener,
+    admin: Arc<Admin>,
+    registry: Arc<exit_fence::Registry>,
+}
+impl Serving {
+    fn new(listener: UnixListener, admin: Arc<Admin>, registry: Arc<exit_fence::Registry>) -> Self {
+        admin.state.store(1, std::sync::atomic::Ordering::Release);
+        Self {
+            listener,
+            admin,
+            registry,
+        }
+    }
+}
 impl Drop for Serving {
     fn drop(&mut self) {
         let mut wakes = exit_fence::Wakes::default();
-        let _ = self.1.stop(&mut wakes);
-        self.0.state.store(2, std::sync::atomic::Ordering::Release);
+        let _ = self.registry.stop(&mut wakes);
+        self.admin
+            .state
+            .store(2, std::sync::atomic::Ordering::Release);
     }
 }
 impl Admin {
@@ -172,14 +190,19 @@ impl Admin {
             uid: metadata.uid(),
             device: metadata.dev(),
             inode: metadata.ino(),
-            listener: std::sync::Mutex::new(None),
+            listener: std::sync::Mutex::new(Some(listener)),
             checks: Arc::new(Semaphore::new(1)),
             state: std::sync::atomic::AtomicU8::new(0),
         };
         std::fs::set_permissions(&admin.path, std::fs::Permissions::from_mode(0o600))?;
         socket(&admin.path)?;
-        listener.set_nonblocking(true)?;
-        *admin.listener.lock().map_err(|_| "exit admin poisoned")? = Some(listener);
+        admin
+            .listener
+            .get_mut()
+            .map_err(|_| "exit admin poisoned")?
+            .as_ref()
+            .ok_or("exit listener unavailable")?
+            .set_nonblocking(true)?;
         admin
             .address
             .as_mut()
@@ -190,6 +213,13 @@ impl Admin {
 }
 impl Drop for Admin {
     fn drop(&mut self) {
+        // Closing before unlink also avoids an NFS silly-renamed socket keeping
+        // the temporary directory nonempty at its one normal removal attempt.
+        let listener = match self.listener.get_mut() {
+            Ok(listener) => listener,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        drop(listener.take());
         if self.path.as_os_str().is_empty() {
             return;
         }
@@ -199,6 +229,7 @@ impl Drop for Admin {
         {
             let _ = std::fs::remove_file(&self.path);
         }
+        drop(self.address.take());
     }
 }
 impl PeerHost {
@@ -232,14 +263,10 @@ impl PeerHost {
             }
         };
         let uid = admin.uid;
-        let serving = Serving(admin.clone(), self.routing_exits.clone());
-        admin.state.store(1, std::sync::atomic::Ordering::Release);
+        let serving = Serving::new(listener, admin.clone(), self.routing_exits.clone());
         let host = self.clone();
         tasks.spawn(async move {
-            accept_requests(host, uid, serving, || async {
-                listener.accept().await.map(|(stream, _)| stream)
-            })
-            .await;
+            accept_requests(host, uid, serving).await;
         });
         Ok(())
     }
@@ -289,21 +316,17 @@ impl PeerHost {
     }
 }
 
-// A local test seam for actual accept errors, without changing FD limits or
-// replacing any native business IO. The same guard owns normal and failed exit.
-async fn accept_requests<F, Fut>(host: PeerHost, uid: u32, _serving: Serving, mut accept: F)
-where
-    F: FnMut() -> Fut + Send,
-    Fut: Future<Output = std::io::Result<UnixStream>> + Send,
-{
+// The actual listener and its owner share one normal service lifetime.
+// Closing the listener precedes publication/socket/directory cleanup.
+async fn accept_requests(host: PeerHost, uid: u32, serving: Serving) {
     let capacity = Arc::new(Semaphore::new(4));
     let mut requests = JoinSet::new();
     loop {
         while requests.try_join_next().is_some() {}
         tokio::select! {
             _ = requests.join_next(), if !requests.is_empty() => {},
-            next = accept() => {
-                let Ok(mut stream) = next else {
+            next = serving.listener.accept() => {
+                let Ok((mut stream, _)) = next else {
                     // One bounded operational label, without OS strings, paths or identities.
                     eprintln!("exit_administration_stopped: borrowed exits disabled");
                     break;

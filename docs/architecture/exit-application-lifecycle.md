@@ -44,7 +44,11 @@ peer-credential/inode conventions are reused:
   It is address discovery, not a resource grant. Normal restart can replace this
   format's former publication; an unknown/newer record is not overwritten.
 - Normal shutdown removes only the owned publication, socket and empty temporary
-  directory. Business records are retained. The live owner still holds the
+  directory. The bound listener closes before its socket pathname is unlinked;
+  a served listener retains its owner until that handle is closed as well.
+  This ordering avoids an open NFS socket retaining an internal directory entry
+  when the one normal empty-directory removal runs. Business records are retained.
+  The live owner still holds the
   existing gateway ownership lock throughout its service lifetime.
 
 If **both** the data directory and configured TMPDIR are too long for a pathname

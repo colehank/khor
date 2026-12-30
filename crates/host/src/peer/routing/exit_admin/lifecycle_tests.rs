@@ -108,3 +108,29 @@ fn ordinary_owner_address_setup_needs_no_entered_async_runtime() {
     drop(admin);
     assert!(!path.exists());
 }
+
+#[tokio::test]
+async fn normal_served_listener_closes_before_its_owner_reclaims_the_directory() {
+    let root = fixture();
+    let data = long_directory(root.path());
+    let epoch = khor_protocol::token().unwrap();
+    let admin = Arc::new(Admin::bind_at(&data, &epoch, root.path()).unwrap());
+    let path = Address::resolve(&data, &epoch).unwrap();
+    let temporary = path.parent().unwrap().to_path_buf();
+    let listener = admin.listener.lock().unwrap().take().unwrap();
+    let owner = Arc::downgrade(&admin);
+    let serving = Serving::new(
+        UnixListener::from_std(listener).unwrap(),
+        admin.clone(),
+        Arc::new(exit_fence::Registry::default()),
+    );
+    assert_eq!(admin.status(), ExitAdministrationStatus::Serving);
+    drop(admin);
+    assert!(owner.upgrade().is_some());
+    drop(serving);
+    assert!(owner.upgrade().is_none());
+    assert!(!path.exists());
+    assert!(!temporary.exists());
+    assert!(!data.join("exit-owner.json").exists());
+    assert!(data.is_dir());
+}
