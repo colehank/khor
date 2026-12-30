@@ -75,6 +75,7 @@ pub(crate) struct AckMove {
     pub(crate) from: FourTuple,
     pub(crate) to: FourTuple,
     pub(crate) sources: [PathObservationSource; 2],
+    pub(crate) condition: noq_proto::PathMoveCondition,
 }
 #[derive(Debug, Default)]
 pub(crate) struct AckOptimizer {
@@ -86,6 +87,8 @@ pub(crate) struct AckOptimizer {
 }
 impl AckOptimizer {
     pub(crate) fn commits_enabled(&self) -> bool {
+        // The current source does not identify the path carrying the returned
+        // ACK. A mixed return leg must not authorize a same-path speed claim.
         false
     }
     pub(crate) fn bootstrapped(&self) -> bool {
@@ -292,7 +295,45 @@ impl AckOptimizer {
         {
             return None;
         }
+        // Lease includes the older of the latest two genuine post-decision
+        // samples on each side. A runtime-lock delay cannot silently extend it.
+        let mut expires_at = since + Duration::from_secs(4);
+        let mut native = Vec::with_capacity(2);
+        for source in sources {
+            let reading = self
+                .readings
+                .iter()
+                .find(|reading| reading.source == source)?;
+            let mut fresh = reading
+                .points
+                .iter()
+                .rev()
+                .filter(|sample| sample.sent_at > since);
+            let latest = fresh.next()?;
+            let prior = fresh.next()?;
+            expires_at = expires_at
+                .min(prior.ack_processed_at + WINDOW)
+                .min(latest.ack_processed_at + WINDOW);
+            native.push(source.move_source(latest.sequence));
+        }
+        if now >= expires_at {
+            return None;
+        }
+        let (observer_id, observer_scope) = sources[0].registration();
+        // The actor also binds the held original connection before entering Noq.
+        if sources[1].registration() != (observer_id, observer_scope) {
+            return None;
+        }
+        let condition = noq_proto::PathMoveCondition {
+            sources: [native[0], native[1]],
+            observer_id,
+            observer_scope,
+            decision_at: since,
+            not_before: since + WINDOW,
+            expires_at,
+        };
         Some(AckMove {
+            condition,
             from: current.clone(),
             to: target,
             sources,

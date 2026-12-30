@@ -56,6 +56,7 @@ mod ack_source;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod encode_decode;
 mod multipath;
+mod path_move;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 mod proptests;
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

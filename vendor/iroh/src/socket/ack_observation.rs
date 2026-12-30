@@ -32,6 +32,16 @@ impl PathObservationSource {
     pub(crate) fn belongs_to_connection(&self, connection: usize) -> bool {
         self.connection == connection
     }
+    pub(crate) fn move_source(&self, sequence: u64) -> noq_proto::PathMoveSource {
+        noq_proto::PathMoveSource {
+            path: self.path,
+            generation: self.generation,
+            sequence,
+        }
+    }
+    pub(crate) fn registration(&self) -> (NonZeroU64, usize) {
+        (self.registration, self.scope)
+    }
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
@@ -294,7 +304,7 @@ impl Drop for AckRegistration {
 
 #[cfg(test)]
 pub(crate) fn observation_for_test(
-    connection: usize,
+    source_index: usize,
     generation: u64,
     sequence: u64,
     sent_at: Instant,
@@ -303,9 +313,9 @@ pub(crate) fn observation_for_test(
     PathAckObservation {
         source: PathObservationSource {
             scope: 42,
-            registration: NonZeroU64::new(connection as u64).unwrap(),
-            connection,
-            path: PathId::ZERO,
+            registration: NonZeroU64::new(1).unwrap(),
+            connection: 1,
+            path: PathId::from((source_index - 1) as u32),
             generation,
         },
         sample: AckMeasurement {

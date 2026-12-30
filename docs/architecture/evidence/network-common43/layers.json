@@ -1,5 +1,6 @@
 {
   "historical_groups": {
+    "g1-conditional38": "1218d9638938ee11ed8ceb62714c4a783f96944fd8bef1eb8873ad4f3979bb25",
     "g1-observation38": "a9a0bd1b96027dbe21134ffeff4933143f270618144613fbc9fcf781d7f27ccb",
     "g1-optimization38": "2a06d55c962b4c528f4dd5d8e66dc87a38e8d74e20c8c46151ab0ef00b4016df"
   },
@@ -10,6 +11,34 @@
       "patch": "docs/architecture/evidence/network-common43/zbus-lock.patch",
       "patch_sha256": "49078c504a4e06b072b2859177b1dca11c353a9315d490541d4148173bd9a68a",
       "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "deb47f7667c52d973567312d639241796557b7f0c7abbde3b7400b6bbe6b2992",
+      "before_sha256": "e4cd5a160deeb2df0df9cff33dc31d78231776f860e45a968f64a26145c85a60",
+      "patch": "docs/architecture/evidence/network-common43/noq-root-lock.patch",
+      "patch_sha256": "ac1bb9e0c4bc8c00cbf613f73886c4fe4794e3c1bd740ef21a3896e5fe5bec79",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e",
+      "before_sha256": "ad20b489269f1d0bf1c80ce88a616e6d6fd12f79879d6b97e7fc6246d0207478",
+      "patch": "docs/architecture/evidence/network-common43/noq-root-lock.patch",
+      "patch_sha256": "ac1bb9e0c4bc8c00cbf613f73886c4fe4794e3c1bd740ef21a3896e5fe5bec79",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e",
+      "before_sha256": "deb47f7667c52d973567312d639241796557b7f0c7abbde3b7400b6bbe6b2992",
+      "patch": "docs/architecture/evidence/network-common43/zbus-lock.patch",
+      "patch_sha256": "49078c504a4e06b072b2859177b1dca11c353a9315d490541d4148173bd9a68a",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "eaff8e5c774db8e77f99ad0f5ed9ca2e50857f7a998724cf275b3ba90edfed86",
+      "before_sha256": "7ca14430ca1813e67b998be0d7738a1ae4b4e877b2a7d1285d33c64cde318229",
+      "patch": "docs/architecture/evidence/network-common43/noq-audit-lock.patch",
+      "patch_sha256": "0c01db3f133a9b2b846034fd434ab65aa24bb910ddfb71c7e88dd938f337d834",
+      "path": "tools/architecture/upstream-audit/Cargo.lock"
     }
   ],
   "preserved_files": {

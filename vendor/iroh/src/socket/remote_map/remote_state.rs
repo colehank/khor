@@ -1179,6 +1179,14 @@ impl RemoteStateActor {
         }
     }
     fn apply_ack_move(&mut self, proposal: &AckMove) -> bool {
+        if !self
+            .state
+            .ack_optimizer
+            .as_ref()
+            .is_some_and(|optimizer| optimizer.commits_enabled())
+        {
+            return false;
+        }
         if self.connections.len() != 1 || self.state.selected_path.as_ref() != Some(&proposal.from)
         {
             return false;
@@ -1197,10 +1205,30 @@ impl RemoteStateActor {
         {
             return false;
         }
-        // The existing Noq wrapper cannot compare native generations and change
-        // both roles under one lock. This passive slice refuses the commit;
-        // a separately reviewed conditional primitive must enable it.
-        false
+        let Some((id, state)) = self.connections.iter().next() else {
+            return false;
+        };
+        if state.recovery.is_some()
+            || state.pending_preparation.is_some()
+            || !proposal
+                .sources
+                .iter()
+                .all(|source| source.belongs_to_connection(id.0))
+        {
+            return false;
+        }
+        let Some(connection) = state.handle.upgrade() else {
+            return false;
+        };
+        // This holds the original owner alive. Noq rechecks both native
+        // generations, latest genuine sequences, roles and its clock under one
+        // lock, before either role changes; rejection does not wake its driver.
+        if connection.move_path_if_current(proposal.condition).is_err() {
+            return false;
+        }
+        state.path_state.record_selected(&proposal.to);
+        self.state.selected_path = Some(proposal.to.clone());
+        true
     }
 
     /// Updates the local [`DirectAddr`]s to all connections.

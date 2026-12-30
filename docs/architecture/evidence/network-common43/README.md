@@ -40,17 +40,17 @@ the adapter never points them at an unrelated old checkout.
 increment. It is not applied to the worktree during source tests. The additive
 `layers.json` registers its immutable patch hash and exact before/after lock
 hashes. Offline controls reverse it only in a temporary copy and require the
-original historical whole-lock hash. The actual root lock remains
+original historical whole-lock hash. At slice 1 the actual root lock remains
 `ad20b489269f1d0bf1c80ce88a616e6d6fd12f79879d6b97e7fc6246d0207478`.
 The permitted changed package set is exactly the zbus/macros/utils/runtime/
 zocket chain plus required zoter dependency disambiguation; unrelated records
 or lock metadata cannot be hidden by this increment. A supplied modified proof
 cannot substitute the current hash for its historical expected hash.
 
-Old expected lock/source hashes are not edited, ignored or refreshed. Later
-conditional Noq vendoring will require its own separately reversible source,
+Old expected lock/source hashes are not edited, ignored or refreshed. Conditional Noq vendoring requires its own separately reversible source,
 root-manifest/root-lock and unpatched audit-mirror increments before landing.
-Those changes cannot piggyback on this zbus layer.
+Slice 3 below records those independent increments; they do not piggyback on
+this zbus layer.
 
 ## Per-slice checks and required real validation
 
@@ -103,3 +103,61 @@ cargo test --locked --manifest-path vendor/iroh/Cargo.toml ack_optimization
 
 These commands supplement slice 1 and full vendor/advisory checks; they do not
 claim transport acceptance. This slice leaves both Cargo locks unchanged.
+
+## Slice 3: conditional primitive, published Noq wrapper, commits disabled
+
+The exact `8bbf99346..dc5823f51` vendor delta is imported, including the repaired
+real two-route proto fixture from `dc5823f51`. This adds atomic comparison of
+native generations, observation registration/sequences, roles and lease under
+the existing connection lock. Rejection changes neither role nor pending
+frames. The wrapper is published Noq 1.7.0 plus its original separate whitespace
+and two-file functional patches. `commits_enabled()` still returns false. No
+later receive-path authority, G1/G3 activation, policy, demand or retry is
+imported. The G1-native-specific fixture/registration is left on its dedicated
+branch; no existing test is removed. The seven proto positive/negative controls
+and original optimizer controls are included in their original vendor modules.
+
+New audit scope is the published 34-file Noq baseline, its wrapper/whitespace
+patches, conditional proto/Iroh source layers, active ledger records,
+root patch/exclude and source-only lock transition, and the unpatched audit
+mirror's explicit Noq dependency. Historical `g1-conditional38` evidence is
+byte-for-byte; old ledgers and expected proof hashes remain unchanged. New
+active proto/Iroh ledgers live in this directory. All current vendor source
+maps and full upstream reconstruction are checked by the unchanged policy.
+No advisory exception or version change is introduced.
+
+`noq-root-lock.patch` removes exactly the Noq 1.7.0 registry source/checksum,
+keeping every other package/feature dependency unchanged. `noq-audit-lock.patch`
+adds only the audit root's direct Noq dependency, retaining the registry source
+and checksum. These are distinct reversible layers from zbus: the registry
+records both orderings of the independent root-lock increments. Controls
+reconstruct exact historical locks and reject tampering of either current
+lock; no historical hash is replaced with the current one. The current root
+lock therefore intentionally differs from both the old evidence and #175:
+`b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e`.
+The current audit lock is the original conditional hash
+`eaff8e5c774db8e77f99ad0f5ed9ca2e50857f7a998724cf275b3ba90edfed86`.
+
+Build-host validation in addition to prior slices (not run locally):
+
+```sh
+python3 -B tools/architecture/tests/g1_ack_conditional_test.py
+python3 -B tools/architecture/tests/network_common_layers_test.py
+cargo metadata --locked --format-version 1 --no-deps
+cargo metadata --locked --manifest-path tools/architecture/upstream-audit/Cargo.toml --format-version 1 --no-deps
+cargo test --locked --manifest-path vendor/noq-proto/Cargo.toml --lib --no-default-features --features platform-verifier,ring,ring-ml-kem,rustls tests::path_move::
+cargo test --locked -p khor-network --features p2p,carrier
+cargo test --locked -p khor-host --features p2p --test peer
+cargo arch
+python3 tools/architecture/vendor_policy.py --deny /explicit/fixed/cargo-deny --offline-advisories
+```
+
+Standalone Iroh tests must use explicit absolute patch paths for this tree's
+Noq/proto; see the preserved conditional README for the exact command. Excluded
+vendor locks are historical upstream artifacts; do not silently relock them.
+Use the established same-source library harness if standalone locked resolution
+requires a separately reviewed lock. Inspect resolved product runtime features
+and unpatched mirror features, archive checksums, all original advisory negatives
+and the full rebuild suite before integration. Source checks (12 original plus
+5 integration controls) pass locally, without Cargo. No live runtime or G1/G3
+combined-path acceptance is claimed.

@@ -1,0 +1,35 @@
+diff --git a/src/connection.rs b/src/connection.rs
+index b4cc7c963..e51d8c521 100644
+--- a/src/connection.rs
++++ b/src/connection.rs
+@@ -505,0 +506,15 @@ impl Connection {
++    /// Change two existing local path roles only if their exact genuine ACK
++    /// sources and the bounded decision lease are still current under this
++    /// connection's lock. Rejection does not wake the driver or enqueue frames.
++    pub fn move_path_if_current(
++        &self,
++        condition: proto::PathMoveCondition,
++    ) -> Result<(), proto::PathMoveError> {
++        let mut state = self.0.lock_and_wake("conditional path move");
++        let now = state.runtime.now();
++        let result = state.inner.move_path_if_current(now, condition);
++        if result.is_err() {
++            state.skip_waking();
++        }
++        result
++    }
+diff --git a/src/lib.rs b/src/lib.rs
+index 924932b5e..e49d55939 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -68,5 +68,5 @@ pub use proto::{
+-    NetworkChangeHint, NoneTokenLog, NoneTokenStore, PathError, PathEvent, PathId, PathStats,
+-    PathStatus, ServerConfig, SetPathStatusError, Side, StdSystemTime, StreamAffinity, StreamId,
+-    TimeSource, TokenLog, TokenMemoryCache, TokenReuseError, TokenStore, Transmit, TransportConfig,
+-    TransportErrorCode, UdpStats, ValidationTokenConfig, VarInt, VarIntBoundsExceeded, congestion,
+-    crypto,
++    NetworkChangeHint, NoneTokenLog, NoneTokenStore, PathError, PathEvent, PathId,
++    PathMoveCondition, PathMoveError, PathMoveSource, PathStats, PathStatus, ServerConfig,
++    SetPathStatusError, Side, StdSystemTime, StreamAffinity, StreamId, TimeSource, TokenLog,
++    TokenMemoryCache, TokenReuseError, TokenStore, Transmit, TransportConfig, TransportErrorCode,
++    UdpStats, ValidationTokenConfig, VarInt, VarIntBoundsExceeded, congestion, crypto,

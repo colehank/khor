@@ -2,6 +2,9 @@
 from copy import deepcopy
 import hashlib
 import unittest
+from unittest.mock import patch
+from pathlib import Path
+import tempfile
 from network_common_layers import reviewed,locks,registry,historical_review
 from g1_ack_observation_test import policy,PROOF
 
@@ -33,6 +36,18 @@ class CommonLayerControls(unittest.TestCase):
         for path,sha in ((snapshot['historical_path'],'0'*64),('unknown.json',snapshot['sha256'])):
             with self.subTest(path=path,sha=sha),self.assertRaises(ValueError):
                 historical_review(policy,path,sha)
+
+    def test_conditional_lock_layers_reject_current_lock_tampering(self):
+        import json
+        proof=json.loads(policy.local('docs/architecture/evidence/g1-conditional38/provenance.json').read_text())
+        locks(policy,proof)
+        original_local=policy.local
+        for name in proof['locks']:
+            with self.subTest(lock=name),tempfile.TemporaryDirectory(prefix='khor-lock-negative-') as temporary:
+                altered=Path(temporary)/'Cargo.lock'
+                altered.write_bytes(original_local(name).read_bytes()+b'\n# unregistered change\n')
+                with patch.object(policy,'local',side_effect=lambda path:altered if path==name else original_local(path)):
+                    with self.assertRaises(ValueError):locks(policy,proof)
 
     def test_registry_protects_preexisting_rebuild_and_evidence_bytes(self):
         data=registry(policy)

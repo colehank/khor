@@ -99,6 +99,8 @@ use spaces::{
     OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits,
 };
 
+mod path_move;
+pub use path_move::{PathMoveCondition, PathMoveError, PathMoveSource};
 mod ack_observer;
 pub use ack_observer::{AckRttObserver, AckRttObserverFactory, AckRttSignal};
 mod stats;
@@ -107,6 +109,8 @@ pub use stats::{
 };
 #[cfg(test)]
 pub(crate) mod ack_source_contract;
+#[cfg(test)]
+pub(crate) mod path_move_contract;
 
 mod streams;
 #[cfg(fuzzing)]

@@ -1,0 +1,116 @@
+diff --git a/src/socket/ack_observation.rs b/src/socket/ack_observation.rs
+index 9054d7c1f..6aa8495ce 100644
+--- a/src/socket/ack_observation.rs
++++ b/src/socket/ack_observation.rs
+@@ -34,0 +35,10 @@ impl PathObservationSource {
++    pub(crate) fn move_source(&self, sequence: u64) -> noq_proto::PathMoveSource {
++        noq_proto::PathMoveSource {
++            path: self.path,
++            generation: self.generation,
++            sequence,
++        }
++    }
++    pub(crate) fn registration(&self) -> (NonZeroU64, usize) {
++        (self.registration, self.scope)
++    }
+@@ -297 +307 @@ pub(crate) fn observation_for_test(
+-    connection: usize,
++    source_index: usize,
+@@ -306,3 +316,3 @@ pub(crate) fn observation_for_test(
+-            registration: NonZeroU64::new(connection as u64).unwrap(),
+-            connection,
+-            path: PathId::ZERO,
++            registration: NonZeroU64::new(1).unwrap(),
++            connection: 1,
++            path: PathId::from((source_index - 1) as u32),
+diff --git a/src/socket/ack_optimization.rs b/src/socket/ack_optimization.rs
+index 8528971ec..1b7e27b41 100644
+--- a/src/socket/ack_optimization.rs
++++ b/src/socket/ack_optimization.rs
+@@ -77,0 +78 @@ pub(crate) struct AckMove {
++    pub(crate) condition: noq_proto::PathMoveCondition,
+@@ -88,0 +90,2 @@ impl AckOptimizer {
++        // The current source does not identify the path carrying the returned
++        // ACK. A mixed return leg must not authorize a same-path speed claim.
+@@ -294,0 +298,37 @@ impl AckOptimizer {
++        // Lease includes the older of the latest two genuine post-decision
++        // samples on each side. A runtime-lock delay cannot silently extend it.
++        let mut expires_at = since + Duration::from_secs(4);
++        let mut native = Vec::with_capacity(2);
++        for source in sources {
++            let reading = self
++                .readings
++                .iter()
++                .find(|reading| reading.source == source)?;
++            let mut fresh = reading
++                .points
++                .iter()
++                .rev()
++                .filter(|sample| sample.sent_at > since);
++            let latest = fresh.next()?;
++            let prior = fresh.next()?;
++            expires_at = expires_at
++                .min(prior.ack_processed_at + WINDOW)
++                .min(latest.ack_processed_at + WINDOW);
++            native.push(source.move_source(latest.sequence));
++        }
++        if now >= expires_at {
++            return None;
++        }
++        let (observer_id, observer_scope) = sources[0].registration();
++        // The actor also binds the held original connection before entering Noq.
++        if sources[1].registration() != (observer_id, observer_scope) {
++            return None;
++        }
++        let condition = noq_proto::PathMoveCondition {
++            sources: [native[0], native[1]],
++            observer_id,
++            observer_scope,
++            decision_at: since,
++            not_before: since + WINDOW,
++            expires_at,
++        };
+@@ -295,0 +336 @@ impl AckOptimizer {
++            condition,
+diff --git a/src/socket/remote_map/remote_state.rs b/src/socket/remote_map/remote_state.rs
+index 8a60457b2..b6b2939cd 100644
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -1181,0 +1182,8 @@ impl RemoteStateActor {
++        if !self
++            .state
++            .ack_optimizer
++            .as_ref()
++            .is_some_and(|optimizer| optimizer.commits_enabled())
++        {
++            return false;
++        }
+@@ -1200,4 +1208,24 @@ impl RemoteStateActor {
+-        // The existing Noq wrapper cannot compare native generations and change
+-        // both roles under one lock. This passive slice refuses the commit;
+-        // a separately reviewed conditional primitive must enable it.
+-        false
++        let Some((id, state)) = self.connections.iter().next() else {
++            return false;
++        };
++        if state.recovery.is_some()
++            || state.pending_preparation.is_some()
++            || !proposal
++                .sources
++                .iter()
++                .all(|source| source.belongs_to_connection(id.0))
++        {
++            return false;
++        }
++        let Some(connection) = state.handle.upgrade() else {
++            return false;
++        };
++        // This holds the original owner alive. Noq rechecks both native
++        // generations, latest genuine sequences, roles and its clock under one
++        // lock, before either role changes; rejection does not wake its driver.
++        if connection.move_path_if_current(proposal.condition).is_err() {
++            return false;
++        }
++        state.path_state.record_selected(&proposal.to);
++        self.state.selected_path = Some(proposal.to.clone());
++        true

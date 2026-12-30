@@ -1,0 +1,6 @@
+diff --git a/tools/architecture/upstream-audit/Cargo.lock b/tools/architecture/upstream-audit/Cargo.lock
+index 9492d8e4c..2eaba9209 100644
+--- a/tools/architecture/upstream-audit/Cargo.lock
++++ b/tools/architecture/upstream-audit/Cargo.lock
+@@ -1402,0 +1403 @@ dependencies = [
++ "noq",
