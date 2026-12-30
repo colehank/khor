@@ -338,6 +338,58 @@ impl Store {
             &definition,
         )?))
     }
+    /// Discover only currently visible references. The Host must additionally
+    /// fence each immutable creator against its current pairing admission.
+    /// No private definition, hidden count, or hidden identifier leaves this API.
+    /// The existing task-key index also covers stores written by older clients.
+    pub fn discover(
+        &self,
+        principal: &Principal,
+        after: Option<&TaskRef>,
+        mut admitted: impl FnMut(&Principal) -> bool,
+    ) -> Result<Vec<TaskRef>, Error> {
+        principal.validate()?;
+        let tx = self.db.begin_read().map_err(|_| Error::Storage)?;
+        let records = tx.open_table(ROWS).map_err(|_| Error::Corrupt)?;
+        let meta = tx.open_table(META).map_err(|_| Error::Corrupt)?;
+        if let Some(after) = after {
+            let head = self.head(&records, &meta, principal, after)?;
+            if !admitted(&head.creator) {
+                return Err(Error::NotVisible);
+            }
+        }
+        let mut visible = Vec::new();
+        // The store's existing admission limit bounds this index to 10,000
+        // heads. Do not walk revisions, runs, artifacts or private definitions.
+        for row in records
+            .range("task:".."task;")
+            .map_err(|_| Error::Corrupt)?
+        {
+            let (key, value) = row.map_err(|_| Error::Corrupt)?;
+            if value.value().len() > MAX_ROW {
+                return Err(Error::Corrupt);
+            }
+            let head: Head = serde_json::from_slice(value.value()).map_err(|_| Error::Corrupt)?;
+            if key.value() != format!("task:{}", head.task.task) {
+                return Err(Error::Corrupt);
+            }
+            if after.is_some_and(|after| head.task.task <= after.task) {
+                continue;
+            }
+            match self.head(&records, &meta, principal, &head.task) {
+                Ok(head) if admitted(&head.creator) => {
+                    visible.push(head.task);
+                    if visible.len() == 64 {
+                        break;
+                    }
+                }
+                Ok(_) | Err(Error::NotVisible) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(visible)
+    }
+
     pub fn inspect(&self, principal: &Principal, task: &TaskRef) -> Result<Progress, Error> {
         principal.validate()?;
         self.check_ref(task)?;

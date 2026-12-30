@@ -169,3 +169,28 @@ entire window contains synthetic data. Confirm denied progress, granted
 progress with body denied, grant, continued visibility beyond five seconds,
 withdrawal without losing progress, and eventual progress denial. Check the
 original execution counter throughout. Keep raw screenshots private.
+
+## Authorized discovery protocol (P5.3 continuity foundation)
+
+`Info.task_discovery: 1` advertises `Discover { after: TaskRef | null }` on
+that same authenticated Task service. Clients must not send this action to
+older servers. The result is an array of at most 64 exact Task references,
+ordered by task identifier. Start with `after: null`; use the last returned
+reference for the next page, stopping on an empty page. A cursor supplies no
+authority and must remain visible; after revocation restart discovery rather
+than retaining the old list. The existing resource catalog is unchanged:
+old catalog clients reject unknown kinds and must not receive task entries.
+
+Discovery applies the same transactional progress visibility rules as
+`Inspect`, plus the creator's current pairing admission fence. It returns
+neither goals, criteria, body bytes, hidden placeholders nor hidden totals.
+Tasks without Runs are included. Opening a reference must still invoke
+`Context` (or older `Inspect`); discovery never authorizes body reads,
+terminal input, review decisions or execution. It cannot resurrect tasks
+whose creator was revoked and re-paired. Discovery reads only the existing
+bounded task-head key range, so pre-existing stores need no schema rewrite;
+private definitions, artifacts, sessions and Run rows are not scanned.
+
+This protocol foundation does not yet add a desktop discovery control.
+Remote verification for this change: `cargo test --locked -p khor-task-store
+--test records` and `cargo check --locked -p khor-host --features tasks`.

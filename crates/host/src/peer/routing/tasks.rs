@@ -31,6 +31,9 @@ pub(in crate::peer) struct Service {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TaskAction {
     Info,
+    Discover {
+        after: Option<TaskRef>,
+    },
     BindSession {
         binding: SessionBinding,
     },
@@ -473,6 +476,17 @@ impl PeerHost {
         self.task_blocking(move |store, host| {
             let principal = host.task_principal(peer)?;
             let result = match action {
+                TaskAction::Discover { after } => {
+                    let refs = store.discover(&principal, after.as_ref(), |creator| {
+                        let Ok(device) = creator.device.parse::<DeviceId>() else { return false; };
+                        if device == host.id { return creator.admission == "owner"; }
+                        host.paired_admission(device).ok().flatten().is_some_and(|admission| {
+                            durable::fingerprint(&("task-admission-v1", device.to_string(), admission))
+                                .is_ok_and(|current| current == creator.admission)
+                        })
+                    })?;
+                    serde_json::to_value(refs)?
+                },
                 TaskAction::BindSession { binding } => {
                     host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, true)?;
                     let value = store.bind_session(&principal, &binding)?;
@@ -484,7 +498,7 @@ impl PeerHost {
                     if let Some(binding) = &value { host.check_task_terminal(peer, &binding.node, &binding.session, &binding.generation, write)?; }
                     serde_json::to_value(value)?
                 },
-                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"body_check":1,"task_activity":1,"task_context":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
+                TaskAction::Info => json!({"identity":store.identity(),"delegation":1,"approval_inbox":1,"body_check":1,"task_activity":1,"task_context":1,"task_discovery":1,"fixture_publish":cfg!(feature="task-fixture"),"raw_effect":if cfg!(feature="task-fixture") {1}else{0}}),
                 TaskAction::Coordination { action } => {
                     host.coordination_action(&store, &principal, action)?
                 }
