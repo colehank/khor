@@ -70,7 +70,7 @@ impl Node {
         self.open_observation(agent, native, false).await
     }
 
-    fn observation_reply(
+    pub(crate) fn observation_reply(
         &self,
         record: Observation,
         publish: bool,
@@ -110,6 +110,9 @@ impl Node {
             .then(|| admission_lock(self.root(), agent, native))
             .transpose()?;
         let (spec, row, acp_read) = self.observation_candidate(agent, native)?;
+        if publish && row.archived == Some(true) {
+            return Err("Session import is unavailable: archived".into());
+        }
         if !acp_read {
             use crate::session_content::{NativeTranscript, Provider};
             let native_agent = crate::session_import::native_history_agent(&spec)

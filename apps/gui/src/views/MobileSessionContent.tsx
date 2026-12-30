@@ -168,7 +168,7 @@ export function ContentSessionOverview({faces,active,onFocus,onCloseSession,onNe
 }
 /** In-place sheet shared by content and session overviews. Its deck is
  * inside the current page; the retained terminal never changes geometry. */
-export function MobileContentSheet({children,onClose}: {children:ReactNode;onClose:()=>void}) {
+export function MobileContentSheet({children,onClose,scrimClassName}: {children:ReactNode|((toggle:()=>void,expanded:boolean)=>ReactNode);onClose:()=>void;scrimClassName?:string}) {
   const [el,setEl]=useState<HTMLDivElement|null>(null),[detent,setDetent]=useState<PlaceDetent>('half');
   const overlay=useRef<HTMLDivElement>(null);
   const screen=()=>overlay.current?.closest<HTMLElement>('[data-session-screen]');
@@ -206,5 +206,13 @@ export function MobileContentSheet({children,onClose}: {children:ReactNode;onClo
     document.addEventListener('keydown',escape);
     return()=>{document.removeEventListener('keydown',terminalEscape,true);document.removeEventListener('keydown',escape);};
   },[onClose]);
-  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay"><button className="mobile-content-scrim" aria-label={gui.side_hide} onClick={onClose}/><ContentSheetSurface ref={setEl} data-detent={detent} data-content-panel className="mobile-content-sheet"><button data-place-grab className="mobile-content-grab" aria-label={detent==='half'?gui.content_expand_sheet:gui.content_collapse_sheet} onClick={()=>setDetent(detent==='half'?'full':'half')}><span/></button>{children}</ContentSheetSurface></div>;
+  const expanded=detent==='full';
+  const toggle=()=>setDetent(expanded?'half':'full');
+  return <div ref={overlay} data-mobile-content-sheet className="mobile-content-overlay">
+    <button className={`mobile-content-scrim${scrimClassName?` ${scrimClassName}`:''}`} aria-label={gui.side_hide} onClick={onClose}/>
+    <ContentSheetSurface ref={setEl} data-detent={detent} data-content-panel className="mobile-content-sheet">
+      <button data-place-grab className="mobile-content-grab" aria-label={expanded?gui.content_collapse_sheet:gui.content_expand_sheet} onClick={toggle}><span/></button>
+      {typeof children==='function'?children(toggle,expanded):children}
+    </ContentSheetSurface>
+  </div>;
 }

@@ -1,5 +1,6 @@
 export const independentKhorSession = 'wide/agent-' + 'a'.repeat(64);
 export const scenes = {
+  atlas: {title: '会话目录', session: null, row: null},
   khor: {title: 'Khor 会话', session: independentKhorSession, row: 'khor · 网络任务'},
   gui: {title: 'GUI 会话', session: 'gui/ai-elements-review', row: 'AI Elements · 组件总览'},
   codex: {title: 'Codex 会话', session: 'gui/codex-review', row: 'Codex · 工具与补丁'},

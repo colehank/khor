@@ -288,7 +288,7 @@ fn conversation_row(node: &Node, board: &str) -> Result<Option<Session>, String>
             return Ok(None);
         };
         row.title = if conversation.title.is_empty() {
-            "khor".into()
+            crate::live::naming::initial(&conversation.cwd, "khor")
         } else {
             conversation.title
         };

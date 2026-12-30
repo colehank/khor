@@ -63,27 +63,13 @@ enum Proof {
     ClaudeForeground { process: ExternalForeground },
 }
 
-/// Only these current, source-audited commands exclude archived sessions when
-/// list omits the archive argument. Old pins, overrides and custom IDs do not.
+/// Only the exact built-in launches support these native writer probes.
+/// This identifies the provider, not the archive state of individual rows.
 pub(super) fn audited(agent: &str, spec: &AgentSpec) -> Option<&'static str> {
     if crate::agent_registry::builtin(agent)?.spec().as_ref() != Some(spec) {
         return None;
     }
     crate::agent_registry::shim(agent).map(|(provider, _)| provider)
-}
-
-pub(super) fn qualify_unarchived(
-    agent: &str,
-    spec: &AgentSpec,
-    catalog: &mut khor_acp::SessionCatalog,
-) {
-    if catalog.capabilities.list && audited(agent, spec).is_some() {
-        for row in &mut catalog.sessions {
-            if row.archived.is_none() {
-                row.archived = Some(false);
-            }
-        }
-    }
 }
 
 fn native_home(root: &Path, native: &str) -> PathBuf {
@@ -233,7 +219,9 @@ pub(super) fn collect(
         .sessions
         .iter()
         .filter_map(|row| {
-            if row.archived != Some(false) {
+            // A missing flag says nothing about whether a writer exists.
+            // Live/ended still requires independent evidence from this probe.
+            if row.archived == Some(true) {
                 return None;
             }
             let workspace = Directory::read(&row.cwd)?;
@@ -288,7 +276,7 @@ pub(super) fn executions(
         .iter()
         .filter_map(|row| {
             let owner = snapshot.external_owners.get(&row.id)?;
-            if row.archived != Some(false)
+            if row.archived == Some(true)
                 || owner.home != home
                 || owner.lifecycle != lifecycle
                 || owner.coordination != coordination
@@ -441,30 +429,24 @@ mod tests {
     }
 
     #[test]
-    fn session_import_external_archive_default_is_only_the_current_exact_audited_list() {
+    fn session_import_external_writer_is_independent_of_missing_archive_metadata() {
         let root = tempfile::tempdir().unwrap();
-        for agent in ["codex-acp", "claude-acp"] {
-            let launch = spec(agent);
-            let mut listed = catalog(root.path());
-            listed.sessions[0].archived = None;
-            let mut custom = listed.clone();
-            qualify_unarchived("custom-work", &launch, &mut custom);
-            assert_eq!(custom.sessions[0].archived, None);
-            let mut changed = launch.clone();
-            changed.args.push("--different-profile".into());
-            let mut override_list = listed.clone();
-            qualify_unarchived(agent, &changed, &mut override_list);
-            assert_eq!(override_list.sessions[0].archived, None);
-            qualify_unarchived(agent, &launch, &mut listed);
-            assert_eq!(listed.sessions[0].archived, Some(false));
-            listed.sessions[0].archived = Some(true);
-            qualify_unarchived(agent, &launch, &mut listed);
-            assert_eq!(
-                listed.sessions[0].archived,
-                Some(true),
-                "explicit archive always wins"
-            );
-        }
+        let _held = writer(root.path());
+        let mut listed = catalog(root.path());
+        listed.sessions[0].archived = None;
+        let owners = collect(root.path(), "codex", &listed, None);
+        assert!(owners.contains_key(ID));
+        assert_eq!(listed.sessions[0].archived, None);
+        let mut current = snapshot(root.path(), None);
+        current.catalog = listed;
+        current.external_owners = owners;
+        assert_eq!(
+            executions(root.path(), "codex-acp", &current)[ID],
+            RecoveryExecution::Live
+        );
+        current.catalog.sessions[0].archived = Some(true);
+        assert!(collect(root.path(), "codex", &current.catalog, None).is_empty());
+        assert!(executions(root.path(), "codex-acp", &current).is_empty());
     }
 
     #[test]

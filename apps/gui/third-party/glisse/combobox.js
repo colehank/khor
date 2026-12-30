@@ -443,7 +443,7 @@ const Combobox = /* @__PURE__ */ forwardRef(function Combobox({ items, value: co
 					leave();
 				}
 			}),
-			/* @__PURE__ */ !hideToggle && jsx("button", {
+			!hideToggle && /* @__PURE__ */ jsx("button", {
 				type: "button",
 				className: "lg-combobox-toggle",
 				tabIndex: -1,
@@ -534,4 +534,4 @@ const Combobox = /* @__PURE__ */ forwardRef(function Combobox({ items, value: co
 	});
 });
 
-export {Combobox};
+export {Combobox, MultilineField};

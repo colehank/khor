@@ -26,16 +26,23 @@ export async function checkAgentSetup(page,mobile,capture){
   }
   else await page.locator('[data-session-tabs] [data-tab-new]:visible').first().click();
   const body=page.locator('[data-new-session-sidebar]:visible,[data-new-session-page]:visible');await body.waitFor();
-  await page.locator('[data-new-session-form-switch]:visible').getByRole('radio',{name:'对话',exact:true}).click();
-  const launch=body.locator('[data-new-session-launch] input,[data-new-session-launch] textarea');
-  const select=async label=>{await launch.click();await page.getByRole('option').filter({has:page.getByText(label,{exact:true})}).click();};
-  const read=async()=>{
+  const launch=body.locator('[data-launch-trigger]');
+  const select=async (label,mode='GUI')=>{
+    await launch.click();
+    await page.locator('[data-launch-agent]').filter({has:page.getByText(label,{exact:true})})
+      .locator('[data-launch-mode]').filter({hasText:mode}).click();
+    await page.locator('[data-launch-options]').waitFor({state:'hidden'});
+  };
+  const read=async(retryFailure=true)=>{
     const setup=body.locator('[data-acp-setup]');await setup.waitFor();
     const advanced=setup.locator('details');if(!await advanced.evaluate(el=>el.open))await advanced.locator('summary').click();
-    const retry=setup.getByRole('alert').getByRole('button',{name:'重试',exact:true});if(await retry.count())await retry.click();
+    const retry=setup.getByRole('alert').getByRole('button',{name:'重试',exact:true});if(retryFailure&&await retry.count())await retry.click();
     return setup;
   };
-  const machine=await body.locator('[data-new-session-machines]').getAttribute('data-machine');
+  const machine=await page.locator('[data-import-machines]').evaluate(async el=>{
+    const devices=await(await fetch('/api/devices',{method:'POST',body:'{}'})).json();
+    return devices.find(device=>device.id===el.value).name;
+  });
   const directory=body.locator('[data-new-session-dir]');
   const original=await directory.inputValue();
   await directory.fill('/preview/new-session-directory/nested');
@@ -47,8 +54,8 @@ export async function checkAgentSetup(page,mobile,capture){
   await directory.fill(original);
   await body.locator('[data-new-session-directory-missing]').waitFor({state:'detached'});
   await launch.click();
-  for(const name of ['Codex','Claude','DeepSeek Harness'])assert.equal(await page.getByRole('option').filter({has:page.getByText(name,{exact:true})}).count(),1,'One GUI entry for '+name);
-  assert(!(await page.locator('[data-choice-option^="agent:"]').allTextContents()).some(label=>/acp/i.test(label)),'Protocol suffixes never appear in agent choices');
+  for(const name of ['Codex','Claude','DeepSeek Harness'])assert.equal(await page.locator('[data-launch-agent]').filter({has:page.getByText(name,{exact:true})}).count(),1,'One GUI entry for '+name);
+  assert(!(await page.locator('[data-launch-name]').allTextContents()).some(label=>/acp/i.test(label)),'Protocol suffixes never appear in agent choices');
   await page.locator('[data-choice-option="agent:codex"]').click();
   for(const name of ['Codex','Claude']){
     await select(name);const setup=await read();
@@ -65,10 +72,10 @@ export async function checkAgentSetup(page,mobile,capture){
   assert.equal(await dsh.getByText('附加工作目录（每行一个，位于执行机器）',{exact:true}).count(),0);
   assert.equal(await body.locator('[data-new-session-launch] [data-brand-mark="dsh"]').count(),1);
   await capture('dsh-setup');
-  await page.locator('[data-new-session-form-switch]:visible').getByRole('radio',{name:'终端',exact:true}).click();await select('Codex');assert.equal(await body.locator('[data-acp-setup]').count(),0,'Native terminal never sends ACP setup');
-  await page.locator('[data-new-session-form-switch]:visible').getByRole('radio',{name:'对话',exact:true}).click();await select('Codex');
+  await select('Codex','TUI');assert.equal(await body.locator('[data-acp-setup]').count(),0,'Native terminal never sends ACP setup');
   await page.evaluate(()=>fetch('/api/__ai_preview/acp-setup',{method:'POST',body:JSON.stringify({fail:true})}));
-  let setup=await read();await setup.locator('[role=alert]').waitFor();
+  await select('Codex','GUI');
+  let setup=await read(false);await setup.locator('[role=alert]').waitFor();
   assert.equal(await setup.locator('[role=alert] > span').innerText(),'此机器的 npm 缓存不可用，修复后重试');
   await capture('setup-failure');
   await page.evaluate(()=>fetch('/api/__ai_preview/acp-setup',{method:'POST',body:JSON.stringify({fail:false})}));

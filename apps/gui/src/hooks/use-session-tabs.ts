@@ -41,8 +41,6 @@ const EMPTY: Tabs = { tabs: [], active: null };
  * nothing behind, a reload included.
  */
 const NEW_TAB = "new-tab:";
-/** One unpersisted preview seat. Discovery itself never creates a tab. */
-export const IMPORT_PREVIEW_TAB = NEW_TAB + 'import-preview';
 export const isNewTab = (id: string | null | undefined): boolean => !!id && id.startsWith(NEW_TAB);
 export const newTabId = (): string => `${NEW_TAB}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -182,10 +180,14 @@ export function useSessionTabs(
   const become = useCallback((draft: string, id: string) => {
     touched.current.set(id, Date.now());
     setState((was) => {
-      if (was.tabs.includes(id)) return { tabs: was.tabs.filter((t) => t !== draft), active: id };
       const at = was.tabs.indexOf(draft);
+      // A delayed creation receipt belongs to its draft. Keep a later
+      // selection and never reopen a draft the user already closed.
+      if (isNewTab(draft) && at < 0) return was;
+      const active = isNewTab(draft) && was.active !== draft ? was.active : id;
+      if (was.tabs.includes(id)) return { tabs: was.tabs.filter((t) => t !== draft), active };
       if (at < 0) return { tabs: [...was.tabs, id], active: id };
-      return { tabs: was.tabs.map((t) => (t === draft ? id : t)), active: id };
+      return { tabs: was.tabs.map((t) => (t === draft ? id : t)), active };
     });
   }, []);
 

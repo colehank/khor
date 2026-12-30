@@ -63,6 +63,24 @@ export async function checkLongHistory(browser,{port,report,mobile=false,short=f
  return {name,fill,read,atLatest,errors};
 }
 
+// A one-tick mask technically exists but leaves the rest of the rail flat.
+// Measure the painted contrast of the first four rows against their gutter.
+async function checkTurnFade(page,rail,rowHeight){
+ const png=await rail.screenshot({scale:'css'});
+ const contrast=await page.evaluate(async({data,rowHeight})=>{
+  const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();
+  const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+  const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+  return Array.from({length:4},(_,row)=>{
+   const pixels=ctx.getImageData(0,row*rowHeight,image.width,rowHeight).data;
+   let peak=0;
+   for(let i=0;i<pixels.length;i+=4)peak=Math.max(peak,Math.abs(pixels[i]-pixels[0]));
+   return peak;
+  });
+ },{data:png.toString('base64'),rowHeight});
+ assert(contrast.every((value,i)=>!i||value>contrast[i-1]),'Clipped turns fade across four ticks: '+contrast);
+}
+
 export async function checkTurnRail(page,{report,name}){
  const rail=page.locator('[data-chat-turn-index]');
  const ticks=rail.locator('[data-turn-index-entry]');
@@ -88,6 +106,7 @@ export async function checkTurnRail(page,{report,name}){
  const rowHeight=await ticks.first().evaluate(tick=>tick.getBoundingClientRect().height);
  assert.equal(Math.round(await railScroll.evaluate(rail=>rail.scrollHeight)/rowHeight),240,'All 240 real fixture prompts are navigable');
  assert.equal(await railScroll.evaluate(element=>element.hasAttribute('data-cut-top')&&getComputedStyle(element).maskImage!=='none'),true,'The upper edge suggests more history');
+ await checkTurnFade(page,railScroll,rowHeight);
  assert.equal(await railScroll.evaluate(element=>getComputedStyle(element).scrollbarWidth),'none','The rail hides its native scrollbar');
  const glyph=await rail.locator('[data-turn-index-favorites] svg').boundingBox(),mark=await ticks.first().locator('[data-turn-tick]').boundingBox();
  assert(Math.abs(glyph.x+glyph.width/2-mark.x-mark.width/2)<1,'The favorite control and ticks share the same axis');

@@ -11,6 +11,7 @@ export async function checkAgentInventory(browser,{port,report,engine,width,them
   try{
     const environment=JSON.stringify({platform:width<500?'ios':'desktop',theme,material:'frost',opacity:20,keyboard:0,safeTop:0,safeBottom:0,background:theme});
     await page.goto(`http://127.0.0.1:${port}/app/?scene=gui&machines=3&data=fixture&environment=${encodeURIComponent(environment)}`);
+    await page.locator("html[data-lab-source]").waitFor({state:"attached"});
     assert.equal(await page.locator('html').getAttribute('data-lab-source'),'fixture');
     const remote=await page.evaluate(async()=>{
       const devices=await(await fetch('/api/devices',{method:'POST',body:'{}'})).json();
@@ -42,16 +43,18 @@ export async function checkAgentInventory(browser,{port,report,engine,width,them
     else await page.locator('[data-session-tabs] [data-tab-new]:visible').first().click();
     const form=page.locator('[data-new-session-page]:visible');await form.waitFor();
     await page.waitForFunction(()=>window.__inventoryCalls.length>0);
-    await form.locator('[data-new-session-machines] input').click();
-    await page.locator('[data-choice-option]').filter({hasText:remote.shown}).click();
+    const machine=page.locator('[data-session-creation-header] [data-import-machines]');
+    await machine.click();
+    await page.locator(`[data-import-machine="${remote.id}"]`).click();
     await page.waitForFunction(()=>document.querySelector('[data-new-session-launch]')?.getAttribute('data-selected')==='agent:remote-gui-a');
     // Let the first host's delayed response arrive after the new target.
     await page.waitForTimeout(1100);
-    assert.equal(await form.locator('[data-new-session-machines]').getAttribute('data-machine'),remote.name);
+    assert.equal(await machine.getAttribute('value'),remote.id);
     assert.equal(await form.locator('[data-new-session-launch]').getAttribute('data-selected'),'agent:remote-gui-a');
-    await form.locator('[data-new-session-launch] textarea').click();
+    await form.locator('[data-launch-trigger]').click();
     for(const id of ['agent:remote-gui-a','agent:remote-gui-b','term:remote-term'])await page.locator(`[data-choice-option="${id}"]`).waitFor();
     assert.equal(await page.locator('[data-choice-option="term:local-only"]').count(),0);
+    assert.equal(await page.locator('[data-choice-option="agent:remote-term"]').count(),0,'terminal-only program has no GUI');
     await page.locator('[data-choice-option="term:remote-term"]').click();
     assert.equal(await form.locator('[data-acp-setup]').count(),0,'TUI does not initialize an ACP session');
     await form.locator('[data-new-session-dir]').fill(remote.root);

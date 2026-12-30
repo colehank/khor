@@ -95,30 +95,61 @@ async fn source_owned_catalog_crosses_resident_ipc_and_quic_without_resuming_ori
         .iter()
         .filter(|row| row.agent == "private-provider")
         .collect();
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].title, rows[1].title);
-    assert_ne!(rows[0].native_id, rows[1].native_id);
+    // Atlas lists explicit archives separately. Their visibility must not
+    // grant permission to resume or fork them on the execution host.
+    assert_eq!(rows.len(), 3);
+    let archived = rows.iter().find(|row| row.native_id == "archived").unwrap();
+    assert_eq!(archived.archived, Some(true));
+    assert_eq!(archived.reason.as_deref(), Some("archived"));
+    assert_eq!(archived.intent, None);
+    let mut active: Vec<_> = rows
+        .iter()
+        .filter(|row| row.archived != Some(true))
+        .collect();
+    active.sort_by_key(|row| &row.native_id);
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0].native_id, "original-a");
+    assert_eq!(active[1].native_id, "original-b");
+    assert_eq!(active[0].title, active[1].title);
     assert!(
-        rows.iter()
+        active
+            .iter()
             .all(|row| row.intent == Some(ImportIntent::Fork)),
         "unknown ownership allows an independent fork, never import"
     );
-    assert!(value.rows.iter().all(|row| row.native_id != "archived"));
-    let rejected = caller
-        .session_import_on(
-            home,
-            SessionImportAction::Apply {
-                agent: "private-provider".into(),
-                native_id: "original-a".into(),
-                intent: ImportIntent::Import,
-                token: "1234567890abcdef1234567890abcdef".into(),
-            },
-        )
-        .await;
-    assert!(
-        rejected.is_err(),
-        "forged original-import intent is rechecked at the source"
-    );
+    for (native_id, intent, token) in [
+        (
+            "original-a",
+            ImportIntent::Import,
+            "1234567890abcdef1234567890abcdef",
+        ),
+        (
+            "archived",
+            ImportIntent::Import,
+            "2234567890abcdef1234567890abcdef",
+        ),
+        (
+            "archived",
+            ImportIntent::Fork,
+            "3234567890abcdef1234567890abcdef",
+        ),
+    ] {
+        let rejected = caller
+            .session_import_on(
+                home,
+                SessionImportAction::Apply {
+                    agent: "private-provider".into(),
+                    native_id: native_id.into(),
+                    intent,
+                    token: token.into(),
+                },
+            )
+            .await;
+        assert!(
+            rejected.is_err(),
+            "the source must reject an unavailable action on {native_id}"
+        );
+    }
     let log = std::fs::read_to_string(source_root.path().join("methods.jsonl")).unwrap();
     for line in log.lines() {
         let value: serde_json::Value = serde_json::from_str(line).unwrap();

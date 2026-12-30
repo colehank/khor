@@ -155,7 +155,9 @@ pub(super) fn profile(root: &Path, spec: &AgentSpec) -> Option<String> {
     binding::directory_key(&path)
 }
 
-pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
+/// A verified listing can establish a native writer check even when the
+/// adapter has no GUI recovery method. Never use a store-only fallback.
+pub(super) fn writer_provider(snapshot: &Snapshot) -> Option<&'static str> {
     snapshot.profile.as_ref()?;
     let Some(Origin::Builtin { id }) = &snapshot.spec.origin else {
         return None;
@@ -166,15 +168,19 @@ pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
     {
         return None;
     }
-    // Version banners are diagnostic only. Require the negotiated method
-    // and the provider's live writer checks, including after startup.
+    let caps = &snapshot.catalog.capabilities;
     match native_history_agent(&snapshot.spec)? {
-        "claude"
-            if snapshot.catalog.capabilities.load && snapshot.catalog.capabilities.writer_guard =>
-        {
-            Some("claude")
-        }
-        "codex" if snapshot.catalog.capabilities.load => Some("codex"),
+        "claude" if caps.writer_guard => Some("claude"),
+        "codex" => Some("codex"),
+        "dsh" => Some("dsh"),
+        _ => None,
+    }
+}
+
+pub(super) fn provider(snapshot: &Snapshot) -> Option<&'static str> {
+    // GUI admission still requires the provider-specific recovery method.
+    match writer_provider(snapshot)? {
+        name @ ("claude" | "codex") if snapshot.catalog.capabilities.load => Some(name),
         "dsh" if snapshot.catalog.capabilities.resume => Some("dsh"),
         _ => None,
     }
@@ -406,6 +412,33 @@ mod tests {
                 _ => snapshot.catalog.capabilities.resume = false,
             }
             assert_eq!(provider(&snapshot), None);
+            // Listing an original with a verified writer check qualifies
+            // only the terminal if the adapter lacks both GUI methods.
+            let caps = &mut snapshot.catalog.capabilities;
+            caps.initialized = true;
+            caps.list = true;
+            caps.load = false;
+            caps.resume = false;
+            let terminal = |s: &Snapshot| {
+                native_cli::alternative::Builtin::from_snapshot(Path::new("."), s).is_some()
+            };
+            if expected == "claude" {
+                assert!(!terminal(&snapshot));
+                snapshot.catalog.capabilities.writer_guard = true;
+            }
+            assert_eq!(provider(&snapshot), None);
+            assert!(terminal(&snapshot), "{expected}: no GUI support");
+            snapshot.catalog.capabilities.initialized = false;
+            assert!(!terminal(&snapshot));
+            snapshot.catalog.capabilities.initialized = true;
+            snapshot.catalog.capabilities.list = false;
+            assert!(!terminal(&snapshot));
+            snapshot.catalog.capabilities.list = true;
+            snapshot.installation.verified_adapter = false;
+            assert!(!terminal(&snapshot));
+            snapshot.installation.verified_adapter = true;
+            snapshot.installation.cli = Some(false);
+            assert!(!terminal(&snapshot));
         }
     }
 

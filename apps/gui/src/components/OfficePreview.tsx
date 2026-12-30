@@ -26,17 +26,15 @@ import { useLinkHome } from "@/views/linkHome";
 import docxParser from "@office-parser/docx_parser_bg.wasm?url";
 import pptxParser from "@office-parser/pptx_parser_bg.wasm?url";
 import xlsxParser from "@office-parser/xlsx_parser_bg.wasm?url";
+import type { OfficeFailure, OfficeFormat } from "@/components/office/format";
 
-export const OFFICE_PREVIEW_LIMIT = 16 * 1024 * 1024;
 const PARSERS = { docx: docxParser, pptx: pptxParser, xlsx: xlsxParser };
-export type OfficeFormat = keyof typeof PARSERS;
-export type OfficeFailure = "unavailable" | "too-large";
-export function officeFormat(path: string): OfficeFormat | null {
-  const name = path.split(/[\\/]/).pop() ?? "";
-  const dot = name.lastIndexOf(".");
-  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-  return extension === "docx" || extension === "pptx" || extension === "xlsx" ? extension : null;
-}
+
+// Keep these exports for callers outside the preview path.  The navigation
+// surfaces import the dependency-free `office/format` module directly so the
+// reader remains a lazy route.
+export { OFFICE_PREVIEW_LIMIT, officeFormat } from "@/components/office/format";
+export type { OfficeFailure, OfficeFormat } from "@/components/office/format";
 
 async function documentBytes(source: string | File): Promise<ArrayBuffer> {
   if (typeof source !== "string") return source.arrayBuffer();

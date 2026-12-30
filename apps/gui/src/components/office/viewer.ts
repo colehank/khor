@@ -1,4 +1,4 @@
-import type { OfficeFormat } from "@/components/OfficePreview";
+import type { OfficeFormat } from "@/components/office/format";
 import type { OfficeCommentAnchor, OfficeNavigation, OfficePages, OfficeThread, WordReviewEntry, WordReviewPoint, WordReviewSource } from "@/components/office/types";
 import { gui } from "@/gen/catalog";
 import { visiblePageOwner } from "@/lib/native-page-yield";

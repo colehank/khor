@@ -21,9 +21,13 @@ export const fetchDevices=(...args)=>globalThis.__asyncTransport.fetchDevices(..
 export const importSubscription=(...args)=>globalThis.__asyncTransport.importSubscription(...args);
 export const renameAccount=(...args)=>globalThis.__asyncTransport.renameAccount(...args);
 export const agentFleet=(...args)=>globalThis.__asyncTransport.agentFleet(...args);
+export const agents=(...args)=>globalThis.__asyncTransport.agents(...args);
+export const agentsKnown=(...args)=>globalThis.__asyncTransport.agentsKnown(...args);
+export const registerKnownAgent=(...args)=>globalThis.__asyncTransport.registerKnownAgent(...args);
 export const sessionImport=(...args)=>globalThis.__asyncTransport.sessionImport(...args);
 export const openLink=async()=>{};export const said=error=>error instanceof Error?error.message:String(error);`;
-const react=`export const useState=(...a)=>globalThis.__asyncHooks.state(...a);
+const react=`export const lazy=()=>"LazyView";export const Suspense="Suspense";
+export const useState=(...a)=>globalThis.__asyncHooks.state(...a);
 export const useRef=(...a)=>globalThis.__asyncHooks.ref(...a);
 export const memo=component=>typeof component==="function"?{renderFixture:component}:component;
 export const useLayoutEffect=(run,deps)=>globalThis.__asyncHooks.effect(run,deps,true);
@@ -38,15 +42,20 @@ export const useContext=()=>null;export const useId=()=>"synthetic-id";`;
 const jsx=`export const Fragment="Fragment";export const jsx=(type,props,key)=>type?.renderFixture?type.renderFixture(props??{}):({type,props:props??{},key});export const jsxs=jsx;`;
 const exportsFor=names=>names.split(' ').map(name=>`export const ${name}=${JSON.stringify(name)};`).join('\n');
 const stubs={
+  'react-dom':'export const createPortal=node=>node;',
+  '@/views/SessionMap':'export default "SessionMap";',
+  '@/components/ScrollArea':exportsFor('ScrollArea'),
+  '@/lib/backend-context':'export const isLabReadOnly=()=>false;',
   react,'react/jsx-runtime':jsx,'@/api':api,'@/gen/catalog':words,
   '@/components/ui/choice-field':exportsFor('ChoiceField'),
   '@/components/ui/input':exportsFor('Input SearchField'),
   '@/components/ui/select':exportsFor('Select'),
   '@/components/ui/button':exportsFor('Button'),
   '@/components/ui/popup-button':exportsFor('PopupButton'),
-  '@/components/ui/dialog':exportsFor('Dialog TaskOverlay TaskActions DialogHeader DialogTitle'),
+  '@/components/ui/dialog':exportsFor('Dialog DialogContent DialogFooter TaskOverlay TaskActions DialogHeader DialogTitle'),
   '@/components/ui/checkbox':exportsFor('Checkbox'),
   '@/components/ui/action-menu':exportsFor('ActionMenu'),
+  '@/components/ui/context-menu':exportsFor('AppContextMenu'),
   '@/components/ui/segmented-control':exportsFor('SegmentedControl'),
   '@/components/Avatar':exportsFor('MachineAvatar'),
   './AccountUsageSetup':exportsFor('AccountUsageSetup'),
@@ -60,15 +69,16 @@ const stubs={
   '@/components/Glass':exportsFor('GlassCircle'),
   '@/components/HeaderIdentity':exportsFor('HeaderTitle'),
   '@/components/BrandIcons':'export const sessionMark=()=>"SyntheticGlyph";',
-  '@/components/icons':exportsFor('IconBack IconCheck IconClose IconFiles IconHistory IconSearch IconReload IconChevronDown'),
+  '@/components/icons':exportsFor('IconBack IconCheck IconClose IconFiles IconHistory IconSearch IconReload IconChevronDown IconChevronRight IconArchiveBox IconSessionTree IconSessionMap IconChat IconTerminal'),
   '@/hooks/use-list-reading':'export const ListReadingContext={};',
-  '@/lib/acp-session':'export const agentPresentation=id=>({name:id});',
+
   '@/lib/session-import-preview':'export const openImportPreview=(...args)=>globalThis.__asyncTransport.preview(...args);export const readImportMessage=async()=>{throw Error("Unexpected excerpt");};',
+  '@/components/DirPicker':exportsFor('DirPicker'),
   '@/lib/session-import-intent':'export const claimImportIntent=async()=>{throw Error("Unexpected admission");};export const settleImportIntent=async()=>{};',
   '@/words':'export const ago=value=>String(value);export const agoOf=ago;',
 };
 async function bundle(entry,boundaries=stubs){
-  const output=await build({absWorkingDir:root,entryPoints:[entry],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',alias:{'@':root+'/src'},external:['@tauri-apps/*'],plugins:[{name:'async-lifecycle-boundaries',setup(builder){
+  const output=await build({absWorkingDir:root,entryPoints:[entry],bundle:true,loader:{'.css':'empty'},write:false,format:'esm',platform:'node',logLevel:'silent',alias:{'@':root+'/src'},external:['@tauri-apps/*'],plugins:[{name:'async-lifecycle-boundaries',setup(builder){
     builder.onResolve({filter:/.*/},args=>Object.hasOwn(boundaries,args.path)?{path:args.path,namespace:'async-fixture'}:undefined);
     builder.onLoad({filter:/.*/,namespace:'async-fixture'},args=>({contents:boundaries[args.path],loader:'js'}));
   }}]});
@@ -333,7 +343,9 @@ try{
       await f.flush();
       const items=f.find(value=>value.type==='SideList').props.rows;
       const hosted=items.find(item=>item.title==='a'),limited=items.find(item=>item.title==='b');
-      assert.equal(hosted.corners.top,'import_existing');
+      assert.equal(hosted.rowData['data-import-intent'],'open');
+      assert.equal(hosted.corners.top,'import_existing','a managed terminal shows the imported label even when running');
+      assert.equal(limited.corners.top,undefined,'an unknown time has no placeholder');
       assert.equal(typeof hosted.onOpen,'function');
       assert.equal(hosted.sub,undefined,'scrolling must not unpack an archived transcript');
       assert.equal(hosted.after.props.disabled,true);
@@ -361,15 +373,34 @@ try{
       const [a,b]=f.requests.filter(request=>request.action.kind==='refresh');
       assert(a&&b,'a local history scan is not a completed capability check');
       const item=name=>f.find(node=>node.type==='SideList').props.rows.find(row=>row.title===name);
-      assert.equal(item('a').corners.top,'import_refreshing');
+      // Current rows reserve the top corner for time. Check pending and
+      // admitted actions through the same intent used by the selection button.
+      const intent=name=>item(name).rowData['data-import-intent'];
+      assert.equal(intent('a'),'unavailable');
       assert.equal(item('a').sub,undefined);
       assert(item('a').after.props.disabled);
       f.reply(a,{...initial,at_ms:now+1,rows:[row('a'),initial.rows[1]]});
       await f.flush();
-      assert.equal(item('a').corners.top,'import_ready');
-      assert.equal(item('b').corners.top,'import_refreshing');
+      assert.equal(intent('a'),'import');
+      assert.equal(intent('b'),'unavailable');
       f.reply(b,catalog(now+2));await f.flush();
-      assert.equal(item('b').corners.top,'import_ready');
+      assert.equal(intent('b'),'import');
+    }finally{await f.cleanup();}
+  });
+  await check('catalog','disconnected source keeps readable history and drops cached write routes',async()=>{
+    const initial=catalog(1);
+    initial.rows[0].terminal_key='cached-route';
+    const f=await catalogFixture({initial});
+    try{
+      const [a,b]=f.requests.filter(request=>request.action.kind==='refresh');
+      f.reply(b,catalog(2));await f.flush();
+      a.reject(Error('Disconnected'));await f.flush();
+      f.requests.find(request=>request.action.kind==='read'&&!request.initial).reject(Error('Disconnected'));
+      await f.flush();
+      const item=name=>f.find(node=>node.type==='SideList').props.rows.find(row=>row.title===name);
+      assert.equal(item('a').rowData['data-import-intent'],'preview');
+      assert(item('a').after.props.disabled);
+      assert.equal(item('b').rowData['data-import-intent'],'import');
     }finally{await f.cleanup();}
   });
   await check('catalog','parallel refresh 200 then 100 keeps the newest full catalog',async()=>{

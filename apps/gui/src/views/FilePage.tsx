@@ -39,7 +39,7 @@ import type { EditorHistorySlot } from "@/lib/code/history";
 import { preloadEditor } from "@/components/CodeEditor.lazy";
 import { GlassCapsule, GlassCircle, GlassItem } from "@/components/Glass";
 import { GlassSurface } from "@/components/GlassSurface";
-import { officeFormat } from "@/components/OfficePreview";
+import { officeFormat } from "@/components/office/format";
 import {ContentPill} from '@/components/ContentDeck';
 import { DeckBand, TabSheet } from "@/components/SessionBar";
 import type { TabFace } from "@/browse/TabStrip";

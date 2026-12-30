@@ -23,7 +23,7 @@ const SAMPLE=mark("A")+"\x1b[34m~/khor\x1b[0m \ue0a0 main $ "+mark("B")+"printf 
 
 /** A host-free real renderer: shared colours, marks and block decorations.
  * Its demonstration cursor paints without taking focus from the settings. */
-export function TerminalThemePreview({theme}: {theme?:Palette}) {
+function TerminalThemePreview({theme}: {theme?:Palette}) {
   const box=useRef<HTMLDivElement>(null);
   const font=useTermFont(),size=useTypeSize(),cursor=useTermCursor();
   const point=terminalSize(size);
@@ -153,3 +153,6 @@ export function TerminalThemePreview({theme}: {theme?:Palette}) {
     className="min-w-0 flex-none overflow-hidden rounded-md p-in font-term text-term text-foreground"
     style={{backgroundColor:theme?.background??"var(--term-bg)",color:theme?.foreground??"var(--term-fg)",height:"calc(5 * var(--text-term--line-height) + 2 * var(--gap-in))",fontFamily:"var(--font-term)",fontSize:"var(--text-term)"}}/>;
 }
+
+export {TerminalThemePreview};
+export default TerminalThemePreview;

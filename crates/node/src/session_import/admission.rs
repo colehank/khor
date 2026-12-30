@@ -2,6 +2,13 @@
 use super::*;
 use crate::session_content::Observation;
 
+pub(super) enum Target {
+    Default,
+    Relocate(String, String),
+    Terminal(String),
+    Switch(SessionId, String),
+}
+
 impl Node {
     /// Compatibility entry for the GUI agent picker and CLI --gui --resume.
     /// A synced "seen" row supplies the user's selection, never write access.
@@ -40,7 +47,7 @@ impl Node {
                 session.to_owned(),
                 ImportIntent::Import,
                 crate::link::fresh_hex()?,
-                None,
+                Target::Default,
             ))?;
         match result {
             SessionImportReply::Imported { id, .. } => Ok(SessionId(id)),
@@ -54,7 +61,7 @@ impl Node {
         native_id: String,
         requested: ImportIntent,
         token: String,
-        change: Option<(String, String)>,
+        target: Target,
     ) -> Result<SessionImportReply, String> {
         self.refuse_unless_hosting()?;
         if !crate::once::valid(&token)
@@ -65,11 +72,63 @@ impl Node {
         {
             return Err("Invalid session import action".into());
         }
+        let mut switching = None;
+        let (change, mut terminal_key) = match target {
+            Target::Switch(id, key) => {
+                if requested != ImportIntent::Import
+                    || !(id.0.starts_with("observe/") || id.0.starts_with("tui/"))
+                    || key.len() != 64
+                    || !key.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err("Invalid mode switch".into());
+                }
+                switching = Some((id, key));
+                (None, None)
+            }
+            Target::Default => (None, None),
+            Target::Relocate(from, to) => (Some((from, to)), None),
+            Target::Terminal(key)
+                if !key.is_empty() && key.len() <= 512 && requested == ImportIntent::Import =>
+            {
+                (None, Some(key))
+            }
+            Target::Terminal(_) => return Err("Invalid terminal import action".into()),
+        };
         let directory = self.root().join(".khor/import-actions").join(&token);
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-        let spec = self.agent_or_refuse(&agent)?;
-        let domain = binding::fingerprint(self.root(), &spec)?;
+        let cli = native_cli::provider(&agent);
+        let (spec, domain) = if cli.is_some() {
+            if requested != ImportIntent::Import
+                || change.is_some()
+                || terminal_key.is_some()
+                || switching.is_some()
+            {
+                return Err("Native terminal histories do not support fork or relocation".into());
+            }
+            (None, "native-cli".to_owned())
+        } else {
+            let spec = self.agent_or_refuse(&agent)?;
+            let domain = binding::fingerprint(self.root(), &spec)?;
+            (Some(spec), domain)
+        };
         let fingerprint = match &change {
+            None if switching.is_some() => serde_json::to_vec(&(
+                self.device_str(),
+                &agent,
+                &native_id,
+                &domain,
+                "switch",
+                &switching,
+            )),
+            None if terminal_key.is_some() => serde_json::to_vec(&(
+                self.device_str(),
+                &agent,
+                &native_id,
+                requested,
+                &domain,
+                "tui",
+                &terminal_key,
+            )),
             None => {
                 serde_json::to_vec(&(self.device_str(), &agent, &native_id, requested, &domain))
             }
@@ -102,6 +161,32 @@ impl Node {
             Some(_) => true,
             None => false,
         };
+        if previous && (terminal_key.is_some() || switching.is_some()) {
+            if let Some(bytes) =
+                crate::session_content::read_metadata(&directory.join("result.json"))?
+            {
+                return serde_json::from_slice(&bytes).map_err(|e| e.to_string());
+            }
+            return Err("Previous terminal launch is uncertain. Refresh before retrying.".into());
+        }
+        if let Some(provider) = cli {
+            // The vendor can append to the selected file immediately on launch.
+            // A retry with the identical token must use the published receipt
+            // even if the original transcript generation has moved on.
+            let receipt = directory.join("result.json");
+            if previous && let Some(bytes) = crate::session_content::read_metadata(&receipt)? {
+                return serde_json::from_slice(&bytes).map_err(|e| e.to_string());
+            }
+            let result = self
+                .resume_cli(provider, &native_id, &request_path, &fingerprint, previous)
+                .await?;
+            crate::live::write_whole(
+                &receipt,
+                &serde_json::to_vec(&result).map_err(|e| e.to_string())?,
+            )?;
+            return Ok(result);
+        }
+        let spec = spec.ok_or("Unknown provider")?;
         // A completed original must still have a published exact
         // source. A fork cannot be rediscovered by its parent's ID.
         if previous && requested == ImportIntent::Fork {
@@ -118,6 +203,49 @@ impl Node {
         let _admission = (requested == ImportIntent::Import)
             .then(|| crate::observation_read::admission_lock(self.root(), canonical, &native_id))
             .transpose()?;
+        let mut parked = None;
+        let mut to_terminal = false;
+        if let Some((existing, selection)) = &switching {
+            let changed = "Session import is unavailable: identity_conflict";
+            let stamp = self.live.switch_stamp(existing).ok_or(changed)?;
+            self.refresh_import_here(&agent).await?;
+            let catalog = if native_cli::alternative::registry_provider(&agent, &spec).is_some() {
+                self.atlas_catalog().await?
+            } else {
+                self.import_catalog_here()?
+            };
+            let selected = catalog
+                .rows
+                .into_iter()
+                .find(|row| {
+                    row.agent == agent
+                        && row.native_id == native_id
+                        && row.existing_id.as_ref() == Some(&existing.0)
+                        && row.switch_key.as_ref() == Some(selection)
+                        && row.archived != Some(true)
+                })
+                .ok_or(changed)?;
+            to_terminal = existing.0.starts_with("observe/");
+            let next = if to_terminal {
+                self.switch_terminal_id(&selected, &spec).await?
+            } else {
+                let namespace = if native_history_agent(&spec).is_some() {
+                    ObservationNamespace::Native
+                } else {
+                    ObservationNamespace::Acp
+                };
+                Observation::id(self.device(), namespace, canonical, &native_id)
+            };
+            let live = self.live.clone();
+            let old = existing.clone();
+            let receipt = directory.clone();
+            crate::live::write_whole(&request_path, &fingerprint)?;
+            parked = Some(
+                tokio::task::spawn_blocking(move || live.park_import(&old, &stamp, &next, receipt))
+                    .await
+                    .map_err(|e| e.to_string())??,
+            );
+        }
         if requested == ImportIntent::Import {
             let namespace = if native_history_agent(&spec).is_some() {
                 ObservationNamespace::Native
@@ -127,6 +255,9 @@ impl Node {
             let id = Observation::id(self.device(), namespace, canonical, &native_id);
             let source = binding::registration(self.root(), &id, &spec)?;
             if self.live.published_observation(&id)?.is_some() {
+                if terminal_key.is_some() || switching.is_some() {
+                    return Err("Session import is unavailable: already_managed".into());
+                }
                 // Reconcile a lost acknowledgement, including the gap
                 // after Ready but before result.json was flushed.
                 if source.is_none() {
@@ -188,21 +319,30 @@ impl Node {
             key.clone()
         };
         self.refresh_import_here(&agent).await?;
-        let catalog = self.catalog_for_admission(change.as_ref().map(|(original, cwd)| {
-            (
-                agent.as_str(),
-                native_id.as_str(),
-                Path::new(original),
-                Path::new(cwd),
-                workspace.as_str(),
-            )
-        }))?;
+        let catalog = if change.is_none()
+            && native_cli::alternative::registry_provider(&agent, &spec).is_some()
+        {
+            self.atlas_catalog().await?
+        } else {
+            self.catalog_for_admission(change.as_ref().map(|(original, cwd)| {
+                (
+                    agent.as_str(),
+                    native_id.as_str(),
+                    Path::new(original),
+                    Path::new(cwd),
+                    workspace.as_str(),
+                )
+            }))?
+        };
         let row = catalog
             .rows
             .into_iter()
             .find(|row| row.agent == agent && row.native_id == native_id)
             .ok_or("This session is archived, already managed, or no longer listed")?;
-        if row.intent != Some(requested) {
+        // A freshly issued terminal key is an independent route. Never turn
+        // it into permission for a plain GUI apply, fork, or relocation.
+        let verified_terminal = terminal_key.is_some() && terminal_key == row.terminal_key;
+        if row.intent != Some(requested) && !verified_terminal {
             return Err(format!(
                 "Session import is unavailable: {}",
                 row.reason.as_deref().unwrap_or("action_changed")
@@ -217,7 +357,17 @@ impl Node {
         {
             return Err("Session import is unavailable: identity_conflict".into());
         }
-        let id = if requested == ImportIntent::Import {
+        if to_terminal {
+            terminal_key = Some(
+                row.terminal_key
+                    .clone()
+                    .ok_or("Session import is unavailable: switch_busy")?,
+            );
+        }
+        let id = if let Some(key) = terminal_key {
+            self.open_terminal_alternative(&row, &spec, &key, &request_path, &fingerprint)
+                .await?
+        } else if requested == ImportIntent::Import {
             if row.takeover != Some(true) {
                 return Err("The source cannot confirm a writable import".into());
             }
@@ -292,6 +442,12 @@ impl Node {
             .await
             .map_err(|error| error.to_string())??
         };
+        if let Some(mut previous) = parked {
+            previous.commit();
+            if let Some((old, _)) = switching {
+                self.emit(crate::NodeEvent::Closed(old));
+            }
+        }
         let result = SessionImportReply::Imported {
             home: self.device_str().into(),
             id: id.0,

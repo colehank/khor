@@ -20,6 +20,7 @@
 //! fresh ([`CRASH_GRACE`]); a crash from days ago is history too.
 
 use std::collections::BTreeMap;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,6 +46,212 @@ pub(crate) fn modified_at(path: &Path) -> Option<String> {
     jiff::Timestamp::from_millisecond(millis.try_into().ok()?)
         .ok()
         .map(|at| at.to_string())
+}
+
+// A packed history may put its header and messages in different
+// frames. Feed one continuous stream to the same bounded line reader, without
+// decompressing a whole history just to decide whether it is a root.
+struct PackedPrefix<R: std::io::BufRead> {
+    frame: Option<ruzstd::decoding::StreamingDecoder<R, ruzstd::decoding::FrameDecoder>>,
+}
+
+impl<R: std::io::BufRead> std::io::Read for PackedPrefix<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while let Some(frame) = self.frame.as_mut() {
+            let n = frame.read(buf)?;
+            if n != 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            let (mut input, decoder) = self.frame.take().unwrap().into_parts();
+            if input.fill_buf()?.is_empty() {
+                break;
+            }
+            self.frame = Some(
+                ruzstd::decoding::StreamingDecoder::new_with_decoder(input, decoder)
+                    .map_err(std::io::Error::other)?,
+            );
+        }
+        Ok(0)
+    }
+}
+
+pub(crate) fn packed_reader<R: std::io::BufRead>(input: R) -> std::io::Result<impl Read> {
+    let frame =
+        Some(ruzstd::decoding::StreamingDecoder::new(input).map_err(std::io::Error::other)?);
+    Ok(PackedPrefix { frame })
+}
+
+/// Cheap metadata for native history rows. Count the same public utterances
+/// that the replay readers render, never tool or reasoning events. The
+/// provider name matters here because a Codex `response_item` is not a
+/// visible message while a Claude `assistant` envelope may contain one.
+/// Compressed stores still expose exact bytes but leave the count unknown
+/// rather than forcing decompression during discovery.
+pub(crate) fn transcript_stats(path: &Path, native: &str) -> (Option<u64>, Option<u64>) {
+    let metadata = std::fs::metadata(path).ok();
+    let size = metadata.as_ref().map(|meta| meta.len());
+    if matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("zst" | "zstd")
+    ) {
+        return (None, size);
+    }
+    // Atlas is a directory view. A single multi-gigabyte transcript must not
+    // make the whole directory wait for a line-by-line count. Small histories
+    // remain exact, while large histories still expose their exact byte size
+    // and use the explicit unknown count rendered by the UI.
+    const MAX_COUNT_BYTES: u64 = 8 * 1024 * 1024;
+    if size.is_some_and(|bytes| bytes > MAX_COUNT_BYTES) {
+        return (None, size);
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return (None, size);
+    };
+    // The size cap above makes a complete read bounded. Re-check the size
+    // after reading so a live transcript that grew during discovery never
+    // publishes a count for a partial snapshot.
+    let mut bytes = Vec::with_capacity(size.unwrap_or_default() as usize);
+    let reader = BufReader::new(file);
+    let read = reader
+        .take(MAX_COUNT_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() as u64 > MAX_COUNT_BYTES {
+        return (None, size);
+    }
+    let unchanged = size.is_none_or(|before| {
+        std::fs::metadata(path)
+            .ok()
+            .is_some_and(|after| after.len() == before)
+    });
+    if !unchanged {
+        return (None, size);
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let count = match native {
+        // These are the same replay parsers used by the session view. This
+        // avoids counting Codex response-item duplicates or Claude tool-only
+        // assistant envelopes as user-visible messages.
+        "codex" => count_public_utterances(crate::adaptor::codex::utterances_of(&text)),
+        "claude" => count_public_utterances(crate::adaptor::claude::utterances_of(&text)),
+        "dsh" => count_public_utterances(crate::adaptor::dsh::utterances_of(&text)),
+        // Keep a conservative fallback for future native providers. It only
+        // uses the small envelope discriminator and never guesses from tools.
+        _ => {
+            let mut count = 0u64;
+            let mut complete = true;
+            let mut lines = 0usize;
+            for line in text.lines() {
+                lines += 1;
+                if lines > 2_000_000 {
+                    complete = false;
+                    break;
+                }
+                if public_transcript_record(line.as_bytes()) {
+                    count = count.saturating_add(1);
+                }
+            }
+            return (complete.then_some(count).filter(|count| *count > 0), size);
+        }
+    };
+    (count, size)
+}
+
+fn count_public_utterances(utterances: Vec<crate::adaptor::claude::Utterance>) -> Option<u64> {
+    let count = utterances
+        .into_iter()
+        .filter(|utterance| {
+            matches!(
+                utterance,
+                crate::adaptor::claude::Utterance::User(_)
+                    | crate::adaptor::claude::Utterance::Agent(_)
+            ) || matches!(
+                utterance,
+                crate::adaptor::claude::Utterance::Content { user: false, block }
+                    if block["type"] == "text"
+                        && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary"
+            )
+        })
+        .count() as u64;
+    (count > 0).then_some(count)
+}
+
+/// Read only the small discriminator fields needed for the Atlas summary.
+/// Native transcript lines can contain very large tool payloads, so parsing
+/// every line into a serde value made discovery scale with the full transcript
+/// payload. The vendor formats put the record `type` at the top level and the
+/// two event types we count put a second `type` under `payload`. Matching the
+/// quoted scalar keeps the same public-message policy without allocating or
+/// deserializing tool output.
+fn public_transcript_record(line: &[u8]) -> bool {
+    let Some(record_type) = json_string_value(line, b"type", 0) else {
+        return false;
+    };
+    match record_type {
+        b"user" | b"assistant" | b"user/message" | b"assistant/message" => true,
+        b"event_msg" => {
+            let Some(payload) = line
+                .windows(b"payload".len())
+                .position(|window| window == b"payload")
+            else {
+                return false;
+            };
+            matches!(
+                json_string_value(line, b"type", payload + b"payload".len()),
+                Some(b"user_message" | b"agent_message")
+            )
+        }
+        // Codex stores visible turns as response_item/message records. The
+        // outer record type is not enough because tool calls and developer
+        // instructions use the same envelope, so count only user/assistant
+        // roles in the payload.
+        b"response_item" => {
+            let Some(payload) = line
+                .windows(b"payload".len())
+                .position(|window| window == b"payload")
+            else {
+                return false;
+            };
+            if json_string_value(line, b"type", payload + b"payload".len()) != Some(b"message") {
+                return false;
+            }
+            matches!(
+                json_string_value(line, b"role", payload + b"payload".len()),
+                Some(b"user" | b"assistant")
+            )
+        }
+        _ => false,
+    }
+}
+
+fn json_string_value<'a>(line: &'a [u8], key: &[u8], start: usize) -> Option<&'a [u8]> {
+    let quoted_key = [b'"'];
+    let mut needle = Vec::with_capacity(key.len() + 2);
+    needle.extend_from_slice(&quoted_key);
+    needle.extend_from_slice(key);
+    needle.extend_from_slice(&quoted_key);
+    let offset = line
+        .get(start..)?
+        .windows(needle.len())
+        .position(|window| window == needle.as_slice())?
+        + start
+        + needle.len();
+    let mut index = offset;
+    while line.get(index).is_some_and(u8::is_ascii_whitespace) {
+        index += 1;
+    }
+    if line.get(index) != Some(&b':') {
+        return None;
+    }
+    index += 1;
+    while line.get(index).is_some_and(u8::is_ascii_whitespace) {
+        index += 1;
+    }
+    if line.get(index) != Some(&b'"') {
+        return None;
+    }
+    let start_value = index + 1;
+    let end = line[start_value..].iter().position(|byte| *byte == b'"')? + start_value;
+    Some(&line[start_value..end])
 }
 
 /// How long a crashed session stays in the list.
@@ -1097,6 +1304,97 @@ pub(crate) fn read_text(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_stats_counts_public_messages_and_keeps_exact_bytes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut writer = std::fs::File::create(file.path()).unwrap();
+        use std::io::Write as _;
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}"#
+        )
+        .unwrap();
+        writeln!(writer, "{}", r#"{"type":"tool_use","name":"read"}"#).unwrap();
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"answer"}}"#
+        )
+        .unwrap();
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"final answer","phase":"final_answer"}}"#
+        )
+        .unwrap();
+        // A response_item message is a replay detail and must not duplicate
+        // the visible event_msg records counted by the Codex reader.
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant"}}"#
+        )
+        .unwrap();
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"response_item","payload":{"type":"message","role":"developer"}}"#
+        )
+        .unwrap();
+        let (count, bytes) = transcript_stats(file.path(), "codex");
+        assert_eq!(count, Some(3));
+        assert_eq!(bytes, Some(std::fs::metadata(file.path()).unwrap().len()));
+    }
+
+    #[test]
+    fn transcript_stats_ignores_claude_tool_only_envelopes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut writer = std::fs::File::create(file.path()).unwrap();
+        use std::io::Write as _;
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"user","message":{"content":"hello"}}"#
+        )
+        .unwrap();
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#
+        )
+        .unwrap();
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}"#
+        )
+        .unwrap();
+        writeln!(
+            writer,
+            "{}",
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"done"}]}}"#
+        )
+        .unwrap();
+        let (count, _) = transcript_stats(file.path(), "claude");
+        assert_eq!(count, Some(2));
+    }
+
+    #[test]
+    fn transcript_stats_hides_a_transcript_with_no_public_messages() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            file.path(),
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"read"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"1","output":"ok"}}
+"#,
+        )
+        .unwrap();
+        let (count, bytes) = transcript_stats(file.path(), "codex");
+        assert_eq!(count, None);
+        assert!(bytes.is_some());
+    }
 
     /// T-35: the account's home is the user database's. A directory that
     /// is not it is never the real home — whatever `$HOME` says, which a

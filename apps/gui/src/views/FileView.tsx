@@ -56,7 +56,7 @@ import { editorIn, focusAtTop } from "@/lib/code/place";
 import type { EditorHistorySlot } from "@/lib/code/history";
 import { useKeptScrollRef } from "@/hooks/use-kept-scroll";
 import {ResourcePreview} from "@/components/ResourcePreview";
-import { OFFICE_PREVIEW_LIMIT, OfficePreview, officeFormat, type OfficeFailure } from "@/components/OfficePreview";
+import { OFFICE_PREVIEW_LIMIT, officeFormat, type OfficeFailure } from "@/components/office/format";
 import { PreviewZoomIntroScope } from "@/components/PreviewZoom";
 import { RegionState } from "@/components/RegionState";
 import { HtmlView } from "@/components/HtmlView";
@@ -92,6 +92,10 @@ import { cn } from "@/lib/utils";
 import { sizeWord } from "@/views/FilesPane";
 
 const PdfPreview = lazy(() => import("@/components/PdfPreview"));
+const OfficePreview = lazy(async () => {
+  const module = await import("@/components/OfficePreview");
+  return { default: module.OfficePreview };
+});
 
 /** The same table `khor_node::preview::kind` keeps, for the one
     question this view must answer **before** asking anything: which of

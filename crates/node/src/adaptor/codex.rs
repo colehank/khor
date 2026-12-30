@@ -29,6 +29,8 @@
 //! Turn events give busy, done and interrupted states. Approval waits
 //! are not persisted, so disk discovery cannot report 待批.
 
+mod exec_children;
+
 use std::path::{Path, PathBuf};
 
 use khor_core::State;
@@ -136,6 +138,24 @@ pub struct Codex {
     root: PathBuf,
 }
 
+/// One lookup table per directory read, shared by all Atlas rows and aliases.
+/// It includes packed and archived records and cannot resolve a writer.
+pub(crate) struct HistoryIndex {
+    archive: PathBuf,
+    rows: std::collections::BTreeMap<String, IndexedRollout>,
+}
+impl HistoryIndex {
+    pub(crate) fn path(&self, id: &str) -> Option<&Path> {
+        let record = self.rows.get(id)?;
+        if (record.v7_start.is_none() || record.path.starts_with(&self.archive))
+            && read_meta(&record.path)?.session_id != id
+        {
+            return None;
+        }
+        Some(&record.path)
+    }
+}
+
 const EXTERNAL_SESSION_IMPORTED: &str = "<EXTERNAL SESSION IMPORTED>";
 
 impl Codex {
@@ -160,8 +180,31 @@ impl Codex {
     /// Only read-only history accepts compressed files. Never feed them to
     /// writer discovery, process joins, tail reads or terminal recovery.
     fn rollout_index(&self, history: bool) -> std::collections::BTreeMap<String, IndexedRollout> {
+        Self::index_in(&self.root.join("sessions"), history)
+    }
+
+    // Only discovery and exact-ID reads can see the archive directory.
+    // A restored active rollout takes precedence over a retained copy.
+    pub(crate) fn history_index(&self) -> HistoryIndex {
+        let mut active = self.rollout_index(true);
+        let archive = self.root.join("archived_sessions");
+        if archive.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            for (id, record) in Self::index_in(&archive, true) {
+                active.entry(id).or_insert(record);
+            }
+        }
+        HistoryIndex {
+            archive,
+            rows: active,
+        }
+    }
+
+    fn index_in(
+        directory: &Path,
+        history: bool,
+    ) -> std::collections::BTreeMap<String, IndexedRollout> {
         let mut out = Vec::new();
-        collect(&self.root.join("sessions"), &mut out, 0, history);
+        collect(directory, &mut out, 0, history);
         // thread/revert leaves immutable older rollouts behind. Resolve
         // discovery, preview and replay to the same newest record.
         let mut threads = std::collections::BTreeMap::<String, IndexedRollout>::new();
@@ -186,14 +229,6 @@ impl Codex {
         threads
     }
 
-    pub(crate) fn compressed_ids(&self) -> std::collections::HashSet<String> {
-        self.rollout_index(true)
-            .into_iter()
-            .filter(|(_, row)| is_compressed(&row.path))
-            .map(|(id, _)| id)
-            .collect()
-    }
-
     /// Desktop and CLI share rollouts even when no standalone CLI is installed.
     /// Read metadata through the same resolver used by native transcript reads.
     pub(crate) fn stored_sessions(&self) -> crate::session_import::NativeSessions {
@@ -203,12 +238,23 @@ impl Codex {
             subagents: self.delegated_thread_ids(),
             ..Default::default()
         };
-        for (named, rollout) in self.rollout_index(true) {
+        let nested_exec = std::cell::OnceCell::new();
+        let archive = self.root.join("archived_sessions");
+        let states = self.database_archives();
+        for (named, rollout) in self.history_index().rows {
             let Some(meta) = read_meta(&rollout.path).filter(|meta| meta.session_id == named)
             else {
                 continue;
             };
-            if meta.is_subagent || sessions.subagents.contains(&named) {
+            if meta.is_subagent
+                || sessions.subagents.contains(&named)
+                || meta.is_exec
+                    && meta.cwd.as_ref().is_some_and(|cwd| {
+                        nested_exec
+                            .get_or_init(|| self.exec_children())
+                            .contains(&(named.clone(), cwd.clone()))
+                    })
+            {
                 sessions.subagents.insert(named);
                 continue;
             }
@@ -216,12 +262,21 @@ impl Codex {
                 let (cwd, title) = database_titles.get(&meta.session_id)?;
                 (meta.cwd.as_deref().map(Path::new) == Some(cwd.as_path())).then(|| title.clone())
             });
+            let archived = if rollout.path.starts_with(&archive) {
+                Some(true)
+            } else {
+                let cwd = meta.cwd.as_deref().map(Path::new);
+                states
+                    .get(&named)
+                    .filter(|(dir, _)| Some(dir.as_path()) == cwd)
+                    .map(|(_, state)| *state)
+            };
             sessions.roots.push(khor_acp::CatalogSession {
                 id: named,
                 cwd: meta.cwd.map(PathBuf::from).unwrap_or_default(),
                 title,
                 updated_at: super::modified_at(&rollout.path),
-                archived: None,
+                archived,
             });
         }
         sessions
@@ -251,6 +306,10 @@ impl Codex {
 
     /// Prefer the newest state schema. Older or absent tables are optional.
     fn state_databases(&self) -> impl Iterator<Item = rusqlite::Connection> {
+        self.databases("state_")
+    }
+
+    fn databases(&self, prefix: &str) -> impl Iterator<Item = rusqlite::Connection> {
         let mut paths: Vec<_> = std::fs::read_dir(&self.root)
             .into_iter()
             .flatten()
@@ -260,7 +319,7 @@ impl Codex {
                 let version = path
                     .file_name()?
                     .to_str()?
-                    .strip_prefix("state_")?
+                    .strip_prefix(prefix)?
                     .strip_suffix(".sqlite")?
                     .parse::<u32>()
                     .ok()?;
@@ -277,6 +336,27 @@ impl Codex {
             connection.busy_timeout(std::time::Duration::ZERO).ok()?;
             Some(connection)
         })
+    }
+
+    // A thread can be marked archived before its rollout moves. Use the
+    // newest schema with this field, independently of title availability.
+    fn database_archives(&self) -> std::collections::HashMap<String, (PathBuf, bool)> {
+        for db in self.state_databases() {
+            let Ok(mut stmt) =
+                db.prepare("SELECT id,cwd,archived FROM threads WHERE archived IN (0,1)")
+            else {
+                continue;
+            };
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (PathBuf::from(r.get::<_, String>(1)?), r.get::<_, bool>(2)?),
+                ))
+            }) {
+                return rows.flatten().collect();
+            }
+        }
+        Default::default()
     }
 
     /// Desktop titles can exist only in the state database. Bind each name
@@ -309,9 +389,21 @@ impl Codex {
         titles
     }
 
+    // Unlike the legacy "title" column, "name" is not a first-prompt fallback.
+    pub(crate) fn thread_name(&self, id: &str) -> Option<String> {
+        self.state_databases().find_map(|db| {
+            db.query_row(
+                "SELECT substr(name, 1, 256) FROM threads WHERE id = ?1 AND trim(name) <> ''",
+                [id],
+                |row| row.get(0),
+            )
+            .ok()
+        })
+    }
+
     /// Official append-only name index: the newest complete update wins.
     /// https://github.com/openai/codex/blob/main/codex-rs/rollout/src/session_index.rs
-    fn stored_titles(&self) -> std::collections::HashMap<String, String> {
+    pub(crate) fn stored_titles(&self) -> std::collections::HashMap<String, String> {
         use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
         let mut out = std::collections::HashMap::new();
         let Ok(mut file) = std::fs::File::open(self.root.join("session_index.jsonl")) else {
@@ -426,13 +518,17 @@ impl Codex {
         // A compressed history requires the complete ID from a catalog or
         // an admitted observation. Never resurrect it by a short TUI leaf.
         let mut chosen = None;
-        for (native, rollout) in self.rollout_index(exact.is_some()) {
-            if crate::live::clean_leaf(&native) != leaf || exact.is_some_and(|id| id != native) {
-                continue;
+        if let Some(id) = exact {
+            if crate::live::clean_leaf(id) != leaf {
+                return Ok(None);
             }
-            if rollout.v7_start.is_none()
-                && !read_meta(&rollout.path).is_some_and(|meta| meta.session_id == native)
-            {
+            return Ok(self
+                .history_index()
+                .path(id)
+                .map(|p| (id.to_owned(), p.to_owned())));
+        }
+        for (native, rollout) in self.rollout_index(false) {
+            if crate::live::clean_leaf(&native) != leaf {
                 continue;
             }
             if chosen.is_some() {
@@ -509,12 +605,12 @@ impl Codex {
         super::claude::heard_last(path, mtime, utterances_of)
     }
 
-    /// Require the full, matching session header for random IDs. Ordinary
-    /// v7 names still resolve without opening the file.
+    /// Only active, unpacked records may supply a writer. Random IDs also
+    /// require a matching native header.
     pub fn rollout_path(&self, uuid: &str) -> Option<PathBuf> {
         let random_id = history_v4(uuid);
         let path = self.rollout_index(random_id).remove(uuid)?.path;
-        if random_id && read_meta(&path)?.session_id != uuid {
+        if is_compressed(&path) || random_id && read_meta(&path)?.session_id != uuid {
             return None;
         }
         Some(path)
@@ -552,6 +648,7 @@ impl Codex {
     /// App Server itself can unpack cold histories during thread/resume.
     pub(crate) fn import_matches(&self, uuid: &str, cwd: &Path) -> bool {
         let delegated = self.delegated_thread_ids();
+        let states = self.database_archives();
         self.rollout_index(true)
             .get(uuid)
             .filter(|row| row.path.symlink_metadata().is_ok_and(|m| m.is_file()))
@@ -560,6 +657,9 @@ impl Codex {
                 meta.session_id == uuid
                     && !meta.is_subagent
                     && !delegated.contains(uuid)
+                    && !states.get(uuid).is_some_and(|(dir, archived)| {
+                        *archived && meta.cwd.as_deref().map(Path::new) == Some(dir.as_path())
+                    })
                     && meta.cwd.as_deref().is_some_and(|recorded| {
                         crate::session_import::matches_launch(cwd, Path::new(recorded))
                     })
@@ -937,6 +1037,20 @@ fn public_message(text: String, phase: Option<&str>, id: Option<&str>) -> super:
     }
 }
 
+fn push_public_message(
+    out: &mut Vec<super::claude::Utterance>,
+    external: &mut super::claude::ExternalAgentMarkers,
+    text: String,
+    phase: Option<&str>,
+    id: Option<&str>,
+) {
+    if let Some(markers) = super::claude::external_agent_markers(&text, external) {
+        out.extend(markers);
+    } else {
+        out.push(public_message(text, phase, id));
+    }
+}
+
 /// The rollout's lines as the shared replay shapes — **the one place
 /// codex's file format is read**, so the whole record and a followed
 /// tail cannot drift into two readings of the same bytes.
@@ -946,6 +1060,7 @@ fn public_message(text: String, phase: Option<&str>, id: Option<&str>) -> super:
 pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
     use super::claude::Utterance;
     let mut out = Vec::new();
+    let mut external = super::claude::ExternalAgentMarkers::default();
     for line in text.lines() {
         {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -960,12 +1075,15 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                     }
                     match (p["type"].as_str(), p["message"].as_str()) {
                         (Some("user_message"), Some(m)) => out.push(Utterance::User(m.to_owned())),
-                        (Some("agent_message"), Some(m)) if m != EXTERNAL_SESSION_IMPORTED => out
-                            .push(public_message(
+                        (Some("agent_message"), Some(m)) if m != EXTERNAL_SESSION_IMPORTED => {
+                            push_public_message(
+                                &mut out,
+                                &mut external,
                                 m.to_owned(),
                                 p["phase"].as_str(),
                                 p["id"].as_str(),
-                            )),
+                            );
+                        }
                         (Some("item_completed"), _) => {
                             let item = &p["item"];
                             let kind = item["type"].as_str();
@@ -990,15 +1108,17 @@ pub(crate) fn utterances_of(text: &str) -> Vec<super::claude::Utterance> {
                                     && !(kind == Some("AgentMessage")
                                         && text == EXTERNAL_SESSION_IMPORTED)
                                 {
-                                    out.push(if kind == Some("UserMessage") {
-                                        Utterance::User(text)
+                                    if kind == Some("UserMessage") {
+                                        out.push(Utterance::User(text));
                                     } else {
-                                        public_message(
+                                        push_public_message(
+                                            &mut out,
+                                            &mut external,
                                             text,
                                             item["phase"].as_str(),
                                             item["id"].as_str(),
-                                        )
-                                    });
+                                        );
+                                    }
                                 }
                                 for content in item["content"].as_array().into_iter().flatten() {
                                     if matches!(
@@ -1343,6 +1463,7 @@ struct Meta {
     session_id: String,
     cwd: Option<String>,
     is_subagent: bool,
+    is_exec: bool,
 }
 
 fn session_meta_id(payload: &serde_json::Value) -> Option<&str> {
@@ -1356,12 +1477,23 @@ pub(crate) fn is_compressed(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "zst")
 }
 
+/// Resolve the directory from the exact file selected by a read-only
+/// observation, including an archived rollout or a decompressed snapshot.
+pub(crate) fn history_cwd(path: &Path, id: &str) -> Option<PathBuf> {
+    let meta = read_meta(path)?;
+    if meta.session_id != id {
+        return None;
+    }
+    meta.cwd.map(PathBuf::from)
+}
+
 fn read_meta(path: &Path) -> Option<Meta> {
     use std::io::{BufRead, BufReader, Read};
     let file = std::fs::File::open(path).ok()?;
     let mut reader: Box<dyn BufRead> = if is_compressed(path) {
-        let decoder = ruzstd::decoding::StreamingDecoder::new(BufReader::new(file)).ok()?;
-        Box::new(BufReader::new(decoder))
+        // Bound compressed input too, including a run of empty frames.
+        let input = BufReader::new(file.take(3 * 1024 * 1024));
+        Box::new(BufReader::new(super::packed_reader(input).ok()?))
     } else {
         Box::new(BufReader::new(file))
     };
@@ -1391,11 +1523,29 @@ fn read_meta(path: &Path) -> Option<Meta> {
     Some(meta)
 }
 
+// Injected startup context uses the user role. Match complete blocks only,
+// including the TUI variant with no workspace path in the heading.
+fn bootstrap_context(text: &str) -> bool {
+    let text = text.trim();
+    if text == "<environment_context/>"
+        || text.starts_with("<environment_context>") && text.ends_with("</environment_context>")
+    {
+        return true;
+    }
+    let Some((heading, body)) = text.split_once('\n') else {
+        return false;
+    };
+    let heading = heading.trim_end();
+    (heading == "# AGENTS.md instructions" || heading.starts_with("# AGENTS.md instructions for "))
+        && body.trim_start().starts_with("<INSTRUCTIONS>")
+        && body.ends_with("</INSTRUCTIONS>")
+}
+
 /// Some Codex TUI versions inherit a user header and omit the SQLite spawn
 /// edge. Their initial create_thread receipt still identifies the parent.
 /// Stop at real activity so a parent's later receipt cannot hide that parent.
 fn delegated_bootstrap(reader: impl std::io::BufRead, native: &str) -> bool {
-    use std::io::{BufRead, Read};
+    use std::io::BufRead;
     let mut reader = std::io::BufReader::new(reader.take(512 * 1024));
     let mut line = String::new();
     for _ in 0..64 {
@@ -1407,11 +1557,21 @@ fn delegated_bootstrap(reader: impl std::io::BufRead, native: &str) -> bool {
             return false;
         };
         let p = &value["payload"];
-        if value["type"] == "response_item" && p["type"] == "function_call_output" {
-            if p["namespace"] != "codex_tui" || p["name"] != "create_thread" {
+        let receipt = if value["type"] == "response_item" && p["type"] == "function_call_output" {
+            Some(p)
+        } else if value["type"] == "event_msg"
+            && p["type"] == "item_completed"
+            && p["item"]["type"] == "FunctionCallOutput"
+        {
+            Some(&p["item"])
+        } else {
+            None
+        };
+        if let Some(receipt) = receipt {
+            if receipt["namespace"] != "codex_tui" || receipt["name"] != "create_thread" {
                 return false;
             }
-            let Some(output) = p["output"].as_str() else {
+            let Some(output) = receipt["output"].as_str() else {
                 return false;
             };
             let Some(body) = output
@@ -1445,10 +1605,8 @@ fn delegated_bootstrap(reader: impl std::io::BufRead, native: &str) -> bool {
             let context = p["content"].as_array().is_some_and(|parts| {
                 !parts.is_empty()
                     && parts.iter().all(|part| {
-                        let text = part["text"].as_str().unwrap_or("").trim_start();
                         part["type"] == "input_text"
-                            && (text.starts_with("# AGENTS.md instructions for ")
-                                || text.starts_with("<environment_context"))
+                            && part["text"].as_str().is_some_and(bootstrap_context)
                     })
             });
             if !context {
@@ -1509,6 +1667,7 @@ fn parse_meta(first: &str) -> Option<Meta> {
         cwd: p["cwd"].as_str().map(str::to_owned),
         // originator is inherited by spawned threads. The source records
         // that role explicitly, independently of the shared session_id.
+        is_exec: p["source"] == "exec" && p["originator"] == "codex_exec",
         is_subagent: !p["source"]["subagent"].is_null()
             || p["source"] == "subagent"
             || matches!(
@@ -2004,10 +2163,13 @@ fn collect(dir: &Path, out: &mut Vec<IndexedRollout>, depth: usize, history: boo
             collect(&path, out, depth + 1, history);
             continue;
         }
+        if !ft.is_file() {
+            continue;
+        }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if is_compressed(&path) && (!history || !ft.is_file()) {
+        if is_compressed(&path) && !history {
             continue;
         }
         let Some(id) = uuid_in_name(name) else {
@@ -2022,6 +2184,106 @@ fn collect(dir: &Path, out: &mut Vec<IndexedRollout>, depth: usize, history: boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn atlas_exec_children_require_a_matching_parent_command() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/2026/12/12");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "12345678-1234-7234-8234-123456789abc";
+        let parent = "22345678-1234-7234-8234-123456789abc";
+        let cwd = home.path().to_str().unwrap();
+        let file = dir.join(format!("rollout-2026-12-12T10-00-00-{id}.jsonl"));
+        let header = serde_json::json!({"type":"session_meta","payload":{
+            "id":id,"cwd":cwd,"source":"exec","originator":"codex_exec","thread_source":"user"
+        }});
+        std::fs::write(&file, format!("{header}\n")).unwrap();
+        let state = rusqlite::Connection::open(home.path().join("state_5.sqlite")).unwrap();
+        state.execute_batch("CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, source TEXT, model TEXT, created_at_ms INTEGER, updated_at_ms INTEGER, first_user_message TEXT);").unwrap();
+        let prompt = "Check the referenced project for changes and report the results to the coordinating task. ".repeat(3);
+        state
+            .execute(
+                "INSERT INTO threads VALUES(?1,?2,'exec','deepseek-flash',1000400,1002000,?3)",
+                rusqlite::params![id, cwd, prompt],
+            )
+            .unwrap();
+        state
+            .execute(
+                "INSERT INTO threads VALUES(?1,?2,'vscode','other',900000,1009000,'Root')",
+                [parent, cwd],
+            )
+            .unwrap();
+        let codex = Codex::at(home.path().into());
+        let child = || codex.stored_sessions().subagents.contains(id);
+        assert!(!child(), "exec alone is a valid standalone session");
+        let history =
+            rusqlite::Connection::open(home.path().join("thread_history_1.sqlite")).unwrap();
+        history.execute_batch("CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,started_at INTEGER,completed_at INTEGER,PRIMARY KEY(thread_id,turn_id));
+            CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,started_at_ms INTEGER,item_type TEXT,item_json TEXT);
+            CREATE INDEX idx_thread_items_by_turn_page ON thread_items(thread_id,turn_id);").unwrap();
+        history
+            .execute("INSERT INTO thread_turns VALUES(?1,'t',999,1002)", [parent])
+            .unwrap();
+        let set = |cmd: &str, time: i64, directory: &str| {
+            let record = serde_json::json!({"type":"commandExecution","cwd":directory,"command":cmd,"source":"unifiedExecStartup","aggregatedOutput":prompt});
+            history.execute("DELETE FROM thread_items", []).unwrap();
+            history
+                .execute(
+                    "INSERT INTO thread_items VALUES(?1,'t',?2,'commandExecution',?3)",
+                    rusqlite::params![parent, time, record.to_string()],
+                )
+                .unwrap();
+        };
+        let cmd = format!("printf '{prompt}' | codex exec --model deepseek-flash -");
+        set(&cmd, 1000000, cwd);
+        assert!(child());
+        set(
+            &format!("cd .; codex exec -m deepseek-flash '{prompt}'"),
+            1000000,
+            cwd,
+        );
+        assert!(child());
+        set(&cmd, 900000, cwd);
+        assert!(!child());
+        set(&cmd, 1000000, "/another");
+        assert!(!child());
+        set(
+            &cmd.replace("deepseek-flash", "deepseek-flash-other"),
+            1000000,
+            cwd,
+        );
+        assert!(!child());
+        set("codex exec -m deepseek-flash 'other'", 1000000, cwd);
+        assert!(!child(), "outputs are not launch arguments");
+        set(
+            &format!("echo 'codex exec -m deepseek-flash {prompt}'"),
+            1000000,
+            cwd,
+        );
+        assert!(!child());
+    }
+
+    #[test]
+    fn external_agent_messages_use_the_shared_tool_renderer() {
+        let call = serde_json::json!({
+            "type":"event_msg",
+            "payload":{"type":"agent_message","message":"[external_agent_tool_call: Bash]\ncommand: printf ok\n[/external_agent_tool_call]"}
+        });
+        let result = serde_json::json!({
+            "type":"event_msg",
+            "payload":{"type":"agent_message","message":"[external_agent_tool_result]\nok\n[/external_agent_tool_result]"}
+        });
+        let updates = utterances_of(&format!("{}\n{}", call, result))
+            .into_iter()
+            .filter_map(crate::cagent::replayed)
+            .map(|update| serde_json::to_value(update).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0]["sessionUpdate"], "tool_call");
+        assert_eq!(updates[1]["sessionUpdate"], "tool_call_update");
+        assert_eq!(updates[1]["status"], "completed");
+    }
+
     #[test]
     fn native_exec_envelopes_keep_the_literal_command_in_the_tool_title() {
         let record = serde_json::json!({"type":"response_item","payload":{
@@ -2159,6 +2421,56 @@ mod tests {
     }
 
     #[test]
+    fn session_import_codex_archive_is_readable_only_by_exact_id_and_never_a_writer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = Codex::at(tmp.path().into());
+        let id = "019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa";
+        let leaf = crate::live::clean_leaf(id);
+        let archive = tmp.path().join("archived_sessions");
+        std::fs::create_dir_all(&archive).unwrap();
+        let name = format!("rollout-2026-08-06T21-49-18-{id}.jsonl");
+        let path = archive.join(&name);
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":tmp.path()}});
+        std::fs::write(&path, format!("{meta}\n")).unwrap();
+        let archived = || {
+            codex
+                .stored_sessions()
+                .roots
+                .iter()
+                .map(|r| r.archived)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(archived(), vec![Some(true)]);
+        assert_eq!(codex.history_index().path(id), Some(path.as_path()));
+        assert_eq!(
+            codex.unique_history(&leaf, Some(id)).unwrap().unwrap().1,
+            path
+        );
+        assert!(codex.unique_history(&leaf, None).unwrap().is_none());
+        assert!(!codex.import_matches(id, tmp.path()));
+        assert!(codex.rollout_path(id).is_none());
+        let sessions = tmp.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let active = sessions.join(&name);
+        std::fs::rename(&path, &active).unwrap();
+        let db = rusqlite::Connection::open(tmp.path().join("state_5.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE threads(id TEXT, cwd TEXT, title TEXT, archived INTEGER)")
+            .unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES(?1,?2,NULL,1)",
+            [id, tmp.path().to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(archived(), vec![Some(true)]);
+        assert!(!codex.import_matches(id, tmp.path()));
+        db.execute("UPDATE threads SET archived=0", []).unwrap();
+        std::fs::copy(&active, &path).unwrap();
+        assert_eq!(archived(), vec![Some(false)]);
+        assert_eq!(codex.history_index().path(id), Some(active.as_path()));
+        assert!(codex.import_matches(id, tmp.path()));
+    }
+
+    #[test]
     fn session_import_codex_replay_requires_matching_workspace_path_and_whole_records() {
         let root = tempfile::tempdir().unwrap();
         let sessions = root.path().join("sessions");
@@ -2204,15 +2516,26 @@ mod tests {
         std::fs::write(&archive, b"metadata-only lookup").unwrap();
         assert!(codex.rollouts().is_empty());
         assert!(codex.rollout_path(native).is_none());
+        assert_eq!(codex.history_index().path(native), Some(archive.as_path()));
         assert!(codex.unique_history(&leaf, None).unwrap().is_none());
-        assert!(codex.compressed_ids().contains(native));
+        assert!(
+            codex
+                .history_index()
+                .path(native)
+                .is_some_and(super::is_compressed)
+        );
         assert_eq!(
             codex.unique_history(&leaf, Some(native)).unwrap(),
             Some((native.to_owned(), archive))
         );
         let plain = sessions.join(name);
         std::fs::write(&plain, b"live thread").unwrap();
-        assert!(codex.compressed_ids().is_empty());
+        assert!(
+            !codex
+                .history_index()
+                .path(native)
+                .is_some_and(super::is_compressed)
+        );
         assert_eq!(
             codex.unique_history(&leaf, Some(native)).unwrap(),
             Some((native.to_owned(), plain))
@@ -2538,6 +2861,35 @@ mod current {
         let read = |text: &str| delegated_bootstrap(std::io::Cursor::new(text), OTHER);
         let valid = receipt(THREAD);
         assert!(read(&valid));
+        // Some TUI versions omit the workspace from the instructions heading
+        // and tag these two injected blocks as a single user message.
+        let bootstrap = |heading: &str| {
+            serde_json::json!({"type":"response_item","payload":{
+                "type":"message","role":"user","content":[
+                    {"type":"input_text","text":format!("{heading}\n\n<INSTRUCTIONS>\nNotes\n</INSTRUCTIONS>")},
+                    {"type":"input_text","text":"<environment_context>\n</environment_context>"}
+                ]
+            }}).to_string() + "\n"
+        };
+        let context = bootstrap("# AGENTS.md instructions");
+        assert!(read(&format!("{context}{valid}")));
+        assert!(read(&format!(
+            "{}{valid}",
+            bootstrap("# AGENTS.md instructions for /repo")
+        )));
+        assert!(!read(&format!(
+            "{}{valid}",
+            bootstrap("# AGENTS.md instructions are wrong")
+        )));
+        let user = context.replace("</INSTRUCTIONS>", "</INSTRUCTIONS> My question");
+        assert!(!read(&format!("{user}{valid}")));
+        let payload: serde_json::Value = serde_json::from_str(&valid).unwrap();
+        let completed = serde_json::json!({"type":"event_msg","payload":{
+            "type":"item_completed","item":{"type":"FunctionCallOutput","namespace":"codex_tui",
+                "name":"create_thread","output":payload["payload"]["output"]}
+        }});
+        assert!(read(&format!("{context}{completed}\n")));
+        assert!(!read(&format!("{user}{completed}\n")));
         assert!(!read(&receipt(OTHER)));
         assert!(!read(&receipt("not-a-thread")));
         assert!(!read(valid.trim_end()));
@@ -2563,6 +2915,12 @@ mod current {
             ruzstd::encoding::CompressionLevel::Fastest,
         );
         std::fs::write(&compressed, packed).unwrap();
+        assert!(read_meta(&compressed).unwrap().is_subagent);
+        let first = data.split_inclusive(|c| *c == b'\n').next().unwrap();
+        let frames = [first, context.as_bytes(), valid.as_bytes()].map(|bytes| {
+            ruzstd::encoding::compress_to_vec(bytes, ruzstd::encoding::CompressionLevel::Fastest)
+        });
+        std::fs::write(&compressed, frames.concat()).unwrap();
         assert!(read_meta(&compressed).unwrap().is_subagent);
     }
 

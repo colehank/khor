@@ -92,7 +92,7 @@ impl Discovery {
         }
         let probe = tokio::time::timeout(
             std::time::Duration::from_secs(28),
-            khor_acp::session_catalog::probe_catalog(&command?, None),
+            khor_acp::session_catalog::probe_import_catalog(&command?, None),
         )
         .await
         .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?;
@@ -155,6 +155,26 @@ impl Discovery {
                         stored::exclude_subagents(&mut catalog, &local.subagents);
                         if native == "dsh" {
                             stored::fill_titles(&mut catalog, local.into_catalog());
+                        } else {
+                            // The native index can know an archive state that
+                            // an older ACP adapter omits. Match the exact ID
+                            // and workspace, never infer membership from titles.
+                            let local = local.into_catalog();
+                            let states: std::collections::HashMap<_, _> = local
+                                .sessions
+                                .iter()
+                                .filter_map(|r| {
+                                    Some(((r.id.as_str(), r.cwd.as_path()), r.archived?))
+                                })
+                                .collect();
+                            for row in &mut catalog.sessions {
+                                if let Some(&state) =
+                                    states.get(&(row.id.as_str(), row.cwd.as_path()))
+                                    && (state || row.archived.is_none())
+                                {
+                                    row.archived = Some(state);
+                                }
+                            }
                         }
                     } else {
                         // A temporary store failure must not bless unfiltered

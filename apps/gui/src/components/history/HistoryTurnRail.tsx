@@ -38,7 +38,7 @@ function savedTurns(key: string): TurnLocation[] {
   }
 }
 
-export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, window, steps, scroller, readingRows, onJump }: {
+export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, window, steps, scroller, readingRows, onJump, allowFavorites = true }: {
   id: string;
   binding: string;
   window: HistoryWindow;
@@ -46,6 +46,7 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
   scroller: RefObject<HTMLElement | null>;
   readingRows: readonly (string | undefined)[];
   onJump: (turn: TurnLocation) => void;
+  allowFavorites?: boolean;
 }) {
   const storage = `khor.history-turns:${JSON.stringify([id, binding])}`;
   const [favorites, setFavorites] = useState(() => savedTurns(storage));
@@ -93,9 +94,9 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
     const at = previewPositions.get(entry);
     return at === undefined ? undefined : indexed[at];
   }, [indexed, previewPositions]);
-  const locations = useMemo(() => favoritesOnly ? favorites.map(turn => previewFor(turn.entry) ?? turn) : indexed,
-    [favoritesOnly, favorites, indexed, previewFor]);
-  const saved = useMemo(() => new Set(favorites.map(turn => turn.entry)), [favorites]);
+  const locations = useMemo(() => allowFavorites && favoritesOnly ? favorites.map(turn => previewFor(turn.entry) ?? turn) : indexed,
+    [allowFavorites, favoritesOnly, favorites, indexed, previewFor]);
+  const saved = useMemo(() => allowFavorites ? new Set(favorites.map(turn => turn.entry)) : new Set<string>(), [allowFavorites, favorites]);
   const activeTurn = useHistoryReadingTurn(scroller, readingRows, indexed, window.latest);
   const highlightedTurn = open ?? pointerTurn;
   const positions = useMemo(() => historyTurnIndex(locations), [locations]);
@@ -125,8 +126,8 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
   const scroll = rows.virtualizer.scrollElement;
   useLayoutEffect(() => {
     if (!scroll) return;
-    if (favoritesOnly) scroll.scrollTop = 0;
-  }, [favoritesOnly, scroll, rows.virtualizer]);
+    if (allowFavorites && favoritesOnly) scroll.scrollTop = 0;
+  }, [allowFavorites, favoritesOnly, scroll, rows.virtualizer]);
   useLayoutEffect(() => {
     if (!scroll || activeIndex < 0 || pointerInside.current) return;
     const mark = rows.virtualizer.measurementsCache[activeIndex];
@@ -141,10 +142,27 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
   };
   useLayoutEffect(() => {
     if (!scroll) return;
-    markEdges(scroll);
-    const observer = new ResizeObserver(() => markEdges(scroll));
+    let frame = 0;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        markEdges(scroll);
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
     observer.observe(scroll);
-    return () => observer.disconnect();
+    // VirtualRows changes its spacer and mounted rows without necessarily
+    // changing the rail's own size. Observe that subtree as well so the fade
+    // appears as soon as a long history becomes clipped.
+    const mutations = new MutationObserver(update);
+    mutations.observe(scroll, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [scroll, locations]);
 
   const dismiss = useCallback(() => {
@@ -164,6 +182,7 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
     onJump(turn);
   };
   const save = (turn: TurnLocation) => {
+    if (!allowFavorites) return;
     const { entry, before, atMs } = turn;
     const removing = saved.has(entry);
     const next = removing ? favorites.filter(item => item.entry !== entry) : [...favorites, { entry, before, atMs }];
@@ -193,9 +212,9 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
   return <nav data-band-aside data-chat-turn-index aria-label={gui.history_turn_index}
     onPointerEnter={() => { pointerInside.current = true; }} onPointerLeave={() => { pointerInside.current = false; }}
     className={`flex flex-col justify-center gap-xxs py-in ${railWidth}`}>
-    <Button ref={favoriteToggle} size="icon" variant="ghost" className="self-start"
+    {allowFavorites && <Button ref={favoriteToggle} size="icon" variant="ghost" className="self-start"
       aria-label={gui.history_turn_favorites} aria-pressed={favoritesOnly} title={gui.history_turn_favorites}
-      data-turn-index-favorites disabled={!favorites.length} onClick={() => { dismiss(); setFavoritesOnly(value => !value); }} icon={<IconBookmark marked={favoritesOnly}/>} />
+      data-turn-index-favorites disabled={!favorites.length} onClick={() => { dismiss(); setFavoritesOnly(value => !value); }} icon={<IconBookmark marked={favoritesOnly}/>} />}
     {(!locations.length || failed || busy) && <span className="sr-only" role="status">
       {failed ? gui.history_read_failed : busy ? gui.history_searching : gui.history_turn_empty}
     </span>}
@@ -269,8 +288,8 @@ export const HistoryTurnRail = memo(function HistoryTurnRail({ id, binding, wind
               <span className="text-caption tabular-nums text-muted-foreground">
                 {previewDate(turn.atMs)}
               </span>
-              <Button ref={open === turn.entry ? previewSave : undefined} size="sm" variant="ghost" aria-label={label} title={label} aria-pressed={pinned}
-                data-turn-preview-save onClick={() => save(turn)} icon={<IconBookmark marked={pinned}/>} />
+              {allowFavorites && <Button ref={open === turn.entry ? previewSave : undefined} size="sm" variant="ghost" aria-label={label} title={label} aria-pressed={pinned}
+                data-turn-preview-save onClick={() => save(turn)} icon={<IconBookmark marked={pinned}/>} />}
             </div>
             {preview ? <button type="button" data-turn-preview-jump
               className="block w-full space-y-xxs rounded-sm text-start focus-visible:outline-ring" onClick={() => jump(turn)}>

@@ -16,9 +16,9 @@ const drawn =
 /** A session's kind mark: the shape is `sessionMark`'s one judgment;
     the anchor is the category when the node named one, else the kind.
     (Moved here from `SessionsList` with the assembly around it.) */
-export function sessionKind(kind: string, category: string | null): KindMark {
+export function sessionKind(kind: string, category: string | null, variant: "mono" | "color" = "mono"): KindMark {
   const key = category ?? kind;
-  return { key, glyph: drawn(sessionMark(kind, category)), data: { "data-kind-mark": key } };
+  return { key, glyph: drawn(sessionMark(kind, category, variant)), data: { "data-kind-mark": key } };
 }
 
 /** A new tab's (UX-45): ＋ on the blank face, until a kind is chosen. */

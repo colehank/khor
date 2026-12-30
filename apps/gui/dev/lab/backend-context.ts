@@ -12,6 +12,13 @@ export function hasNativeBackend(): boolean {
   return mode === 'full' && '__TAURI_INTERNALS__' in window;
 }
 
+/** The local-data Lab intentionally exposes the production read surface only.
+ * Keep this explicit so write affordances can be disabled before a request
+ * reaches the fixture, instead of surfacing an internal fixture error. */
+export function isLabReadOnly(): boolean {
+  return document.documentElement.dataset.labSource === 'local-read';
+}
+
 /** Exercise the real updater UI through fixture HTTP, never the host App. */
 export function hasAppUpdates(): boolean {
   if (mode === null) throw new Error('Configure the Lab backend before entering the App');

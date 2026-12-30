@@ -1,6 +1,13 @@
 import {DECK_ACTION_REACH,DECK_HANDOFF} from '../../src/lib/deck-intent.ts';
 import assert from 'node:assert/strict';
 
+// The form occupies one temporary tab. Opening it must leave all real session IDs intact.
+export function assertCreationTab(before,after){
+  const id='new-tab:create';
+  const tabs=before.tabs.includes(id)?before.tabs:[...before.tabs,id];
+  assert.deepEqual(after,{tabs,active:id},'Only the shared New session tab may be added and focused before confirmation');
+}
+
 /** Prefer the header Back action; edge navigation supports buttonless frames. */
 export async function backFromConversation(page){
   const back=page.locator('[data-lab-model-back]:not([inert]):visible').first();
@@ -37,6 +44,10 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
     await move(0,-distance);
   };
   const before=await snapshot();
+  const checkNewForm=async()=>{
+    await page.locator('[data-session-creation-tab]:visible [data-new-session-form]:visible').waitFor();
+    assertCreationTab(before,await snapshot());
+  };
   const created=()=>page.waitForFunction(async({content,n})=>{
     const state=content?await(await fetch('/api/tabs_list',{method:'POST',body:JSON.stringify({kind:'content'})})).json():JSON.parse(localStorage.getItem('khor.sessions.tabs'));
     return state.tabs.length===n+1;
@@ -47,7 +58,7 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
       await page.locator('[data-lab-fan-new][data-active]').waitFor();
       assert.deepEqual(await snapshot(),before,'Near action only previews before release');
       await send('touchEnd');
-      if(!content){await page.locator('[data-new-session-form]:visible').waitFor();assert.deepEqual(await snapshot(),before,'New opens the session form without creating a tab before confirmation');await capture('create-form');return;}
+      if(!content){await checkNewForm();await capture('create-form');return;}
       await created();
       await page.waitForTimeout(300);
       assert.equal(count(await snapshot()),count(before)+1,'Pointer and touch completion create exactly one tab');
@@ -211,7 +222,7 @@ export async function checkMobileNavigation(page,scene,items,capture,operation='
       await capture('full-sheet');
     }
     await rows.locator('[data-tab-sheet-new]').click();
-    if(content)await created();else{await page.locator('[data-new-session-form]:visible').waitFor();assert.deepEqual(await snapshot(),before,'New from All opens the same uncommitted sidebar form');}
+    if(content)await created();else await checkNewForm();
   }finally{
     await send('touchCancel').catch(()=>{});
     await session.detach();

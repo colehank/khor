@@ -31,6 +31,8 @@ use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use crate::adaptor::Discovery;
 
 mod activity;
+pub(crate) mod mode_switch;
+pub(crate) mod naming;
 pub(crate) mod proc_identity;
 mod recovery_attempt;
 #[path = "session_recovery.rs"]
@@ -101,6 +103,10 @@ pub(crate) fn check_observed_target(
 /// not the agent).
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Meta {
+    /// Missing on legacy rows. Recovery uses the launch title, even after
+    /// an agent supplies a display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) naming: Option<naming::Naming>,
     #[serde(default)]
     pub(crate) activity: khor_core::activity::ActivityLog,
     pub kind: String,
@@ -389,6 +395,7 @@ pub struct LiveKind {
     /// Live sessions the last sweep could not read. Kept from the sweep
     /// that produced the rows so the two never disagree.
     unmapped: Arc<AtomicUsize>,
+    title_probes: Arc<naming::Probes>,
 }
 
 impl LiveKind {
@@ -398,6 +405,7 @@ impl LiveKind {
             device,
             discovery: Arc::new(Discovery::empty()),
             unmapped: Arc::new(AtomicUsize::new(0)),
+            title_probes: Arc::default(),
         }
     }
 
@@ -511,6 +519,18 @@ impl LiveKind {
         pid: Option<u32>,
         category: Option<&str>,
     ) -> Result<(), String> {
+        self.register_named(id, kind, title, pid, category, None)
+    }
+
+    pub(crate) fn register_named(
+        &self,
+        id: &SessionId,
+        kind: &str,
+        title: &str,
+        pid: Option<u32>,
+        category: Option<&str>,
+        naming: Option<naming::Naming>,
+    ) -> Result<(), String> {
         let dir = self.dir(id).ok_or_else(|| msg::not_a_session_id(&id.0))?;
         fs::create_dir_all(&dir).map_err(msg::cant_make_session_dir)?;
         let gate = RowGate::try_acquire(&dir)?;
@@ -518,6 +538,7 @@ impl LiveKind {
             return Err(msg::session_already_exists(&id.0));
         }
         let meta = Meta {
+            naming,
             shell_run: None,
             shell_choice: None,
             kind: kind.to_owned(),
@@ -707,6 +728,10 @@ impl LiveKind {
         }
         let fresh = previous.is_none();
         let mut meta = previous.unwrap_or(Meta {
+            naming: Some(naming::Naming::for_agent(
+                title,
+                category.unwrap_or(&native.agent),
+            )),
             shell_run: None,
             shell_choice: None,
             kind: khor_core::kind::GUI.into(),
@@ -855,6 +880,7 @@ impl LiveKind {
         fs::create_dir_all(&dir).map_err(msg::cant_make_session_dir)?;
         let gate = RowGate::acquire(&dir)?;
         let mut meta = gate.read_meta_or_new()?.unwrap_or(Meta {
+            naming: None,
             shell_run: None,
             shell_choice: None,
             kind: kind.to_owned(),
@@ -2165,6 +2191,10 @@ impl LiveKind {
             .filter(|(_, r)| r.row.kind.0 == khor_core::kind::TUI && !r.row.dead)
             .filter_map(|(i, r)| Some((i, sweep.procs.subtree(&[r.host_child?]))))
             .collect();
+        let mut sources = naming::Sources::default();
+        let need_sources = registered
+            .iter()
+            .any(|r| r.native.is_none() && matches!(r.naming, Some(naming::Naming::Pending(_))));
         for found in sweep.rows {
             let found_id = found.id();
             let kind = found.kind;
@@ -2190,6 +2220,10 @@ impl LiveKind {
                     .find(|(_, holds)| holds.iter().any(|p| pids.contains(p)))
                     .map(|&(i, _)| i)
             });
+            if need_sources {
+                let index = by_id.or(hosted.flatten()).unwrap_or(out.len());
+                sources.observe(index, category, &sighting.vendor_session_id);
+            }
             let leaf = clean_leaf(&sighting.vendor_session_id);
             if let Some(Some(seat)) = hosted
                 // One session per host per poll, the first the sweep
@@ -2947,6 +2981,7 @@ impl LiveKind {
                     r.mux = true;
                 }
                 Form::Agent { from, mux } => {
+                    sources.seat(k, from);
                     let agent = out[from].clone();
                     let reading = agent.state.map(|stamp| {
                         let (state, unread) =
@@ -3098,9 +3133,14 @@ impl LiveKind {
                 doing.title = None;
             }
         }
-        // Compute unnamed terminal identity from its latest directory. The
-        // synced user-name overlay is applied by Node after this reading.
-        for row in &mut out {
+        // Seat indices are still stable here. Only legacy terminals use a
+        // moving directory fallback. The synced user rename wins afterwards.
+        self.title_probes
+            .refresh(&self.root, &registered, &mut out, sources, &claude, &codex);
+        for (index, row) in out.iter_mut().enumerate() {
+            if registered.get(index).is_some_and(|r| r.naming.is_some()) {
+                continue;
+            }
             if matches!(
                 row.title.trim(),
                 "" | "shell"
@@ -3282,6 +3322,9 @@ impl LiveKind {
                     Some(cwd.to_string_lossy().into_owned());
             }
             out.push(RegistryRow {
+                started_ms: meta.started_ms,
+                naming: meta.naming.clone(),
+                native: meta.gui_native.clone(),
                 has_journal: journal.is_some(),
                 managed_child: meta.child_owner.is_some(),
                 word_outranks_disk: state.word_outranks_disk(),
@@ -3297,7 +3340,7 @@ impl LiveKind {
                     activity: activity::session_events(&meta, &state, commands),
                     id,
                     kind: Kind(meta.kind.clone()),
-                    title: meta.title.clone(),
+                    title: naming::display(&meta),
                     home: self.device,
                     state: Some(StateStamp {
                         state: word,
@@ -3470,6 +3513,9 @@ enum Form {
 /// [`Session`] does not carry: who is running it, and how good its word
 /// is.
 struct RegistryRow {
+    started_ms: i64,
+    naming: Option<naming::Naming>,
+    native: Option<crate::session_content::journal::Identity>,
     has_journal: bool,
     managed_child: bool,
     row: Session,
@@ -4828,6 +4874,140 @@ mod tests {
                 .unwrap()
                 .kind,
             ActivityKind::Failed
+        );
+    }
+
+    #[test]
+    fn naming_gui_adopts_once_across_restarts_and_never_takes_a_stale_title() {
+        let root = tmp("naming-gui");
+        let live = kind_at(&root);
+        let mut native = gui_source("gui-name-source");
+        native.agent = "claude".into();
+        let id = crate::adaptor::id_for(&native.native_id);
+        let open = |resume| {
+            live.begin_gui_run(&id, "", std::process::id(), &native, Some("claude"), resume)
+                .unwrap()
+        };
+        let old = open(false);
+        live.learn_place(&id, Path::new("/work/khor")).unwrap();
+        let current = open(true);
+        let name = || kind_at(&root).registry_rows(&|_| 0)[0].row.title.clone();
+        old.adopt_title("wrong generation");
+        current.adopt_title("gui-name-source");
+        assert_eq!(name(), "khor · Claude");
+        current.adopt_title("修复会话索引");
+        current.adopt_title("later title");
+        assert_eq!(name(), "修复会话索引");
+        assert_eq!(
+            read_meta(&current.directory).unwrap().title,
+            "",
+            "recovery launch stays unchanged"
+        );
+        open(true);
+        assert_eq!(name(), "修复会话索引");
+    }
+
+    #[test]
+    fn naming_manual_and_shell_names_are_literal() {
+        let root = tmp("naming-explicit");
+        let live = kind_at(&root);
+        let native = gui_source("manual-name");
+        let id = crate::adaptor::id_for(&native.native_id);
+        let run = live
+            .begin_gui_run(&id, "shell", std::process::id(), &native, None, false)
+            .unwrap();
+        live.learn_place(&id, Path::new("/work/elsewhere")).unwrap();
+        run.adopt_title("replaced");
+        assert_eq!(live.rows(|_| 0)[0].title, "shell");
+        assert_eq!(
+            naming::terminal(Path::new("/work/khor"), "", None),
+            ("khor · Shell".into(), naming::Naming::Fixed)
+        );
+        assert_eq!(
+            naming::terminal(
+                Path::new("/work/khor"),
+                " zsh ",
+                Some(&["/bin/claude".into()])
+            ),
+            ("zsh".into(), naming::Naming::Fixed)
+        );
+        assert_eq!(naming::initial(r"C:\dev\khor\", "Shell"), "khor · Shell");
+        assert!(naming::valid("\n").is_none());
+        assert!(naming::valid("private\nprompt").is_none());
+        assert!(naming::valid(&"a".repeat(161)).is_none());
+    }
+
+    #[test]
+    fn naming_terminal_requires_an_exact_agent_process_and_native_id() {
+        use crate::adaptor::{Discovery, Procs};
+        let root = tmp("naming-tui");
+        let uuid = "11111111-1111-4111-8111-111111111111";
+        let project = root.join(".claude/projects/-w-one");
+        fs::create_dir_all(&project).unwrap();
+        // Same cwd and same shortened leaf. Only one transcript belongs to the agent.
+        for (id, title) in [
+            (uuid, "Terminal plan"),
+            ("11111111-1111-4111-8111-111111119999", "Wrong"),
+        ] {
+            fs::write(
+                project.join(format!("{id}.jsonl")),
+                format!(
+                    "{}\n",
+                    serde_json::json!({"type":"ai-title","sessionId":id,"aiTitle":title})
+                ),
+            )
+            .unwrap();
+        }
+        let host = FakeHost::up();
+        let shell = proc_under(5001, "zsh", host.pid());
+        let child = proc_under(4001, "claude", 5001);
+        let live = kind_at(&root).discovering(Arc::new(
+            Discovery::at(&fixture_vendors()).with_procs(Procs::of([shell, child])),
+        ));
+        let term = sid("shell/naming01");
+        live.register_named(
+            &term,
+            "shell",
+            "khor · Claude",
+            Some(host.pid()),
+            Some("shell"),
+            Some(naming::Naming::Pending("claude".into())),
+        )
+        .unwrap();
+        host.serve(&live.dir_of(&term).unwrap(), 5001);
+        let rows = live.rows(|_| 0);
+        assert_eq!(
+            rows.iter().find(|row| row.id == term).unwrap().title,
+            "Terminal plan"
+        );
+        assert_eq!(
+            kind_at(&root).registry_rows(&|_| 0)[0].row.title,
+            "Terminal plan"
+        );
+    }
+
+    #[test]
+    fn naming_codex_uses_only_the_matching_index_entry() {
+        let root = tmp("naming-codex");
+        let live = kind_at(&root);
+        let mut native = gui_source("codex-name-id");
+        native.agent = "codex".into();
+        let id = crate::adaptor::id_for(&native.native_id);
+        live.begin_gui_run(&id, "", std::process::id(), &native, Some("codex"), false)
+            .unwrap();
+        fs::create_dir_all(root.join(".codex")).unwrap();
+        fs::write(
+            root.join(".codex/session_index.jsonl"),
+            concat!(
+                "{\"id\":\"codex-name-id\",\"thread_name\":\"Review workspaces\"}\n",
+                "{\"id\":\"other\",\"thread_name\":\"wrong\"}\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(live.rows(|_| 0)[0].title, "Review workspaces");
+        assert_eq!(
+            kind_at(&root).registry_rows(&|_| 0)[0].row.title,
+            "Review workspaces"
         );
     }
 

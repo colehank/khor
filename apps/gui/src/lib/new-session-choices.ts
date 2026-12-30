@@ -1,6 +1,6 @@
 export type WindowsShell = 'powershell' | 'cmd';
 
-export type SessionLaunch = {kind: 'shell'; command: string; preset?: string; shell?: WindowsShell; argv?:string[]} | {kind: 'agent'; agent: string} | {kind: 'khor'};
+export type SessionLaunch = {kind: 'shell'; command: string; manual?: true; preset?: string; shell?: WindowsShell; argv?:string[]} | {kind: 'agent'; agent: string} | {kind: 'khor'};
 
 const WINDOWS_SHELLS = [
   {shell: 'powershell', label: 'PowerShell', terms: 'pwsh powershell.exe'},
@@ -100,7 +100,7 @@ function launch(value: unknown): SessionLaunch | undefined {
   if (value.kind === 'shell' && text(value.command, 16384) && (value.preset === undefined || text(value.preset, 256)) &&
       (value.shell === undefined || isWindowsShell(value.shell)) &&
       (value.argv===undefined||Array.isArray(value.argv)&&value.argv.length>0&&value.argv.length<=256&&value.argv.every(arg=>text(arg,16384))&&JSON.stringify(value.argv).length<=16384))
-    return {kind: 'shell', command: value.command, ...(value.preset ? {preset: value.preset} : {}), ...(value.shell ? {shell: value.shell} : {}),...(value.argv?{argv:value.argv as string[]}:{})};
+    return {kind: 'shell', command: value.command, ...(value.manual === true && !value.preset && !value.shell && !value.argv ? {manual:true} : {}), ...(value.preset ? {preset: value.preset} : {}), ...(value.shell ? {shell: value.shell} : {}),...(value.argv?{argv:value.argv as string[]}:{})};
 }
 export function launchId(value: SessionLaunch): string {
   if (value.kind === 'agent') return `agent:${value.agent}`;
@@ -108,6 +108,7 @@ export function launchId(value: SessionLaunch): string {
   if (value.preset) return `custom:${value.preset}`;
   if (value.shell) return `shell:${value.shell}`;
   if(value.argv)return `term:${value.command}`;
+  if(value.manual)return 'command';
   return ['claude', 'codex'].includes(value.command) ? `term:${value.command}` : 'shell';
 }
 export function readNewSessionChoices(storage: StoragePort | null = browserStorage()): NewSessionChoices {
@@ -144,4 +145,72 @@ export function rememberNewSessionChoice(choices: NewSessionChoices, machine: st
 export function recentLaunchChoices<T extends {id: string}>(options: T[], recent: string[]): T[] {
   const order = new Map(recent.map((id, index) => [id, index]));
   return [...options].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+}
+
+/** Pair the two ways of launching the same installation. Never route by a
+ * translated name or an icon shared by several registered commands. */
+export function groupLaunchChoices<T extends {id:string}>(
+  choices:readonly T[],
+  installed:readonly {id:string; registry:string|null}[],
+  recent:readonly string[],
+  selected?:string,
+) {
+  const byId=new Map(choices.map(choice=>[choice.id,choice]));
+  const exact=new Set(installed.map(agent=>agent.id));
+  const paired=new Map<string,T>();
+  const used=new Set<string>();
+  // Exact IDs take priority over registry aliases, even for a custom ACP route.
+  for(const {id,registry} of installed){
+    const tui=byId.get('term:'+id);
+    if(!tui)continue;
+    const gui=byId.get('agent:'+id) ?? (registry && !exact.has(registry) && byId.get('agent:'+registry));
+    if(!gui||paired.has(gui.id))continue;
+    paired.set(gui.id,tui);
+    used.add(tui.id);
+  }
+  const agents:{gui?:T; tui?:T; preferred:T}[]=[];
+  const commands:T[]=[];
+  for(const choice of choices){
+    if(used.has(choice.id))continue;
+    if(choice.id.startsWith('term:')){
+      agents.push({tui:choice,preferred:choice});
+    }else if(choice.id.startsWith('agent:')||choice.id==='khor'){
+      const tui=paired.get(choice.id);
+      const last=tui && (selected===choice.id||selected===tui.id ? selected :
+        recent.find(id=>id===choice.id||id===tui.id));
+      agents.push({gui:choice,tui,preferred:tui&&last===tui.id?tui:choice});
+    }else commands.push(choice);
+  }
+  return {agents,commands};
+}
+
+// Keep flags, environment assignments and arbitrary arguments out of session lists.
+function commandLabel(command: string): string {
+  const [executable, action, script] = command.trim().split(/\s+/, 3);
+  if (!executable || /[=$|;&"'<>]/.test(executable)) return 'Shell';
+  const program = executable.split(/[\\/]/).at(-1) ?? '';
+  if (!/^[\w][\w.+-]{0,47}$/.test(program)) return 'Shell';
+  if (/^(npm|pnpm|yarn|bun)$/.test(program)) {
+    const task = action === 'run' ? script : action;
+    if (/^(dev|start|test|build|preview|serve|lint|watch|install)$/.test(task))
+      return [program, ...(action === 'run' ? ['run'] : []), task].join(' ');
+  }
+  if (program === 'git' && /^(status|log|diff|pull|fetch|push)$/.test(action)) return 'git ' + action;
+  return program;
+}
+
+export function launchTitle(cwd: string, launch: SessionLaunch, label?: string): string {
+  const folder = cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
+  if (!folder) return '';
+  const method = launch.kind === 'khor' ? 'khor'
+    : launch.kind === 'agent' ? label || launch.agent
+    : launch.argv?.length || launch.preset || launch.shell ? label || 'Shell'
+    : commandLabel(launch.command);
+  return folder + ' · ' + method;
+}
+
+// An empty agent title asks the host to adopt its native title when available.
+// Other terminals get their permanent name before the first command can run.
+export function submittedTitle(name: string, cwd: string, launch: SessionLaunch, label?: string): string {
+  return name.trim() || (launch.kind === 'shell' && !launch.argv?.length ? launchTitle(cwd, launch, label) : '');
 }

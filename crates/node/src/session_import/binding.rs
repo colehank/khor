@@ -139,7 +139,7 @@ pub(super) fn bind(
     )
 }
 
-fn check_workspace(root: &Path, id: &SessionId, workspace: &str) -> Result<(), String> {
+pub(super) fn check_workspace(root: &Path, id: &SessionId, workspace: &str) -> Result<(), String> {
     let bytes = read_metadata(&path(root, id))?.ok_or(CONFLICT)?;
     let source: Source = serde_json::from_slice(&bytes).map_err(|_| CONFLICT.to_owned())?;
     if source.workspace != workspace {

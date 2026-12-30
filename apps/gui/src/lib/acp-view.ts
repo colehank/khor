@@ -297,7 +297,10 @@ export function completedTurnProcess(items: readonly AcpItem[], separateReply = 
     while (final > first) {
       const item = items[final - 1];
       if (item.who === "resource" && item.author !== "thought") result = final - 1;
-      else if (!empty(item) && !isBrowserActivity(item)) break;
+      // Providers may persist the completed compaction receipt just after the
+      // final answer. Walk past it to find the answer, then keep the receipt
+      // in the same completed-work disclosure below.
+      else if (item.who !== "compaction" && !empty(item) && !isBrowserActivity(item)) break;
       final--;
     }
     const answer = items[final - 1];
@@ -326,10 +329,17 @@ export function completedTurnProcess(items: readonly AcpItem[], separateReply = 
   for (let index = first; index < items.length; index++) {
     const item = items[index];
     const browser = isBrowserActivity(item);
-    if (index >= final && !browser) continue;
-    // Context compaction is a separate visible timeline event. It does not
-    // represent work that should be hidden behind the completed-turn row.
-    if (item.who === "resource" || item.who === "compaction" || empty(item)) continue;
+    if (index >= final && !browser && item.who !== "compaction") continue;
+    // A context compaction is part of the turn's process. Keep it in the
+    // completed-work disclosure so the event is visible while the process is
+    // open and disappears with the rest of the process when it is collapsed.
+    // It is still a real timeline item, so a compaction-only record cannot
+    // create a disclosure by itself.
+    if (item.who === "resource" || empty(item)) continue;
+    if (item.who === "compaction") {
+      indices.push(index);
+      continue;
+    }
     indices.push(index);
     if (browser || item.who !== "agent" || item.semantic === "commentary" || item.semantic === "partial_answer")
       activity = true;

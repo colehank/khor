@@ -107,3 +107,33 @@ if (offenders.length) {
   process.exit(1);
 }
 console.log("icon gate: app family, scoped upstream AI Elements adapter, and cleaned brand marks");
+
+// BrandIcons embeds local SVG markup. Only inert, theme-aware shapes may ship.
+const agents = join(root, "src/assets/brands/agents");
+for (const file of readdirSync(agents)) {
+  const svg = readFileSync(join(agents, file), "utf8");
+  if (!/^[a-z0-9-]+\.svg$/.test(file) || !/^<svg\b[^>]* viewBox="[^"]+">?[\s\S]*<\/svg>\s*$/.test(svg)
+    || /<(?!\/?(?:svg|g|path|circle)\b)|\burl\(|\s(?:fill|stroke)="(?!currentColor"|none")/i.test(svg)
+    || [...svg.matchAll(/\s([^\s=]+)=/g)].some(([,attr]) => !/^(xmlns|viewBox|fill|stroke|stroke-linecap|stroke-width|fill-rule|fill-opacity|d|transform|cx|cy|r)$/.test(attr))) {
+    throw new Error("Unexpected agent artwork: " + file);
+  }
+}
+
+// Color variants are image files, never inline markup. Allow only local paint
+// references and require a unique, monochrome fallback for every key.
+const colorDir = join(root, "src/assets/brands/color");
+const marks = new Set(["claude", "codex", "cursor", "dsh", ...readdirSync(agents).map(name => name.slice(0, -4))]);
+for (const file of readdirSync(colorDir)) {
+  const id = file.match(/^([a-z0-9-]+)\.(?:svg|png)$/)?.[1];
+  if (!id || !marks.delete(id)) throw new Error("Unknown or duplicate color variant: " + file);
+  const data = readFileSync(join(colorDir, file));
+  if (file.endsWith(".png")) {
+    if (data.toString("hex", 0, 8) !== "89504e470d0a1a0a") throw new Error("Invalid PNG: " + file);
+    continue;
+  }
+  const svg = data.toString("utf8");
+  if (!/^<svg\b[^>]* viewBox="[^"]+"[^>]*>[\s\S]*<\/svg>\s*$/.test(svg)
+    || /<(?!\/?(?:svg|g|path|circle|rect|defs|mask|clipPath|title|desc|linearGradient|stop|filter|feBlend|feFlood|feGaussianBlur|style)\b)|\s(?:on\w+|(?:xlink:)?href|src)\s*=|@import|url\((?!#[\w-]+\))/i.test(svg)) {
+    throw new Error("Unexpected color artwork: " + file);
+  }
+}

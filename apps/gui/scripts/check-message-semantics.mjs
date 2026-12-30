@@ -23,8 +23,9 @@ assert.equal(completedTurnProcess([{who:'agent',text:'First'},{who:'agent',text:
 const compact={who:'compaction',id:'compact',status:'completed',summary:[],error:null};
 assert.equal(completedTurnProcess([{who:'agent',text:'First'},compact,{who:'agent',text:'Second'}]),undefined,
  'a context marker must not fold a window of unrelated messages');
-assert.deepEqual(completedTurnProcess([items[1],compact,items[2]]),{indices:[0],final:2},
- 'the context marker stays visible independently of completed work');
+assert.equal(completedTurnProcess([items[1],compact]),undefined,'compaction stays visible while the turn is running');
+assert.deepEqual(completedTurnProcess([items[1],compact,items[2]]),{indices:[0,1],final:2},
+ 'the completed context marker folds with the tool activity and leaves the answer visible');
 assert.deepEqual(completedTurnProcess([items[1],items[2],image,{...items[2],text:'Caption'}]),{indices:[0],final:1},'a result image cannot split a multi-block final response');
 assert.deepEqual(completedTurnProcess([items[1],image,items[2]]),{indices:[0],final:2},'a result attachment preceding the final text stays visible');
 assert.equal(completedTurnProcess([{who:'plan',entries:[]},items[2]]),undefined,'empty updates never create a disclosure');

@@ -1128,7 +1128,7 @@ test('compaction stays at its first position and patches only its public summary
  assert.deepEqual(cleared.summary,[]);
 });
 
-test('a context compaction alone never folds unrelated history into completed work', () => {
+test('a context compaction joins a real completed process but stays alone otherwise', () => {
  const prompt={...entry('prompt'),at_ms:1000,frame:note('user_message_chunk',{content:{type:'text',text:'question'}})};
  const compact={...entry('compact'),starts_message:false,frame:note('compaction_update',{compactionId:'context',status:'completed'})};
  const answer=entry('answer','Answer');
@@ -1137,8 +1137,11 @@ test('a context compaction alone never folds unrelated history into completed wo
  assert.deepEqual(fold([prompt,compact,answer]),[],
   'a standalone context marker does not hide an otherwise visible answer');
  assert.deepEqual(fold([prompt,tool,compact,answer]),[
-  {keys:['tool:0'],elapsed:undefined,finalKey:'answer:0'},
- ],'the context marker remains outside a real activity disclosure');
+  {keys:['tool:0','compact:0'],elapsed:undefined,finalKey:'answer:0'},
+ ],'the context marker follows the real activity into the process disclosure');
+ assert.deepEqual(fold([prompt,tool,answer,compact]),[
+  {keys:['tool:0','compact:0'],elapsed:undefined,finalKey:'answer:0'},
+ ],'a trailing completed context marker stays inside the process disclosure');
 });
 
 test('canonical plans retain separate turns and update only their own turn',()=>{

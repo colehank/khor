@@ -1,36 +1,14 @@
 import type { ComponentType } from "react";
 
+import { agentBrand } from "@/lib/acp-session";
 import type { SystemKind } from "@/gen/bindings/SystemKind";
 import khorMarkSource from "../../src-tauri/icons/src/mandala-glyph.svg?raw";
 import dshMarkSource from "@/assets/brands/deepseek-harness.svg?raw";
 import { IconDevices, IconFile, IconFinder, IconLink, IconTerminal } from "./icons";
 
-/**
- * **Identity marks**: what a session *is*, not how it is doing. Ported
- * from mandala's BrandIcons.tsx with its whole judgment intact:
- *
- * - These are **brand marks, not ours** — Claude's, Codex's, Cursor's
- *   official glyphs. Their geometry is not touched by a pixel; the only
- *   edits are stripping exporter litter and turning hard-coded fills
- *   into `currentColor`, because a mark that is `#040000` by fiat is
- *   invisible on a dark theme.
- * - They live outside the one-family rule on purpose (icons.tsx head):
- *   stroke width is the brand's business, not this family's. That is
- *   also why they sit in their own file rather than inside icons.tsx.
- * - **The vendor is the backend's answer, never a guess made here**:
- *   `category` rides the row from `khor_core::Session::category`, read
- *   off real argv / vendor files (crates/node/src/adaptor). A row nobody
- *   could place gets the generic agent mark, and a row with no agent at
- *   all gets the terminal — that is not "something missing", that is
- *   what it is.
- *
- * The paths keep the source files' 1024 canvas; each mark's `viewBox` is
- * the square of it its ink is centred in at the one live area every glyph
- * shares (icons.tsx `LIVE`: 0.92 for the round marks, 0.88 for Windows'
- * square, 0.90 for the rest) — scaled and centred, never redrawn. So a
- * mark and a house glyph in one box paint one size; sizing is the
- * caller's.
- */
+/** Identity marks use the provider reported by the execution home. Artwork
+ * stays separate from Khor's interface glyphs and defaults to currentColor.
+ * See assets/brands/README.md for the source and treatment of each mark. */
 type IconProps = { className?: string };
 
 const brand =
@@ -46,35 +24,36 @@ const brand =
     />
   );
 
-// The small monochrome form of the installed app's mandala. Read the
-// canonical SVG's framing and paths together so every session surface
-// uses the same artwork, including its optical sizing for small marks.
-const khorMark = /<svg\b[^>]*\bviewBox="([^"]+)"[^>]*>([\s\S]*)<\/svg>\s*$/.exec(khorMarkSource);
-if (!khorMark) throw new Error("Invalid khor brand mark SVG");
-export const IconKhor = brand(khorMark[2], khorMark[1], "khor");
+// All SVG inputs are checked-in, static artwork with a shared optical
+// size. No network calls, external references or runtime-provided markup.
+function svgBrand(name: string, source: string) {
+  const parts = /<svg\b[^>]*\bviewBox="([^"]+)"[^>]*>([\s\S]*)<\/svg>\s*$/.exec(source);
+  if (!parts) throw new Error(`Invalid brand mark: ${name}`);
+  return brand(parts[2], parts[1], name);
+}
 
-// Official Harness whale, preserved from its Web app artwork. Brand marks
-// follow the face's ink, including dark themes and marks drawn on avatars.
-const dshMark = /<svg\b[^>]*\bviewBox="([^"]+)"[^>]*>([\s\S]*)<\/svg>\s*$/.exec(dshMarkSource);
-if (!dshMark) throw new Error("Invalid DeepSeek Harness brand mark SVG");
-export const IconDsh = brand(dshMark[2], dshMark[1], "dsh");
+export const IconKhor = svgBrand("khor", khorMarkSource);
+export const IconDsh = svgBrand("dsh", dshMarkSource);
 
 /** Claude Code. */
 export const IconClaude = brand(
   `<path d="M263.33184 664.28928l161.01376-90.35776 2.70336-7.86432-2.70336-4.34176h-7.86432l-26.95168-1.6384-91.99616-2.49856-79.79008-3.35872-77.29152-4.096-19.49696-4.17792-18.2272-24.04352 1.8432-12.00128 16.384-10.97728 23.42912 2.048 51.8144 3.52256 77.70112 5.40672 56.36096 3.2768 83.51744 8.72448h13.27104l1.8432-5.36576-4.5056-3.31776-3.56352-3.31776-80.40448-54.4768-87.04-57.63072-45.58848-33.1776-24.65792-16.7936-12.45184-15.72864-5.36576-34.4064 22.36416-24.65792 30.06464 2.048 7.65952 2.08896 30.47424 23.42912 65.04448 50.3808 84.992 62.54592 12.41088 10.36288 4.99712-3.52256 0.6144-2.4576-5.61152-9.33888-46.20288-83.5584-49.31584-84.95104-21.95456-35.2256-5.81632-21.13536a101.45792 101.45792 0 0 1-3.52256-24.86272l25.47712-34.6112 14.09024-4.54656 33.9968 4.54656 14.336 12.45184 21.0944 48.29184 34.2016 76.02176 53.0432 103.424 15.5648 30.67904 8.27392 28.38528 3.11296 8.72448h5.36576v-4.99712l4.38272-58.24512 8.06912-71.4752 7.86432-92.03712 2.70336-25.88672 12.86144-31.08864 25.47712-16.7936 19.90656 9.54368 16.384 23.42912-2.29376 15.1552-9.74848 63.16032-19.0464 99.08224-12.45184 66.31424h7.24992l8.31488-8.31488 33.5872-44.52352 56.32-70.4512 24.90368-28.01664 28.99968-30.88384 18.6368-14.70464h35.2256l25.92768 38.54336-11.63264 39.81312-36.2496 45.99808-30.06464 38.95296-43.08992 58.04032-26.95168 46.40768 2.4576 3.72736 6.47168-0.6144 97.40288-20.72576 52.6336-9.54368 62.79168-10.77248 28.38528 13.27104 3.11296 13.47584-11.18208 27.56608-67.1744 16.5888-78.72512 15.72864-117.30944 27.77088-1.4336 1.024 1.6384 2.048 52.8384 4.99712 22.60992 1.2288h55.296l103.0144 7.70048 26.95168 17.8176 16.1792 21.74976-2.70336 16.5888-41.45152 21.13536-55.95136-13.27104-130.58048-31.08864-44.72832-11.18208h-6.22592v3.72736l37.2736 36.4544 68.4032 61.76768 85.6064 79.58528 4.34176 19.6608-10.97728 15.5648-11.63264-1.6384-75.20256-56.56576-28.99968-25.51808-65.69984-55.296h-4.38272v5.77536l15.1552 22.15936 79.99488 120.2176 4.13696 36.864-5.81632 12.04224-20.72576 7.24992-22.77376-4.13696-46.85824-65.69984-48.29184-73.97376-38.912-66.3552-4.79232 2.70336-23.01952 247.68512-10.77248 12.61568-24.86272 9.54368-20.72576-15.7696-10.97728-25.47712 10.97728-50.3808 13.27104-65.65888 10.77248-52.224 9.74848-64.88064 5.81632-21.54496-0.4096-1.4336-4.79232 0.6144-48.90624 67.13344-74.38336 100.51584-58.85952 62.99648-14.09024 5.61152-24.45312-12.6976 2.2528-22.528 13.68064-20.11136 81.46944-103.6288 49.11104-64.26624 31.70304-37.0688-0.2048-5.40672h-1.88416l-216.35072 140.4928-38.5024 4.99712-16.62976-15.5648 2.08896-25.47712 7.86432-8.27392 65.08544-44.76928-0.2048 0.2048z">`,
   "67.45 84.58 889.11 889.11",
+  "claude",
 );
 
 /** Codex. */
 export const IconCodex = brand(
   `<path d="M482.878 128c-84.345 0-156.575 52.808-185.68 126.983-60.887 8.128-115.29 43.622-146.595 97.837-42.163 72.994-32.556 161.882 17.137 224.158-23.38 56.748-19.853 121.597 11.424 175.782 42.18 73.024 124.095 109.152 202.937 97.235C419.585 898.621 477.51 928 540.121 928c84.346 0 156.576-52.808 185.68-126.983 60.888-8.128 115.291-43.622 146.596-97.837 42.163-72.994 32.556-161.882-17.137-224.158 23.38-56.748 19.853-121.597-11.424-175.782-42.18-73.024-124.095-109.152-202.937-97.235C603.415 157.379 545.49 128 482.879 128m0 61.538c35.593 0 68.972 13.99 94.223 37.74-1.928 1.031-3.925 1.845-5.832 2.946L434.594 309.13c-14.223 8.184-23.028 23.353-23.09 39.783l-0.841 183.594-65.722-38.341V327.399c0-76 61.895-137.86 137.937-137.86m197.706 75.902c44.186 3.142 86.154 27.435 109.917 68.57 17.794 30.797 22.38 66.692 14.43 100.42-1.879-1.169-3.6-2.491-5.531-3.605l-136.734-78.907a46.232 46.232 0 0 0-46-0.06l-159.463 91.106 0.36-76.022 144.492-83.413c24.694-14.25 52.017-19.974 78.53-18.09M283.67 320.849c-0.071 2.19-0.3 4.343-0.3 6.55v157.752a46.185 46.185 0 0 0 22.91 39.904l158.68 92.488-66.021 37.68-144.552-83.353c-65.852-38-88.47-122.526-50.448-188.341 17.783-30.78 46.556-52.689 79.731-62.68m340.393 79.927l144.552 83.354c65.852 38 88.47 122.526 50.448 188.341-17.783 30.78-46.556 52.689-79.731 62.68 0.071-2.19 0.3-4.343 0.3-6.55V570.849a46.185 46.185 0 0 0-22.91-39.904l-158.68-92.488zM511.801 464.84l54.537 31.79-0.3 63.222-54.839 31.31-54.537-31.85 0.3-63.162z m100.536 58.654l65.722 38.341v166.767c0 76-61.895 137.86-137.937 137.86-35.593 0-68.972-13.988-94.223-37.74 1.928-1.03 3.925-1.844 5.832-2.945l136.675-78.906c14.223-8.184 23.028-23.353 23.09-39.783z m-46.54 89.543l-0.36 76.022-144.492 83.413c-65.852 38-150.425 15.335-188.446-50.48-17.794-30.798-22.38-66.693-14.43-100.421 1.879 1.169 3.6 2.491 5.531 3.605l136.735 78.907a46.232 46.232 0 0 0 45.999 0.06z">`,
   "77.37 93.37 869.26 869.26",
+  "codex",
 );
 
 /** Cursor. */
 export const IconCursor = brand(
   `<path d="M901.162667 270.08L531.2 57.728a38.613333 38.613333 0 0 0-38.4 0L122.837333 270.08a32.085333 32.085333 0 0 0-16.170666 27.818667v428.202666c0 11.52 6.144 22.101333 16.170666 27.818667l369.962667 212.352c11.861333 6.826667 26.538667 6.826667 38.4 0l370.005333-212.352a32.085333 32.085333 0 0 0 16.128-27.818667V297.898667a32.085333 32.085333 0 0 0-16.170666-27.818667z m-23.210667 44.970667l-357.162667 614.997333c-2.432 4.138667-8.789333 2.432-8.789333-2.346667v-402.688a22.570667 22.570667 0 0 0-11.349333-19.541333L149.845333 304.128c-4.138667-2.389333-2.432-8.704 2.389334-8.704H866.56c10.112 0 16.469333 10.922667 11.392 19.626667z">`,
   "0 0 1024 1024",
+  "cursor",
 );
 
 /** Recognizably an agent, but none of the brands above. */
@@ -150,6 +129,38 @@ export function machineMark(system: SystemKind | null | undefined): ComponentTyp
   }
 }
 
+const agentMarks = new Map<string, ComponentType<IconProps>>([
+  ["claude", IconClaude],
+  ["codex", IconCodex],
+  ["cursor", IconCursor],
+  ["dsh", IconDsh],
+]);
+const artwork = import.meta.glob<string>("../assets/brands/agents/*.svg", {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+for (const [file, source] of Object.entries(artwork)) {
+  const id = file.slice(file.lastIndexOf("/") + 1, -4);
+  agentMarks.set(id, svgBrand(id, source));
+}
+
+// Brand colors are opt-in. Keep the artwork local and let the browser
+// fetch only the visible agents, without inlining the catalog in the JS.
+const colorArtwork = import.meta.glob<string>("../assets/brands/color/*.{svg,png}", {
+  eager: true,
+  query: "?url&no-inline",
+  import: "default",
+});
+const colorMarks = new Map<string, ComponentType<IconProps>>();
+for (const [file, src] of Object.entries(colorArtwork)) {
+  const id = file.slice(file.lastIndexOf("/") + 1, file.lastIndexOf("."));
+  colorMarks.set(id, ({ className }) => (
+    <img className={className} src={src} data-brand-mark={id} data-brand-variant="color"
+      alt="" aria-hidden="true" draggable={false} />
+  ));
+}
+
 /**
  * What a session row's corner mark draws — the one place that judges it
  * (three call sites each judging would grow three different answers).
@@ -158,7 +169,7 @@ export function machineMark(system: SystemKind | null | undefined): ComponentTyp
  * shell is a terminal, and so is an agent kind nobody could place that
  * the user started as a plain command.
  */
-export function sessionMark(kind: string, category: string | null): ComponentType<IconProps> {
+export function sessionMark(kind: string, category: string | null, variant: "mono" | "color" = "mono"): ComponentType<IconProps> {
   switch (kind) {
     // Khor's own conversation carries the same line logo as its agent.
     case "broadcast":
@@ -172,26 +183,10 @@ export function sessionMark(kind: string, category: string | null): ComponentTyp
     default:
       break;
   }
-  switch (category) {
-    case "khor":
-      return IconKhor;
-    case "dsh":
-    case "deepseek-harness":
-    case "deepseek-harness-acp":
-      return IconDsh;
-    case "claude":
-    case "claude-acp":
-      return IconClaude;
-    case "codex":
-    case "codex-acp":
-      return IconCodex;
-    case "cursor":
-      return IconCursor;
-    case "shell":
-      return IconTerminal;
-    case null:
-      return IconAgent;
-    default:
-      return IconAgent;
-  }
+  if (category === "khor") return IconKhor;
+  if (category === "shell") return IconTerminal;
+  const identity = category && agentBrand(category);
+  if (!identity) return IconAgent;
+  const color = variant === "color" ? colorMarks.get(identity.id) : undefined;
+  return color ?? agentMarks.get(identity.id) ?? IconAgent;
 }

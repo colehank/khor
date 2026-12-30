@@ -169,6 +169,7 @@ export function SessionScreen({
   onTabs,
   renderHeader,
   navigation = false,
+  showDeck = true,
   children,
 }: {
   navigation?: boolean;
@@ -248,6 +249,9 @@ export function SessionScreen({
       the sheet itself (round UX-3). */
   onSwitch?: () => void;
   switching?: boolean;
+  /** Wide sessions own their tabs in `SessionFrame`; suppress the phone
+      deck when this screen is used as that frame's body. */
+  showDeck?: boolean;
 }) {
   const [lead, setLead] = useState<HTMLElement | null>(null);
   const [trail, setTrail] = useState<HTMLElement | null>(null);
@@ -277,7 +281,7 @@ export function SessionScreen({
   const [keys, setKeys] = useState(footCovered);
   const asked = foldedAsked !== undefined;
   // Nothing folds with the keyboard up, the browser's page included.
-  const folded = !conversation && !contentMode && !keys && (foldedAsked ?? own);
+  const folded = showDeck && !conversation && !contentMode && !keys && (foldedAsked ?? own);
   const content = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -549,13 +553,13 @@ export function SessionScreen({
   return (
     <div data-session-screen data-session-navigation-root={navigation||undefined} data-deck-at={conversation ? "top" : "bottom"} data-content-mode={contentMode || undefined} data-deck-folded={folded || undefined} className="relative flex h-full min-h-0 flex-col bg-card">
       <div data-session-top {...WINDOW_DRAG} className="h-safe-top flex-none" />
-      {conversation && deck}
+      {showDeck && conversation && deck}
       <SeatsContext.Provider value={seats}>
         <div ref={content} data-session-content className="flex min-h-0 flex-1 flex-col">
           {children}
         </div>
       </SeatsContext.Provider>
-      {!conversation && deck}
+      {showDeck && !conversation && deck}
       {conversation && <div ref={setAbove} data-session-composer className={cn("flex flex-none flex-col pb-dock-safe-bottom empty:hidden", (away || contentMode) && "invisible")} />}
       {island && <NoticeScrim on={grown.growth.big} openedAt={grown.openedAt} onFold={grown.fold} />}
       <TabSheet

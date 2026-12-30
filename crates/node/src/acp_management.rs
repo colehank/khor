@@ -102,7 +102,7 @@ pub(super) fn manage(node: &Node, request: &Value) -> Result<Value, String> {
         let title = request["title"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(name);
+            .unwrap_or_default();
         let token = request["token"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 128)

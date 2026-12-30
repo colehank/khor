@@ -188,26 +188,60 @@ async function checkProfile(browser, usage, profile) {
     const [,lock] = await Promise.all([p.goto(server.resolvedUrls.local[0]),ready]);
     assert(lock.ok(),'The app could not read the isolated profile lock state');
   };
-  const sidebar = async () => {
-    await page.locator('[data-pane-new]:visible').first().click();
-    await page.locator('[data-new-item="import"]:visible').click();
-    await page.locator('[data-import-sidebar]:visible').waitFor();
-    await page.locator('[data-import-refresh]:visible:enabled').waitFor();
-  };
   const row = id => page.locator('[data-import-row*="'+id+'"]:visible');
-  // SideSeat portals the controls and failures beside the list. They are
-  // not DOM descendants of data-import-sidebar on the production shell.
-  const importHeader = () => page.locator('[data-import-header]:visible');
+  const review = () => page.locator('[data-import-preview-panel]:visible,[data-import-preview-sheet]:visible');
+  const confirm = () => review().locator('[data-import-confirm]');
+  const problem = () => review().locator('span[role=status]:not(.sr-only)').filter({hasText:/\S/});
+  const writes = () => actions.filter(a=>a.kind.startsWith('apply')||a.kind==='observe'||a.kind==='switch_mode');
   const methods = join(home,'methods.jsonl');
-  const assertReadonly = async (region, preview=false) => {
-    // The saved view has a non-editable status in the composer column.
-    if (preview) await region.locator('[data-composer-column] [data-chat-readonly]').waitFor();
-    else await region.locator('[data-chat-readonly]:visible').first().waitFor();
-    assert.equal(await region.locator('[data-chat-input], [data-composer-column] :is(textarea,input,[contenteditable=true])').count(),0);
-    assert.equal(await region.locator('[data-notice-raw]').count(),0,'readonly history displayed raw startup noise');
-    assert.equal(await region.getByRole('button',{name:/Fixture login|登录|原始消息|导出/}).count(),0,
-      'an advertised login method is not an authentication failure');
+  const enterImport = async () => {
+    if(!await page.locator('[data-session-creation-tab]:visible').count())
+      await page.locator('[data-pane-new]:visible').first().click();
+    const header=page.locator('[data-session-creation-header]:visible');
+    const mode=header.getByRole('radio',{name:'Import',exact:true});
+    await mode.waitFor();
+    if(await mode.getAttribute('aria-checked')==='true')
+      await header.getByRole('radio',{name:'New',exact:true}).click();
+    const fresh=page.waitForResponse(res=>commandPath(res.url())==='/session_import'&&
+      res.request().method()==='POST'&&res.request().postDataJSON().action.kind==='read');
+    await mode.click();
+    assert((await fresh).ok());
+    const atlas=page.locator('[data-import-page]');
+    await atlas.locator('[role=radio]').first().waitFor();
+    await atlas.getByRole('radio',{name:'Time',exact:true}).click();
+    await page.locator('[data-import-page][data-import-view="time"][aria-busy="false"]').waitFor();
   };
+  const select = async id => {
+    await row(id).locator('.session-import-entry-main').click();
+    await review().waitFor();
+  };
+  const show = async source => {
+    await select(source.id);
+    await review().locator('[data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
+    assert.equal(await review().locator('[data-chat-input], [data-composer-column] :is(textarea,input,[contenteditable=true])').count(),0);
+    assert.equal(await review().locator('[data-notice-raw]').count(),0,'readonly history displayed raw startup noise');
+    assert.equal(await review().getByRole('button',{name:/Fixture login|登录|原始消息|导出/}).count(),0);
+    assert.equal(await review().locator('[data-import-review]').count(),0,'no second dialog in the preview');
+  };
+  const apply = async () => review().locator('[data-import-mode="GUI"]:enabled').click();
+  const relocate = async cwd => {
+    await review().locator('[data-import-relocate]:enabled').click();
+    const path=page.locator('input[data-dir-picker-path],[data-dir-picker-path] input');
+    // Let the directory field acquire focus before replacing its asynchronous home default.
+    await path.click();
+    await path.fill(cwd);
+    assert.equal(await path.inputValue(),cwd,'the picked directory replaces the home prefix');
+    const take=page.locator('[data-dir-picker-take]');
+    const bounds=await take.boundingBox();
+    const {width,height}=page.viewportSize();
+    assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width&&bounds.y+bounds.height<=height);
+    await take.click();
+  };
+  const finished = async () => {
+    await page.locator('[data-session-creation-tab]').waitFor({state:'detached'});
+    await page.locator('[data-chat-input]:visible').first().waitFor();
+  };
+  const refresh = agent=>bridge.api('session_import',{home:bridge.home,action:{kind:'refresh',agent}});
   try {
     const fleet = (await bridge.api('session_import',{home:bridge.home,action:{kind:'inventory'}})).value;
     const codex = fleet.agents.find(agent=>agent.id==='codex');
@@ -237,142 +271,96 @@ async function checkProfile(browser, usage, profile) {
       assert.equal(actions.filter(a=>a.kind==='refresh').length,0,
         'a normal session list must not launch import discovery');
     }
-    await sidebar();
-    if (profile==='adapters') {
+    await enterImport();
+    if(profile==='adapters'){
       await row(rows[0].id).waitFor();
-      // Fresh lists are reused on open. Explicit refresh must still go
-      // through the registered command and preserve its offline policy.
-      const fresh = page.waitForResponse(res=>{
-        const req=res.request();
-        if(req.method()!=='POST'||commandPath(req.url())!=='/session_import') return false;
-        const {action}=req.postDataJSON();
-        return action.kind==='refresh'&&action.agent==='codex-acp';
-      });
-      await page.locator('[data-import-refresh]:enabled').click();
-      assert((await fresh).ok());
-      await page.locator('[data-import-refresh]:enabled').waitFor();
+      // A registered command can be absent from automatic detection. Probe
+      // manual refresh through the same Rust API and re-read via the tab.
+      await refresh('codex-acp');
+      await enterImport();
     }
-    if (custom) {
-      // A manually registered command can be absent from automatic detection.
-      await page.locator('[data-import-detect]:enabled').click();
-      await page.locator('[data-import-detected-agent="custom-work"]').click();
-      const refreshCustom = () => page.waitForResponse(res => {
-        const req = res.request();
-        if (req.method()!=='POST' || commandPath(req.url())!=='/session_import') return false;
-        const {action} = req.postDataJSON();
-        return action.kind==='refresh' && action.agent==='custom-work';
-      });
-      if (profile==='faults') {
-        // Registration already listed this session. A later list failure
-        // revokes admission, but its independent read route still works.
-        const [source] = rows;
-        const cached = row(source.id);
-        await cached.locator('[data-side-open]').click();
-        const preview = page.locator('[data-import-preview]:visible');
-        const message = preview.locator('[data-chat-column]').getByText(source.text,{exact:true}).first();
-        await message.waitFor();
-        for (const fault of ['list-login','list-disconnect']) {
+    if(custom){
+      const [source]=rows;
+      if(profile==='faults'){
+        await show(source);
+        for(const fault of ['list-login','list-disconnect']){
           writeFileSync(join(home,'fault'),fault);
-          const failed = refreshCustom();
-          await page.locator('[data-import-refresh]:enabled').click();
-          assert(!(await failed).ok(),'fault must cross the real Rust boundary');
-          await page.locator('[data-import-refresh]:enabled').waitFor();
-          const catalog = await bridge.catalog();
-          assert.equal(catalog.agents.find(agent=>agent.agent==='custom-work')?.status,'failed');
-          assert.equal((await bridge.sessions()).length,0);
-          const hint = fault==='list-login' ? /sign in to custom-work/i : /refresh to check available actions/i;
-          await preview.locator('[data-import-review]').getByText(hint).waitFor();
-          await message.waitFor();
+          await assert.rejects(refresh('custom-work'));
+          const catalog=await bridge.catalog();
+          assert.equal(catalog.agents.find(a=>a.agent==='custom-work')?.status,'failed');
+          await enterImport();
+          await show(source);
+          await review().locator('[data-import-confirm]:disabled').waitFor();
           assert.equal(await page.locator('[data-import-row]').count(),1);
-          assert.equal(await cached.getAttribute('data-import-intent'),'preview');
-          assert(await cached.locator('[data-import-select]').isDisabled());
-          assert.equal(await preview.locator('[data-import-single]').count(),0);
-          await assertReadonly(preview,true);
-          assert.equal(await importHeader().locator('details').count(),0,'the header stays compact after a source failure');
-          assert(await importHeader().locator('[data-import-confirm]').isDisabled());
+          assert.equal((await bridge.sessions()).length,0);
         }
         rmSync(join(home,'fault'));
       }
-      const refreshed = refreshCustom();
-      await page.locator('[data-import-refresh]:enabled').click();
-      assert((await refreshed).ok());
+      await refresh('custom-work');
+      await enterImport();
     }
-    if (profile==='empty') {
-      await page.locator('[data-import-detect]:enabled').click();
-      await page.locator('[data-import-all-agents]').waitFor();
-      assert.equal(await page.locator('[data-import-detected-agent]').count(),0);
+    if(profile==='empty'){
       assert.equal(await page.locator('[data-import-row]').count(),0);
       assert(!actions.some(a=>a.kind==='refresh'));
     } else if(profile==='claude'){
       const [source]=rows;
       const registry=join(home,'.claude','sessions',process.pid+'.json');
       const writer=()=>writeFileSync(registry,JSON.stringify({pid:process.pid,sessionId:source.id}));
-      const refresh=async()=> (await bridge.api('session_import',{home:bridge.home,action:{kind:'refresh',agent:source.agent}})).value.rows.find(r=>r.native_id===source.id);
+      const readClaude=async()=> (await refresh(source.agent)).value.rows.find(r=>r.native_id===source.id);
       await row(source.id).waitFor();
       writer();
-      const held=await refresh();
+      const held=await readClaude();
       assert.equal(held.reason,'running_elsewhere');assert.equal(held.takeover,false);
       rmSync(registry);
-      assert.equal((await refresh()).reason,'directory_missing');
-      await row(source.id).locator('[data-side-open]').click();
-      const review=page.locator('[data-import-review]');
-      await review.getByText(source.original,{exact:false}).waitFor();
-      await page.locator('[data-import-preview] [data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
-      await page.getByRole('button',{name:'Change working directory'}).click();
-      await review.locator('input').fill(source.cwd);
-      const apply=page.locator('[data-import-single]');
-      const bounds=await apply.boundingBox();
-      assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=390&&bounds.y+bounds.height<=844);
+      assert.equal((await readClaude()).reason,'directory_missing');
+      await show(source);
+      await review().locator('[data-import-relocate]:enabled').waitFor();
       writer();
-      await apply.click();await review.getByRole('alert').waitFor();
-      assert.match(await review.innerText(),/other host/i);
+      await relocate(source.cwd);
+      const denied=page.locator('[data-dir-picker-refused]');
+      await denied.waitFor();
+      assert.match(await denied.innerText(),/other host/i);
       assert.equal((await bridge.sessions()).length,0);
       assert(!existsSync(join(home,'.claude/launch.json')));
       rmSync(registry);
       await checkClaudePrompt(root,env,source,writer,registry);
       assert(!existsSync(join(home,'.claude/unexpected-turn')));
       rmSync(join(home,'.claude/launch.json'));
-      await apply.click();
-      await page.locator('[data-chat-input]:visible').first().waitFor();
+      await page.locator('[data-dir-picker-take]').click();
+      await finished();
       const saved=await bridge.sessions();assert.equal(saved.length,1);assert(saved[0].can_control);
       assert.deepEqual(JSON.parse(readFileSync(join(home,'.claude/launch.json'),'utf8')),{sessionId:source.id,cwd:source.cwd});
       assert(!existsSync(source.original));assert(!existsSync(join(home,'.claude/unexpected-turn')));
     } else if(profile==='writable'){
       const [first,second,third,moved]=rows;
       for(const source of rows){
-        await row(source.id).waitFor();
-        assert.equal(await row(source.id).getAttribute('data-import-intent'),source.original?'preview':'import');
-        await row(source.id).locator('[data-side-open]').click();
-        await page.locator('[data-import-preview]:visible [data-chat-column]').getByText(source.text,{exact:true}).first().waitFor();
-        await assertReadonly(page.locator('[data-import-preview]:visible'),true);
+        await show(source);
+        await review().locator(source.original?'[data-import-relocate]:enabled':'[data-import-mode="GUI"]:enabled').waitFor();
       }
       assert.equal((await bridge.sessions()).length,0);
-      await row(first.id).locator('[data-side-open]').click();
-      await page.locator('[data-import-preview] [data-chat-column]').getByText(first.text,{exact:true}).first().waitFor();
+      await show(first);
       writeFileSync(join(home,'fault'),'load-fail:'+first.id);
-      await row(first.id).locator('[data-import-select]').click();
-      await row(second.id).locator('[data-import-select]').click();
-      await page.locator('[data-import-confirm]:enabled').click();
-      await row(second.id).and(page.locator('[data-import-intent="open"]')).waitFor();
-      const alert=page.locator('[data-import-review] [role=alert]');
-      await alert.waitFor();
-      assert(!/Session import refused|setup-failed/.test(await alert.innerText()));
-      assert.equal(await row(first.id).getByRole('alert').count(),0);
-      assert.equal(await row(first.id).locator('[data-import-select]').getAttribute('aria-pressed'),'true');
-      assert(await row(second.id).locator('[data-import-select]').isDisabled());
-      assert.equal(await importHeader().locator('[data-import-confirm]').textContent(),'Import 1');
+      await apply();
+      const issue=problem();
+      await issue.waitFor();
+      assert(!/Session import refused|setup-failed/.test(await issue.innerText()));
+      assert.equal((await bridge.sessions()).length,0);
+      // A failed item cannot block another single import. Reopening the
+      // creation tab must retain the durable token of the failed item.
+      await show(second);await apply();await finished();
       let saved=await bridge.sessions();assert.equal(saved.length,1);assert(saved[0].can_control);
       rmSync(join(home,'fault'));
-      await page.locator('[data-import-confirm]:enabled').click();
-      await row(first.id).and(page.locator('[data-import-intent="open"]')).waitFor();
-      assert.equal(await page.locator('[data-import-review] [role=alert]').count(),0,'successful retry retires the per-row failure');
+      await enterImport();
+      await row(second.id).locator('[data-import-existing]').waitFor();
+      await show(first);await apply();await finished();
       saved=await bridge.sessions();assert.equal(saved.length,2);assert(saved.every(item=>item.can_control));
+      await enterImport();
+      await show(third);
       // A second caller races a held real original-session recovery. Its
       // different token cannot spawn another native writer or save a duplicate.
       writeFileSync(join(home,'fault'),'load-hold:'+third.id);
       const delivered=page.waitForResponse(res=>commandPath(res.url())==='/session_import'&&res.request().postDataJSON()?.action?.kind==='apply');
-      await row(third.id).locator('[data-import-select]').click();
-      await page.locator('[data-import-confirm]:enabled').click();
+      await apply();
       try{
         const until=Date.now()+10000;while(!existsSync(join(home,'load-held'))){assert(Date.now()<until,'load never reached controlled native writer barrier');await new Promise(resolve=>setTimeout(resolve,20));}
         const before=readFileSync(methods,'utf8');
@@ -381,12 +369,11 @@ async function checkProfile(browser, usage, profile) {
         assert.equal((await bridge.sessions()).length,2);
       }finally{rmSync(join(home,'fault'),{force:true});}
       assert((await delivered).ok());
-      await row(third.id).and(page.locator('[data-import-intent="open"]')).waitFor();
-      await row(moved.id).locator('[data-side-open]').click();
-      await page.getByRole('button',{name:'Change working directory'}).click();
-      await page.locator('[data-import-review] input').fill(moved.cwd);
-      await page.locator('[data-import-single]').click();
-      await row(moved.id).and(page.locator('[data-import-intent="open"]')).waitFor();
+      await finished();
+      await enterImport();
+      await show(moved);
+      await relocate(moved.cwd);
+      await finished();
       const relocation=actions.find(action=>action.kind==='apply_in_directory');
       assert.equal(relocation.original,moved.original);
       assert.equal(relocation.cwd,moved.cwd);
@@ -407,30 +394,37 @@ async function checkProfile(browser, usage, profile) {
         await page.locator('[data-chat-column]:visible').getByText(source.text,{exact:true}).first().waitFor();
         assert.equal(await page.locator('[data-chat-readonly]:visible').count(),0,'saved import remains writable after bridge restart');
       }
-      await sidebar();
-      for(const {source,id}of identities){await row(source.id).waitFor();assert.equal(await row(source.id).getAttribute('data-import-intent'),'open');assert(await row(source.id).locator('[data-import-select]').isDisabled());assert.equal((await bridge.catalog()).rows.find(item=>item.native_id===source.id)?.existing_id,id);}
+      await enterImport();
+      for(const {source,id} of identities){
+        await row(source.id).locator('[data-import-existing]').waitFor();
+        assert.equal((await bridge.catalog()).rows.find(item=>item.native_id===source.id)?.existing_id,id);
+      }
+      const beforeOpen=writes().length;
+      await show(first);
+      await review().locator('[data-import-existing]').waitFor();
+      await review().locator('[data-import-open]:enabled').click();
+      await finished();
+      await page.locator('[data-chat-column]:visible').getByText(first.text,{exact:true}).first().waitFor();
+      const tabs=await page.evaluate(()=>JSON.parse(localStorage.getItem('khor.sessions.tabs')));
+      assert.equal(tabs.active,identities[0].id);
+      assert.equal(tabs.tabs.filter(id=>id===identities[0].id).length,1);
+      assert(!tabs.tabs.includes('new-tab:create'));
+      assert.equal(writes().length,beforeOpen,'opening an existing session must not attempt another import');
+      assert.equal((await bridge.sessions()).length,rows.length);
     } else {
       for (const {id,agent,text} of rows) {
-        const item = row(id);
-        await item.waitFor();
-        assert.equal(await item.getAttribute('data-import-agent'),agent);
-        assert.equal(await item.getAttribute('data-import-intent'),'preview');
-        assert(actions.some(a=>a.kind==='refresh' && a.agent===agent),agent+' missing refresh request');
-        if (profile==='desktop' && agent==='codex-acp')
-          assert(!actions.some(a=>a.kind==='preview' && a.native_id===id),'cold history eagerly unpacked');
-        await item.locator('[data-side-open]').click();
-        const preview = page.locator('[data-import-preview]:visible');
-        await preview.locator('[data-chat-column]').getByText(text,{exact:true}).first().waitFor();
-        await assertReadonly(preview,true);
-        if(profile==='desktop'){
-          await preview.locator('[data-chat-box] [data-import-review]').getByText(/could not find the .* runtime/i).waitFor();
-        }
-        assert(await item.locator('[data-import-select]').isDisabled(),'read-only histories cannot be admitted as imported');
+        const entry=(await bridge.catalog()).rows.find(r=>r.native_id===id&&r.agent===agent);
+        assert(entry?.preview&&!entry.takeover&&!entry.existing_id,'readable history is not a takeover grant');
+        if(profile==='desktop'&&agent==='codex-acp')
+          assert(!actions.some(a=>a.kind==='preview'&&a.native_id===id),'cold history eagerly unpacked');
+        await show({id,text});
+        await review().locator('[data-import-confirm]:disabled').waitFor();
+        if(profile==='desktop')assert.match(await confirm().getAttribute('title'),/could not find the .* runtime/i);
       }
-      if (profile==='adapters') {
-        await row('limited-1').waitFor();
-        assert.equal(await row('limited-1').getAttribute('data-import-intent'),'unavailable');
-        assert(await row('limited-1').locator('[data-import-select]').isDisabled());
+      if(profile==='adapters'){
+        await select('limited-1');
+        await review().getByText(/does not provide read-only history/i).waitFor();
+        assert(await confirm().isDisabled());
       }
       assert.equal((await bridge.sessions()).length,0,'preview or selection admitted a session');
       assert(!actions.some(a=>['apply','observe'].includes(a.kind)));
@@ -438,9 +432,9 @@ async function checkProfile(browser, usage, profile) {
         for (const fault of ['read-login','read-disconnect']) {
           // A failed preview remains a preview failure; no row is saved.
           writeFileSync(join(home,'fault'),fault);
-          await page.reload();await sidebar();await row('opaque-session').waitFor();
-          await row('opaque-session').locator('[data-side-open]').click();
-          const issue=page.locator('[data-chat-box] [data-import-review] [role=alert]');
+          await page.reload();await enterImport();await row('opaque-session').waitFor();
+          await select('opaque-session');
+          const issue=problem();
           await issue.waitFor();
           if(fault==='read-login')assert.match(await issue.innerText(),/sign in to custom-work/i);
           else assert.doesNotMatch(await issue.innerText(),/sign in|fixture read-disconnect/i);
@@ -461,16 +455,16 @@ async function checkProfile(browser, usage, profile) {
           assert.equal((await bridge.sessions()).length,0);
         }finally{rmSync(join(home,'fault'),{force:true});}
         const finished=await reading;if(finished.error)throw finished.error;assert.equal(finished.value.kind,'previewed');
-        await page.reload();await sidebar();await row('opaque-session').waitFor();await row('opaque-session').locator('[data-side-open]').click();
-        await page.locator('[data-import-preview]:visible [data-chat-column]').getByText('ACP streamed history message',{exact:true}).first().waitFor();
-        assert.equal(await importHeader().getByRole('alert').count(),0,'successful preview retry clears its earlier failure');
+        await page.reload();await enterImport();await select('opaque-session');
+        await review().locator('[data-chat-column]').getByText('ACP streamed history message',{exact:true}).first().waitFor();
+        assert.equal(await problem().count(),0,'successful preview retry clears its earlier failure');
       }
       assert(await page.locator('[data-import-confirm]').isDisabled());
-      assert(!actions.some(a=>['apply','observe'].includes(a.kind)),'read-only sources never persist a substitute for takeover');
+      assert.equal(writes().length,0,'read-only sources never persist a substitute for takeover');
       const device=bridge.home;
       await close();bridge=await startBridge(root,env);assert.equal(bridge.home,device);
       assert.equal((await bridge.sessions()).length,0,'preview survives no saved-row side effect across restart');
-      await open();await sidebar();
+      await open();await enterImport();
     }
     assert(actions.some(a=>a.kind==='inventory'));
     assert.deepEqual(errors,[]);

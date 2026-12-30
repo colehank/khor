@@ -2449,18 +2449,21 @@ aside[data-side] {
   }
 }
 
-/* A menu cut by its height fades at the cut edge (V15). */
+/* Menus fade over one row. The sparse turn rail needs four h-6 ticks
+   to show direction. Keep the middle clear even in a short window. */
+[data-menu-viewport] { --cut-fade: var(--fade-menu); }
+[data-turn-index-scroll] { --cut-fade: min(30%, calc(4 * 6 * var(--spacing))); }
 :is([data-menu-viewport],[data-turn-index-scroll])[data-cut-bottom] {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-menu)), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-menu)), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--cut-fade)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--cut-fade)), transparent);
 }
 :is([data-menu-viewport],[data-turn-index-scroll])[data-cut-top]:not([data-cut-bottom]) {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu));
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu));
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--cut-fade));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--cut-fade));
 }
 :is([data-menu-viewport],[data-turn-index-scroll])[data-cut-top][data-cut-bottom] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu), #000 calc(100% - var(--fade-menu)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-menu), #000 calc(100% - var(--fade-menu)), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--cut-fade), #000 calc(100% - var(--cut-fade)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--cut-fade), #000 calc(100% - var(--cut-fade)), transparent);
 }
 
 /* **A listing's hairline starts at its names** (V17), the text column,

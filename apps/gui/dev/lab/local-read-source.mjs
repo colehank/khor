@@ -53,33 +53,42 @@ export function localReadSource({origin,token,request=fetch}){
      if(!response.ok){
       const failure=await response.text();
       const known=failure.match(/cancelled|expired|already dispatched|too many pending|invalid activity|another snapshot|already refreshing|another content binding|byte budget|wire budget|refused or disconnected|busy|timed out|not admitted|unavailable|no longer|invalid history|invalid content|source changed|does not match|permission denied/i);
-      res.setHeader('X-Khor-Lab-Failure',String(response.status)+'-'+(known?.[0]??'unknown'));
+      const category=String(response.status)+'-'+(known?.[0]??'unknown');
       const message=failure.startsWith('read-generation-changed: ')?'read-generation-changed: 本机读取来源已变化，请重新打开会话':
         failure.startsWith('read-authority-denied: ')?'read-authority-denied: 本机读取权限已变化，请重新连接':
         response.status===401||response.status===403?'本机读取授权失效，请重新连接':
         /document transfer state busy/i.test(failure)?'document transfer state busy':
         '暂时无法读取本机数据，请确认正式 Khor 正在运行';
-      throw Object.assign(new Error(message),{status:response.status});
+      throw Object.assign(new Error(message),{status:response.status,category});
      }
      return response.json();
     };
-    // Never use a temporary query key, transcript or reader lease as a cache entry.
-    if(localReadVolatileCommands.has(command)){
+    // The desktop takes an exclusive per-agent discovery lock. Windows
+    // with the same credential can join a matching in-flight refresh, but
+    // never reuse its result or share preview bindings and history leases.
+    const refresh=command==='session_import'&&args.action.kind==='refresh';
+    if(!refresh&&localReadVolatileCommands.has(command)){
      reply(200,await fetchLocal());
      return;
     }
-    const key=command+JSON.stringify(args),held=cache.get(key);
+    const key=command+JSON.stringify(args),held=!refresh&&cache.get(key);
     if(held&&Date.now()-held.at<ttl(command)){reply(200,held.value);return;}
     if(!pending.has(key)){
      const read=(async()=>{
-      const value=await fetchLocal();cache.delete(key);cache.set(key,{at:Date.now(),value});
+      const value=await fetchLocal();
+      if(refresh)return value;
+      cache.delete(key);cache.set(key,{at:Date.now(),value});
       while(cache.size>64)cache.delete(cache.keys().next().value);
       return value;
      })();
      pending.set(key,read);void read.finally(()=>pending.delete(key)).catch(()=>{});
     }
     reply(200,await pending.get(key));
-   }catch(error){if(!res.headersSent)reply(error.status??503,error.status?error.message:'暂时无法读取本机数据，请确认正式 Khor 正在运行');}
+   }catch(error){
+    if(res.headersSent)return;
+    if(error.category)res.setHeader('X-Khor-Lab-Failure',error.category);
+    reply(error.status??503,error.status?error.message:'暂时无法读取本机数据，请确认正式 Khor 正在运行');
+   }
   });
  }};
 }

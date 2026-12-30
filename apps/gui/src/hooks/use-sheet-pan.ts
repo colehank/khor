@@ -7,6 +7,13 @@ import type {SheetDetent} from '@/lib/overlay-policy';
     throw rather than a placement — the form sheet's own (`ui/dialog`). */
 const THROW = 0.5;
 const THROW_MS = 80;
+const WHEEL_END_MS = 180;
+
+// A paged reader can be at scrollTop zero while waiting for earlier
+// content, even when the current page is too short to be a scroller.
+const readerAt = (target: Element | null) => target?.closest<HTMLElement>('[data-sheet-reader]');
+const readingBefore = (reader: HTMLElement) => reader.scrollTop > 0
+  || reader.hasAttribute('data-scroll-before') || reader.dataset.sheetReader === 'loading';
 /** Under this share of the half detent a release puts the sheet away
     (the prototype's `HALF * 0.55`): a pull that ends a little under half
     springs back, one that has gone most of the way down is a dismissal. */
@@ -69,6 +76,8 @@ export function useSheetPan({element:el,onDetent,onClose,geometry,handle,dismiss
     let lastT = 0;
     let pointer: number | null = null;
     let scroll: HTMLElement | null = null;
+    let reading = false;
+    let lastReadWheel = -Infinity;
     let wheelY=0;
     let wheelEnd: ReturnType<typeof setTimeout> | undefined;
     // The box whose top decides the hand-off: the first one up from the
@@ -108,6 +117,10 @@ export function useSheetPan({element:el,onDetent,onClose,geometry,handle,dismiss
       // is editable, but that alone must not reserve every pan for editing.
       // Real selections and nested input controls still keep their gestures.
       if (!band && control && !control.matches('[data-sheet-scroll]')) return;
+      // Decide at touch-down. A page arriving under a resting finger must
+      // not turn the rest of a reading gesture into a dismissal.
+      const reader = !band && readerAt(t);
+      reading = !!reader && readingBefore(reader);
       begin(e.touches[0].clientX,e.touches[0].clientY,e.timeStamp,band);
     };
     const drag = (x: number, y: number, time: number, prevent: () => void) => {
@@ -125,6 +138,10 @@ export function useSheetPan({element:el,onDetent,onClose,geometry,handle,dismiss
           // Direction is decided once, including while the content scrolls.
           // Reaching its top must not start another slop threshold.
           vertical = true;
+        }
+        if (reading && dy >= 0) {
+          from = null;
+          return;
         }
         const full=heights().full;
         if ((dy<0&&el.getBoundingClientRect().height>=full-1)||(dy>0&&(scroll?.scrollTop||0)>0)) {
@@ -203,11 +220,18 @@ export function useSheetPan({element:el,onDetent,onClose,geometry,handle,dismiss
       // before the walk up the ancestors' computed styles.
       const {full}=heights(),h=el.getBoundingClientRect().height;
       if(e.deltaY>0&&h>=full-1)return;
+      if (e.deltaY < 0) {
+        const reader = readerAt(target);
+        if (reader && (readingBefore(reader) || e.timeStamp - lastReadWheel < WHEEL_END_MS)) {
+          lastReadWheel = e.timeStamp;
+          return;
+        }
+      }
       const list=scroller(target);
       if(e.deltaY<0&&(list?.scrollTop||0)>0)return;
       if(from===null){scroll=list;wheelY=0;begin(0,0,e.timeStamp,true);}
       wheelY-=e.deltaY;drag(0,wheelY,e.timeStamp,()=>e.preventDefault());
-      clearTimeout(wheelEnd);wheelEnd=setTimeout(()=>release(lastT+THROW_MS+1),180);
+      clearTimeout(wheelEnd);wheelEnd=setTimeout(()=>release(lastT+THROW_MS+1),WHEEL_END_MS);
     };
     let nativeTab:string|null=null,nativeDrop:(()=>void)|null=null,nativeConfig='';
     const native=()=>{

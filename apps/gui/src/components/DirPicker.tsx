@@ -31,6 +31,8 @@ export function DirPicker({
   onOpenChange,
   machine: start = "",
   fixed = false,
+  title = gui.dir_picker,
+  confirm = gui.dir_picker_take,
   onPick,
 }: {
   open: boolean;
@@ -40,6 +42,8 @@ export function DirPicker({
   /** The machine is the question's, not the person's to change (存储's
       receive location: a directory on the machine on screen). */
   fixed?: boolean;
+  title?: string;
+  confirm?: string;
   /** Answered with the pick. **Rejecting is how the caller says it did
       not take**: the dialog stays open and shows what came back, which
       is where the person pressing is looking (`RowMenu`). Resolving
@@ -108,7 +112,7 @@ export function DirPicker({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <TaskOverlay purpose="selection" initialHeight="fit" scrollable data-dir-picker>
         <DialogHeader>
-          <DialogTitle>{gui.dir_picker}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <DialogBody>
         <FormGrid>
@@ -171,7 +175,7 @@ export function DirPicker({
             aria-busy={taking || undefined}
             onClick={take}
           >
-            {gui.dir_picker_take}
+            {confirm}
           </Button>}/>
       </TaskOverlay>
     </Dialog>

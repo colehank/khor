@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readNewSessionChoices, rememberNewSessionChoice, recentLaunchChoices, launchId, preferredLaunch, windowsShells, KHOR_OWN_AGENT} from '../src/lib/new-session-choices.ts';
+import {launchTitle, submittedTitle, groupLaunchChoices, readNewSessionChoices, rememberNewSessionChoice, recentLaunchChoices, launchId, preferredLaunch, windowsShells, KHOR_OWN_AGENT} from '../src/lib/new-session-choices.ts';
 
 const values = new Map();
 const storage = {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)};
@@ -85,3 +85,36 @@ const exact=rememberNewSessionChoice(readNewSessionChoices(storage),'remote-wind
 assert.deepEqual(readNewSessionChoices(storage).machines['remote-windows'].launch,installed,'Installed program argv survives persistence without shell quoting on the viewer');
 assert.equal(launchId(installed),'term:cursor');
 assert.deepEqual(preferredLaunch(false,[{id:'qwen',road:'registry-acp'}]),{kind:'agent',agent:'qwen'},'An installed upstream adapter can be the default GUI');
+
+const grouped=(recent=[],current)=>groupLaunchChoices(
+  ['agent:codex-acp','term:codex','agent:codex-work','term:local','khor','shell','shell:cmd','custom:test','command'].map(id=>({id})),
+  [{id:'codex',registry:'codex-acp'},{id:'local',registry:null}],recent,current);
+assert.deepEqual(grouped().agents.map(row=>[row.gui?.id,row.tui?.id]),[
+  ['agent:codex-acp','term:codex'],['agent:codex-work',undefined],[undefined,'term:local'],['khor',undefined],
+]);
+assert.equal(grouped().agents[0].preferred.id,'agent:codex-acp');
+assert.equal(grouped(['term:codex','agent:codex-acp']).agents[0].preferred.id,'term:codex');
+assert.equal(grouped(['term:codex'],'agent:codex-acp').agents[0].preferred.id,'agent:codex-acp');
+assert.deepEqual(grouped().commands.map(row=>row.id),['shell','shell:cmd','custom:test','command']);
+const manual={kind:'shell',manual:true,command:'codex'};
+rememberNewSessionChoice(choices,'machine-a',{launch:manual},storage);
+assert.equal(launchId(readNewSessionChoices(storage).machines['machine-a'].launch),'command','literal commands never turn into an installed program');
+
+for (const [choice, label, expected, automatic] of [
+  [{kind:'shell', command:''}, '默认 Shell', 'Shell', false],
+  [{kind:'shell', command:'npm run dev --token xyz', manual:true}, '命令', 'npm run dev', false],
+  [{kind:'shell', command:'SECRET=xyz npm run dev'}, '', 'Shell', false],
+  [{kind:'shell', command:'/usr/bin/python private.py'}, '', 'python', false],
+  [{kind:'shell', command:'npm run publish-private'}, '', 'npm', false],
+  [{kind:'shell', command:'npm run dev', preset:'p'}, '开发服务器', '开发服务器', false],
+  [{kind:'shell', command:'', shell:'cmd'}, 'CMD', 'CMD', false],
+  [{kind:'shell', command:'claude', argv:['/bin/claude']}, 'Claude', 'Claude', true],
+  [{kind:'agent', agent:'claude-acp'}, 'Claude', 'Claude', true],
+  [{kind:'khor'}, '', 'khor', true],
+]) {
+  const title = 'khor · ' + expected;
+  assert.equal(launchTitle('/work/khor/',choice,label), title);
+  assert.equal(launchTitle('C:\\work\\khor',choice,label), title);
+  assert.equal(submittedTitle(' ', '/work/khor', choice, label),automatic ? '' : title);
+  assert.equal(submittedTitle(' shell ', '/work/khor', choice, label),'shell');
+}

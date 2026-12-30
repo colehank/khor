@@ -1,0 +1,451 @@
+.session-directory { display:flex; flex-direction:column; min-height:0; height:100%; background:var(--background); }
+.session-directory-toolbar { display:flex; align-items:center; gap:var(--gap-xxs); min-height:var(--band-h); padding:var(--gap-in) var(--gap-row); border-bottom:var(--hair) solid var(--border); }
+.session-directory-machine { min-width:0; flex:1; }
+.session-directory-machine [data-popup-trigger] { min-height:var(--ctl-lg); width:100%; justify-content:flex-start; border-color:transparent; background:transparent; box-shadow:none; padding-inline:var(--gap-xxs); }
+.session-directory-search { display:flex; align-items:center; gap:var(--gap-xxs); min-width:var(--glass-btn); width:var(--glass-btn); height:var(--ctl-lg); padding:0 var(--gap-in); overflow:hidden; border:var(--hair) solid var(--border); border-radius:var(--radius-full); color:var(--muted-foreground); transition:width .16s ease; }
+.session-directory-search:focus-within { width:12em; color:var(--foreground); }
+.session-directory-search input { min-width:0; width:100%; border:0; outline:0; background:transparent; color:inherit; font-size:var(--text-callout); }
+.session-directory-action { display:grid; place-items:center; width:var(--ctl-lg); height:var(--ctl-lg); flex:none; border:var(--hair) solid var(--border); border-radius:var(--radius-full); color:var(--foreground); background:var(--fill); }
+.session-directory-action:hover { background:var(--fill-strong); }
+.session-directory-scroll { min-height:0; flex:1; }
+.session-directory-viewport { height:100%; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:var(--gap-in); }
+.session-directory-tree { display:flex; flex-direction:column; gap:var(--gap-xxs); }
+.session-directory-root, .session-directory-workspace-row, .session-directory-entry { display:flex; align-items:center; gap:var(--gap-in); width:100%; min-width:0; border-radius:var(--radius-md); text-align:left; }
+.session-directory-root { min-height:var(--glass-btn); padding:var(--gap-in) var(--gap-in); color:var(--muted-foreground); }
+.session-directory-root > span, .session-directory-workspace-copy, .session-directory-entry-copy { min-width:0; flex:1; }
+.session-directory-root strong, .session-directory-root small, .session-directory-workspace-copy strong, .session-directory-workspace-copy small, .session-directory-entry-copy strong, .session-directory-entry-copy small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.session-directory-root strong, .session-directory-workspace-copy strong, .session-directory-entry-copy strong { color:var(--foreground); font-size:var(--text-body); font-weight:var(--font-weight-title); }
+.session-directory-root small, .session-directory-workspace-copy small, .session-directory-entry-copy small { color:var(--muted-foreground); font-size:var(--text-caption); line-height:1.45; }
+.session-directory-workspace { min-width:0; }
+.session-directory-workspace-row { min-height:var(--touch); padding:var(--gap-in) var(--gap-in); }
+.session-directory-workspace-row:hover, .session-directory-entry:hover { background:var(--fill); }
+.session-directory-workspace-row.is-open { background:var(--fill-strong); }
+.session-directory-folder { display:grid; place-items:center; width:var(--gap-pane); height:var(--gap-pane); color:var(--muted-foreground); }
+.session-directory-count { flex:none; max-width:12em; color:var(--muted-foreground); font-size:var(--text-caption); text-align:right; white-space:nowrap; }
+.session-directory-sessions { margin:0 0 var(--gap-in) var(--gap-group); padding-left:var(--gap-in); border-left:var(--hair) solid var(--border); }
+.session-directory-entry { min-height:var(--touch); padding:var(--gap-in) var(--gap-in); }
+.session-directory-entry.is-selected { background:var(--fill-strong); }
+
+/* The unified import tab uses the same workspace tree as the session landing.
+   Keep import selection in the page body instead of reviving the old sidebar
+   list. */
+.session-import-directory { display:flex; flex-direction:column; gap:0; padding-block:var(--gap-in); }
+.session-import-directory-error { display:flex; min-width:0; align-items:center; gap:var(--gap-in); margin:0; padding:var(--gap-in) var(--gap-group); border-bottom:var(--hair) solid var(--border); }
+.session-import-directory-empty { display:grid; min-height:12rem; place-items:center; color:var(--muted-foreground); }
+.session-import-workspace-head { display:flex; width:100%; min-height:var(--glass-btn); align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; color:var(--foreground); background:transparent; }
+.session-import-workspace-head > svg, .session-directory-folder svg { width:var(--icon-mark); height:var(--icon-mark); }
+.session-import-workspace-head svg { flex:none; color:var(--muted-foreground); }
+.session-import-workspace-copy { display:flex; min-width:0; flex-direction:column; gap:calc(var(--gap-xxs) / 2); }
+.session-import-workspace-copy strong { font-size:var(--text-body); font-weight:var(--font-weight-label); line-height:1.35; }
+.session-import-workspace-copy small { overflow:hidden; color:var(--muted-foreground); font-size:var(--text-caption); line-height:1.35; text-overflow:ellipsis; white-space:nowrap; }
+.session-import-workspace-head small { flex:none; color:var(--muted-foreground); font-size:var(--text-caption); }
+.session-import-workspace-summary { display:flex; flex:none; min-width:5em; flex-direction:column; align-items:flex-end; gap:calc(var(--gap-xxs) / 2); }
+.session-import-workspace-summary > small { white-space:nowrap; }
+.session-import-agent-icons { display:flex; align-items:center; gap:var(--gap-xxs); color:var(--muted-foreground); }
+.session-import-agent-icon { display:grid; width:var(--icon-mark); height:var(--icon-mark); flex:none; place-items:center; color:inherit; }
+.session-import-agent-icon:first-child { margin-left:0; }
+.session-import-archive-head { display:flex; width:100%; min-height:var(--glass-btn); align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); color:var(--muted-foreground); text-align:left; }
+.session-import-archive-head:hover { background:var(--fill); color:var(--foreground); }
+.session-import-archive-head svg { flex:none; width:var(--icon-mark); height:var(--icon-mark); }
+.session-import-archive-head small { margin-left:auto; font-size:var(--text-caption); }
+.session-import-entry { position:relative; display:flex; min-width:0; align-items:stretch; margin-block:calc(var(--gap-xxs) / 2); overflow:hidden; border-bottom:0; border-radius:var(--radius-md);
+  /* Keep the row stable while its centered title gains an optional subtitle. */
+  --entry-padding:var(--gap-in);
+  --entry-height:max(calc(var(--ctl-lg) + var(--gap-group)),calc(2 * (var(--lh-body) + var(--entry-padding))));
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto var(--entry-height);
+}
+.session-import-entry:last-child { border-bottom:0; }
+.session-import-entry.is-selected .session-import-entry-main { background:var(--fill-strong); }
+.session-import-entry:hover .session-import-entry-main { background:var(--fill); }
+.session-import-entry-main { display:flex; min-width:0; flex:1; align-items:center; gap:var(--gap-in); padding:var(--gap-in) var(--gap-group); text-align:left; }
+.session-import-session-icon { display:grid; width:var(--ctl-glyph); height:var(--ctl-glyph); flex:none; place-items:center; color:var(--muted-foreground); }
+.session-import-entry-main strong { font-size:var(--text-body); font-weight:var(--font-weight-label); }
+.session-import-entry-main small { font-size:var(--text-caption); }
+.session-import-entry-state { display:flex; flex:none; flex-direction:column; align-items:flex-end; justify-content:center; gap:calc(var(--gap-xxs) / 2); color:var(--muted-foreground); font-size:var(--text-caption); text-align:right; }
+.session-import-entry-state small { color:var(--muted-foreground); font-size:var(--text-caption); white-space:nowrap; }
+.session-creation-import-shell { display:flex; min-height:0; min-width:0; flex:1; flex-direction:column; }
+.session-creation-import-shell > [data-import-page] { min-height:0; flex:1 1 auto; }
+.session-creation-new-card { display:flex; min-width:0; flex-direction:column; gap:0; padding:0; border:0; border-radius:initial; background:transparent; }
+.session-creation-new-card [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:initial; background:transparent; }
+.session-creation-new-card > [data-form-grid] { border-bottom:0; }
+.session-creation-new-context { display:flex; min-width:0; flex-direction:column; gap:var(--gap-in); }
+.session-creation-new-context > [data-form-grid] { padding:var(--gap-in) 0; border:0; border-radius:initial; background:transparent; }
+.session-creation-new-context > p { margin:0; padding-inline:var(--gap-in); }
+/* The creation tab is hosted by the same SessionScreen as every other
+   narrow session. Keep the existing deck visible so its back control and
+   bottom seats remain the single navigation surface. */
+[data-session-creation-active] [data-statusbar] { display:none !important; }
+[data-session-creation-active] [data-screen="detail"] { display:flex; min-height:0; flex:1; flex-direction:column; }
+
+/* Atlas is a focused task page.  Keep the chrome quiet and let the content
+   establish the hierarchy.  The previous pass gave every control its own
+   capsule, which made the page read like a collection of floating widgets.
+   This layer uses one toolbar rule and one content measure, like a native
+   macOS preferences pane. */
+[data-session-creation-tab] {
+  --measure:58rem;
+  min-width:0;
+  background:var(--background);
+  container-type:inline-size;
+  container-name:session-creation;
+}
+[data-session-creation-header] {
+  width:min(calc(100% - 2 * var(--page-inset)), var(--measure));
+  grid-template-columns:minmax(0,1fr) auto;
+  background:var(--background);
+}
+.session-creation-header-machine { max-width:min(100%,22rem); }
+.session-creation-header-machine [data-popup-trigger] {
+  min-width:0;
+  max-width:100%;
+  padding-inline:var(--gap-row);
+  overflow:hidden;
+  border-color:transparent;
+  background:transparent;
+}
+.session-creation-header-machine [data-popup-trigger]:hover { background:var(--fill); }
+/* The preview can narrow the directory independently of the window. */
+[data-session-creation-header] .session-creation-header-mode {
+  width:clamp(7rem,36cqi,12rem);
+  grid-column:2;
+}
+[data-import-preview-action] [data-import-confirm] {
+  min-width:calc(4em + var(--gap-row) * 2);
+  min-height:var(--glass-btn);
+  padding-inline:var(--gap-row);
+}
+/* Open has no GUI/TUI suffix. Let the title use that space. */
+[data-import-preview-action] [data-import-open] {
+  min-width:var(--glass-btn);
+}
+[data-import-split] { display:inline-flex; align-items:stretch; }
+[data-import-split] [data-import-confirm] {
+  border-start-end-radius:0;
+  border-end-end-radius:0;
+  padding-inline-end:var(--gap-in);
+}
+[data-import-split] [data-import-mode-menu] {
+  min-width:var(--glass-btn);
+  min-height:var(--glass-btn);
+  padding-inline:var(--gap-in);
+  border-start-start-radius:0;
+  border-end-start-radius:0;
+  border-inline-start:thin solid color-mix(in srgb,currentColor 22%,transparent);
+}
+[data-session-creation-body] {
+  min-width:0;
+  /* NewSessionPage and the Atlas directory each own their single ScrollArea.
+     Keeping the task shell clipped prevents a second scroll owner from
+     stealing touch and trackpad gestures. */
+  overflow:hidden;
+  overscroll-behavior:contain;
+}
+/* New session fields form one calm, centred column.  Labels stay in the
+   familiar macOS right-aligned column, while the fields never stretch to the
+   full window and create a large empty black slab on the right. */
+[data-new-session-page] [data-new-session-embedded-panel] {
+  width:min(100%, var(--measure));
+  padding-top:var(--gap-group);
+  padding-bottom:calc(var(--gap-group) * 2);
+}
+.session-creation-content-measure {
+  width:min(100%, var(--measure));
+  min-width:0;
+}
+[data-new-session-embedded-panel] .session-creation-new-card {
+  width:100%;
+}
+[data-new-session-embedded-panel] [data-form-grid] {
+  grid-template-columns:minmax(0,1fr);
+  padding-block:var(--gap-group);
+  row-gap:var(--gap-in);
+  border:0;
+}
+[data-new-session-embedded-panel] [data-form-label] {
+  color:var(--muted-foreground);
+  font-size:var(--text-callout);
+  text-align:start;
+}
+[data-new-session-embedded-panel] [data-form-grid] > [data-form-label]:not(:first-child) {
+  margin-top:var(--gap-group);
+}
+[data-new-session-embedded-panel] [data-form-grid] > :nth-child(2n) {
+  min-width:0;
+}
+[data-new-session-embedded-panel] [data-form-grid] > :nth-child(2n) :is(input,button,[data-popup-trigger],textarea):not(dialog *,[data-launch-field] *) {
+  min-height:var(--ctl-lg);
+}
+[data-new-session-embedded-panel] .session-creation-new-context {
+  padding-top:var(--gap-in);
+}
+[data-new-session-embedded-panel] [data-new-session-create] {
+  min-width:6rem;
+  min-height:var(--ctl-lg);
+}
+
+/* The import tree is a Finder-like list.  Workspace names carry the group
+   rhythm, rows stay light, and the preview divider is the only strong edge. */
+.session-import-directory {
+  width:min(100%, var(--measure));
+  margin-inline:auto;
+  gap:var(--gap-in);
+  padding:var(--gap-group) 0 calc(var(--gap-group) * 2);
+}
+/* Each section bounds its own sticky root. Clip without creating another
+   scroll container between the root and the directory viewport. */
+.session-import-directory > .session-import-workspace {
+  overflow:clip;
+}
+.session-import-workspace-head {
+  min-height:calc(var(--ctl-lg) + var(--gap-in));
+  /* The workspace is the tree root, so its disclosure arrow starts on the
+     machine capsule keyline. Child rows keep their own connector indent.
+     The summary column lands on the same right keyline as the capsule too. */
+  padding-inline:0;
+  background:transparent;
+  border-radius:var(--radius-md);
+}
+.session-import-workspace-head:hover {
+  background:var(--fill);
+}
+.session-import-workspace-head[aria-expanded="true"] {
+  position:sticky;
+  top:0;
+  z-index:1;
+  background:var(--canvas-solid);
+  border-radius:initial;
+}
+/* Cover the connector right to the edge, but keep the rounded hover face. */
+.session-import-workspace-head[aria-expanded="true"]:hover::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  background:var(--fill);
+  border-radius:var(--radius-md);
+}
+.session-import-workspace-copy strong {
+  font-size:var(--text-body);
+  font-weight:var(--font-weight-title);
+}
+.session-import-workspace-copy small {
+  font-size:var(--text-caption);
+}
+.session-import-workspace-rows {
+  /* Keep the tree's outer edge on the same keyline as the workspace head.
+     Indentation belongs to the connector and row padding, not a second
+     right-side inset that makes the tree look narrower than the header. */
+  margin:0;
+  padding-left:var(--gap-in);
+  border-left:var(--hair) solid var(--border);
+}
+.session-import-entry-main {
+  min-height:var(--entry-height);
+  padding:var(--entry-padding) 0 var(--entry-padding) var(--gap-group);
+  border-radius:var(--radius-md);
+}
+.session-import-directory[role="listbox"] {
+  row-gap:0;
+}
+.session-import-directory[role="listbox"] .session-import-entry-main {
+  padding-inline-start:var(--gap-in);
+}
+.session-import-entry-main strong {
+  font-weight:var(--font-weight-label);
+}
+[data-import-status-at="preview"] { line-height:1; }
+.session-import-entry-main small {
+  color:var(--muted-foreground);
+}
+.session-import-entry-state {
+  min-width:8.5rem;
+}
+.session-import-archive-head {
+  min-height:var(--ctl-lg);
+  padding-inline:var(--gap-group) 0;
+  background:var(--background);
+  border-radius:var(--radius-md);
+}
+/* Continue the tree under the disclosure. Only the leading edge steps
+   inward, so activity and size still align with the workspace summary. */
+.session-import-archive-rows {
+  margin-inline-start:calc(var(--gap-group) + var(--icon-mark) / 2);
+  border-inline-start:var(--hair) solid var(--border);
+}
+.session-import-archive-rows .session-import-entry-main {
+  padding-inline-start:var(--gap-in);
+}
+@media (max-width:50em) {
+  [data-session-creation-header] { padding-bottom:0; }
+  .session-creation-header-machine [data-popup-trigger],
+  [data-session-creation-header] .session-creation-header-mode {
+    /* Recompute the lens when the capsule grows to the touch height. */
+    --glass-btn:var(--touch);
+    --glass-item-h:calc(var(--glass-btn) - 2 * var(--glass-pad));
+    --lg-tab-height:var(--glass-item-h);
+    min-height:var(--touch);
+  }
+  [data-new-session-page] [data-new-session-embedded-panel] {
+    width:100%;
+    padding:0 0 calc(var(--gap-group) * 2);
+  }
+  [data-new-session-embedded-panel] [data-form-grid] {
+    padding-block:var(--gap-group);
+  }
+  .session-import-directory {
+    width:100%;
+    padding-inline:0;
+  }
+  .session-creation-import-shell { flex-direction:column; }
+  .session-creation-import-shell > [data-import-page] { min-height:0; height:auto; flex:1 1 0; }
+  .session-import-entry { --entry-padding:var(--gap-row); }
+  .session-import-entry-main { gap:var(--gap-row); }
+  .session-import-session-icon { width:var(--icon-mark); height:var(--icon-mark); }
+  .session-import-entry-state { min-width:6rem; }
+  .session-import-workspace-summary > small { display:block; }
+}
+@media (max-width:22.5em) {
+  [data-new-session-embedded-panel] [data-form-grid] {
+    grid-template-columns:minmax(0,1fr);
+  }
+  [data-new-session-embedded-panel] [data-form-label] {
+    grid-column:1 / -1;
+    margin-top:var(--gap-in);
+    text-align:start;
+  }
+}
+
+/* A desktop window can leave just half a phone's width for the tree.
+   Keep the machine menu accessible and give each title its own line. */
+@container session-creation (max-width:19rem) {
+  .session-creation-header-machine [data-popup-trigger] { padding-inline:var(--gap-in); }
+  .session-import-workspace-head { gap:var(--gap-xxs); }
+  .session-import-workspace-copy strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .session-import-workspace-summary { min-width:0; }
+  .session-import-workspace-rows { padding-left:var(--gap-xxs); }
+  .session-import-archive-head { padding-inline-start:var(--gap-xxs); }
+  .session-import-archive-rows { margin-inline-start:calc(var(--gap-xxs) + var(--icon-mark) / 2); }
+  .session-import-entry-main {
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr);
+    gap:var(--gap-xxs);
+    padding-inline-start:var(--gap-xxs);
+  }
+  .session-import-session-icon { grid-row:1 / span 2; width:var(--icon-mark); }
+  .session-import-entry-state {
+    min-width:0;
+    flex-flow:row wrap;
+    justify-content:flex-start;
+    column-gap:var(--gap-in);
+    text-align:left;
+  }
+  .session-import-entry-state small { white-space:normal; }
+  .session-import-entry-main:has([data-import-existing]) { grid-template-columns:auto minmax(0,1fr) auto; }
+  .session-import-entry-state:has([data-import-existing]) { display:contents; }
+  .session-import-entry-state [data-import-existing] { align-self:start; }
+  .session-import-entry-state [data-import-existing] + small { grid-column:2 / -1; }
+  .session-import-entry-state:empty { display:none; }
+  .session-import-entry-main:has(.session-import-entry-state:empty) .session-import-entry-name { grid-row:span 2; }
+}
+@container session-creation (max-width:16rem) {
+  .session-creation-header-machine [data-import-machines] > :is([data-popup-value],svg) { display:none; }
+  .session-creation-header-machine [data-popup-trigger] {
+    width:var(--glass-btn);
+    height:var(--glass-btn);
+    padding:0;
+    justify-content:center;
+  }
+}
+[data-import-preview-panel] { container-type:inline-size; }
+@container (max-width:20rem) {
+  [data-import-preview-header] { padding-inline:var(--gap-in); gap:var(--gap-xxs); }
+}
+
+.session-directory-entry [data-face], .session-directory-entry [data-face-mark], .session-directory-entry > [data-mark-way] { flex:none; }
+.session-directory-preview { opacity:.8; }
+.session-directory-empty { display:grid; place-items:center; min-height:12rem; color:var(--muted-foreground); font-size:var(--text-body); }
+@media (max-width:43.75em) { .session-directory-toolbar { padding-inline:var(--gap-in); } .session-directory-search:focus-within { width:10em; } .session-directory-viewport { padding:var(--gap-in); } .session-directory-count { display:none; } }
+
+/* Keep typing and mode selection on the same line even with the keyboard open. */
+[data-launch-field] .lg-input { padding-inline-end:var(--gap-in); }
+[data-launch-field] [role=group] { display:flex; }
+[data-launch-field] [data-launch-trigger] {
+  padding-block:var(--gap-xxs);
+  font-size:var(--lg-control-font);
+  line-height:normal;
+}
+[data-launch-switch] {
+  position:relative;
+  isolation:isolate;
+  min-width:max(var(--touch),3.5rem);
+  min-height:var(--glass-btn);
+  color:var(--muted-foreground);
+  font-size:var(--text-callout);
+  font-weight:var(--font-weight-label);
+  border-radius:var(--radius-full);
+}
+[data-launch-switch][aria-pressed=true] { color:var(--rail-on-ink); }
+[data-launch-switch][aria-pressed=true]::before {
+  content:'';
+  position:absolute;
+  inset-block:var(--gap-xxs);
+  inset-inline:0;
+  border-radius:inherit;
+  background:var(--fill-strong);
+  z-index:-1;
+}
+[data-launch-switch]:disabled { opacity:0.4; }
+[data-launch-options] button > svg:first-child { color:var(--muted-foreground); }
+[data-launch-popover] {
+  /* Keep controls below the matrix unreadable even when WebKit skips backdrop blur. */
+  --lg-glass:var(--popover);
+  --lg-within:var(--popover);
+  width:min(var(--radix-popover-trigger-width),var(--radix-popover-content-available-width));
+  max-width:none;
+  max-height:min(28rem,var(--radix-popover-content-available-height));
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:var(--gap-in);
+}
+[data-launch-options] { min-width:0; font-size:var(--text-body); }
+[data-launch-options] button {
+  display:flex;
+  align-items:center;
+  min-width:0;
+  min-height:var(--glass-btn);
+  padding-inline:var(--gap-in);
+  gap:var(--gap-in);
+  border-radius:var(--radius-sm);
+  text-align:start;
+}
+[data-launch-options] button > svg { flex:none; }
+[data-launch-agent] {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) repeat(2,max(var(--touch),3.5rem));
+  align-items:center;
+  border-radius:var(--radius-sm);
+}
+[data-launch-agent][data-current], [data-launch-commands] button[data-current] { background:var(--fill); }
+[data-launch-options] [data-launch-mode] {
+  position:relative;
+  justify-content:center;
+  padding:0;
+  color:var(--muted-foreground);
+  font-size:var(--text-callout);
+  font-weight:var(--font-weight-label);
+}
+[data-launch-options] [data-launch-mode][aria-pressed=true],
+[data-launch-options] [data-launch-mode] > svg:first-child { color:var(--primary); }
+[data-launch-mode] > svg { position:absolute; inset-inline-start:0; width:1em; }
+[data-launch-commands], [data-launch-settings] { margin-top:var(--gap-in); }
+[data-launch-commands] button, [data-launch-settings] { width:100%; }
+[data-launch-settings] { color:var(--muted-foreground); }
+@media (hover:hover) {
+  [data-launch-options] button:hover { background:var(--fill-strong); color:var(--foreground); }
+}
+
+[data-launch-name] { overflow-wrap:anywhere; line-height:1.25; padding-block:var(--gap-xxs); }
+@media (pointer:coarse) {
+  [data-launch-switch], [data-launch-options] button { min-height:var(--touch); }
+}

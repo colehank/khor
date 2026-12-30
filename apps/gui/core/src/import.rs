@@ -30,6 +30,8 @@ pub async fn session_import(
             result
         }
         SessionImportAction::ApplyInDirectory { .. }
+        | SessionImportAction::SwitchMode { .. }
+        | SessionImportAction::ApplyTerminal { .. }
         | SessionImportAction::Apply { .. }
         | SessionImportAction::Follow { .. } => {
             // Each request keeps its own token and write admission. Do not

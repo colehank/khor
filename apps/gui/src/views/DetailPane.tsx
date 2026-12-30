@@ -14,7 +14,7 @@ import { IconBack, IconChevronDown } from "@/components/icons";
 import { GlassCircle } from "@/components/Glass";
 import { NarrowHead } from "@/components/SideHead";
 import { useInBar } from "@/components/SessionBar";
-import { EmptyState } from "@/components/RegionState";
+import { EmptyState, RegionState } from "@/components/RegionState";
 import { Button } from "@/components/ui/button";
 import { gui } from "@/gen/catalog";
 import { setDayShown, useDayShown } from "@/hooks/use-day-shown";
@@ -31,6 +31,13 @@ import {ConversationAccessProvider,ConversationState} from '@/components/Convers
 import {ConversationComposer} from '@/components/ConversationComposer';
 import {sessionCwd} from '@/lib/session-cwd';
 import {readHistoryWithRetry} from '@/lib/history-read-retry';
+
+export function SessionPreviewLoading(){
+  return <div data-import-preview-loading data-sheet-reader="loading" className="flex min-h-0 flex-1 flex-col overflow-hidden [&>[data-region-state]]:min-h-0">
+    <RegionState state="loading-never"/>
+    <p role="status" className="shrink-0 pb-in text-center text-callout text-muted-foreground">{gui.import_reading}</p>
+  </div>;
+}
 
 export function ObservedSession({ row, onReading, preview=false,previewSource,previewControls }: { previewControls?:(fault?:string,retry?:()=>void,floating?:ReactNode)=>ReactNode; row: Pick<SessionRow,'id'|'content_locator'|'can_control'|'kind'|'category'|'word'|'home'>; onReading?: SessionReading; preview?:boolean;previewSource?:{home:string;agent:string;native:string} }) {
   const viewport=useRef<HTMLDivElement|null>(null);
@@ -122,9 +129,10 @@ export function ObservedSession({ row, onReading, preview=false,previewSource,pr
     remote_not_connected: gui.content_remote_not_connected,
     ambiguous_source: gui.content_ambiguous_source,
   }[content.reason] : failure ?? gui.content_loading;
+  if(preview&&!previewControls&&!content&&!failure)return <SessionPreviewLoading/>;
   if(preview)return <div data-chat-surface data-session-content={content?.kind??(failure?'failed':'loading')} className="flex min-h-0 flex-1 flex-col">
     {previewControls?<><div ref={viewport} className="min-h-0 flex-1"/>
-      <ConversationComposer readingViewport={viewport}>{previewControls(locator&&content?reason:failure?gui.content_unreadable:undefined,
+      <ConversationComposer inline readingViewport={viewport}>{previewControls(locator&&content?reason:failure?gui.content_unreadable:undefined,
         locator&&(content||failure)?()=>setAttempt(value=>value+1):undefined)}</ConversationComposer></>:<EmptyState>{reason}{(content||failure)&&<Button size="sm" onClick={()=>setAttempt(value=>value+1)}>{gui.region_retry}</Button>}</EmptyState>}
   </div>;
   return <div data-chat-surface className="flex min-h-0 flex-1 flex-col" data-session-content={content?.kind ?? (failure ? 'failed' : 'loading')}>

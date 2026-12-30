@@ -127,6 +127,23 @@ pub enum CatalogProbe {
 }
 
 pub async fn probe_catalog(command: &str, cwd: Option<PathBuf>) -> Result<CatalogProbe, Refusal> {
+    probe(command, cwd, false).await
+}
+
+/// Atlas needs archived rows for read-only previews. Ordinary discovery and
+/// recovery must keep their unarchived-only contract.
+pub async fn probe_import_catalog(
+    command: &str,
+    cwd: Option<PathBuf>,
+) -> Result<CatalogProbe, Refusal> {
+    probe(command, cwd, true).await
+}
+
+async fn probe(
+    command: &str,
+    cwd: Option<PathBuf>,
+    include_archived: bool,
+) -> Result<CatalogProbe, Refusal> {
     let agent = AcpAgent::from_str(command).map_err(|error| Refusal::Wont(error.to_string()))?;
     let (tx, rx) = oneshot::channel();
     let (hello, mut acknowledged) = oneshot::channel();
@@ -135,7 +152,7 @@ pub async fn probe_catalog(command: &str, cwd: Option<PathBuf>) -> Result<Catalo
     let connected = Client
         .builder()
         .connect_with(agent, move |connection: ConnectionTo<Agent>| async move {
-            let answer = discover(&connection, cwd, hello).await;
+            let answer = discover(&connection, cwd, hello, include_archived).await;
             let _ = tx.send(answer);
             Ok(())
         })
@@ -166,6 +183,7 @@ async fn discover(
     connection: &ConnectionTo<Agent>,
     cwd: Option<PathBuf>,
     acknowledged: oneshot::Sender<()>,
+    include_archived: bool,
 ) -> Result<CatalogProbe, Refusal> {
     let hello = match raw_request(
         connection,
@@ -182,7 +200,7 @@ async fn discover(
         Err(error) => return Err(error),
     };
     let _ = acknowledged.send(());
-    let catalog = list_sessions(connection, cwd, &hello).await?;
+    let catalog = list_sessions(connection, cwd, &hello, include_archived).await?;
     Ok(CatalogProbe::Available {
         catalog,
         agent_name: hello["agentInfo"]["name"].as_str().map(str::to_owned),
@@ -194,6 +212,7 @@ async fn list_sessions(
     connection: &ConnectionTo<Agent>,
     cwd: Option<PathBuf>,
     hello: &Value,
+    include_archived: bool,
 ) -> Result<SessionCatalog, Refusal> {
     let capabilities = CatalogCapabilities::from_initialize(hello)?;
     let mut catalog = SessionCatalog {
@@ -206,7 +225,7 @@ async fn list_sessions(
     }
     let mut cursor = None;
     let mut cursors = std::collections::HashSet::new();
-    let mut ids = std::collections::HashMap::new();
+    let mut ids = std::collections::HashMap::<String, usize>::new();
     let mut archived = std::collections::HashSet::new();
     let mut bytes = 0;
     for _ in 0..64 {
@@ -218,7 +237,11 @@ async fn list_sessions(
             params["cursor"] = cursor;
         }
         if catalog.capabilities.archive {
-            params["archived"] = json!("exclude");
+            params["archived"] = json!(if include_archived {
+                "include"
+            } else {
+                "exclude"
+            });
         }
         let answer = raw_request(connection, "session/list", params).await?;
         bytes += answer.to_string().len();
@@ -236,27 +259,30 @@ async fn list_sessions(
             if row.id.is_empty() || row.id.len() > 4096 || row.id.chars().any(char::is_control) {
                 return Err(Refusal::Wont("Invalid ACP session identity".into()));
             }
-            // An advertised archive filter is authoritative even if a source
-            // omits the redundant false field. Explicit true always wins.
-            if row.archived.is_none() && catalog.capabilities.archive {
-                row.archived = Some(false);
+            // An inclusive page says nothing about a missing per-row flag.
+            if !include_archived {
+                if row.archived == Some(true) {
+                    archived.insert(row.id.clone());
+                    catalog.conflicts.remove(&row.id);
+                    continue;
+                }
+                if archived.contains(&row.id) {
+                    continue;
+                }
+                if row.archived.is_none() && catalog.capabilities.archive {
+                    row.archived = Some(false);
+                }
             }
-            if row.archived == Some(true) {
-                archived.insert(row.id.clone());
-                catalog.conflicts.remove(&row.id);
-                continue;
-            }
-            if archived.contains(&row.id) {
-                continue;
-            }
-            if let Some(first) = ids.get(&row.id) {
-                // Repeated page boundaries are common. A different workspace
-                // cannot be reconciled by title or translated on this client.
-                if first != &row.cwd {
+            if let Some(&index) = ids.get(&row.id) {
+                let first = &mut catalog.sessions[index];
+                if first.cwd != row.cwd {
                     catalog.conflicts.insert(row.id);
+                } else if row.archived == Some(true) || first.archived.is_none() {
+                    // A page boundary must never resurrect an archived row.
+                    first.archived = row.archived;
                 }
             } else {
-                ids.insert(row.id.clone(), row.cwd.clone());
+                ids.insert(row.id.clone(), catalog.sessions.len());
                 catalog.sessions.push(row);
             }
             if ids.len() > 4096 {

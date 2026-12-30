@@ -5,3 +5,8 @@ export function hasNativeBackend(): boolean {
 }
 
 export const hasAppUpdates = hasNativeBackend;
+
+/** Local-data Labs expose a read-only catalog and must not submit writes. */
+export function isLabReadOnly(): boolean {
+  return document.documentElement.dataset.labSource === 'local-read';
+}
