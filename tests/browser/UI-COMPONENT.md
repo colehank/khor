@@ -107,3 +107,24 @@ Current production loading callbacks only enqueue pipe records and cannot
 synchronously invoke stop/close/replace; browser-embed is a separate no-navigation
 spike. Thus a reentrant loading handler is not claimed as a reproduced current
 product path. Existing UI identity/expiry guards and all no-replay tests remain.
+
+## Early explicit Retry GREEN
+
+The native initializer is now idempotent per controller. A validated explicit
+new ticket may replace its desired view before content rules finish; it stages
+that intent and does not perform a network load until ready. Rules are tied to
+the controller's immutable original origin, not a page ticket. Completion may
+therefore install them on the current view of that **same** controller and call
+the existing stopped-ticket load guard. It never reuses the old desired URL,
+allows a new origin/exit, or revives a still-stopped ticket. A closed/deallocated
+controller still removes its own list. Failed initialization reports failure and
+can only be retried through another explicit intent; it never retries itself.
+The existing native page/navigation/ticket identity fences are unchanged.
+
+Freeze6ad702890 for early-retry_rejected, then verify early-retry and the original
+three component cases against this GREEN. The new positive completes only on
+loading(component.2) after its one explicit retry and exits before WKWebView.load.
+This is a normal UI lifecycle fix, not a network recovery mechanism. Current
+production loading callbacks are asynchronous pipe producers; no hypothetical
+synchronous-reentry mechanism was added. The original component and viewport
+controls plus model/private-pipe failure/retry suite remain required.
