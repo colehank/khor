@@ -110,3 +110,9 @@ timeout 6m python3 "$android/ci/workbench.py" "$CARGO_TARGET_DIR/debug" "$app/pr
 # the same tasks-only host binaries; no creator-test/management app capability.
 python3 -BS "$android/ci/creator_test.py"
 timeout 4m python3 -BS "$android/ci/creator.py" --bins "$CARGO_TARGET_DIR/debug" --apk "$app/probe.apk" --root "$work/creator"
+
+# Metadata-only Chinese environment evidence, after every original gate.
+# Missing/manual remains explicit; it never substitutes for system Latin input.
+if [[ ${KHOR_SYSTEM_IME_QA:-0} == 1 ]]; then
+    source "$android/ci/pinyin_inventory.sh"
+fi
