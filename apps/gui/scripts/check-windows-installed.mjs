@@ -190,15 +190,26 @@ async function findWindowPage(browser) {
 
 async function createSession(page, launchId, title, expectedLabel) {
   await page.locator("[data-side-head] [data-pane-new]:visible").click();
-  await page.locator('[data-new-item="new"]:visible').click();
-  const form = launchId.startsWith("shell:") ? "terminal" : "gui";
-  const kind = page.locator('[data-new-session-form-switch] [role="radio"]')
-    .filter({has: page.locator(`[data-segment=${JSON.stringify(form)}]`)});
-  if (await kind.getAttribute("aria-checked") !== "true") await kind.click();
+  const shell = launchId.startsWith("shell:");
+  const tab = page.locator("[data-session-creation-tab]:visible");
+  const legacyNew = page.locator('[data-new-item="new"]:visible');
+  // Windows validation can also replay an MSI built before the unified tab.
+  await tab.or(legacyNew).waitFor();
+  const legacy = await legacyNew.isVisible();
+  if (legacy) {
+    await legacyNew.click();
+    const kind = page.locator('[data-new-session-form-switch] [role="radio"]')
+      .filter({has: page.locator(`[data-segment="${shell ? "terminal" : "gui"}"]`)});
+    if (await kind.getAttribute("aria-checked") !== "true") await kind.click();
+  }
   await page.locator("[data-new-session-dir]").fill(workspace);
   const launch = page.locator("[data-new-session-launch] [role=combobox]");
   await launch.click();
-  await page.locator(`[data-choice-option=${JSON.stringify(launchId)}]`).click();
+  await page.locator(`[data-choice-option=${JSON.stringify(launchId)}]:visible`).click();
+  if (!legacy) {
+    await tab.locator(`[data-new-session-launch][data-selected=${JSON.stringify(launchId)}]`).waitFor();
+    await tab.locator(`[data-launch-switch="${shell ? "TUI" : "GUI"}"][aria-pressed=true]`).waitFor();
+  }
   if (expectedLabel) assert.equal(await launch.inputValue(), expectedLabel);
   await page.locator("[data-new-session-name]").fill(title);
   await page.locator("[data-new-session-create]").click();
@@ -215,7 +226,7 @@ async function createSession(page, launchId, title, expectedLabel) {
       .find(node => node.getAttribute("data-kept-terminal") === tab.getAttribute("data-tab"));
     const terminal = pane?.querySelector("[data-terminal]");
     return !!terminal?.__xterm && !terminal.querySelector("[data-term-opening]");
-  }, {title, shell: !!expectedLabel});
+  }, {title, shell});
 }
 
 async function checkAcp(page) {
