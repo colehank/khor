@@ -49,3 +49,8 @@ def controller(before, after, info, phase):
     else:
         raise RuntimeError('unknown_controller_phase')
     return {'phase': phase, 'same_window_pty': True, 'ordinary_control_confirmed': True}
+
+
+def right_endpoint(frame):
+    # Extracted original polling predicate, before the endpoint fix.
+    return frame if frame['active_session']['grid_scroll_x'] < -10 else None

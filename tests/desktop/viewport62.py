@@ -8,7 +8,7 @@ import select
 import subprocess
 import sys
 import time
-from viewport62_evidence import readonly, controller
+from viewport62_evidence import readonly, controller, right_endpoint
 from views61_evidence import SessionFrames, require, view_ready
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from owned_process import snapshot, stop_owned_process
@@ -109,7 +109,7 @@ def main():
         wait(lambda: view_ready(state(), 'vt') and state()['grid_scroll_max_x'] > 0, 'narrow_vt_not_ready')
         left = read(); capture('readonly-left')
         send(grid_scroll_x=-10000)
-        wait(lambda: state()['grid_scroll_x'] < -10, 'horizontal_scroll_not_observed')
+        wait(lambda: right_endpoint(read()), 'horizontal_scroll_not_observed')
         right = read(); first = readonly(left, right, original, info(), horizontal=True)
         capture('readonly-right')
         resize('wide')
@@ -119,7 +119,7 @@ def main():
         wait(lambda: state()['grid_scroll_max_x'] > 0, 'narrow_viewport_not_restored')
         narrowed = read(); readonly(left, narrowed, original, info())
         send(grid_scroll_x=-10000)
-        wait(lambda: state()['grid_scroll_x'] < -10, 'restored_horizontal_scroll_not_observed')
+        wait(lambda: right_endpoint(read()), 'restored_horizontal_scroll_not_observed')
         readonly(narrowed, read(), original, info(), horizontal=True); capture('readonly-right-return')
         (root / 'readonly.json').write_text(json.dumps({**first, 'scalar_checks_passed': True,
              'viewport_sizes': [400, 820, 400], 'visual_review_required': True,

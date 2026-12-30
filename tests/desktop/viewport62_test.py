@@ -3,7 +3,7 @@ import ast
 import copy
 from pathlib import Path
 import unittest
-from viewport62_evidence import readonly, controller
+from viewport62_evidence import readonly, controller, right_endpoint
 
 
 class Evidence(unittest.TestCase):
@@ -16,6 +16,18 @@ class Evidence(unittest.TestCase):
         self.after = copy.deepcopy(self.before)
         self.after['active_session']['grid_scroll_x'] = -280
         self.info = {'held': False, 'controller_epoch': 1, 'geometry': {'columns': 80, 'rows': 24}}
+    def test_unclamped_and_partial_frames_are_not_the_right_endpoint(self):
+        for offset in (-10000, -48):
+            frame = copy.deepcopy(self.after)
+            frame['active_session']['grid_scroll_x'] = offset
+            with self.subTest(offset=offset):
+                self.assertIsNone(right_endpoint(frame))
+    def test_endpoint_preserves_the_exact_observed_frame(self):
+        self.assertIs(right_endpoint(self.after), self.after)
+        partial = copy.deepcopy(self.after)
+        partial['active_session']['grid_scroll_x'] = -48
+        with self.assertRaises(RuntimeError):
+            readonly(self.before, partial, self.info, self.info, True)
     def test_normal_readonly_scroll(self):
         self.assertTrue(readonly(self.before, self.after, self.info, self.info, True)['horizontal_scroll_observed'])
     def test_no_actual_scroll_or_extent_cannot_pass(self):
