@@ -321,13 +321,13 @@ final class RemoteTransport: TerminalTransport {
               !mustSuspend, route != 0 else { throw TerminalError.staleBinding }
         switch write {
         case .input(let data):
-            guard input.count < 32, data.count <= 1024 else { throw TerminalError.disconnected }
+            guard input.count < 32 else { throw TerminalError.inputQueueFull }
+            guard data.count <= 1024 else { throw TerminalError.disconnected }
             let compatible = Self.mergeable(data)
             input.append(QueuedInput(bytes: data, joinsPrevious: compatible && mergeTail))
             mergeTail = compatible
             pause?.cancel()
         case .resize, .response:
-            mergeTail = false
             // The remote protocol currently has no device-reply or resize
             // action. Never translate those events into Shell input.
             break
@@ -466,8 +466,15 @@ final class RemoteTransport: TerminalTransport {
         status = .unknown
     }
 
+    // Keep the fast-backend eight-write ceiling, but hand back the lane after
+    // one slow confirmation. This is scheduling only, never an authority TTL.
+    static func needsRead(after writes: Int, elapsed: Duration) -> Bool {
+        writes >= 8 || (writes > 0 && elapsed >= .milliseconds(40))
+    }
+
     private func drive(_ session: TerminalSession) async {
         guard let handle = await open(session) else { return }
+        var readAt = ContinuousClock.now
         var delay = 40
         while !Task.isCancelled, let current = session.binding, current.authority == handle {
             do {
@@ -502,6 +509,7 @@ final class RemoteTransport: TerminalTransport {
         DeviceQA.record(.recovered)
 #endif
                     retryCount = 0
+                    readAt = ContinuousClock.now
                     delay = 40
                     if unresolved { try await verify(session, current) }
                     else { status = .ready }
@@ -511,7 +519,8 @@ final class RemoteTransport: TerminalTransport {
                         try await verify(session, current)
                         continue
                     }
-                    if !unresolved && !input.isEmpty && writesSinceRead < 8 {
+                    if !unresolved && !input.isEmpty
+                        && !Self.needsRead(after: writesSinceRead, elapsed: readAt.duration(to: ContinuousClock.now)) {
                         var bytes = input.removeFirst().bytes
                         // Preserve the original 32-event capacity. Coalesce only
                         // after dequeue, never mutate in-flight or unknown bytes.
@@ -547,7 +556,8 @@ final class RemoteTransport: TerminalTransport {
                         if unresolved { try await verify(session, current) }
                         delay = 40
                         // Always return through cancellation, suspend, binding
-                        // and retry checks. The next turn reads after eight RPCs.
+                        // and retry checks. A slow batch yields to Read on the
+                        // next turn; fast batches retain the eight-write bound.
                         continue
                     }
                     let output = try await client.read(cursor, on: route)
@@ -555,6 +565,7 @@ final class RemoteTransport: TerminalTransport {
                           session.binding == current else { continue }
                     guard case .ready = session.state else { continue }
                     writesSinceRead = 0
+                    readAt = ContinuousClock.now
                     guard !output.gap, output.start == cursor,
                           output.next >= cursor, output.next - cursor == UInt64(output.bytes.count)
                     else { throw TerminalError.invalidFrame }

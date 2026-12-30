@@ -36,6 +36,68 @@ def fail(label):
     raise EvidenceFailure(label)
 
 
+def adb_kind(values):
+    """Fixed command families only; never expose command arguments or output."""
+    if values[:3] == ('shell', 'dumpsys', 'window'): return 'window'
+    if values[:3] == ('shell', 'dumpsys', 'input_method'): return 'input-method'
+    if len(values) == 2 and values[0] == 'shell' and all(
+            marker in values[1] for marker in ('KHOR_IME_WINDOW_V1', 'KHOR_IME_STATE_V1', 'KHOR_IME_METHOD_V1')):
+        return 'initial-context'
+    if values[:3] == ('shell', 'run-as', PACKAGE):
+        if values[3:] == ('cat', 'files/system-ime.json'): return 'activity-report'
+        if values[3:] == ('cat', AUTOMATION_REPORT): return 'observer-report'
+        if len(values) == 5 and values[3] == 'touch': return 'observer-request'
+        return 'owned-file'
+    if values[:3] == ('shell', 'input', 'touchscreen'): return 'touch'
+    if values[:2] == ('shell', 'input'): return 'keyevent'
+    return 'other'
+
+
+def adb_failure_summary(kind, result, elapsed, *, exception=None):
+    """Inspect only for fixed error classes; retain no excerpts, commands or IDs."""
+    out = result.stdout if result is not None and isinstance(result.stdout, bytes) else b''
+    err = result.stderr if result is not None and isinstance(result.stderr, bytes) else b''
+    code = result.returncode if result is not None else None
+    category = 'timeout' if isinstance(exception, subprocess.TimeoutExpired) else 'launch' if exception is not None else 'remote-exit'
+    if exception is None:
+        lower = err.lower()
+        service = out.lower()
+        if b'permission denied' in lower or b'securityexception' in lower: category = 'permission'
+        elif re.search(rb'^(?:adb: |error: )device offline\s*$', lower, re.MULTILINE): category = 'device-offline'
+        elif re.search(rb'^(?:(?:adb: |error: )?(?:no devices/emulators found|device not found)|(?:adb: |error: )device [^\r\n]{1,256} not found)\s*$', lower, re.MULTILINE): category = 'device-missing'
+        elif re.search(rb'^(?:adb: |error: )closed\s*$', lower, re.MULTILINE): category = 'transport-closed'
+        elif re.search(rb'^.*dump timeout.*$', service, re.MULTILINE) or re.search(rb'^(?:adb: |error: )timed out\s*$', lower, re.MULTILINE): category = 'service-timeout'
+        elif service.startswith(b'error dumping service info:'): category = 'service-failure'
+        elif type(code) is int and code < 0: category = 'signal'
+    phase = 'unobserved'
+    if kind == 'initial-context':
+        phases = re.findall(rb'^KHOR_IME_FAILURE_V1:(window|state|method):([0-9]{1,3})$', err, re.MULTILINE)
+        if len(phases) == 1 and 1 <= int(phases[0][1]) <= 255: phase = phases[0][0].decode('ascii')
+    return dict(command=kind if kind in {'window','input-method','initial-context','activity-report','observer-report',
+                    'observer-request','owned-file','touch','keyevent','other'} else 'other',
+                substage=phase, category=category,
+                exit_code=code if type(code) is int and -255 <= code <= 255 else 'unobserved',
+                elapsed_ms=round(max(0, min(120000, elapsed * 1000)), 3),
+                stdout_bytes=min(len(out), 2*1024*1024+1), stderr_bytes=min(len(err), 2*1024*1024+1))
+
+
+def adb_command(serial, values, *, run=subprocess.run, clock=time.monotonic):
+    started = clock()
+    try:
+        result = run(['adb', '-s', serial, *values], capture_output=True, timeout=25)
+    except (subprocess.TimeoutExpired, OSError) as error:
+        print(json.dumps(dict(scope='system-latin-input-only', evidence='adb-command-failed',
+            **adb_failure_summary(adb_kind(values), None, clock()-started, exception=error))), flush=True)
+        raise
+    if result.returncode:
+        print(json.dumps(dict(scope='system-latin-input-only', evidence='adb-command-failed',
+            **adb_failure_summary(adb_kind(values), result, clock()-started))), flush=True)
+        # Preserve the original gate decision; classification is diagnostic only.
+        fail('adb-permission' if b'Permission denied' in result.stderr or b'SecurityException' in result.stderr else 'adb-command')
+    if len(result.stdout) > 2 * 1024 * 1024: fail('diagnostic-size-limit')
+    return result.stdout.decode(errors='strict').strip()
+
+
 def emulator_only(serial):
     if not re.fullmatch(r'emulator-[0-9]+', serial):
         fail('explicit-emulator-required')
@@ -520,9 +582,12 @@ def require_activity_focus(window):
 def initial_context(adb):
     """Same three ordered post-tree reads, one fixed shell transport startup."""
     markers=('KHOR_IME_WINDOW_V1','KHOR_IME_STATE_V1','KHOR_IME_METHOD_V1','KHOR_IME_END_V1')
-    command=("set -eu; printf '%s\\n' '"+markers[0]+"'; dumpsys window; "
-             "printf '\\n%s\\n' '"+markers[1]+"'; run-as "+PACKAGE+" cat files/system-ime.json; "
-             "printf '\\n%s\\n' '"+markers[2]+"'; dumpsys input_method; "
+    def checked(command, phase):
+        return (command + " || { status=$?; printf '\\nKHOR_IME_FAILURE_V1:" + phase
+                + ":%s\\n' \"$status\" >&2; exit \"$status\"; }; ")
+    command=("set -eu; printf '%s\\n' '"+markers[0]+"'; " + checked('dumpsys window','window') +
+             "printf '\\n%s\\n' '"+markers[1]+"'; " + checked('run-as '+PACKAGE+' cat files/system-ime.json','state') +
+             "printf '\\n%s\\n' '"+markers[2]+"'; " + checked('dumpsys input_method','method') +
              "printf '\\n%s\\n' '"+markers[3]+"'")
     raw=adb('shell',command)
     if not isinstance(raw,str):fail('initial-context-protocol')
@@ -635,6 +700,9 @@ def check_key_connection(adb, focused, live, snapshot, keyboard, label, connecti
         except EvidenceFailure as error:
             owner_error = error
             ownership = {'verified': False, 'status': error.label}
+        except (subprocess.TimeoutExpired, OSError) as error:
+            ownership = {'verified': False, 'status': 'command-timeout' if isinstance(error, subprocess.TimeoutExpired) else 'adb-launch'}
+            raise
     finally:
         # Emit the failing current state too, not merely the preceding key's.
         # All these operations are read-only; no failed condition reaches tap.
@@ -708,7 +776,8 @@ def report_evidence(point, row, *, focus_verified=None, ownership=None):
     if type(focus_verified) is bool: report['host_focus_verified'] = focus_verified
     if isinstance(ownership, dict):
         statuses = {'unobserved', 'confirmed', 'ime-user-unconfirmed', 'ime-binding-unconfirmed',
-                    'ime-binding-ambiguous', 'ime-ownership', 'input-connection-unconfirmed', 'input-connection-changed'}
+                    'ime-binding-ambiguous', 'ime-ownership', 'input-connection-unconfirmed', 'input-connection-changed',
+                    'adb-command', 'adb-permission', 'command-timeout', 'adb-launch'}
         status = ownership.get('status')
         report['ownership'] = dict(verified=ownership.get('verified') is True and status == 'confirmed',
                                    status=status if isinstance(status, str) and status in statuses else 'unobserved')
@@ -778,10 +847,7 @@ def main():
     if not args.apk.is_file(): fail('owned-apk-missing')
     mark('emulator-identity')
     def adb(*values):
-        result = subprocess.run(['adb', '-s', args.serial, *values], capture_output=True, timeout=25)
-        if result.returncode: fail('adb-permission' if b'Permission denied' in result.stderr or b'SecurityException' in result.stderr else 'adb-command')
-        if len(result.stdout) > 2 * 1024 * 1024: fail('diagnostic-size-limit')
-        return result.stdout.decode(errors='strict').strip()
+        return adb_command(args.serial, values)
     inventory = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=10, check=True)
     devices = [line.split() for line in inventory.stdout.splitlines()[1:] if line.strip()]
     if devices != [[args.serial, 'device']] or adb('shell', 'getprop', 'ro.kernel.qemu') != '1':

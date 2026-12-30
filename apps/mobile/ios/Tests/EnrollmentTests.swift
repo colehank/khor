@@ -77,6 +77,67 @@ func runEnrollmentTests(_ list: TaskListController) async {
         picker.confirm(current.value.proposal)
         try await waitFor { picker.idle }
         guard picker.peers == [route.node], picker.catalog == nil else { throw TerminalError.staleBinding }
+        step = "configured locators are not direct mode"
+        guard DevicePicker.explicitMode(for: DeviceRoute(node: route.node, bind: "native-auto", hint: "native-auto")) == nil,
+              DevicePicker.explicitMode(for: DeviceRoute(node: route.node, bind: "relay", hint: "relay")) == nil,
+              DevicePicker.explicitMode(for: route) == (route.publicRelay == nil ? .direct : .relay)
+        else { throw TerminalError.invalidFrame }
+        step = "failed approvals cannot replace confirmed route"
+        // An intentionally invalid local address never contacts an external
+        // endpoint. Opening this real inbox must not remember an unchecked hint.
+        picker.approvals(DeviceRoute(node: route.node, bind: "invalid", hint: "invalid"))
+        try await waitFor { picker.inbox?.viewIfLoaded?.window?.isKeyWindow == true
+            && picker.inbox?.transitionCoordinator == nil && picker.inbox?.idle == true }
+        guard picker.inbox?.entry == nil, picker.inbox?.actionable == false else { throw TerminalError.invalidFrame }
+        picker.navigationController?.popViewController(animated: false)
+        try await waitFor { picker.navigationController?.topViewController === picker }
+        step = "confirmed route remains editable"
+        // The actual paired-device row must reuse only the route just confirmed
+        // in this Picker. It still opens editable fields, not an auto-connect.
+        picker.tableView(picker.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try await waitFor { picker.presentedViewController is UIAlertController
+            && picker.presentedViewController?.transitionCoordinator == nil }
+        guard let dialog = picker.presentedViewController as? UIAlertController,
+              dialog.title == "访问已配对设备", let fields = dialog.textFields,
+              fields.first?.text == route.node,
+              fields.count == (route.publicRelay == nil ? 3 : 2),
+              fields[1].isEnabled, dialog.actions.contains(where: { $0.title == "取消" })
+        else { throw TerminalError.invalidFrame }
+        if let origin = route.publicRelay {
+            guard fields[1].text == origin else { throw TerminalError.invalidFrame }
+        } else {
+            guard fields[1].text == route.bind, fields[2].text == route.hint,
+                  fields[2].isEnabled else { throw TerminalError.invalidFrame }
+        }
+        guard dialog.actions.contains(where: { $0.title == "更换连接方式" }) else { throw TerminalError.invalidFrame }
+        dialog.dismiss(animated: false)
+        guard picker.catalog == nil else { throw TerminalError.invalidFrame }
+        step = "explicit mode never falls back"
+        // Invoke the production mode chooser's selected-mode action. No new
+        // request is submitted by opening or cancelling these editable fields.
+        picker.editConnection(route.node, mode: route.publicRelay == nil ? .relay : .direct)
+        try await waitFor { picker.presentedViewController is UIAlertController
+            && picker.presentedViewController?.transitionCoordinator == nil }
+        guard let changed = picker.presentedViewController as? UIAlertController,
+              changed.title == "访问已配对设备", let changedFields = changed.textFields,
+              changedFields.dropFirst().allSatisfy({ ($0.text ?? "").isEmpty }) else { throw TerminalError.invalidFrame }
+        changed.dismiss(animated: false)
+        picker.tableView(picker.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try await waitFor { picker.presentedViewController is UIAlertController
+            && picker.presentedViewController?.transitionCoordinator == nil }
+        guard let noFallback = picker.presentedViewController as? UIAlertController,
+              noFallback.title == "选择连接方式", picker.catalog == nil else { throw TerminalError.invalidFrame }
+        noFallback.dismiss(animated: false)
+        step = "configured success is not an explicit default"
+        picker.inspect(route, mode: .configured)
+        try await waitFor { picker.idle }
+        guard picker.catalog?.resources.isEmpty == true else { throw TerminalError.invalidFrame }
+        picker.tableView(picker.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try await waitFor { picker.presentedViewController is UIAlertController
+            && picker.presentedViewController?.transitionCoordinator == nil }
+        guard let configured = picker.presentedViewController as? UIAlertController,
+              configured.title == "选择连接方式" else { throw TerminalError.invalidFrame }
+        configured.dismiss(animated: false)
         step = "pairing without grants"
         picker.inspect(route)
         try await waitFor { picker.idle }
@@ -188,6 +249,13 @@ func runEnrollmentTests(_ list: TaskListController) async {
         step = "revisit identity"
         guard let next = list.picker, next.actorID == actor, next.peers == [route.node]
         else { throw TerminalError.staleBinding }
+        step = "fresh picker has no stale route"
+        next.tableView(next.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try await waitFor { next.presentedViewController is UIAlertController
+            && next.presentedViewController?.transitionCoordinator == nil }
+        guard let fresh = next.presentedViewController as? UIAlertController,
+              fresh.title == "选择连接方式" else { throw TerminalError.invalidFrame }
+        fresh.dismiss(animated: false)
         step = "revisit inspect"
         next.inspect(route)
         try await waitFor { next.idle }

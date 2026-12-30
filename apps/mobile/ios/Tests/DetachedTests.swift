@@ -53,6 +53,14 @@ func runDetachedTests(_ list: TaskListController) async {
             try await waitUntil { list.idle }
             guard list.entries.isEmpty, !FileManager.default.fileExists(atPath: acceptance.path)
             else { throw TerminalError.staleBinding }
+            #if KHOR_ARTIFACT_REFUSAL_TEST
+            // A separate native-created no-Run Task must survive refusal of
+            // the original artifact page. It starts no second HTTP operation.
+            list.create("Unrelated synthetic task")
+            try await waitUntil { list.idle }
+            guard list.current?.entry.reference != nil, list.entries.count == 1
+            else { throw TerminalError.staleBinding }
+            #endif
             list.create("Check the isolated service")
             try await waitUntil { list.idle }
             step = "bound"
@@ -92,7 +100,7 @@ func runDetachedTests(_ list: TaskListController) async {
             guard list.idle, list.terminal == nil, list.current == updated else { throw TerminalError.staleBinding }
             try JSONEncoder().encode(Acceptance(task: original.task, binding: original, attempt: attempt,
                                                 run: receipt.id)).write(to: acceptance, options: .atomic)
-        case "lookup", "lookup-interrupted", "creator", "creator-status", "creator-withdrawn":
+        case "lookup", "lookup-interrupted", "creator", "creator-status", "creator-withdrawn", "artifact-refusal":
             let interrupted = pin.phase == "lookup-interrupted"
             step = "recover"
             let prior = try JSONDecoder().decode(Acceptance.self, from: Data(contentsOf: acceptance))
@@ -111,9 +119,18 @@ func runDetachedTests(_ list: TaskListController) async {
             step = "local receipt journal"
             picker.loadDeliveries()
             try await waitUntil { picker.idle }
-            guard picker.deliveries?.count == 1, let entry = picker.deliveries?.first,
-                  picker.delivery == nil, entry.attempt == prior.attempt, entry.reference == prior.task
+            let entry: TaskEntry
+            #if KHOR_ARTIFACT_REFUSAL_TEST
+            guard picker.deliveries?.count == 2,
+                  let selected = picker.deliveries?.first(where: { $0.reference == prior.task }),
+                  picker.delivery == nil, selected.attempt == prior.attempt else { throw TerminalError.staleBinding }
+            entry = selected
+            #else
+            guard picker.deliveries?.count == 1, let selected = picker.deliveries?.first,
+                  picker.delivery == nil, selected.attempt == prior.attempt, selected.reference == prior.task
             else { throw TerminalError.staleBinding }
+            entry = selected
+            #endif
             step = "live receipt"
             picker.checkDelivery(entry)
             try await waitUntil { picker.idle }
@@ -148,6 +165,13 @@ func runDetachedTests(_ list: TaskListController) async {
                 if pin.phase.hasPrefix("creator") {
                     try await runCreatorContinuation(page, phase: pin.phase, target: pin.creator_target,
                         current: current, docs: docs)
+                    break
+                }
+                #endif
+                #if KHOR_ARTIFACT_REFUSAL_TEST
+                if pin.phase == "artifact-refusal" {
+                    step = "artifact refusal"
+                    try await runArtifactRefusal(page, selection: pin.selection, original: current, docs: docs)
                     break
                 }
                 #endif

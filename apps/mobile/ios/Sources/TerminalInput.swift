@@ -24,7 +24,8 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func reset(for fresh: TerminalBinding?) {
+    func reset(for fresh: TerminalBinding?, preservingTerminalMode: Bool = false) {
+        let retainedPaste = preservingTerminalMode && fresh != nil && binding == fresh && bracketedPaste
         binding = nil
         resetting = true
         resignFirstResponder()
@@ -32,7 +33,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         text = ""
         undoManager?.removeAllActions(withTarget: self)
         isEditable = fresh != nil
-        bracketedPaste = false
+        bracketedPaste = retainedPaste
         binding = fresh
         resetting = false
     }

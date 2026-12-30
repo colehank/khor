@@ -45,7 +45,7 @@ def finish_sessions(lab):
 
 
 @contextmanager
-def devices(binary, parent, app_store=None, tasks=False, payload=None):
+def devices(binary, parent, app_store=None, tasks=False, payload=None, observe_gateway=None):
     """Provision only disposable test identities. Refuse to reuse an existing store."""
     with tempfile.TemporaryDirectory(prefix="m-", dir=parent) as name:
         root = Path(name)
@@ -78,6 +78,8 @@ def devices(binary, parent, app_store=None, tasks=False, payload=None):
             if tasks:
                 run(gateway, "init", b)
             service, hint = serve(gateway, b, root, runtime=lab.root)
+            if observe_gateway is not None:
+                observe_gateway(service)
             run(peer, "grant-resource", b, "file", "document", aid, 60000)
             entries = run(route, "catalog", a, BIND, bid, hint)["entries"]
             generation = next(e["generation"] for e in entries if e["resource"] == "document")
@@ -97,6 +99,8 @@ def devices(binary, parent, app_store=None, tasks=False, payload=None):
                 service.terminate()
                 service.wait(timeout=10)
                 service, address = serve(gateway, b, root, bind=hint, runtime=lab.root)
+                if observe_gateway is not None:
+                    observe_gateway(service)
                 assert address == hint
 
             parts = (dict(version=1, store=str(a), network=False, selection=selection),

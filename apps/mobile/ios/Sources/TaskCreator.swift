@@ -144,6 +144,18 @@ final class TaskArtifacts: UITableViewController {
             tableView.reloadData()
         }
     }
+    // A failed exchange is not evidence of withdrawal. Only an explicit
+    // refusal or a retired local scope invalidates this page's protected data.
+    static func invalidatesArtifacts(_ error: Error) -> Bool {
+        switch error {
+        case TerminalError.staleBinding: return true
+        case TerminalError.rejected(let code):
+            return code == KHOR_TRANSPORT_REJECTED || code == KHOR_TRANSPORT_STALE
+                || code == KHOR_TRANSPORT_REVOKED || code == KHOR_TRANSPORT_STALE_TASK
+        default: return false
+        }
+    }
+
     private func perform(_ action: @escaping @MainActor (TaskArtifacts, UInt64) async throws -> Void) {
         guard active, idle else { return }
         let key = UUID()
@@ -161,7 +173,18 @@ final class TaskArtifacts: UITableViewController {
             } catch {
                 guard self.token == key, !Task.isCancelled else { return }
                 self.observedEpoch = nil
-                self.message = "暂时无法确认原成果或权限，请刷新核实。已有任务和会话保持不变。"
+                if epoch != khor_transport_task_epoch() || Self.invalidatesArtifacts(error) {
+                    self.artifacts = []
+                    self.pending = nil
+                    self.result = nil
+                    self.presentedViewController?.dismiss(animated: false)
+                    #if KHOR_CREATOR_TEST && KHOR_DETACHED_TEST && targetEnvironment(simulator)
+                    self.acceptanceConfirmation = nil
+                    #endif
+                    self.message = "原成果已不可用或权限已失效，已移除本页内容。请刷新重新核实。"
+                } else {
+                    self.message = "暂时无法确认原成果或权限，请刷新核实。已有任务和会话保持不变。"
+                }
             }
             guard self.token == key else { return }
             self.job = nil

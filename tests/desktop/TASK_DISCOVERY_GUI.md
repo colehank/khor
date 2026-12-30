@@ -172,3 +172,13 @@ confirmed empty page and an explicit progress refusal, alongside no Run or
 preview. No bool guard, deadline or negative control is removed. New model
 controls cover both response orders, sole-row/local-empty distinction,
 unrelated authorized rows, stale in-flight replies and global authority loss.
+
+
+### Additive native iOS coordinator
+
+[IOS_DISCOVERY.md](../mobile/IOS_DISCOVERY.md) now provides a separate native
+creator coordinator reusing this exact desktop client and its original proof,
+refusal, withdrawal and re-pair assertions. The original CLI-creator fixture
+above remains unchanged. The new entry has its own actual-run/cleanup gates;
+its Simulator and operator-attested physical-phone scopes are explicit and
+never inferred from the synthetic results documented here.

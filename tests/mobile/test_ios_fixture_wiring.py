@@ -43,6 +43,18 @@ class IosFixtureWiring(unittest.TestCase):
             self.assertEqual(ttl[4], {'apps/mobile/ios/Tests/FileTtlTests.swift'})
             self.assertNotEqual(ttl[1], handoff[1])
 
+    def test_artifact_refusal_is_separate_and_does_not_enable_other_apps(self):
+        for mode in ('artifact-refusal-test','artifact-refusal-fixture'):
+            sdk,path,features,definitions,files=wiring(mode)
+            self.assertEqual((sdk,features),('iphonesimulator','native'))
+            self.assertEqual(path,'/synthetic-khor-target/khor-ios/artifact-refusal-fixture/KhorTerminal.app')
+            self.assertEqual(definitions,{'KHOR_DETACHED_TEST','KHOR_ARTIFACT_REFUSAL_TEST'})
+            self.assertEqual(files,{'apps/mobile/ios/Tests/DetachedTests.swift','apps/mobile/ios/Tests/ArtifactRefusalTests.swift'})
+        for mode in ('detached-fixture','creator-fixture','device','device-qa','simulator'):
+            _,_,_,definitions,files=wiring(mode)
+            self.assertNotIn('KHOR_ARTIFACT_REFUSAL_TEST',definitions)
+            self.assertNotIn('apps/mobile/ios/Tests/ArtifactRefusalTests.swift',files)
+
     def test_original_task_gate_keeps_its_original_dispatch(self):
         for mode in ('task-test', 'task-fixture'):
             sdk, _, features, definitions, files = wiring(mode)
