@@ -4,7 +4,7 @@ use super::*;
 use std::sync::{Arc, atomic::Ordering};
 
 struct Owner {
-    view: Option<(View, Instant)>,
+    view: Option<(View, ViewLease)>,
     writer: Option<(usize, String)>,
 }
 impl Owner {
@@ -32,8 +32,8 @@ impl Owner {
             .iter()
             .filter(|(view, _)| view.same_scope(key))
             .max_by_key(|(view, _)| view.write)
-            .map(|(view, until)| (view.clone(), *until));
-        if view.as_ref().is_some_and(|(_, until)| now >= *until) {
+            .map(|(view, lease)| (view.clone(), *lease));
+        if view.as_ref().is_some_and(|(_, lease)| now >= lease.until) {
             return error("read view expired");
         }
         let writer = Self::writer(registry, key, now);
@@ -65,13 +65,15 @@ impl Owner {
         if current.writer != self.writer {
             return error("read writer changed");
         }
-        if let Some((view, until)) = &self.view
-            && (now >= *until
+        if let Some((view, lease)) = &self.view
+            && (now >= lease.until
                 || registry
                     .connections
                     .get(&connection)
                     .and_then(|tracked| tracked.views.get(view))
-                    .is_none_or(|until| now >= *until))
+                    .is_none_or(|current| {
+                        now >= current.until || current.instance != lease.instance
+                    }))
         {
             return error("read view ended");
         }
@@ -181,4 +183,18 @@ impl PeerHost {
         })
         .await?
     }
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn check_original_owner_for_test(
+    registry: &mut Registry,
+    connection: usize,
+    key: &View,
+    captured: Instant,
+    observed: Instant,
+    change: impl FnOnce(&mut Registry),
+) -> Result<()> {
+    let owner = Owner::capture(registry, connection, key, captured)?;
+    change(registry);
+    owner.validate(registry, connection, key, observed)
 }
