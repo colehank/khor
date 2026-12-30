@@ -700,7 +700,24 @@ mod tests {
                 .unwrap()
                 .success()
         );
+        // A real ordinary xattr masks ls's ACL '+' marker with '@'.
+        // Both the ACL and the exact xattr value must survive a refused save.
+        assert!(
+            Command::new("/usr/bin/xattr")
+                .args(["-w", "org.khor.synthetic", "preserve-me"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
         let outcome = workspace.save(&request);
+        let attributes = Command::new("/usr/bin/xattr")
+            .args(["-p", "org.khor.synthetic"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(attributes.status.success());
+        assert_eq!(attributes.stdout, b"preserve-me\n");
         assert!(
             Command::new("/bin/chmod")
                 .arg("-N")

@@ -291,6 +291,37 @@ async fn main() -> Result<()> {
             host.publish_resource(&args[2], &args[3], Path::new(&args[4]))?;
             print_json(json!({"published":true}))
         }
+        "workspace-discovery" if args.len() == 5 => {
+            let enabled = match args[4].as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return Err("workspace-discovery requires on or off".into()),
+            };
+            let batch = host.set_workspace_discovery(&args[2], args[3].parse()?, enabled)?;
+            print_json(json!({"enabled":enabled,"batch":batch}))
+        }
+        "workspace-list" if args.len() == 8 => {
+            let peer: DeviceId = args[3].parse()?;
+            let endpoint = host.bind_address(args[2].parse()?).await?;
+            let result = async {
+                let connection = host
+                    .routing_connect_address(&endpoint, peer, args[4].parse()?)
+                    .await?;
+                let target = khor_host::peer::routing::WorkspaceList {
+                    version: 1,
+                    node: peer.to_string(),
+                    workspace: args[5].clone(),
+                    generation: args[6].clone(),
+                    batch: args[7].clone(),
+                };
+                let reply = connection.workspace_list(target).await;
+                connection.close();
+                print_json(serde_json::to_value(reply?)?)
+            }
+            .await;
+            endpoint.close().await;
+            result
+        }
         "grant-resource" if args.len() == 6 => {
             host.grant_resource(&args[2], &args[3], args[4].parse()?, args[5].parse()?)?;
             print_json(json!({"granted":true}))

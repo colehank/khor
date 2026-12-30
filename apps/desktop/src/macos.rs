@@ -73,6 +73,8 @@ struct Desktop {
     editor_settings: Option<khor_desktop::editor_client::Settings>,
     #[cfg(feature = "editor")]
     editor_task: Option<(u64, khor_desktop::editor_client::Editor)>,
+    #[cfg(feature = "editor")]
+    workspace_picker: Option<editing::WorkspacePicker>,
     #[cfg(feature = "browser")]
     browser_settings: crate::browser_window::Settings,
     #[cfg(feature = "browser")]
@@ -217,6 +219,8 @@ impl Desktop {
             editor_settings: options.editor,
             #[cfg(feature = "editor")]
             editor_task: None,
+            #[cfg(feature = "editor")]
+            workspace_picker: None,
             #[cfg(feature = "browser")]
             browser_settings: options.browser,
             #[cfg(feature = "browser")]
@@ -302,7 +306,9 @@ impl Desktop {
                                         }
                                         this.command_serial = serial;
                                         cx.notify();
-                                    } else if this.creation_qa(&command, window, cx) {
+                                    } else if this.workspace_qa(&command, window, cx)
+                                        || this.creation_qa(&command, window, cx)
+                                    {
                                         this.command_serial = serial;
                                         cx.notify();
                                     } else if command
@@ -829,9 +835,20 @@ impl Desktop {
         })
         .detach();
     }
+    #[cfg(all(feature = "qa", not(feature = "editor")))]
+    fn workspace_qa(
+        &mut self,
+        _: &serde_json::Value,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
     #[cfg(feature = "qa")]
     fn publish_report(&mut self, window: &Window, cx: &App) {
         let session_status = self.session_attention().map(|attention| attention.short());
+        #[cfg(feature = "editor")]
+        let workspace_snapshot = self.workspace_qa_snapshot();
         if let Some(report) = self.report.as_mut() {
             let viewport = window.viewport_size();
             let active = self
@@ -864,6 +881,12 @@ impl Desktop {
                     .as_ref()
                     .map(|p| p.read(cx).qa_snapshot())
                     .unwrap_or(serde_json::Value::Null);
+                snapshot
+            };
+            #[cfg(feature = "editor")]
+            let snapshot = {
+                let mut snapshot = snapshot;
+                snapshot["workspace"] = workspace_snapshot;
                 snapshot
             };
             report.publish(snapshot);
@@ -1420,6 +1443,12 @@ impl Render for Desktop {
                                 .text_color(colors.muted)
                                 .child("任务"),
                         )
+                    })
+                    .children({
+                        #[cfg(feature = "editor")]
+                        { self.workspace_picker_view(colors, cx) }
+                        #[cfg(not(feature = "editor"))]
+                        { None::<gpui::AnyElement> }
                     })
                     .child(list)
                     .child(

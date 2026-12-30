@@ -1,6 +1,8 @@
 //! Explicit execution on the authenticated device. HTTP is carried by native QUIC.
+pub(crate) mod discovery;
 use super::*;
 use bytes::Bytes;
+pub use discovery::{WorkspaceEntry, WorkspaceList, WorkspaceListing};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, StatusCode, body::Incoming, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -199,6 +201,14 @@ impl PeerHost {
                 .routing_blocking(move || host.execution_routes(peer))
                 .await?;
             return Ok(response(StatusCode::OK, serde_json::to_vec(&routes)?));
+        }
+        if path == "/zed/workspace/list" {
+            let request: WorkspaceList = serde_json::from_slice(&bytes)?;
+            let host = self.clone();
+            let reply = self
+                .routing_blocking(move || host.workspace_list(peer, request))
+                .await?;
+            return Ok(response(StatusCode::OK, serde_json::to_vec(&reply)?));
         }
         if path == "/zed/workspace/open"
             || path == "/zed/workspace/save"

@@ -113,25 +113,55 @@ fn same_attributes(a: &File, b: &File) -> Result<bool> {
 // when the OS can confirm neither file has supplemental ACL entries.
 #[cfg(target_os = "macos")]
 fn no_acl(path: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    if path.as_os_str().as_bytes().iter().any(u8::is_ascii_control) {
+        return Err(GitError::InvalidPath);
+    }
     let output = std::process::Command::new("/bin/ls")
         .env_clear()
         .env("LC_ALL", "C")
         .arg("-ldne")
         .arg(path)
         .output()?;
-    let mode = output
-        .stdout
-        .split(|byte| byte.is_ascii_whitespace())
-        .next()
-        .unwrap_or_default();
-    if !output.status.success()
-        || mode.len() != 10
-        || !matches!(mode.first(), Some(b'-' | b'd'))
-        || output.stdout.iter().filter(|byte| **byte == b'\n').count() != 1
-    {
+    if !plain_acl_query(output.status.success(), &output.stdout, &output.stderr) {
+        #[cfg(test)]
+        eprintln!("publication-check: refused-acl-query");
         return Err(GitError::InvalidPath);
     }
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn plain_acl_query(success: bool, stdout: &[u8], stderr: &[u8]) -> bool {
+    success && stderr.is_empty() && plain_acl_listing(stdout)
+}
+
+// `@` is the ordinary xattr marker, not an ACL decision. On Darwin it
+// also masks `+` when both exist; -e still emits ACE lines in that case.
+// Admit only one complete record. The existing descriptor-based xattr
+// comparison separately requires exact name/value equality before publication.
+#[cfg(any(target_os = "macos", test))]
+fn plain_acl_listing(bytes: &[u8]) -> bool {
+    if !bytes.ends_with(b"\n") || bytes.iter().filter(|byte| **byte == b'\n').count() != 1 {
+        return false;
+    }
+    let mode = bytes
+        .split(|byte| byte.is_ascii_whitespace())
+        .next()
+        .unwrap_or_default();
+    if mode.len() != 10 && !(mode.len() == 11 && mode[10] == b'@') {
+        return false;
+    }
+    matches!(mode[0], b'-' | b'd')
+        && mode[1..10].iter().enumerate().all(|(index, byte)| {
+            let allowed: &[u8] = match index {
+                0 | 3 | 6 => b"r-",
+                1 | 4 | 7 => b"w-",
+                2 | 5 => b"xsS-",
+                _ => b"xtT-",
+            };
+            allowed.contains(byte)
+        })
 }
 
 // A sibling private directory keeps the final file mode invisible to
@@ -164,6 +194,8 @@ impl<'a> PrivateArea<'a> {
             name,
         };
         if !area.attached()? || area.dir.metadata()?.uid() != original.uid() {
+            #[cfg(test)]
+            eprintln!("publication-check: staging-area-identity-or-owner");
             return Err(GitError::InvalidPath);
         }
         Ok(area)
@@ -227,14 +259,24 @@ impl<'a> Staged<'a> {
         stage.file.try_lock().map_err(|_| GitError::StaleRevision)?;
         let owner = stage.file.metadata()?;
         if (meta.uid(), meta.gid()) != (owner.uid(), owner.gid()) || meta.mode() & 0o7200 != 0o200 {
+            #[cfg(test)]
+            eprintln!(
+                "publication-check: owner_match={} mode_allowed={}",
+                (meta.uid(), meta.gid()) == (owner.uid(), owner.gid()),
+                meta.mode() & 0o7200 == 0o200
+            );
             return Err(GitError::InvalidPath);
         }
         stage.file.set_permissions(meta.permissions())?;
         if stage.file.metadata()?.mode() != meta.mode() {
+            #[cfg(test)]
+            eprintln!("publication-check: mode-preservation");
             return Err(GitError::InvalidPath);
         }
         #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
         if !same_attributes(old, &stage.file)? {
+            #[cfg(test)]
+            eprintln!("publication-check: extended-attributes-differ");
             return Err(GitError::InvalidPath);
         }
         #[cfg(target_os = "macos")]
@@ -315,6 +357,78 @@ pub(super) fn save(
 mod tests {
     use super::*;
     use std::fs;
+    #[test]
+    fn acl_query_rejects_entries_even_when_xattrs_mask_the_acl_marker() {
+        let plain = b"-rw-------@ 1 1 1 4 Jan 1 00:00 file\n";
+        assert!(!plain_acl_query(false, plain, b""));
+        assert!(!plain_acl_query(true, plain, b"diagnostic"));
+        assert!(!plain_acl_query(true, b"ls: unavailable\n", b""));
+        assert!(plain_acl_listing(b"-rw------- 1 1 1 4 Jan 1 00:00 file\n"));
+        assert!(plain_acl_listing(b"-rw-------@ 1 1 1 4 Jan 1 00:00 file\n"));
+        assert!(plain_acl_listing(b"drwx------@ 1 1 1 4 Jan 1 00:00 dir\n"));
+        for output in [
+            &b"-rw-------+ 1 1 1 4 Jan 1 00:00 file\n"[..],
+            &b"-rw-------@ 1 1 1 4 Jan 1 00:00 file\n 0: group:everyone allow read\n"[..],
+            &b"-rw------- 1 1 1 4 Jan 1 00:00 file\nextra\n"[..],
+            &b"-rw-------@ 1 1 1 4 Jan 1 00:00 file"[..],
+            &b"-rw-------@@ 1 1 1 4 Jan 1 00:00 file\n"[..],
+            &b"-zz-------@ 1 1 1 4 Jan 1 00:00 file\n"[..],
+        ] {
+            assert!(!plain_acl_listing(output));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn real_mac_acl_with_and_without_explicit_xattrs_is_never_admitted() {
+        use std::process::Command;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("fixture");
+        fs::write(&path, "synthetic-base").unwrap();
+        assert!(no_acl(&path).is_ok());
+        assert!(
+            Command::new("/bin/chmod")
+                .args(["+a", "everyone allow read"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(no_acl(&path).is_err());
+        assert!(
+            Command::new("/usr/bin/xattr")
+                .args(["-w", "org.khor.synthetic", "preserve-me"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(no_acl(&path).is_err());
+        let original = File::open(&path).unwrap();
+        let bytes = |file: &File| {
+            let mut value = vec![0; 128];
+            let size =
+                rustix::fs::fgetxattr(file, "org.khor.synthetic", value.as_mut_slice()).unwrap();
+            value.truncate(size);
+            value
+        };
+        assert_eq!(bytes(&original), b"preserve-me");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "synthetic-base");
+        assert!(
+            Command::new("/bin/chmod")
+                .arg("-N")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(no_acl(&path).is_ok());
+        assert_eq!(bytes(&original), b"preserve-me");
+        let newline = temp.path().join("line\nbreak");
+        fs::write(&newline, "synthetic").unwrap();
+        assert!(no_acl(&newline).is_err());
+    }
+
     #[test]
     fn uncertain_rename_cleanup_never_deletes_the_delivered_version_or_a_replacement() {
         let root = tempfile::tempdir().unwrap();
