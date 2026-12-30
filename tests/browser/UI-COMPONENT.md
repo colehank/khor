@@ -139,3 +139,36 @@ three local cases retain their original loopback URL and do not enter the borrow
 origin parser. No DNS or page request occurs: loading terminates the probe before
 WKWebView.load. Run test_component_origin.py as a static wiring guard; it is not
 a substitute for the native origin_policy and component probes.
+
+## Opt-in partial first document
+
+`retry_view.py --partial-viewport` reuses the same native retry probe, synthetic
+origin, private loopback HTTP/proxy pair and original global30s child ceiling.
+It cannot be combined with --native-proof; run pixel-proof separately. The first
+**single GET** writes headers and a tall fixed HTML prefix (original-page plus
+an inert bounded comment), then holds the final closing tags. Public owning
+WKWebView DOM reads, under one fixed2s test-only readiness ceiling, require that
+this original view is still loading and its synthetic prefix has a scrollable
+body. No load/retry is issued by that observation. Missing prerequisites fail.
+
+Only while that same suffix remains withheld, the existing retention command
+sets/measures nonzero scrollY, calls transportLost once, and requires the same
+mounted view, original DOM and unchanged scrollY. Its separate fixed-schema stage
+includes loading_before_stop=true. The harness then releases the owned handler
+for cleanup and performs the existing **explicit** refresh/stall/retry controls.
+The final original GET/refresh/POST counts are unchanged; it cannot certify
+retention using a repeated first request or a fully received document.
+
+```sh
+python3 -BS tests/browser/build_probe.py --root "$RETRY_BUILD" --entry retry
+python3 -BS tests/browser/retry_view.py --binary "$RETRY_PROBE" --root "$RETRY_LAB" --partial-viewport
+```
+
+Use fresh owned0700 build/lab directories as above. This proves a partial-DOM UI
+component lifecycle only: no actual packet-loss recovery, permission renewal,
+QUIC/Relay, retained original transport, physical scroll, pixels, system device or
+whole GPUI app claim. The app-owned DOM read exposes no arbitrary page text in
+reports. No product code, network implementation or production deadline changes.
+Python controls reject unheld/completed/replayed setup, false loading, changed
+position, replaced view, missing fields and unreviewed fields. Actual WebKit
+behavior still requires independent native execution; MacLab did not run it.

@@ -38,10 +38,23 @@ def confirm_viewport(row):
     assert row['before_y']==row['after_y'], 'viewport_position_changed'
 
 
-def verify(binary, root, native_proof=False, viewport=False):
+def confirm_partial_setup(prefix_sent, suffix_released, gets):
+    assert prefix_sent is True and suffix_released is False and type(gets) is int and gets==1, 'partial_setup_not_held'
+
+
+def confirm_partial_viewport(row):
+    assert set(row)=={'stage','same_view','mounted','before_y','after_y','loading_before_stop'}, 'partial_fields'
+    assert row['stage']=='retained_partial_position' and row['loading_before_stop'] is True, 'partial_not_loading'
+    confirm_viewport(dict((k,v) for k,v in dict(row,stage='retained_position').items() if k!='loading_before_stop'))
+
+
+def verify(binary, root, native_proof=False, viewport=False, partial_viewport=False):
     assert sys.platform == 'darwin'
+    assert not (partial_viewport and native_proof), 'separate_component_runs_required'
+    viewport = viewport or partial_viewport
     info = root.lstat()
     assert root.is_dir() and not root.is_symlink() and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
+    prefix_sent = threading.Event(); suffix_release = threading.Event(); partial_finished = threading.Event()
     stalled = threading.Event(); release = threading.Event(); old_finished = threading.Event()
     class Target(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -64,14 +77,23 @@ def verify(binary, root, native_proof=False, viewport=False):
                 # observe a peer close in between and must not certify release.
                 headers = b'HTTP/1.0 200 OK\r\nContent-Type: ' + (b'text/html' if viewport and number==1 else b'text/plain') + b'\r\n'
                 if number == 1: headers += b'Set-Cookie: qa_session=preserved; Path=/\r\n'
-                packet = headers + b'Content-Length: ' + str(len(body)).encode('ascii') + b'\r\n\r\n' + body
+                tail = b''
+                if partial_viewport and number==1:
+                    body=b'<html><body style="min-height:2000px">original-page<!--'+b'x'*8192+b'-->'
+                    tail=b'</body></html>'
+                packet = headers + b'Content-Length: ' + str(len(body)+len(tail)).encode('ascii') + b'\r\n\r\n' + body
                 written = self.wfile.write(packet)
                 assert written == len(packet), 'synthetic_response_short_write'
                 self.wfile.flush()
+                if partial_viewport and number==1:
+                    prefix_sent.set()
+                    assert suffix_release.wait(20), 'partial_suffix_release_deadline'
+                    self.wfile.write(tail); self.wfile.flush()
                 if number == 2: self.server.old_response_sent = True
             except (BrokenPipeError, ConnectionResetError):
-                self.server.invalid_request |= number != 2
+                self.server.invalid_request |= number != 2 and not (partial_viewport and number==1)
             finally:
+                if partial_viewport and number==1:partial_finished.set()
                 if number == 2: old_finished.set()
         def do_POST(self):
             with self.server.guard: self.server.posts += 1
@@ -92,7 +114,7 @@ def verify(binary, root, native_proof=False, viewport=False):
         threading.Thread(target=p.serve_forever, daemon=True).start(); proxies.append(p)
         return dict(address=f'127.0.0.1:{p.server_address[1]}', authority=f'borrowed.test:{target.server_port}', username=user, password=password)
     rules = root/'rules'; rules.mkdir(mode=0o700)
-    configuration = dict(url=f'http://borrowed.test:{target.server_port}/page', proxy=proxy(), replacement=proxy(), rules=str(rules))
+    configuration = dict(url=f'http://borrowed.test:{target.server_port}/page', proxy=proxy(), replacement=proxy(), rules=str(rules),partialViewport=partial_viewport)
     child = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
     stages = []
     def stage(wanted):
@@ -101,16 +123,21 @@ def verify(binary, root, native_proof=False, viewport=False):
             assert selector.select(12), f'native stage deadline: {wanted}'
         value = json.loads(child.stdout.readline())
         if wanted=='retained_position':confirm_viewport(value)
+        elif wanted=='retained_partial_position':confirm_partial_viewport(value)
         else:assert value==dict(stage=wanted), value
         stages.append(wanted)
         return value
     def command(value): child.stdin.write(value+'\n'); child.stdin.flush()
     try:
         child.stdin.write(json.dumps(configuration)+'\n'); child.stdin.flush()
-        stage('original_loaded')
+        stage('original_partial_ready' if partial_viewport else 'original_loaded')
+        if partial_viewport:confirm_partial_setup(prefix_sent.is_set(), suffix_release.is_set(), target.gets)
         if viewport:
             assert target.gets==1 and target.refreshes==0
-            command('retain-position'); stage('retained_position')
+            command('retain-position'); stage('retained_partial_position' if partial_viewport else 'retained_position')
+            if partial_viewport:
+                assert not suffix_release.is_set(), 'suffix_released_before_retention'
+                suffix_release.set(); assert partial_finished.wait(3), 'partial_handler_cleanup_deadline'
             assert target.gets==1 and target.refreshes==0 and target.posts==0, 'retention_replayed_request'
         command('refresh'); stage('refreshed')
         command('stall'); stage('retained_stall')
@@ -135,8 +162,9 @@ def verify(binary, root, native_proof=False, viewport=False):
         assert target.refreshes == 1 and target.cookie_preserved
         assert target.gets == 3 and target.posts == 0 and not target.invalid_request and all(p.authorized > 0 for p in proxies)
         assert all(set(p.methods) <= {'CONNECT'} for p in proxies)
-        return dict(passed=True, retained_viewport='same_view_scroll_y' if viewport else None, native_component_only=True, gpui_full_window_verified=False, native_pixels='two_same_view_snapshots' if native_proof else None, late_response_sent=target.old_response_sent, stages=stages, target_gets=target.gets+target.refreshes, ordinary_refresh_cookie_preserved=True, proxy_count=2, no_post=True)
+        return dict(passed=True, retained_viewport='same_view_scroll_y' if viewport else None, partial_document=partial_viewport, native_component_only=True, gpui_full_window_verified=False, native_pixels='two_same_view_snapshots' if native_proof else None, late_response_sent=target.old_response_sent, stages=stages, target_gets=target.gets+target.refreshes, ordinary_refresh_cookie_preserved=True, proxy_count=2, no_post=True)
     finally:
+        suffix_release.set()
         release.set()
         if child.poll() is None: child.kill(); child.wait(timeout=5)
         child.stdin.close(); child.stdout.close()
@@ -148,4 +176,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('--binary', type=Path, required=True); parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--native-proof',action='store_true')
     parser.add_argument('--viewport',action='store_true')
-    args = parser.parse_args(); print(json.dumps(verify(args.binary, args.root, args.native_proof, args.viewport)))
+    parser.add_argument('--partial-viewport',action='store_true')
+    args = parser.parse_args(); print(json.dumps(verify(args.binary, args.root, args.native_proof, args.viewport, args.partial_viewport)))
