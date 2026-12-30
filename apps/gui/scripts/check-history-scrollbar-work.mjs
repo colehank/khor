@@ -18,16 +18,22 @@ const sample=(view,latest,entries)=>{reads++;return {...view.sample,tail:latest&
 const frame=Function('requestAnimationFrame','cancelAnimationFrame','historyViewport','setTimeout','clearTimeout',frameSource+';return historyViewportFrame;')(raf,cancel,sample,defer,id=>tasks.delete(id));
 const observers=[];
 class Observer {constructor(fn){this.fn=fn;observers.push(this);subscriptions++;}observe(){}unobserve(){}disconnect(){disconnects++;}}
-const pane={scrollTop:60,tail:false,firstElementChild:{},sample:{from:20,to:40},listeners:new Set(),
+const primary={}, mounts=[];
+class MountObserver {
+ constructor(fn){this.fn=fn;mounts.push(this);}
+ observe(node,options){assert.equal(node,primary);assert.deepEqual(options,{childList:true});}
+ disconnect(){this.disconnected=true;}
+}
+const pane={querySelector:selector=>selector==='[data-history-body] > [data-virtual-list]'?primary:null,scrollTop:60,tail:false,firstElementChild:{},sample:{from:20,to:40},listeners:new Set(),
  addEventListener(type,fn){if(type==='scroll')this.listeners.add(fn);},removeEventListener(type,fn){this.listeners.delete(fn);}};
 const rail={clientHeight:200};
 let hooks=[],index=0,effects=[];
 const useRef=value=>hooks[index++]??=( {current:value} );
 const useState=value=>{const i=index++;if(!hooks[i])hooks[i]={value};return[hooks[i].value,next=>{hooks[i].value=typeof next==='function'?next(hooks[i].value):next;}];};
 const useLayoutEffect=(fn,deps)=>{const i=index++,old=hooks[i];if(!old||!deps||deps.some((value,j)=>!Object.is(value,old.deps?.[j]))){effects.push(()=>{old?.cleanup?.();hooks[i]={deps,cleanup:fn()};});}};
-const renderBody=Function('useRef','useState','useLayoutEffect','historyViewport','historyViewportFrame','ResizeObserver','getComputedStyle','clamp','scroller','history','entries','total',body+';return {track,thumb,bar};');
+const renderBody=Function('useRef','useState','useLayoutEffect','historyViewport','historyViewportFrame','ResizeObserver','MutationObserver','getComputedStyle','clamp','scroller','history','entries','total',body+';return {track,thumb,bar};');
 let props={scroller:{current:pane},history:{latest:false,older:'cursor-a',pages:[]},entries:['entry-a'],total:100};
-const render=(commit=true)=>{index=0;const result=renderBody(useRef,useState,useLayoutEffect,sample,frame,Observer,()=>{styles++;return{minHeight:'10'};},v=>Math.min(1,Math.max(0,v)),props.scroller,props.history,props.entries,props.total);if(!commit){effects.length=0;return;}result.track.current=rail;result.thumb.current={};for(const effect of effects.splice(0))effect();return result;};
+const render=(commit=true)=>{index=0;const result=renderBody(useRef,useState,useLayoutEffect,sample,frame,Observer,MountObserver,()=>{styles++;return{minHeight:'10'};},v=>Math.min(1,Math.max(0,v)),props.scroller,props.history,props.entries,props.total);if(!commit){effects.length=0;return;}result.track.current=rail;result.thumb.current={};for(const effect of effects.splice(0))effect();return result;};
 render();flush();
 const initial={reads,styles,subscriptions};
 for(let i=0;i<30;i++){props={...props,history:{...props.history,pages:[i],older:'opaque-'+i}};render();}
@@ -39,6 +45,16 @@ assert.equal(reads,initial.reads,'source commits schedule a shared read instead 
 const peer=frame(pane,read=>read(props.history.latest,props.entries));peer.schedule();flush();
 assert.equal(reads,initial.reads+1,'turn rail and scrollbar share the same latest source sample');
 let state=render().bar;assert.equal(state.position,20/(129-20));assert.equal(state.height,200*20/129);
+// A late range change shares the scheduled viewport read, even if many
+// rows mount without a further scroll or column resize.
+assert.equal(mounts.length,1);
+const beforeMount=reads;
+pane.sample={from:20,to:90};
+for(let i=0;i<30;i++)mounts[0].fn();
+assert.equal(reads,beforeMount);
+peer.schedule();flush();state=render().bar;
+assert.equal(reads,beforeMount+1);
+assert.equal(state.height,200*70/129);
 // A concurrent render that is discarded cannot change the active scroll listener.
 const committed=props;
 props={...props,total:1000,entries:['not-committed']};
@@ -50,5 +66,5 @@ rail.clientHeight=300;observers.at(-1).fn();flush();state=render().bar;assert.eq
 props={...props,history:{...props.history,older:null}};pane.scrollTop=0;render();flush();assert.equal(render().bar.position,0);
 props={...props,history:{...props.history,latest:true}};pane.tail=true;render();flush();assert.equal(render().bar.position,1);
 const beforeCleanup=reads;for(const listener of pane.listeners)listener();assert(frameQueue.size>0);drain(frameQueue);assert.equal(tasks.size,1);
-for(const hook of hooks)hook?.cleanup?.();assert.equal(tasks.size,0);flush();assert.equal(reads,beforeCleanup);assert.equal(pane.listeners.size,0);assert.equal(disconnects,1);
+for(const hook of hooks)hook?.cleanup?.();assert.equal(tasks.size,0);flush();assert.equal(reads,beforeCleanup);assert.equal(pane.listeners.size,0);assert.equal(disconnects,1);assert.equal(mounts[0].disconnected,true);
 console.log(JSON.stringify({metadataCommits:30,sourceCommits:30,sourceReads:1,subscriptions,disconnects,styles,passed:true}));

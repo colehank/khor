@@ -786,10 +786,28 @@ try{
      await page.mouse.up();
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 511')&&el.scrollHeight>=2*el.clientHeight),'A thin destination gains a viewport of reading room');
      assert.equal(await page.evaluate(()=>window.__scrollWire.seeks.length),1);
+     await until(async()=>await bar.getAttribute('data-dragging')===null,'The drag preview has cleared');
      await until(async()=>{
       const placed=await thumb.boundingBox(),target=box.y+box.height*.25;
       return placed && placed.y<=target+2 && placed.y+placed.height>=target-2;
      },'The destination is within the thumb representing the visible source range');
+     // A range commit can mount the destination after the scroll sample,
+     // without a second scroll or a change to the list's reserved height.
+     // Reproduce that ordering while keeping the original positioned node.
+     await frame(page);
+     const landing=await scroll.evaluateHandle(el=>{
+      const row=el.querySelector('[data-history-row][data-history-start="511000"]');
+      const parent=row.parentNode,next=row.nextSibling;
+      row.remove();
+      el.dispatchEvent(new Event('scroll'));
+      return ()=>parent.insertBefore(row,next);
+     });
+     await until(async()=>{const r=await thumb.boundingBox();return r&&r.y+r.height<box.y+box.height*.25-2;},
+       'A partial mounted range excludes the destination');
+     await landing.evaluate(restore=>{restore();});
+     await until(async()=>{const r=await thumb.boundingBox(),y=box.y+box.height*.25;return r&&r.y<=y+2&&r.y+r.height>=y-2;},
+       'A late destination row refreshes the thumb without another scroll');
+     await landing.dispose();
      // Hide rows 0–127 for this seek only. A late prefetch from the previous
      // position may still arrive before either side of the page:64 boundary.
      await page.evaluate(()=>{window.__scrollWire.blankSeek=[];});
