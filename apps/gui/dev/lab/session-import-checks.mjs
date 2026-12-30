@@ -166,7 +166,9 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     });
     const review=page.locator(width<760?'[data-import-preview-sheet]':'[data-import-preview-panel]');
     const bar=review.locator(width<760?'[data-import-preview-deck]':'[data-import-preview-header]');
-    const back=bar.locator('[data-import-preview-back]');
+    // The glass control can briefly retain an inert, aria-hidden paint copy.
+    // Keep strict matching for every interactive back button.
+    const back=bar.locator('[data-import-preview-back]:not([inert],[inert] *,[aria-hidden="true"])');
     const previewTitle=async()=>{
       // WebKit mounts the deck before it reaches the viewport. Wait for the
       // actual back action to be hittable, without dismissing the preview.
@@ -210,7 +212,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
       });
       assert(kept,'reading during the initial preview request must not dismiss the sheet');
     }
-    await review.locator('[data-import-preview-back]').click();
+    await back.click();
     await review.waitFor({state:'detached'});
     if(width===390)await page.setViewportSize(previousSize);
     const listBounds=await page.locator('[data-import-list]').boundingBox();
@@ -409,7 +411,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await waitingForPacked();
     await page.screenshot({path:`${out}/${name}-loading.png`,animations:'disabled'});
     if(width<760){
-      await review.locator('[data-import-preview-back]').click();
+      await back.click();
       await review.waitFor({state:'detached'});
     }
     await page.locator('[data-map-node*="external-running"]').click();
@@ -419,7 +421,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.waitForFunction(()=>window.__importProbe.replies.some(r=>r.body.action.kind==='preview'&&r.body.action.native_id==='packed-history'));
     assert.equal(await previewTitle(),'其他宿主运行中的任务','late responses cannot replace a new selection');
     if(width<760)await page.locator('.mobile-content-scrim-creation:visible').click({position:{x:2,y:2}});
-    else await page.locator('[data-import-preview-header] [data-import-preview-back]:not([inert])').click();
+    else await back.click();
     await page.locator('[data-chat-surface]:visible').waitFor({state:'hidden'});
     assert.equal(await nodes.count(),3,'preview dismissal preserves the open count');
     const otherCell=page.locator('[role="group"][aria-label="Claude"] [data-map-cell]').last();
@@ -447,7 +449,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await previewNode.click();
     await page.locator('[data-chat-surface]:visible').waitFor();
     if(width<760)await page.locator('.mobile-content-scrim-creation:visible').click({position:{x:2,y:2}});
-    else await page.locator('[data-import-preview-header] [data-import-preview-back]:not([inert])').click();
+    else await back.click();
     await page.locator('[data-chat-surface]:visible').waitFor({state:'hidden'});
     assert.equal(await codex.getAttribute('aria-pressed'),'true','preview dismissal retains the filter');
     assert.deepEqual(await workspacePaths(),['/preview/project']);
@@ -529,7 +531,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.locator('[data-map-node*="generic-history"]').click();
     await review.getByText('智能体尚未提供只读历史接口',{exact:true}).waitFor();
     assert.equal(await page.locator('[data-chat-surface]:visible').count(),0);
-    await review.locator('[data-import-preview-back]').click();
+    await back.click();
     await review.waitFor({state:'detached'});
     const dot=page.locator('[data-map-node*="original-a"]');
     await dot.click();
@@ -550,7 +552,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
       await page.locator('[data-import-preview-panel]').waitFor({state:'detached'});
       assert.equal(await activeEdge.getAttribute('data-map-edge'),'Claude','column focus replaces the preview');
       await clickBlank();
-    }else await page.locator('[data-import-preview-header] [data-import-preview-back]:not([inert])').click();
+    }else await back.click();
     await page.locator('[data-chat-surface]:visible').waitFor({state:'hidden'});
     assert.equal(await activeEdge.count(),0);
     await clickBlank();
@@ -572,7 +574,7 @@ export async function checkSessionImport(browser,{port,report,engine,width,theme
     await page.screenshot({path:`${out}/${name}-atlas.png`});
     // The only submission path is the preview itself. This page always
     // runs the isolated Lab fixture, including the apply operation.
-    await page.locator('[data-import-preview-back]:not([inert])').click();
+    await back.click();
     await firstImportRow.locator('.session-import-entry-main').click();
     await bar.locator('[data-import-confirm]:enabled').waitFor();
     assert.equal(await page.locator('[data-import-confirm]').count(),1);
