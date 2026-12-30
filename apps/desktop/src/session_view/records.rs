@@ -46,6 +46,10 @@ fn coordinate<T>(
     if revoked { replacement() } else { read }
 }
 
+fn absent_source_is_withdrawal(seen: bool, reloading: bool, current: bool, blocked: bool) -> bool {
+    seen || reloading || current || blocked
+}
+
 fn configured<T>(source: Option<T>) -> Result<T> {
     // Public Info confirmed absence, not an interrupted/uncertain query.
     source.ok_or(ReadFailure::Revoked)
@@ -72,6 +76,9 @@ struct Fetched {
 pub(super) struct RecordsView {
     session: SessionHandle,
     handle: Option<CliReadHandle>,
+    // Presentation history, not permission. Explicit reset must not turn a
+    // formerly associated or withdrawn source back into a never-configured one.
+    source_seen: bool,
     lease: Option<CliSubscription>,
     reader: Option<String>,
     stream: Option<CliStream>,
@@ -100,6 +107,7 @@ impl RecordsView {
         Self {
             session,
             handle: None,
+            source_seen: false,
             lease: None,
             reader: None,
             stream: None,
@@ -284,10 +292,22 @@ impl RecordsView {
                                 cx.notify();
                             }
                         }
-                        // Public Info positively confirmed no current configuration.
-                        // Absence is not temporary uncertainty, including manual reload.
-                        Ok(None) => this.revoke(cx),
+                        Ok(None) => {
+                            if absent_source_is_withdrawal(
+                                this.source_seen, this.reloading,
+                                this.handle.is_some() || this.stream.is_some(), this.blocked,
+                            ) {
+                                this.revoke(cx);
+                            } else if this.notice != "尚未确认记录来源" {
+                                // A normal Shell may never have had a CLI observation.
+                                // Keep the original active confirmation loop, not a
+                                // revoked state, until an owner first associates one.
+                                this.notice = "尚未确认记录来源";
+                                cx.notify();
+                            }
+                        }
                         Ok(Some(fetched)) => {
+                            this.source_seen = true;
                             let fetched_binding = fetched.handle.binding().clone();
                             if fetched.replacement {
                                 #[cfg(feature = "qa")]
@@ -959,5 +979,30 @@ mod tests {
             &Ok(CliObservationReadReply::ReaderClosed)
         ));
         assert!(!replacement_reply_ready(true, &Err(ReadFailure::Revoked)));
+    }
+    #[test]
+    fn never_configured_cold_view_keeps_waiting_instead_of_claiming_withdrawal() {
+        assert!(!absent_source_is_withdrawal(false, false, false, false));
+        // First-time owner configuration can still be learned by the existing
+        // polling loop; this waiting decision grants no reader or input.
+        assert!(absent_source_is_withdrawal(true, false, false, false));
+    }
+
+    #[test]
+    fn known_pending_reloading_or_blocked_absence_still_clears() {
+        for seen in [false, true] {
+            for reloading in [false, true] {
+                for current in [false, true] {
+                    for blocked in [false, true] {
+                        let clear = absent_source_is_withdrawal(seen, reloading, current, blocked);
+                        assert_eq!(clear, seen || reloading || current || blocked);
+                    }
+                }
+            }
+        }
+        // Reset clears the current handle/stream, not the historical witness.
+        assert!(absent_source_is_withdrawal(true, false, false, false));
+        assert!(absent_source_is_withdrawal(false, true, false, false));
+        assert!(absent_source_is_withdrawal(false, false, false, true));
     }
 }

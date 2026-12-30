@@ -141,3 +141,27 @@ uncertainty, confirmed absence, current-binding rejection, wrong generation or
 conversation, and incomplete/closed reply rejection. The original real
 `records.py` entry, three windows, owner operation, original PTY and withdrawal
 acceptance remain required. Source-only validation does not compile Rust.
+
+
+## Cold first association remains distinct from withdrawal
+
+A source review after `5ea2d3e51` confirmed a reachable cold case:
+`SessionView::new` creates a RecordsView for every non-native Runtime Session,
+not only Sessions with a configured observation. Opening a normal Shell's
+records page can therefore receive a successful Info with no configuration
+before any stream/handle has ever existed. Unconditionally retiring that page
+would incorrectly say access was withdrawn and stop its normal confirmation.
+
+The independent correction keeps that one cold state at “尚未确认记录来源” with
+the original existing poll. It creates no configuration, helper, authorization
+or terminal input. Once the view has observed any source, a presentation-only
+history bit survives explicit reset: subsequent confirmed absence still clears
+and retires, even when the current handle/stream has just been cleared for a
+reload. Pending current bindings, manual reload and blocked views are not cold
+waiting. An explicit revoked error always follows the unchanged revoke path;
+its old Session/observation is never reattached or automatically restored.
+
+The same native coordinator test entry includes the cold-versus-known absence
+predicate and all combinations of known source, current binding, reload and
+blocked state. This is source-level coverage until the acceptance host runs it;
+the earlier real manual/reassociation outcomes remain recorded separately.
