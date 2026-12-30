@@ -39,20 +39,22 @@ missing language. Instrumentation/ownership failure exits nonzero and reports
 `manual/inventory_unavailable`, with no captured stdout/stderr or exception text.
 No status in this first slice counts as a system-Chinese acceptance pass.
 
-On the authorized disposable GitHub runner, an independent optional entry is:
+The unchanged rebuild-android workflow continues to invoke only the original
+`emulator.sh` entry. When its existing `KHOR_SYSTEM_IME_QA=1` is selected, the
+entry now sources the metadata-only helper **after all original** English IME,
+probe, remote, workbench, reference and creator gates have completed. The helper
+refuses standalone use or an absent opt-in. It neither sources/repeats the
+emulator owner nor changes workflow triggers, step/job bounds or guard policy.
+Its extra metadata command has a 2-minute ceiling within the existing job
+budget. The same owner's original EXIT trap still cleans its one fresh AVD.
 
-```sh
-bash apps/mobile/android/ci/pinyin_inventory.sh
-```
-
-It sources the **unchanged complete** original emulator entry, so English IME,
-probe, remote, workbench, reference and creator gates still run first. The same
-shell retains its owned AVD until its original EXIT trap; inventory runs on the
-existing newly built probe APK before that cleanup. The wrapper adds no workflow
-step, skip/retry, job-time increase or environment switch to the original CI.
-The extra inventory command has a separate 2-minute ceiling, not added business
-or input freshness time. The coordinator chooses/dispatches the independent CI
-run. Do not run this on a workstation, self-hosted fleet or physical device.
+Before instrumentation executes, `pm list instrumentation` must confirm the
+installed probe APK exposes exactly one expected class/target. A missing,
+duplicate or wrong-target declaration fails explicitly; source presence alone
+is not package evidence. The original APK build's test-source glob includes
+the new test-only class. No existing test/default instrumentation is replaced.
+The coordinator dispatches the unchanged CI entry with this reviewed increment;
+never run it on a workstation, self-hosted fleet or physical device.
 
 Source-only commands (no SDK/device/product process):
 

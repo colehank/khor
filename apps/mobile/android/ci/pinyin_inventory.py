@@ -35,6 +35,17 @@ def summarize(value):
                 system_candidate_verified=False,exact_commit_verified=False)
 
 
+def require_instrumentation(output):
+    matches=[]
+    for line in output.splitlines():
+        match=re.fullmatch(r'instrumentation:([^ ]+) \(target=([^ )]+)\)',line.strip())
+        if match and match[2]==PACKAGE:
+            matches.append(match[1])
+    expected={PACKAGE+'/.SystemPinyinInventory',PACKAGE+'/'+PACKAGE+'.SystemPinyinInventory'}
+    if sum(value in expected for value in matches)!=1:
+        raise RuntimeError('owned APK lacks unique Pinyin instrumentation')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial',required=True);parser.add_argument('--apk',required=True,type=Path)
@@ -58,6 +69,7 @@ def main():
     if not paths or not all(row.startswith(('package:/system/','package:/product/','package:/system_ext/','package:/apex/')) for row in paths):
         raise RuntimeError('selected IME is not preinstalled')
     with owned_probe(adb,args.apk):
+        require_instrumentation(adb('shell','pm','list','instrumentation'))
         # No activity/UI is opened; only public language metadata is sampled.
         output=adb('shell','am','instrument','-w','-r',PACKAGE+'/.SystemPinyinInventory')
         if not re.search(r'(?m)^INSTRUMENTATION_CODE: 0\r?$',output):raise RuntimeError('inventory instrumentation failed')

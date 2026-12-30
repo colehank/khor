@@ -1,7 +1,7 @@
 """Pure fixed-schema controls; never an Android/system-IME result."""
 from copy import deepcopy
 import unittest
-from pinyin_inventory import summarize,BOOLS
+from pinyin_inventory import summarize,BOOLS,require_instrumentation,PACKAGE
 
 
 def complete():
@@ -29,6 +29,28 @@ class InventoryControls(unittest.TestCase):
         for key in BOOLS|{'schema','engine'}:
             value=complete();value[key]=1 if key in BOOLS else True
             with self.subTest(key=key),self.assertRaises(RuntimeError):summarize(value)
+
+    def test_installed_apk_must_expose_exact_unique_instrumentation(self):
+        for component in (PACKAGE+'/.SystemPinyinInventory',PACKAGE+'/'+PACKAGE+'.SystemPinyinInventory'):
+            require_instrumentation('instrumentation:'+component+' (target='+PACKAGE+')')
+        for value in ('', 'instrumentation:'+PACKAGE+'/.SystemImeAutomation (target='+PACKAGE+')',
+                      'instrumentation:'+PACKAGE+'/.SystemPinyinInventory (target=other)',
+                      ('instrumentation:'+PACKAGE+'/.SystemPinyinInventory (target='+PACKAGE+')\n')*2):
+            with self.subTest(value=value),self.assertRaises(RuntimeError):require_instrumentation(value)
+
+    def test_original_emulator_entry_invokes_inventory_after_all_original_gates(self):
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[1]
+        entry=(root/'ci/emulator.sh').read_text()
+        self.assertLess(entry.index('"$android/ci/creator.py"'),entry.index('source "$android/ci/pinyin_inventory.sh"'))
+        self.assertIn('if [[ ${KHOR_SYSTEM_IME_QA:-0} == 1 ]]',entry)
+        import xml.etree.ElementTree as ET
+        doc=ET.parse(root/'test/AndroidManifest.xml')
+        ns='{http://schemas.android.com/apk/res/android}'
+        rows=[row for row in doc.findall('instrumentation') if row.get(ns+'name')=='.SystemPinyinInventory']
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0].get(ns+'targetPackage'),PACKAGE)
+        self.assertTrue((root/'test/dev/khor/rebuild/terminal/SystemPinyinInventory.java').is_file())
 
     def test_inconsistent_current_or_missing_selected_cannot_be_positive(self):
         for changes in (dict(current_subtype_known=False),dict(selected_known=False)):
