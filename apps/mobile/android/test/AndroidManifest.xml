@@ -2,6 +2,8 @@
     package="dev.khor.rebuild.terminal">
     <instrumentation android:name=".SystemImeAutomation"
         android:targetPackage="dev.khor.rebuild.terminal" />
+    <instrumentation android:name=".SystemPinyinInventory"
+        android:targetPackage="dev.khor.rebuild.terminal" />
     <application android:allowBackup="false" android:testOnly="true"
         android:debuggable="true" android:extractNativeLibs="false"
         android:label="Khor Terminal Test"

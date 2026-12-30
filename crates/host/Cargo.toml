@@ -22,7 +22,7 @@ peer-relay = ["p2p", "khor-network/peer-relay", "dep:rustix"]
 ssh-carrier = ["p2p", "khor-network/ssh-carrier", "tokio/process", "tokio/io-std", "tokio/io-util", "dep:rustix", "rustix/net"]
 task-fixture = ["tasks"]
 tasks = ["p2p", "dep:khor-task-store"]
-p2p = ["khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]
+p2p = ["dep:rustix", "khor-network/p2p", "dep:tokio", "dep:serde", "dep:serde_json", "dep:khor-protocol", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes", "dep:libc", "dep:base64"]
 
 [dependencies.khor-task-store]
 workspace = true
@@ -87,5 +87,5 @@ optional = true
 
 [target.'cfg(unix)'.dependencies.rustix]
 version = "1"
-features = ["time"]
+features = ["time", "fs"]
 optional = true

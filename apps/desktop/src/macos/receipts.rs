@@ -31,7 +31,7 @@ impl Desktop {
         if !window.is_window_active() || !window.is_visible() || self.results.is_none() {
             return;
         }
-        if command["action"] == "lookup" {
+        if matches!(command["action"].as_str(), Some("lookup" | "discover")) {
             self.show_receipt(window, cx);
         }
         if let Some(pane) = &self.receipt {
@@ -140,6 +140,22 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         match command["action"].as_str() {
+            Some("discover") => self.discover(window, cx),
+            Some("discover_next") => self.discover_next(window, cx),
+            Some("select_task") => {
+                if let Some(index) = command["index"]
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
+                    && let Some(task) = self
+                        .viewer
+                        .as_ref()
+                        .ok()
+                        .and_then(|view| view.discovered(Instant::now()).get(index))
+                        .cloned()
+                {
+                    self.select_discovered(&task, window, cx);
+                }
+            }
             Some("lookup") => {
                 let Some(input) = command["locator"].as_str().filter(|s| s.len() <= 2048) else {
                     return;
@@ -149,6 +165,35 @@ impl Pane {
                     field.replace_if_revision(field.revision(), text, window, cx)
                 }) {
                     self.lookup(window, cx);
+                }
+            }
+            Some("current_run") => {
+                let selected = self
+                    .viewer
+                    .as_ref()
+                    .ok()
+                    .and_then(|view| view.task_view(Instant::now()))
+                    .and_then(|task| {
+                        task.context
+                            .progress
+                            .latest_run
+                            .as_ref()
+                            .map(|run| (task.context.progress.task.clone(), run.id.clone()))
+                    });
+                if let Some((task, run)) = selected
+                    && let Ok(reference) = serde_json::to_string(&task)
+                {
+                    let revision = self.input.read(cx).revision();
+                    if self.input.update(cx, |field, cx| {
+                        field.replace_if_revision(
+                            revision,
+                            format!("{reference} {run}"),
+                            window,
+                            cx,
+                        )
+                    }) {
+                        self.lookup(window, cx);
+                    }
                 }
             }
             Some("observe") => {
@@ -198,6 +243,11 @@ impl Pane {
         let run = view.progress(now);
         let task = view.task_view(now);
         serde_json::json!({
+            "discovered_tasks":view.discovered(now).len(),
+            "discovery_confirmed":view.discovery_confirmed(now),
+            "body_denied":view.body_denied(),
+            "progress_denied":view.progress_denied(),
+            "discovering":view.discovering(),
             "task_phase":task.map(|t|t.context.progress.phase),
             "supports_context":task.is_some_and(|t|t.supported),
             "terminal_ready":view.terminal(now).is_some_and(|s|s.ready(now)),
@@ -236,6 +286,48 @@ impl Pane {
         }
         view.lookup(&field.text(), field.revision(), Instant::now());
         cx.notify();
+        self.start_timer(window, cx);
+    }
+    fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(view) = &mut self.viewer {
+            view.discover(Instant::now());
+        }
+        self.start_timer(window, cx);
+        cx.notify();
+    }
+    fn discover_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(view) = &mut self.viewer {
+            view.discover_next(Instant::now());
+        }
+        self.start_timer(window, cx);
+        cx.notify();
+    }
+    fn select_discovered(
+        &mut self,
+        task: &khor_workbench::durable::TaskRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .viewer
+            .as_ref()
+            .ok()
+            .is_some_and(|view| view.discovered(Instant::now()).contains(task))
+        {
+            return;
+        }
+        let Ok(text) = serde_json::to_string(task) else {
+            return;
+        };
+        let revision = self.input.read(cx).revision();
+        let changed = self.input.update(cx, |field, cx| {
+            field.replace_if_revision(revision, text, window, cx)
+        });
+        if changed {
+            self.lookup(window, cx);
+        }
+    }
+    fn start_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let executor = cx.background_executor().clone();
         self.timer = Some(cx.spawn_in(window, async move |weak, cx| {
             loop {
@@ -267,7 +359,7 @@ impl Pane {
                                 }
                                 cx.notify();
                             }
-                            view.observing()
+                            view.observing() || view.discovery_active()
                         })
                     })
                     .ok()

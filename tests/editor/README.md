@@ -110,3 +110,96 @@ After the test, verify the file and patch still equal the confirmed
 `draft` version. The test checks that the disconnected edit survives
 as an unconfirmed in-memory draft. Retire disposable identities with
 their labs. Do not copy credentials into evidence.
+
+## Explicit workspace file picker
+
+The discovery picker is opt-in and uses a separate owner-issued batch. Keep the
+existing direct `--editor-file` entry unchanged. To show the top-level picker,
+supply `--editor-batch` instead of `--editor-file`, together with the existing
+remote node/workspace/generation/identity/bind/hint flags. Mixing file and batch
+is rejected. Local files do not accept a remote discovery batch.
+
+```
+khor-desktop --node-data NEW_RUNTIME \
+  --editor-node OWNER_ID --editor-workspace WORKSPACE \
+  --editor-generation GENERATION --editor-batch DISCOVERY_BATCH \
+  --editor-identity ACCESSOR_IDENTITY --editor-bind 127.0.0.1:0 \
+  --editor-hint OWNER_ADDRESS
+```
+
+The owner uses `khor-route serve` and explicitly enables discovery with
+`khor-peer workspace-discovery OWNER_DATA WORKSPACE ACCESSOR_ID on` only after
+issuing the existing edit grant. The picker does not grant edit/discover rights
+or persist a batch. It shows the exact public device ID and workspace ID. Every
+file click revalidates the fixed node/workspace/generation/batch and the named
+file before handing a Selection to the existing editor task. No directory
+navigation is supported. Failed refreshes retain old rows but disable opening.
+An existing editor must be closed before choosing another file; its content,
+conflict and revoked draft lifecycle remain owned by the existing editor.
+
+External compile/runtime acceptance (source-only Mac checkout does not run it):
+
+```
+cargo check --locked -p khor-desktop --features editor,qa
+cargo test --locked -p khor-desktop --lib --features editor \
+  synthetic_git_discovery_opens_saves_and_preserves_a_revoked_draft
+python3 -BS tests/editor/workspace_pick.py \
+  PEER_BINARY ROUTE_BINARY DESKTOP_BINARY NEW_ROOT
+```
+
+The Rust test creates disposable loopback peers and a synthetic Git repository;
+it exercises the actual discovery RPC followed by document save, stale-save
+conflict, edit revocation and draft preservation. The Mac GUI script requires
+the adjacent verified `khor-zed` component and a visible desktop. It first
+checks that edit alone creates no picker rows/editor task, then drives actual
+GPUI pointer down/up events at painted row bounds: directory clicks do nothing,
+a file click launches the real Zed QA editing path and confirms the owner file,
+and discovery revocation retains old rows while disabling further opening.
+The QA report includes only row types/count, status, epoch and completed pointer-dispatch count; it excludes
+identity paths, device ID, generation and batch. This uses the app's ordinary
+pointer handling, but does not replace physical mouse or keyboard acceptance.
+
+Real app review remains required in light/dark appearance and wide/narrow
+windows: check sidebar scrolling with many files/tasks, clipped long names and
+device IDs, unchanged main content while loading/failing, disabled directory
+semantics, and the existing editor conflict/revocation/draft lifecycle described
+above. No JSX/Glisse replacement, new tokens, icon set, or additional framework
+is introduced by the native GPUI mapping.
+
+The picker harness isolates Git configuration, initializes a bare-template
+synthetic repository with a staged baseline, and gives every owned process a
+separate session. Cleanup reaps owned leaders and descendants, attempts every
+cleanup even after a failure, and rejects forced/unconfirmed shutdowns. Pointer
+assertions wait for completed down/up dispatch counts, so merely acknowledging
+a command while the window is inactive cannot satisfy a click check.
+
+### Workspace picker PNG publication ordering
+
+The picker script keeps the same original 60-second editor-completion window
+for both the closed-editor report and the workbench image. Before withdrawing
+workspace discovery, it now requires the same authorized picker epoch, expected
+row kinds, one task, no active editor, positive glyph count, `image_ready=true`
+and a fully published PNG, then verifies decoding with the same frozen desktop
+binary. It sends no extra screenshot request and uses no system recording.
+
+Image encoding is asynchronous. A 33-byte same-directory `.part` file is only
+PNG signature/header, not a published screenshot; editor close and pointer
+command acknowledgements cannot stand in for image completion. The script must
+not enter cleanup and terminate the owned process while that original encode
+is pending. Timeout/early exit diagnostics contain only bounded booleans and
+part counts/bytes, not private paths or raw image data. The original deadline
+is shared, never restarted. Epoch changes fail instead of accepting a different
+workspace frame.
+
+After this barrier, the existing discovery revocation, retained old rows,
+blocked real pointer click, unchanged task count and exact owner file assertions
+still run. Launch this real-window fixture under its original foreground SSH
+context: a `nohup` process may inherit ignored SIGINT and fail the existing
+normal-exit assertion. That independent signal-context issue is not treated as
+an image fix or permission to ignore forced cleanup. Terminal-engine metadata
+is outside this script-only change.
+
+Pure checks: `python3 -B -m unittest discover -s tests/editor -p 'test_*.py'`.
+They cover delayed publication, incomplete header, deadline, changed epoch and
+process exit; they do not launch a GUI or replace the coordinator's same-binary
+real-window acceptance.

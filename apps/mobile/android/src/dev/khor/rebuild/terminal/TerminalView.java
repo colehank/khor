@@ -89,7 +89,7 @@ final class TerminalView extends View {
         ready = true;
         write = control;
         if (!updateSize() || !snapshot()) return null;
-        resetEditor();
+        resetEditor(14); // authorization established
         return binding;
     }
 
@@ -107,7 +107,7 @@ final class TerminalView extends View {
         if (!active || !ready || binding == null || binding != current) return false;
         held = true;
         write = false;
-        resetEditor();
+        resetEditor(15); // explicitly held
         return Ghostty.access(handle, current.authority, false) == 0;
     }
 
@@ -140,11 +140,12 @@ final class TerminalView extends View {
         ready = write = held = false;
         cells.clear();
         dragged = false;
-        resetEditor();
+        resetEditor(16); // clear/lifecycle/revocation boundary
         invalidate();
     }
 
-    private void resetEditor() {
+    private void resetEditor(int observation) {
+        observeInput(observation); // Optional counter only, before any boundary mutation.
         TerminalInput.Generation previous = inputGeneration;
         inputGeneration = new TerminalInput.Generation();
         previous.retire();
@@ -190,7 +191,7 @@ final class TerminalView extends View {
         // A full or uncertain sink cannot inherit further writes or replay input.
         write = false;
         Ghostty.access(handle, binding.authority, false);
-        resetEditor();
+        resetEditor(17); // failed/uncertain output sink
         return false;
     }
 

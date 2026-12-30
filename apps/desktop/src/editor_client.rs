@@ -1,8 +1,9 @@
 //! One explicit workbench task owns one editor process and one document.
 //! Only the host side opens files or network connections.
 mod arguments;
+pub mod discovery;
 mod document;
-pub use arguments::{Arguments, Settings};
+pub use arguments::{Arguments, Entry, Settings};
 use document::Document;
 pub use document::{Owner, Selection};
 use serde_json::{Value, json};

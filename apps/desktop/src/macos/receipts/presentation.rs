@@ -281,6 +281,44 @@ impl Render for Pane {
                 caption(colors).child(format!("当前任务  {} · 编辑引用可切换任务", short(id))),
             );
         }
+        pane = pane.child(
+            button(colors, view.discovering())
+                .id("receipt-discover")
+                .when(!view.discovering(), |button| {
+                    button.on_click(cx.listener(|this, _, window, cx| this.discover(window, cx)))
+                })
+                .child(if view.discovering() {
+                    "正在发现"
+                } else {
+                    "发现授权任务"
+                }),
+        );
+        if !view.discovery_notice().is_empty() {
+            pane = pane.child(caption(colors).child(view.discovery_notice()));
+        }
+        for (index, task) in view.discovered(now).iter().enumerate() {
+            let selected = task.clone();
+            pane = pane.child(
+                button(colors, false)
+                    .id(("discovered-task", index))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_discovered(&selected, window, cx)
+                    }))
+                    .child(format!("任务 {} · 查看当前进度", short(&task.task))),
+            );
+        }
+        if view.discovered(now).len() == 64 {
+            pane = pane.child(
+                button(colors, view.discovering())
+                    .id("receipt-discover-next")
+                    .when(!view.discovering(), |button| {
+                        button.on_click(
+                            cx.listener(|this, _, window, cx| this.discover_next(window, cx)),
+                        )
+                    })
+                    .child("下一页任务"),
+            );
+        }
         pane = pane.child(self.input.clone());
         let mut controls = row().child(
             button(colors, blocked)

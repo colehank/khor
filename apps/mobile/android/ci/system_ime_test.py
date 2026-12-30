@@ -9,10 +9,87 @@ import io
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_editor, prepare_keyboard, tree_signature, gboard_diagnostics
+from system_ime import require_activity_report, EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_editor, prepare_keyboard, tree_signature, gboard_diagnostics
 
 
 class SystemImeControls(unittest.TestCase):
+    def initial_context_frame(self, *, window=None, row=None, method=None):
+        return '\n'.join(('KHOR_IME_WINDOW_V1',window if window is not None else 'mCurrentFocus='+PACKAGE+'/SystemImeActivity',
+            'KHOR_IME_STATE_V1',json.dumps(self.activity_state() if row is None else row),
+            'KHOR_IME_METHOD_V1',self.ime_state()+self.served_connection() if method is None else method,'KHOR_IME_END_V1'))
+
+    def test_initial_post_tree_context_uses_one_ordered_read_only_adb(self):
+        adb=Mock(return_value=self.initial_context_frame())
+        window,row,method=ime.initial_context(adb)
+        self.assertIn('mCurrentFocus=',window)
+        self.assertEqual(row,self.activity_state())
+        self.assertEqual(method,(self.ime_state()+self.served_connection()).strip('\n'))
+        self.assertEqual(adb.call_count,1)
+        self.assertEqual(adb.call_args.args[0],'shell')
+        command=adb.call_args.args[1]
+        self.assertTrue(command.startswith('set -eu;'))
+        self.assertLess(command.index('dumpsys window'),command.index('run-as '+PACKAGE+' cat files/system-ime.json'))
+        self.assertLess(command.index('cat files/system-ime.json'),command.index('dumpsys input_method'))
+        self.assertNotIn('input tap',command)
+
+    def test_initial_context_rejects_bad_frames_without_a_second_query(self):
+        frame=self.initial_context_frame()
+        for bad in (frame.replace('KHOR_IME_END_V1',''),frame+'\nextra',
+                    frame.replace('KHOR_IME_STATE_V1','KHOR_IME_METHOD_V1'),
+                    frame.replace('KHOR_IME_WINDOW_V1','KHOR_IME_WINDOW_V1\nKHOR_IME_WINDOW_V1'),
+                    self.initial_context_frame(row=[])):
+            adb=Mock(return_value=bad)
+            with self.subTest(kind='frame'),self.assertRaises(EvidenceFailure) as caught:ime.initial_context(adb)
+            self.assertEqual(caught.exception.label,'initial-context-protocol')
+            self.assertEqual(adb.call_count,1)
+        adb=Mock(side_effect=EvidenceFailure('adb-command'))
+        with self.assertRaises(EvidenceFailure) as caught:ime.initial_context(adb)
+        self.assertEqual(caught.exception.label,'adb-command')
+        self.assertEqual(adb.call_count,1)
+
+    def test_batched_post_tree_still_rejects_window_connection_owner_and_state_changes(self):
+        connected=self.ime_state()+self.served_connection()
+        cases=(dict(window='mCurrentFocus=other/.Other'),
+               dict(method=connected.replace('@abc123','@def456')),
+               dict(method=connected.replace('mCurId=system.keyboard/.LatinIME','mCurId=other/.IME')),
+               dict(row=self.activity_state(events=1)),dict(row=self.activity_state(pause=1)),
+               dict(row=self.activity_state(readonly=True)),dict(row=self.activity_state(accepting=False)))
+        for change in cases:
+            guard=InputConnectionGuard();guard.check(connected)
+            adb=Mock(return_value=self.initial_context_frame(**change))
+            focused=Mock();snapshot=Mock();tree=Mock(return_value=self.tree())
+            with self.subTest(change=tuple(change)),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+                ime.initial_keyboard_observation(adb,focused,snapshot,tree,'system.keyboard/.LatinIME',guard,
+                    context=lambda:ime.initial_context(adb),deadline=10)
+            self.assertEqual(adb.call_count,1)
+            self.assertEqual(tree.call_count,1)
+            focused.assert_not_called();snapshot.assert_not_called()
+            self.assertEqual(guard.original,'abc123')
+
+    def test_batched_reads_keep_two_fresh_trees_and_the_same_absolute_budget(self):
+        connected=self.ime_state()+self.served_connection()
+        for budget in (5.1,5.0):
+            now=[0.0];events=[];guard=InputConnectionGuard();guard.check(connected)
+            def tree(request):
+                events.append('whole-tree');now[0]+=2
+                return self.tree()
+            def adb(*args):
+                events.append('post-tree-context');now[0]+=.5
+                return self.initial_context_frame()
+            def query(request):
+                return ime.initial_keyboard_observation(adb,Mock(),Mock(),tree,'system.keyboard/.LatinIME',guard,
+                    context=lambda:ime.initial_context(adb),deadline=budget)
+            with contextlib.redirect_stdout(io.StringIO()),patch('system_ime.time.monotonic',side_effect=lambda:now[0]):
+                if budget==5.1:
+                    result=prepare_keyboard(query,budget,clock=lambda:now[0],pause=lambda _:None)
+                    self.assertEqual(result,tree_signature(self.tree()))
+                else:
+                    with self.assertRaises(EvidenceFailure) as caught:
+                        prepare_keyboard(query,budget,clock=lambda:now[0],pause=lambda _:None)
+                    self.assertEqual(caught.exception.label,'virtual-tree-late')
+            self.assertEqual(events,['whole-tree','post-tree-context']*2)
+            self.assertEqual(now[0],5.0)
+
     def test_input_entry_diagnostics_are_bounded_counts_only(self):
         row = self.activity_state(composing_calls=2, commit_calls=0, finish_calls=1, key_calls=0)
         summary = evidence_summary(row)
@@ -293,7 +370,8 @@ class SystemImeControls(unittest.TestCase):
     def test_editor_readiness_observes_without_repeating_actions(self):
         now = [0.0]
         rows = iter([self.target(request='editor', status='editor-window-missing'),
-                     self.target(request='editor', provider='terminal-view')])
+                     self.target(request='editor', provider='terminal-view',editor_identity_confirmed=True,window_focused=True),
+                     self.target(request='editor', provider='terminal-view',editor_identity_confirmed=True,window_focused=True)])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(prepare_editor(lambda: next(rows), 'editor', 1,
                 clock=lambda: now[0], pause=lambda n: now.__setitem__(0, now[0] + n)), (20, 30))
@@ -820,6 +898,128 @@ class SystemImeControls(unittest.TestCase):
             with self.subTest(provider=provider), self.assertRaises(EvidenceFailure):
                 automation_target(self.target(provider=provider), 'a')
 
+
+
+
+class ActivityFailurePriorityTest(unittest.TestCase):
+    def test_wrong_input_remains_primary_before_next_touch(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(EvidenceFailure) as caught:
+                require_activity_report({'stage': 'FAIL-wrong-input', 'focused': False})
+        self.assertEqual(caught.exception.label, 'activity-wrong-input')
+
+
+class InitialChangeDiagnosticsTest(unittest.TestCase):
+    def test_object_lifecycle_scope_and_visibility_are_independent_evidence(self):
+        base=dict(resume=1,pause=0,stop=0,ime_visible=True,authorize_reset_calls=1,
+                  hold_reset_calls=0,clear_reset_calls=1,sink_reset_calls=0)
+        visibility=ime.initial_change_summary(base,dict(base,ime_visible=False))
+        self.assertTrue(visibility['visibility_changed'])
+        self.assertFalse(visibility['input_object_changed'])
+        self.assertFalse(visibility['lifecycle_changed'])
+        self.assertFalse(visibility['authorization_scope_reset'])
+        object_change=ime.initial_change_summary(base,dict(base,ime_visible=False),object_changed=True)
+        self.assertTrue(object_change['input_object_changed'])
+        self.assertFalse(object_change['lifecycle_changed'])
+        self.assertTrue(ime.initial_change_summary(base,dict(base,pause=1))['lifecycle_changed'])
+        self.assertTrue(ime.initial_change_summary(base,dict(base,clear_reset_calls=2))['authorization_scope_reset'])
+        self.assertEqual(ime.initial_change_summary({},base)['authorization_scope_reset'],'unobserved')
+
+    def test_visibility_only_is_pending_but_real_object_replacement_still_fails_without_repin(self):
+        fixture=SystemImeControls()
+        connected=fixture.ime_state()+fixture.served_connection()
+        for replaced in (False,True):
+            guard=InputConnectionGuard();guard.check(connected)
+            original=guard.original
+            method=connected.replace('@abc123','@def456') if replaced else connected
+            observer=Mock(return_value=fixture.tree())
+            adb=Mock(return_value=method)
+            with self.subTest(replaced=replaced),contextlib.redirect_stdout(io.StringIO()):
+                if replaced:
+                    with self.assertRaises(EvidenceFailure) as caught:
+                        ime.initial_keyboard_observation(adb,Mock(),lambda:fixture.activity_state(ime_visible=False),
+                            observer,'system.keyboard/.LatinIME',guard)
+                    self.assertEqual(caught.exception.label,'input-connection-changed')
+                else:
+                    result=ime.initial_keyboard_observation(adb,Mock(),lambda:fixture.activity_state(ime_visible=False),
+                        observer,'system.keyboard/.LatinIME',guard)
+                    self.assertEqual(result['status'],'observer-ime-preparing')
+            self.assertEqual(guard.original,original)
+            observer.assert_called_once_with('keyboard')
+            self.assertEqual(adb.call_count,1)
+            self.assertEqual(adb.call_args.args,('shell','dumpsys','input_method'))
+
+    def test_new_counters_are_bounded_and_never_export_unknown_fields(self):
+        row=dict(authorize_reset_calls=1,hold_reset_calls=True,clear_reset_calls=10001,
+                 sink_reset_calls=-1,private_instance='never-output')
+        result=evidence_summary(row)
+        self.assertEqual(result['authorize_reset_calls'],1)
+        for key in ('hold_reset_calls','clear_reset_calls','sink_reset_calls'):
+            self.assertEqual(result[key],'out-of-range')
+        self.assertNotIn('private_instance',result)
+
+
+class InitialEditorLayoutRedTest(unittest.TestCase):
+    @staticmethod
+    def editor(status='key-ready',**changes):
+        row=dict(request='editor',status=status,provider='terminal-view',key=[0,0,1080,2400],
+                 window=[0,0,1080,2400],display=0,rotation=0,touch_exploration=False,
+                 editor_identity_confirmed=True,window_focused=True)
+        row.update(changes)
+        return row
+
+    def test_same_owned_initial_animation_waits_for_two_strict_stable_trees_without_touch(self):
+        now=[0.0]
+        moving=self.editor('editor-startup-layout',key=[0,3,1080,2403],window=[0,16,1080,2416])
+        observed=Mock(side_effect=[moving,self.editor(),self.editor()])
+        with contextlib.redirect_stdout(io.StringIO()):
+            point=prepare_editor(observed,'editor',1,clock=lambda:now[0],
+                pause=lambda seconds:now.__setitem__(0,now[0]+seconds))
+        self.assertEqual(point,(540,1200))
+        self.assertEqual(observed.call_count,3)
+        self.assertGreater(now[0],0)
+        self.assertLess(now[0],1)
+
+    def test_startup_label_never_allows_general_overflow_other_instance_or_ime_key(self):
+        for changed in [dict(key=[1,3,1081,2403]),dict(key=[0,3,1080,2390]),
+                        dict(key=[0,0,1080,2400],window=[0,40,1080,2440]),
+                        dict(editor_identity_confirmed=False),dict(window_focused=False),
+                        dict(display=1),dict(touch_exploration=True),dict(request='a')]:
+            query=Mock(return_value=self.editor('editor-startup-layout',**changed))
+            with self.subTest(changed=changed),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+                prepare_editor(query,changed.get('request','editor'),1,clock=lambda:0)
+            self.assertEqual(query.call_count,0 if changed.get('request')=='a' else 1)
+        for request in ('editor-readonly','a'):
+            query=Mock(return_value=self.editor('editor-startup-layout',request=request))
+            with self.subTest(request=request),self.assertRaises(EvidenceFailure):
+                prepare_editor(query,request,1,clock=lambda:0)
+            self.assertEqual(query.call_count,0 if request=='a' else 1)
+
+    def test_unconfirmed_ready_editor_identity_must_not_be_touched(self):
+        query=Mock(return_value=self.editor(editor_identity_confirmed=False))
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+            prepare_editor(query,'editor',1,clock=lambda:0)
+        self.assertEqual(query.call_count,1)
+
+
+class InitialEditorDeadlineTest(unittest.TestCase):
+    def test_animation_pending_cannot_extend_absolute_budget_or_authorize_touch(self):
+        now=[0.0]
+        row=InitialEditorLayoutRedTest.editor('editor-startup-layout',key=[0,3,1080,2403],window=[0,16,1080,2416])
+        query=Mock(return_value=row)
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure) as caught:
+            prepare_editor(query,'editor',.3,clock=lambda:now[0],pause=lambda n:now.__setitem__(0,now[0]+n))
+        self.assertEqual(caught.exception.label,'editor-readiness-timeout')
+        self.assertEqual(now[0],.3)
+        self.assertEqual(query.call_count,2)
+
+    def test_two_trees_cannot_hide_changed_rotation_or_general_geometry(self):
+        for change in [dict(rotation=1),dict(window=[0,0,1081,2400]),dict(key=[0,30,1080,2430],window=[0,30,1080,2430])]:
+            query=Mock(side_effect=[InitialEditorLayoutRedTest.editor(),InitialEditorLayoutRedTest.editor(**change)])
+            now=[0.0]
+            with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+                prepare_editor(query,'editor',1,clock=lambda:now[0],pause=lambda n:now.__setitem__(0,now[0]+n))
+            self.assertEqual(query.call_count,2)
 
 
 if __name__ == '__main__': unittest.main()

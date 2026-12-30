@@ -238,3 +238,86 @@ fn missing_corrupt_and_unsupported_stores_are_never_initialized_by_lookup() {
     assert!(Store::open(&path, "owner").is_err());
     assert_eq!(std::fs::read(path.join("tasks.redb")).unwrap(), b"corrupt");
 }
+
+#[test]
+fn discovery_filters_visibility_admission_and_never_returns_private_definition() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::initialize(&root.path().join("tasks"), "owner").unwrap();
+    let actor = principal();
+    let reader = Principal {
+        device: "reader".into(),
+        admission: "reader1".into(),
+    };
+    let owner = Principal {
+        device: "owner".into(),
+        admission: "owner".into(),
+    };
+    let task = store
+        .submit(
+            &actor,
+            &store.identity().generation,
+            "discover",
+            &definition(),
+        )
+        .unwrap()
+        .progress
+        .task;
+    assert_eq!(
+        store.discover(&actor, None, |_| true).unwrap(),
+        vec![task.clone()]
+    );
+    assert!(store.discover(&reader, None, |_| true).unwrap().is_empty());
+    store.set_progress_access(&owner, &task, true).unwrap();
+    assert_eq!(
+        store.discover(&reader, None, |_| true).unwrap(),
+        vec![task.clone()]
+    );
+    assert!(store.discover(&reader, None, |_| false).unwrap().is_empty());
+    assert_eq!(
+        store.discover(&reader, Some(&task), |_| false),
+        Err(Error::NotVisible)
+    );
+    assert!(
+        store
+            .discover(&reader, Some(&task), |_| true)
+            .unwrap()
+            .is_empty()
+    );
+    let encoded = serde_json::to_string(&store.discover(&reader, None, |_| true).unwrap()).unwrap();
+    assert!(!encoded.contains("private goal") && !encoded.contains("sensitive-argument"));
+    store.set_progress_access(&owner, &task, false).unwrap();
+    assert!(store.discover(&reader, None, |_| true).unwrap().is_empty());
+    assert_eq!(
+        store.discover(&reader, Some(&task), |_| true),
+        Err(Error::NotVisible)
+    );
+}
+
+#[test]
+fn discovery_pages_stably_past_sixty_four_tasks() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::initialize(&root.path().join("tasks"), "owner").unwrap();
+    let actor = principal();
+    for index in 0..65 {
+        store
+            .submit(
+                &actor,
+                &store.identity().generation,
+                &format!("request{index}"),
+                &definition(),
+            )
+            .unwrap();
+    }
+    let first = store.discover(&actor, None, |_| true).unwrap();
+    assert_eq!(first.len(), 64);
+    assert!(first.windows(2).all(|p| p[0].task < p[1].task));
+    let second = store.discover(&actor, first.last(), |_| true).unwrap();
+    assert_eq!(second.len(), 1);
+    assert!(second[0].task > first.last().unwrap().task);
+    assert!(
+        store
+            .discover(&actor, second.last(), |_| true)
+            .unwrap()
+            .is_empty()
+    );
+}

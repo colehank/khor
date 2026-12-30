@@ -3,22 +3,12 @@ mod turn;
 use turn::{ContextLease, Turn};
 
 impl Settings {
-    async fn read(
+    pub(super) async fn open_channel(
         &self,
-        query: Query,
         channel: &mut Option<Channel>,
         deadline: Instant,
-    ) -> Response {
-        #[cfg(test)]
-        if query.locator.run.is_none()
-            && let Some(gate) = &self.test_read_gate
-        {
-            gate.context_started();
-        }
+    ) -> Result<(), Failure> {
         let host = self.check_within(deadline).await?;
-        if query.locator.task.node != self.target() {
-            return Err(Failure::Invalid);
-        }
         if let Some(old) = channel.take_if(|c| !c.client.task_channel_open(self.target)) {
             old.close().await;
         }
@@ -38,6 +28,24 @@ impl Settings {
                 context: None,
             });
         }
+        Ok(())
+    }
+    async fn read(
+        &self,
+        query: Query,
+        channel: &mut Option<Channel>,
+        deadline: Instant,
+    ) -> Response {
+        #[cfg(test)]
+        if query.locator.run.is_none()
+            && let Some(gate) = &self.test_read_gate
+        {
+            gate.context_started();
+        }
+        if query.locator.task.node != self.target() {
+            return Err(Failure::Invalid);
+        }
+        self.open_channel(channel, deadline).await?;
         let connection = channel.as_mut().ok_or(Failure::Unavailable)?;
         let client = &connection.client;
         self.check_within(deadline).await?;
@@ -52,8 +60,11 @@ impl Settings {
             {
                 *supported
             } else {
-                let supported =
-                    supports(client.task(&TaskAction::Info).await, task, "task_context")?;
+                let supported = supports(
+                    client.read_task(&TaskAction::Info).await,
+                    task,
+                    "task_context",
+                )?;
                 self.check_within(deadline).await?;
                 connection.context = Some((task.store.clone(), supported));
                 supported
@@ -69,7 +80,7 @@ impl Settings {
                 *enabled
             } else {
                 let enabled = supports(
-                    client.task(&TaskAction::Info).await,
+                    client.read_task(&TaskAction::Info).await,
                     &locator.task,
                     "task_activity",
                 )?;
@@ -124,7 +135,7 @@ impl Settings {
         let action = context_action(task, supported);
         let sent = Instant::now();
         let mut evidence = trace::Span::start("progress-context");
-        let reply = connection.client.task(&action).await;
+        let reply = connection.client.read_task(&action).await;
         let outcome = trace::reply("progress-context", &reply);
         evidence.end(outcome);
         let context = read_context(reply, task, supported)?;
@@ -153,7 +164,7 @@ impl Settings {
             TaskAction::Run { task, run }
         };
         let sent = Instant::now();
-        let reply = client.task(&action).await;
+        let reply = client.read_task(&action).await;
         confirmed(&reply)?;
         self.check_within(deadline).await?;
         let value = reply.value.ok_or(Failure::Invalid)?;
@@ -196,7 +207,7 @@ impl Settings {
         let check = async {
             let sent = Instant::now();
             let reply = client
-                .task(&TaskAction::BodyCheck {
+                .read_task(&TaskAction::BodyCheck {
                     reference: artifact.reference.clone(),
                 })
                 .await;
@@ -231,12 +242,12 @@ impl Settings {
         // Keep the existing Body wire shape intact. Never send a new
         // operation to an authority without explicit support in Info.
         let current = supports_checks(
-            client.task(&TaskAction::Info).await,
+            client.read_task(&TaskAction::Info).await,
             &artifact.reference.task,
         )?;
         self.check_within(deadline).await?;
         let response = client
-            .task(&TaskAction::Body {
+            .read_task(&TaskAction::Body {
                 reference: artifact.reference.clone(),
             })
             .await;
@@ -252,6 +263,7 @@ impl Settings {
         self,
         mut queue: mpsc::Receiver<Request>,
         mut sessions: mpsc::Receiver<shell::Connection>,
+        mut discoveries: mpsc::Receiver<discovery::Request>,
     ) {
         let mut channel = None;
         let mut session = None;
@@ -277,6 +289,40 @@ impl Settings {
                             continue;
                         }
                         Turn::Closed => break,
+                    }
+                }
+                Some(discovery)=discoveries.recv()=>{
+                    if discovery.reply.is_closed() {continue;}
+                    enum Next { Done, Open, Read, Terminal }
+                    // A read-only metadata query can be cancelled before any
+                    // queued user operation; no Input is ever cancelled here.
+                    let mut opened=None;
+                    let mut completed=None;
+                    let mut ordinary=None;
+                    let mut terminal_command=None;
+                    let next=tokio::select! {
+                        biased;
+                        Some(command)=shell::Connection::recv(&mut session)=>{terminal_command=Some(command);Next::Terminal},
+                        Some(connection)=sessions.recv()=>{opened=Some(connection);Next::Open},
+                        request=queue.recv()=>{ordinary=request;Next::Read},
+                        result=timeout(discovery.deadline.saturating_duration_since(Instant::now()),self.discover(discovery.after,&mut channel,discovery.deadline))=>{completed=Some(result.unwrap_or(Err(Failure::Unavailable)));Next::Done},
+                    };
+                    match next {
+                        Next::Done=>{let _=discovery.reply.send(completed.unwrap());continue;}
+                        Next::Open=>{session=opened;continue;}
+                        Next::Read=>ordinary,
+                        Next::Terminal=>{
+                            let command=terminal_command.unwrap();
+                            let turn=if let Some(link)=&mut session {
+                                self.terminal_turn(link,channel.as_ref(),command,&mut queue,&mut lease).await
+                            } else {Turn::Finished(false)};
+                            match turn {
+                                Turn::Finished(live)=>{if !live {session=None;} continue;}
+                                Turn::Deferred(request,live)=>{if !live {session=None;} Some(*request)}
+                                Turn::Retire=>{session=None;lease=None;if let Some(route)=channel.take(){route.close().await;}continue;}
+                                Turn::Closed=>break,
+                            }
+                        }
                     }
                 }
                 _=tokio::time::sleep(Duration::from_secs(7)),if channel.is_some()=>{

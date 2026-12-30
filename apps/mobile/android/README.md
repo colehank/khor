@@ -887,3 +887,19 @@ and real-system-IME gates retain every original input, payload, callback, two-tr
 identity, geometry and deadline condition. The test-only RED commit is
 `2b4a84f15`; it intentionally fails the original product at
 `ime-generation-original-delivery` and must not be accepted as a passing build.
+
+The initial no-input keyboard barrier batches its three existing post-tree
+reads into one fixed ADB shell transport: window ownership, app evidence, then
+input-method/served-connection evidence. `set -eu` preserves command failure;
+strict unique ordered frame markers and one JSON object reject missing,
+truncated, duplicated or mixed output. The reads remain after each fresh whole
+keyboard tree and retain their original order and all original validation.
+This removes two redundant host ADB startups per initial observation, without
+borrowing an old window/connection, overlapping observations, restarting the
+IME or repeating a touch. The same15-second `focus_until`, two fresh consistent
+whole-tree requirement and120-second outer gate remain unchanged. Fixed initial
+observation timings report tree/post-tree cost and remaining original budget;
+late results still fail. No dumpsys body, identity or input text is logged.
+Pure controls cover the single transport, framing/command failures, wrong window,
+changed served connection/owner/lifecycle and exact-deadline rejection after the
+second full tree. Real hosted API36/16KiB acceptance is still required.

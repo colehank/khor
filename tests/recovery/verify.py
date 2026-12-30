@@ -22,7 +22,7 @@ from startup_barrier import receipt_captured
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'peer-relay'))
 from create_receipt import create_session
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
-from fixture_cleanup import FixtureCleanup, require_cleanup
+from fixture_cleanup import FixtureCleanup, require_cleanup, note_failure
 
 if not __debug__: raise RuntimeError('run without Python -O')
 peer,node,host,relay_binary,interposer=[str(Path(x).resolve()) for x in sys.argv[1:6]]
@@ -425,26 +425,30 @@ finally:
         phase='fixture_cleanup'
     primary=active_error is not None and not (isinstance(active_error,SystemExit) and active_error.code in (None,0))
     cleanup_errors=[]
-    def cleanup_attempt(action):
+    cleanup_details=[]
+    def cleanup_attempt(action,stage):
         try:action()
-        except Exception as error:cleanup_errors.append(type(error).__name__)
-    cleanup_attempt(lambda:block_udp(False));gate.wedged=False
+        except Exception as error:
+            diagnostic={'failures':cleanup_errors,'failure_details':cleanup_details}
+            note_failure(diagnostic,stage,error)
+    cleanup_attempt(lambda:block_udp(False),'udp_restore');gate.wedged=False
     for child in reversed(children):
         def stop(child=child):
             if child.poll() is None:
                 child.send_signal(signal.SIGINT)
                 try:child.wait(timeout=8)
                 except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
-        cleanup_attempt(stop)
-    if runtime_gate:cleanup_attempt(runtime_gate.close)
+        cleanup_attempt(stop,'child_stop')
+    if runtime_gate:cleanup_attempt(runtime_gate.close,'runtime_gate_close')
     if startup_receipt and runtime_gate:
-        cleanup_attempt(lambda:(root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1')),'events':runtime_gate.events,'gate_errors':runtime_gate.errors})+'\n'))
-    cleanup_attempt(gate.close)
+        cleanup_attempt(lambda:(root/'dispatch-observation.json').write_text(json.dumps({'input_dispatches':runtime_gate.calls.count(('Input','1')),'receipt_queries':runtime_gate.calls.count(('Receipt','1')),'events':runtime_gate.events,'gate_errors':runtime_gate.errors})+'\n'),'dispatch_observation')
+    cleanup_attempt(gate.close,'relay_gate_close')
     for file,mapping in gates:
-        cleanup_attempt(mapping.close);cleanup_attempt(file.close)
+        cleanup_attempt(mapping.close,'mapping_close');cleanup_attempt(file.close,'mapping_file_close')
     if 'fixture_cleanup' in locals():
         cleanup_report=fixture_cleanup.cleanup()
         cleanup_report['failures'].extend(cleanup_errors)
+        cleanup_report.setdefault('failure_details',[]).extend(cleanup_details[:max(0,64-len(cleanup_report.get('failure_details',[])))])
         fixture_cleanup.publish(cleanup_report,fixture_cleanup.root/'fixture-cleanup.json')
         if not primary:require_cleanup(cleanup_report)
     elif cleanup_errors and not primary:

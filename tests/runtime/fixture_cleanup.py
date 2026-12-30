@@ -8,6 +8,30 @@ import stat
 import subprocess
 import sys
 import time
+# Keep this fixture independently loadable by spec_from_file_location and
+# single-file test staging. The optional summary reader imports these definitions.
+STAGES=frozenset('scope owner_stop owner_quiesce owner_lock recovery_start recovery_ready binding receipt process_identity tail_read end final_read process_exit recovery_stop recovery_wait report_publish udp_restore child_stop runtime_gate_close dispatch_observation relay_gate_close mapping_close mapping_file_close'.split())
+ERRORS=frozenset('AssertionError TimeoutError RuntimeError BrokenPipeError OSError ValueError KeyError IndexError FileNotFoundError PermissionError ProcessLookupError TimeoutExpired OtherError'.split())
+
+
+def note_failure(report, stage, error):
+    # Preserve the original failure list and therefore every existing verdict.
+    report['failures'].append(type(error).__name__)
+    details=report.setdefault('failure_details',[])
+    if len(details)<64:
+        name=type(error).__name__
+        details.append({'stage':stage if stage in STAGES else 'scope',
+                        'error':name if name in ERRORS else 'OtherError'})
+
+
+def safe_failure_details(report):
+    # Reports can come from nested fixtures. Export only the same finite enums,
+    # never arbitrary fields, exception text, paths, DTOs or process identity.
+    details=report.get('failure_details')
+    if not isinstance(details,list):return []
+    return [{'stage':entry['stage'],'error':entry['error']} for entry in details[:64]
+        if isinstance(entry,dict) and isinstance(entry.get('stage'),str) and entry['stage'] in STAGES
+        and isinstance(entry.get('error'),str) and entry['error'] in ERRORS]
 
 
 class FixtureCleanup:
@@ -82,8 +106,21 @@ class FixtureCleanup:
     @staticmethod
     def _stamp(pid):
         if type(pid) is not int or pid<=0:raise RuntimeError('invalid fixture process')
-        try:fields=(Path('/proc')/str(pid)/'stat').read_text().rsplit(')',1)[1].split()
-        except FileNotFoundError:return None
+        try:raw=(Path('/proc')/str(pid)/'stat').read_text()
+        except (FileNotFoundError,ProcessLookupError):
+            # Linux can open proc/stat successfully and then return ESRCH on
+            # read after the owned process exits. This error alone is not exit
+            # proof: first verify procfs, then independently prove PID absence.
+            if pid==os.getpid() or FixtureCleanup._stamp(os.getpid()) is None:
+                raise RuntimeError('procfs unavailable') from None
+            try:(Path('/proc')/str(pid)).lstat()
+            except FileNotFoundError:return None
+            raise RuntimeError('fixture process exit not verified') from None
+        head,separator,tail=raw.rpartition(') ')
+        fields=tail.split()
+        if (len(raw)>4096 or not separator or not head.startswith(str(pid)+' (')
+                or len(fields)<20 or not fields[19].isdigit() or int(fields[19])<=0):
+            raise RuntimeError('invalid fixture proc identity')
         return None if fields[0]=='Z' else fields[19]
 
     def _save(self, report, path):
@@ -97,16 +134,20 @@ class FixtureCleanup:
 
     def publish(self, report, path):
         try:self._save(report,path)
-        except Exception as error:report['failures'].append(type(error).__name__)
+        except Exception as error:note_failure(report,'report_publish',error)
         if report['failures']:
+            details=safe_failure_details(report)
             print(json.dumps({'fixture_cleanup_failed':True,'confirmed':report['confirmed'],
-                              'ended':report['ended'],'failure_count':len(report['failures'])}),file=sys.stderr)
+                              'ended':report['ended'],'failure_count':len(report['failures']),
+                              'failure_details':details,
+                              'unclassified_failure_count':max(0,len(report['failures'])-len(details))}),file=sys.stderr)
 
     def cleanup(self, timeout=12):
         report=dict(registered=len(self.specs),confirmed=0,ended=0,not_accepted=0,
                     host_exit_observation='linux_owned_pid_only' if sys.platform.startswith('linux') else 'unknown',failures=[])
         if not self.specs:return report
         process=None
+        stage='scope'
         deadline=time.monotonic()+timeout
         def remaining():
             left=deadline-time.monotonic()
@@ -121,16 +162,20 @@ class FixtureCleanup:
                 return report
             # Stop only this isolated Runtime through its normal authenticated API.
             # This quiesces unacknowledged Create before rediscovering its record.
+            stage='owner_stop'
             try:
                 self._invoke('Stop',remaining())
+                stage='owner_quiesce'
                 while True:
                     try:self._invoke('Ping',remaining())
                     except (OSError,RuntimeError,ValueError):break
                     remaining();time.sleep(.02)
             except (OSError,RuntimeError,ValueError):pass
+            stage='scope'
             self._scope()
             # Prove the former Node released its own private ownership lock;
             # a failed Stop alone cannot establish quiescence.
+            stage='owner_lock'
             descriptor=os.open(self.root/'node.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
             try:
                 info=os.fstat(descriptor)
@@ -141,16 +186,20 @@ class FixtureCleanup:
                     except BlockingIOError:remaining();time.sleep(.02)
                 fcntl.flock(descriptor,fcntl.LOCK_UN)
             finally:os.close(descriptor)
+            stage='recovery_start'
             process=subprocess.Popen([self.node,'serve',str(self.root),self.host],
                                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            stage='recovery_ready'
             while True:
                 try:self._invoke('Ping',remaining());break
                 except (OSError,RuntimeError,ValueError):
                     remaining();time.sleep(.02)
             for request,spec in self.specs.items():
                 try:
+                    stage='binding'
                     session_id=self._binding(request,spec)
                     if session_id is None:report['not_accepted']+=1;continue
+                    stage='receipt'
                     while True:
                         receipt=self._invoke({'CreateReceipt':{'request':request}},remaining())
                         if receipt.get('request')!=request:raise RuntimeError('fixture receipt mismatch')
@@ -160,6 +209,7 @@ class FixtureCleanup:
                     session=receipt['session']
                     if session.get('id')!=session_id or not isinstance(session.get('generation'),str) or not session['generation']:
                         raise RuntimeError('fixture session mismatch')
+                    stage='process_identity'
                     stamps={key:self._stamp(session[key]) for key in ('host_pid','shell_pid')} if sys.platform.startswith('linux') else {}
                     report['confirmed']+=1
                     target=dict(session=session_id,generation=session['generation'])
@@ -168,12 +218,15 @@ class FixtureCleanup:
                     # dozens of CLI processes. EOF still requires a final Read,
                     # followed by independent original-process exit proof.
                     cursor=(1 << 64)-1
+                    stage='tail_read'
                     try:output=self._invoke({'Read':dict(target,cursor=cursor)},remaining())
                     except (OSError,RuntimeError,ValueError):output={}
+                    stage='end'
                     try:self._invoke({'End':target},remaining())
                     except (OSError,RuntimeError,ValueError):
                         original_host_gone=(self._stamp(session['host_pid'])!=stamps['host_pid'] or stamps['host_pid'] is None) if stamps else True
                         if not original_host_gone:raise
+                    stage='final_read'
                     while output.get('exited') is not True:
                         # A crashed Host cannot publish a final Read. Linux can
                         # instead prove both recorded processes are gone.
@@ -186,15 +239,16 @@ class FixtureCleanup:
                         try:output=self._invoke({'Read':dict(target,cursor=cursor)},remaining())
                         except (OSError,RuntimeError,ValueError):output={}
                         if output.get('exited') is not True:remaining();time.sleep(.02)
+                    stage='process_exit'
                     while any(self._stamp(session[key])==stamp and stamp is not None for key,stamp in stamps.items()):
                         remaining();time.sleep(.02)
                     report['ended']+=1
-                except Exception as error:report['failures'].append(type(error).__name__)
-        except Exception as error:report['failures'].append(type(error).__name__)
+                except Exception as error:note_failure(report,stage,error)
+        except Exception as error:note_failure(report,stage,error)
         finally:
             if process is not None:
                 try:self._scope();self._invoke('Stop',remaining())
-                except Exception as error:report['failures'].append(type(error).__name__)
+                except Exception as error:note_failure(report,'recovery_stop',error)
                 try:
                     try:process.wait(timeout=4)
                     except subprocess.TimeoutExpired:
@@ -202,7 +256,8 @@ class FixtureCleanup:
                         process.terminate()
                         try:process.wait(timeout=2)
                         except subprocess.TimeoutExpired:process.kill();process.wait(timeout=2)
-                except Exception as error:report['failures'].append(type(error).__name__)
+                    if type(process.returncode) is int:report['owned_node_exit']=process.returncode
+                except Exception as error:note_failure(report,'recovery_wait',error)
         return report
 
 

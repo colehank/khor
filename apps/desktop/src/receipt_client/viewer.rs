@@ -27,6 +27,7 @@ struct Follow {
 /// The view owns its input field. Losing visibility or changing the field
 /// drops the receiver, so even a late reply cannot repopulate a new query.
 pub struct Viewer {
+    discovery: discovery::List,
     target: DeviceId,
     terminal: shell::Port,
     queue: mpsc::Sender<Request>,
@@ -38,12 +39,16 @@ pub struct Viewer {
     details: Details,
     notice: &'static str,
     body_notice: &'static str,
+    last_body_failure: Option<Failure>,
+    last_progress_failure: Option<Failure>,
 }
 
 impl Viewer {
     pub fn new(settings: Settings) -> Result<Self, &'static str> {
         let (queue, requests) = mpsc::channel(1);
         let mut viewer = Self::with_queue(settings.target, queue);
+        let (discovery, discoveries) = mpsc::channel(1);
+        viewer.discovery.queue = Some(discovery);
         let (port, sessions) = mpsc::channel(1);
         viewer.terminal.queue = Some(port);
         std::thread::Builder::new()
@@ -53,7 +58,7 @@ impl Viewer {
                     .enable_all()
                     .build()
                 {
-                    runtime.block_on(settings.serve(requests, sessions));
+                    runtime.block_on(settings.serve(requests, sessions, discoveries));
                     runtime.shutdown_timeout(Duration::from_secs(1));
                 }
             })
@@ -64,6 +69,7 @@ impl Viewer {
     fn with_queue(target: DeviceId, queue: mpsc::Sender<Request>) -> Self {
         Self {
             target,
+            discovery: Default::default(),
             terminal: Default::default(),
             queue,
             revision: 0,
@@ -74,10 +80,16 @@ impl Viewer {
             details: Details::default(),
             notice: "",
             body_notice: "",
+            last_body_failure: None,
+            last_progress_failure: None,
         }
     }
 
     pub fn clear(&mut self) {
+        self.discovery.clear();
+        self.clear_task();
+    }
+    fn clear_task(&mut self) {
         self.terminal.close();
         self.pending = None;
         self.follow = None;
@@ -86,6 +98,8 @@ impl Viewer {
         self.preview = None;
         self.notice = "";
         self.body_notice = "";
+        self.last_body_failure = None;
+        self.last_progress_failure = None;
     }
     pub fn edited(&mut self, revision: u64) {
         if revision != self.revision {
@@ -114,6 +128,33 @@ impl Viewer {
         self.terminal.tick(active, now)
     }
 
+    pub fn discover(&mut self, now: Instant) {
+        self.discovery.start(now);
+    }
+    pub fn discover_next(&mut self, now: Instant) {
+        self.discovery.next(now);
+    }
+    pub fn discovering(&self) -> bool {
+        self.discovery.busy()
+    }
+    pub fn discovery_active(&self) -> bool {
+        self.discovery.active()
+    }
+    pub fn discovered(&self, now: Instant) -> &[TaskRef] {
+        self.discovery.rows(now)
+    }
+    pub fn discovery_confirmed(&self, now: Instant) -> bool {
+        self.discovery.confirmed(now)
+    }
+    pub fn body_denied(&self) -> bool {
+        self.last_body_failure == Some(Failure::Denied)
+    }
+    pub fn progress_denied(&self) -> bool {
+        self.last_progress_failure == Some(Failure::Denied)
+    }
+    pub fn discovery_notice(&self) -> &'static str {
+        self.discovery.notice
+    }
     pub fn reading(&self) -> bool {
         self.pending.as_ref().is_some_and(|p| p.explicit)
     }
@@ -244,6 +285,7 @@ impl Viewer {
         }
         self.preview = None;
         self.body_notice = "";
+        self.last_body_failure = None;
         if let Some(watch) = &mut self.follow {
             watch.until = now + FOLLOW;
         }
@@ -297,7 +339,7 @@ impl Viewer {
             _ => None,
         };
         let event = self.terminal.tick(active, now);
-        changed || event
+        self.discovery.tick(now) || changed || event
     }
     fn progress_step(&mut self, revision: u64, now: Instant) -> bool {
         let mut changed = self.revision != revision;
@@ -321,7 +363,7 @@ impl Viewer {
             changed = true;
         }
         if self.follow.as_ref().is_some_and(|f| now >= f.until) {
-            self.clear();
+            self.clear_task();
             self.notice = "自动刷新已暂停，可以按原编号再查";
             return true;
         }
@@ -371,7 +413,17 @@ impl Viewer {
                 self.notice = "暂时无法核实进度，将按原编号重查";
             }
             Err(error) => {
-                self.clear();
+                if error == Failure::Changed {
+                    self.clear();
+                } else {
+                    if error == Failure::Denied
+                        && let Some(follow) = &self.follow
+                    {
+                        self.discovery.denied_task(&follow.locator.task, now);
+                    }
+                    self.clear_task();
+                }
+                self.last_progress_failure = Some(error);
                 self.notice = match error {
                     Failure::Denied => "当前无法访问这次运行，请检查授权",
                     Failure::Changed => "本机身份、配对或网络设置已变化，请重新选择执行设备",
@@ -392,6 +444,7 @@ impl Viewer {
                     self.preview = None;
                 }
                 self.notice = "";
+                self.last_progress_failure = None;
                 self.details.accept(activity, now);
                 self.progress = Some((status, progress_until));
                 if let Some(body) = pending.body {
@@ -403,6 +456,7 @@ impl Viewer {
                                 visible_until,
                             })),
                         ) if now < visible_until.unwrap_or(pending.started + PREVIEW) => {
+                            self.last_body_failure = None;
                             self.preview = Some(Preview {
                                 artifact,
                                 text,
@@ -433,6 +487,10 @@ impl Viewer {
                         }
                         (_, error) => {
                             self.preview = None;
+                            self.last_body_failure = match &error {
+                                Some(Err(failure)) => Some(*failure),
+                                _ => None,
+                            };
                             self.body_notice = match error {
                                 Some(Err(Failure::Denied)) => "正文需要单独授权，请联系任务所有者",
                                 Some(Err(Failure::Invalid)) => "无法核对正文版本，内容已收起",

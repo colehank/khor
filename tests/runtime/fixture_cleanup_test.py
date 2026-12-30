@@ -5,14 +5,75 @@ import contextlib
 import io
 import fcntl
 import os
+import errno
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock,patch
-from fixture_cleanup import FixtureCleanup,require_cleanup
+from fixture_cleanup import FixtureCleanup,require_cleanup,note_failure
 
 
 class CleanupTests(unittest.TestCase):
+    @staticmethod
+    def proc_stat(pid):
+        fields=['1']*20;fields[0]='S';fields[19]='12345'
+        return str(pid)+' (synthetic) '+' '.join(fields)
+
+    def test_proc_read_exit_race_requires_live_procfs_and_absent_pid_directory(self):
+        own=os.getpid();target=own+1000000
+        def read(path,*args,**kwargs):
+            if path==Path('/proc')/str(target)/'stat':raise ProcessLookupError(errno.ESRCH,'PRIVATE_SENTINEL')
+            self.assertEqual(path,Path('/proc')/str(own)/'stat')
+            return self.proc_stat(own)
+        with patch('fixture_cleanup.Path.read_text',read),patch('fixture_cleanup.Path.lstat',side_effect=FileNotFoundError):
+            self.assertIsNone(FixtureCleanup._stamp(target))
+
+    def test_proc_error_never_proves_exit_if_pid_directory_still_exists(self):
+        own=os.getpid();target=own+1000000
+        for error in (FileNotFoundError(),ProcessLookupError(errno.ESRCH,'PRIVATE_SENTINEL')):
+            def read(path,*args,**kwargs):
+                if path==Path('/proc')/str(target)/'stat':raise error
+                return self.proc_stat(own)
+            with patch('fixture_cleanup.Path.read_text',read),patch('fixture_cleanup.Path.lstat',return_value=Mock()):
+                with self.assertRaises((RuntimeError,ProcessLookupError)):FixtureCleanup._stamp(target)
+
+    def test_missing_procfs_is_not_process_exit_proof(self):
+        target=os.getpid()+1000000
+        with patch('fixture_cleanup.Path.read_text',side_effect=FileNotFoundError),patch('fixture_cleanup.Path.lstat',side_effect=FileNotFoundError):
+            with self.assertRaises(RuntimeError):FixtureCleanup._stamp(target)
+
+    def test_proc_permissions_and_wrong_or_malformed_identity_stay_failed(self):
+        target=os.getpid()+1000000
+        with patch('fixture_cleanup.Path.read_text',side_effect=PermissionError('PRIVATE_SENTINEL')):
+            with self.assertRaises(PermissionError):FixtureCleanup._stamp(target)
+        for raw in (self.proc_stat(target+1),'malformed',self.proc_stat(target).replace('12345','0')):
+            with self.subTest(kind='identity'),patch('fixture_cleanup.Path.read_text',return_value=raw):
+                with self.assertRaises(RuntimeError):FixtureCleanup._stamp(target)
+    def test_publish_keeps_the_existing_safe_failure_stage_visible(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            report=dict(registered=2,confirmed=2,ended=1,failures=[])
+            note_failure(report,'process_exit',ProcessLookupError('PRIVATE_SENTINEL'))
+            output=io.StringIO()
+            with contextlib.redirect_stderr(output):fixture.publish(report,fixture.root/'fixture-cleanup.json')
+            summary=json.loads(output.getvalue())
+            self.assertEqual(summary['failure_details'],[dict(stage='process_exit',error='ProcessLookupError')])
+            self.assertEqual((summary['confirmed'],summary['ended'],summary['failure_count']),(2,1,1))
+            self.assertNotIn('PRIVATE_SENTINEL',output.getvalue())
+            with self.assertRaises(RuntimeError):require_cleanup(report)
+
+    def test_publish_summary_does_not_forward_arbitrary_details(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            report=dict(confirmed=2,ended=1,failures=['PRIVATE_SENTINEL'],failure_details=[
+                dict(stage='end',error='RuntimeError',body='PRIVATE_SENTINEL'),
+                dict(stage='PRIVATE_SENTINEL',error='RuntimeError'),
+                dict(stage='end',error='PRIVATE_SENTINEL'),dict(stage=[],error={})])
+            output=io.StringIO()
+            with contextlib.redirect_stderr(output):fixture.publish(report,fixture.root/'fixture-cleanup.json')
+            summary=json.loads(output.getvalue())
+            self.assertEqual(summary['failure_details'],[dict(stage='end',error='RuntimeError')])
+            self.assertNotIn('PRIVATE_SENTINEL',output.getvalue())
     def fixture(self,parent):
         root=Path(parent)/'runtime';root.mkdir(mode=0o700)
         fixture=FixtureCleanup(root,'synthetic-node','synthetic-host')

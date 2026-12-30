@@ -55,7 +55,7 @@ impl Connection {
                 return Err(Failure::Changed);
             }
             settings.check_within(deadline).await?;
-            let reply = c.client.task(&context_action(task, true)).await;
+            let reply = c.client.read_task(&context_action(task, true)).await;
             trace::reply(stage, &reply);
             let context = read_context(reply, task, true)?;
             if !matches(&context, &self.binding, self.write) {

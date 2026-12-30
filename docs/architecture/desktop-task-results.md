@@ -169,3 +169,91 @@ entire window contains synthetic data. Confirm denied progress, granted
 progress with body denied, grant, continued visibility beyond five seconds,
 withdrawal without losing progress, and eventual progress denial. Check the
 original execution counter throughout. Keep raw screenshots private.
+
+## Authorized discovery protocol (P5.3 continuity foundation)
+
+`Info.task_discovery: 1` advertises `Discover { after: TaskRef | null }` on
+that same authenticated Task service. Clients must not send this action to
+older servers. The result is an array of at most 64 exact Task references,
+ordered by task identifier. Start with `after: null`; use the last returned
+reference for the next page, stopping on an empty page. A cursor supplies no
+authority and must remain visible; after revocation restart discovery rather
+than retaining the old list. The existing resource catalog is unchanged:
+old catalog clients reject unknown kinds and must not receive task entries.
+
+Discovery applies the same transactional progress visibility rules as
+`Inspect`, plus the creator's current pairing admission fence. It returns
+neither goals, criteria, body bytes, hidden placeholders nor hidden totals.
+Tasks without Runs are included. Opening a reference must still invoke
+`Context` (or older `Inspect`); discovery never authorizes body reads,
+terminal input, review decisions or execution. It cannot resurrect tasks
+whose creator was revoked and re-paired. Discovery reads only the existing
+bounded task-head key range, so pre-existing stores need no schema rewrite;
+private definitions, artifacts, sessions and Run rows are not scanned.
+
+Choose **发现授权任务** on the existing remote Task pane to list the first
+64 currently authorized references from the selected execution node. Titles
+contain only a compact Task identifier. Select a row to open the original
+Task via the existing Context reader, with no copied JSON or Run ID. Use
+**下一页任务** for the next page. An expired page requires a fresh discovery.
+The optional explicit-reference field continues to support older execution
+nodes. Discovery is foreground-only, serialized with existing reads and
+terminal operations, bounded to five seconds from issue, and discarded on
+editing or loss of visibility. An error affects the list notice only.
+
+Remote verification for this change: `cargo test --locked -p khor-task-store
+--test records` and `cargo check --locked -p khor-host --features tasks`.
+
+Additional checks: `cargo test --locked -p khor-host --features tasks --lib discovery_rechecks`,
+`cargo test --locked -p khor-desktop --features task-results --lib discovery`.
+On macOS also build `cargo build --locked -p khor-desktop --features task-results`.
+Use disposable three-device identities (phone creator, execution node, second
+reader). Create a Task with no Run from the phone, explicitly grant progress
+visibility on the execution node, disconnect the phone, discover and select
+it on the second desktop. Check original reference and revision, current
+Shell read binding, separately granted body preview, and progress withdrawal.
+Then revoke/re-pair the creator and verify discovery omits the old Task.
+No new task, run, input, grant or review may be created by these reads.
+Native rendering, live discovery across physical devices and WAN behavior
+still require the coordinator's remote acceptance; source tests alone do
+not establish them.
+
+The QA-only read actions can also drive this path without a locator:
+
+```json
+{"serial":1,"receipt":{"action":"discover"}}
+{"serial":2,"receipt":{"action":"select_task","index":0}}
+```
+
+`discover_next` requests the next still-visible page. The report adds only
+`discovered_tasks` and `discovering`, never Task identifiers or titles.
+Selection is resolved from the currently authorized page and invokes the
+same Context lookup handler as a real row click. Keep synthetic fixtures
+small so the intended row can be verified by the independent task store
+fixture; discovery sorting is by exact Task ID, not creation time.
+
+### Foreground discovery renewal
+
+While its page remains visible, the list coalesces one same-page read at a
+time, starting halfway through its five-second proof. A successful response
+receives only its own issue-time deadline. It can replace the page only
+before the previous proof expires; a late reply cannot reopen it. Expiry,
+editing, navigation and visibility loss drop the response receiver. Manual
+page selection discards any earlier refresh. A denied or changed authority
+clears only this list; a transient refresh failure retains the original
+proof until its original deadline, without renewing it.
+
+Discovery has lower dispatch priority than ordinary task reads and terminal
+operations. An arriving terminal command, attachment or task query cancels
+an in-flight metadata read before proceeding. No terminal Input is cancelled
+or replayed. The list may therefore expire under sustained terminal traffic;
+use an explicit discovery when ready. A discovery failure does not retire an
+existing terminal or clear independently authorized progress or body views.
+
+A repeatable synthetic offline-creator → discovery → Context → Run/body-policy
+real-window driver is documented in
+[Task discovery GUI acceptance](../../tests/desktop/TASK_DISCOVERY_GUI.md).
+It reuses the existing owned-window cleanup and exposes only route metadata
+to the desktop. `current_run` is a QA-only action selecting the Run already
+present in the current Context; it accepts no Task or Run locator. Physical
+iPhone lifecycle acceptance remains separately identified in that guide.
