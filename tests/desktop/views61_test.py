@@ -3,7 +3,7 @@ import copy
 from pathlib import Path
 import ast
 import unittest
-from views61_evidence import DRAFT, validate
+from views61_evidence import DRAFT, SessionFrames, validate, view_ready
 
 
 class Evidence(unittest.TestCase):
@@ -19,6 +19,35 @@ class Evidence(unittest.TestCase):
         self.last = {**self.first, 'ticks': 2}
     def check(self, mode='text', withdrawn=False):
         return validate(self.before, self.after, self.first, self.last, mode, 4, withdrawn)
+    def test_initial_null_is_waiting_then_session_loss_is_strict(self):
+        frames = SessionFrames()
+        frames.bind({'id': 'synthetic', 'generation': 'original', 'host_pid': 11, 'shell_pid': 12})
+        for mode in ('text', 'vt', 'records'):
+            self.assertIsNone(frames.observe({'active_session': None}))
+            self.assertFalse(view_ready(None, mode))
+        frames.observe(self.before)
+        with self.assertRaisesRegex(RuntimeError, 'original_session_disappeared'):
+            frames.observe({'active_session': None})
+        with self.assertRaisesRegex(RuntimeError, 'original_session_disappeared'):
+            frames.observe({})
+    def test_loading_frame_does_not_establish_usable_session(self):
+        frames = SessionFrames()
+        frames.bind({'id': 'synthetic', 'generation': 'original', 'host_pid': 11, 'shell_pid': 12})
+        loading = copy.deepcopy(self.before)
+        loading['active_session']['stream_confirmed'] = False
+        frames.observe(loading)
+        self.assertFalse(view_ready(loading['active_session'], 'text'))
+        self.assertIsNone(frames.observe({'active_session': None}))
+        frames.observe(self.before)
+        self.assertTrue(view_ready(self.before['active_session'], 'text'))
+    def test_malformed_or_wrong_scope_is_never_a_startup_placeholder(self):
+        frames = SessionFrames()
+        frames.bind({'id': 'synthetic', 'generation': 'original', 'host_pid': 11, 'shell_pid': 12})
+        for value in ({}, [], False, {'session': 'other'}):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                frames.observe({'active_session': value})
+        for value in (False, [], 'loading'):
+            with self.assertRaises(RuntimeError): view_ready(value, 'text')
     def test_normal_original_work(self):
         self.assertTrue(self.check()['work_advanced'])
     def test_idle_and_ended_do_not_pass(self):

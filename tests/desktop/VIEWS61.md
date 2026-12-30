@@ -38,7 +38,7 @@ python3 -BS tests/desktop/views61_test.py
 git diff --check
 ```
 
-Seven pure controls reject idle/completed work, a second input, lost draft,
+Ten pure controls reject idle/completed work, a second input, lost draft,
 wrong process/window/generation, stale command evidence, lost focus, fake VT,
 and visible/retained records after withdrawal. They do not launch any process
 or establish a GUI pass. The script polls only its own private report/status
@@ -73,3 +73,16 @@ and window reports remain in that directory for the coordinator's review;
 do not publish their paths, identifiers, raw records or command contents.
 Native compilation and actual single-window acceptance remain unverified on
 the source machine. A test failure is retained, not retried into a pass.
+
+## Initial report compatibility
+
+The first native run (`view61a`) failed before any workload input or QA command:
+the serial-zero report legitimately had `active_session: null`, and the driver
+incorrectly called `.get()` on it. That result is retained as a harness failure,
+not a product or three-view result. The driver now treats only an initial null
+session as not ready under the unchanged first 20-second deadline. Every
+non-null session must match the session/generation/Host/PTY already created by
+the public owner request. After the first confirmed session report, any null or
+missing active session immediately fails, including command/image polling;
+it cannot be silently retried as startup. Malformed non-null values or an
+unrelated scope also fail. No Rust or product behavior changes are required.

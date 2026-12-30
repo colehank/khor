@@ -7,8 +7,47 @@ def require(value, label):
         raise RuntimeError(label)
 
 
+class SessionFrames:
+    """Null is startup-only; once usable, loss is a failure, never a retry."""
+    def __init__(self):
+        self.expected = None
+        self.usable = False
+
+    def bind(self, session):
+        self.expected = (session['id'], session['generation'], session['host_pid'], session['shell_pid'])
+
+    def observe(self, report):
+        require(isinstance(report, dict), 'invalid_owned_window_report')
+        value = report.get('active_session')
+        if value is None:
+            require(not self.usable, 'original_session_disappeared')
+            return None
+        require(isinstance(value, dict), 'invalid_active_session_report')
+        identity = tuple(value.get(key) for key in ('session', 'generation', 'host_pid', 'shell_pid'))
+        require(self.expected is not None and identity == self.expected, 'unexpected_active_session_scope')
+        if value.get('stream_confirmed') is True:
+            self.usable = True
+        return value
+
+
+def view_ready(value, mode, withdrawn=False):
+    if value is None:
+        return False
+    require(isinstance(value, dict), 'invalid_active_session_report')
+    if mode == 'records':
+        return value.get('profile') == 'cli-records' and (
+            value.get('retired') is True if withdrawn else value.get('visible') is True
+            and value.get('stream_confirmed') is True and value.get('fixture_profile0') is True
+            and value.get('view_focused') is True)
+    return (value.get('profile') != 'cli-records' and value.get('stream_confirmed') is True
+            and value.get('grid_open') is (mode == 'vt')
+            and (mode != 'vt' or value.get('grid_loading') is False
+                 and isinstance(value.get('grid'), dict) and value['grid'].get('nonblank', 0) > 0))
+
+
 def validate(before, after, first, last, mode, serial, withdrawn=False):
     a, b = before['active_session'], after['active_session']
+    require(isinstance(a, dict) and isinstance(b, dict), 'original_session_not_observed')
     require(before['pid'] == after['pid'] and before['view_count'] == after['view_count'] == 1,
             'different_window_or_extra_view')
     require(all(a[key] == b[key] for key in ('session', 'generation', 'host_pid', 'shell_pid')),

@@ -7,7 +7,7 @@ import plistlib
 import subprocess
 import sys
 import time
-from views61_evidence import DRAFT, require, validate
+from views61_evidence import DRAFT, SessionFrames, require, validate, view_ready
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from owned_process import snapshot, stop_owned_process
 
@@ -28,8 +28,12 @@ def main():
     serial = 0
     results = []
     images = []
+    frames = SessionFrames()
     def read(path):
-        return json.loads(path.read_text())
+        value = json.loads(path.read_text())
+        if path == report:
+            frames.observe(value)
+        return value
     def wait(predicate, label, seconds=20):
         until = time.monotonic() + seconds
         while time.monotonic() < until:
@@ -63,13 +67,7 @@ def main():
     def state():
         return read(report)['active_session']
     def ready(mode, withdrawn=False):
-        value = state()
-        if mode == 'records':
-            return value.get('profile') == 'cli-records' and (
-                value.get('retired') if withdrawn else value.get('visible') and value.get('stream_confirmed')
-                and value.get('fixture_profile0') and value.get('view_focused'))
-        return value.get('profile') != 'cli-records' and value.get('stream_confirmed') and (
-            value.get('grid_open') == (mode == 'vt')) and (mode != 'vt' or not value.get('grid_loading') and (value.get('grid') or {}).get('nonblank', 0) > 0)
+        return view_ready(state(), mode, withdrawn)
     def switch(mode, withdrawn=False):
         before, first = read(report), read(status)
         number = send(refresh_catalog=True, refresh_view=mode)
@@ -111,6 +109,7 @@ def main():
                            .get('state') == 'confirmed' and value, 'original_create_not_confirmed')
             identifier = receipt['session']['id']
         session = wait(lambda: read(runtime / 'sessions' / identifier / 'session.json'), 'session_not_ready')
+        frames.bind(session)
         scope = {'session': identifier, 'generation': session['generation']}
         wait(lambda: status.exists(), 'synthetic_program_not_ready')
         rpc({'CliObservationConfigure': {**scope, 'request': 'views61-observer', 'expected': None,
