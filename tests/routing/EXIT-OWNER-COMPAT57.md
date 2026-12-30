@@ -40,7 +40,8 @@ existing script is changed or weakened here.
 ## Actual normal mixed-build entry
 
 Build the two actual `khor-route` programs on the authorized executor, using
-matching ordinary features (for example `peer-relay`), and preserve their source
+matching ordinary features (`khor-cli/peer-relay,khor-cli/tasks` in the recorded
+release comparison below), and preserve their source
 build records. Supply directories containing those programs:
 
 ```sh
@@ -84,4 +85,34 @@ python3 -BS -m unittest discover -s tests/routing -p test_exit_owner_compatibili
 These six tests exercise only ordinary known-field parsing, preflight, retained
 evidence and child-home configuration. They never execute a supplied product
 binary or start a network fixture. The real two-build entry is run separately
-by the coordinator. This source-only branch has not run it.
+by the coordinator. The source-only machine did not execute it.
+
+## Coordinator runtime record
+
+The ordinary Linux release comparison used the same
+`khor-cli/peer-relay,khor-cli/tasks` feature combination on both sides. The old
+build source `0eab400d6` has the same tree as `4f58c33be`; the new source
+`3a0e72337` differs from `f5171dc9a` only in the three QA files. These relations
+were checked with Git, separately from the executable hashes.
+
+| Retained evidence label | Result and limit |
+| --- | --- |
+| `txc57` | All seven mixed-version stages passed, seven actual synthetic GETs, normal close and reopening passed. |
+| `txexact58` | The same old/new executables passed the original ordinary egress script three times each; five target GETs per run. These are six egress runs, not six mixed-version runs. |
+| `txegress57` | A separately built new executable with only `peer-relay` failed the ordinary segmented-response assertion once. Retained as a failure; cause is unconfirmed. |
+| `txcompare57`, `txorder57` | Separate comparisons with per-call timing passed (one pair and three pairs respectively). They do not erase or explain the earlier failure. |
+| `txegress56` | The first harness lacked a parent directory and stopped before business execution. It is not a product result. |
+
+The mixed comparison's old/new executable SHA-256 values were respectively
+`c7aff3946bd403966710e34fe6eeb81d4f29f187c15b1c47955ac1e2f7483949`
+and `0657998c3e32891cfc546d3e8c374535ec4789b29483080abde6d94d5fa604b1`.
+The mixed result log SHA-256 is
+`d3a98e7dcd508bd82d38442d9d2ef2214f5c97a29015a6f78512dce16fb7eaf6`;
+the `txexact58` evidence manifest SHA-256 is
+`52fd4d6c4742b4e478291c0c6d829f8cfcbc1c3c2634d4c8674bfca2f77c7aaf`.
+Private runner locations and identities are intentionally omitted. The record
+supports this normal CLI/version matrix; it does not establish a cause for the
+separate failure or any conclusion about lower transport layers.
+
+Linux and macOS ordinary application tests are recorded separately in
+[`exit-application-lifecycle.md`](../../docs/architecture/exit-application-lifecycle.md#coordinator-ordinary-application-results).

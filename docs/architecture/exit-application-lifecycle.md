@@ -104,3 +104,30 @@ A separate ordinary test also prepares exit/route publications with no live owne
 No malformed frames, artificial network faults, bypass or crash scenario is
 introduced. Version/directories and normal lifecycle outcomes must be recorded
 individually; compilation is not a runtime pass.
+
+
+## Coordinator ordinary application results
+
+The following independent executor records use the `f5171dc9a` application
+candidate. They do not imply native Windows owner support or a release approval.
+
+| Platform / retained label | Ordinary test result |
+| --- | --- |
+| Linux / `tx56b` | Address lifecycle 7/7; application lifecycle 2/2; browser p2p 21/21; browser peer-relay 21/21. Host p2p, Host peer-relay and route CLI lint commands also exited zero. |
+| macOS / `z9x57m` | Matching source revision; address lifecycle 7/7; application lifecycle 2/2; browser p2p 21/21; browser peer-relay 21/21. |
+
+The earlier Linux `tx56a` address run on `be34214a7` remains recorded as 5/6:
+the socket name disappeared but its temporary directory remained. The listener
+shutdown ordering fix in `f5171dc9a` retains that original cleanup assertion;
+`tx56b` and the macOS run pass it along with the added served-listener lifecycle
+case. No retry, sleep or relaxed cleanup criterion was added to obtain these
+results.
+
+For independent evidence matching, SHA-256 of the retained `tx56b` manifest is
+`0df5526685214b5d6956b195cc5ef72b3a73ba0b076caf7b2d082c1d0fff499a`;
+SHA-256 of the `z9x57m` manifest is
+`4194b7ca275ef0594dfb73d1cb14cccb3b5d27e4712eb3c38dca6afa25275eba`.
+Only opaque evidence labels and digests are published here. Actual old/new CLI
+handoff, source/binary matching, and the separately retained ordinary egress
+failure are described in
+[`EXIT-OWNER-COMPAT57.md`](../../tests/routing/EXIT-OWNER-COMPAT57.md#coordinator-runtime-record).
