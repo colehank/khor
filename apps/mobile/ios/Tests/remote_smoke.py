@@ -11,6 +11,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests/mobile"))
 from transport import devices
+from journal_capture import CaptureError, capture as capture_journal, failed as journal_capture_failed
 from interrupted_input_summary import capture_interruption_controls
 
 BUNDLE = "dev.khor.rebuild.terminal"
@@ -89,7 +90,7 @@ def capture_slow_controls(docs, evidence):
     with os.fdopen(descriptor,'w') as output:json.dump(value,output);output.write('\n')
 
 
-def main(sim, binary, evidence):
+def main(sim, binary, evidence, device_qa=False):
     data = Path(simulator("get_app_container", sim, BUNDLE, "data"))
     support = data / "Library/Application Support"
     support.mkdir(parents=True, exist_ok=True)
@@ -106,6 +107,7 @@ def main(sim, binary, evidence):
             json.dump(launch["selection"], config)
         simulator("launch", sim, BUNDLE)
         captured=False
+        journal_attempted=False
         interruption_captured=False
         try:
             deadline = time.monotonic() + 50
@@ -134,6 +136,12 @@ def main(sim, binary, evidence):
             assert history["session"]["shell_pid"] == session["shell_pid"]
             evidence.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(docs / "remote.png", evidence / "remote.png")
+            if device_qa:
+                journal_attempted=True
+                try:capture_journal(support,evidence)
+                except CaptureError as error:
+                    journal_capture_failed(evidence,error,native_outcome='passed')
+                    raise
             print(json.dumps(dict(simulator=True, transport="authenticated loopback QUIC",
                                   file_bytes=20480, lifecycle_callback=True,
                                   path_callback=True, same_pid=True, input_side_effects=1,
@@ -146,8 +154,24 @@ def main(sim, binary, evidence):
                     if not interruption_captured and (docs/'interrupted-input-controls.json').exists():
                         capture_interruption_controls(docs,evidence)
             finally:
-                subprocess.run(["xcrun", "simctl", "terminate", sim, BUNDLE], timeout=15, check=False)
+                try:
+                    if device_qa and not journal_attempted:
+                        primary_failure=sys.exc_info()[0] is not None
+                        try:capture_journal(support,evidence)
+                        except CaptureError as error:
+                            if not primary_failure:raise
+                            journal_capture_failed(evidence,error)
+                finally:
+                    subprocess.run(["xcrun", "simctl", "terminate", sim, BUNDLE], timeout=15, check=False)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sim');parser.add_argument('binary',type=Path);parser.add_argument('evidence',type=Path)
+    parser.add_argument('--device-qa',action='store_true',help='require the owned synthetic Simulator journal')
+    args=parser.parse_args()
+    try:main(args.sim,args.binary,args.evidence,device_qa=args.device_qa)
+    except CaptureError as error:
+        print(json.dumps(dict(device_qa_capture='failed',category=error.category)),file=sys.stderr)
+        raise SystemExit(1)

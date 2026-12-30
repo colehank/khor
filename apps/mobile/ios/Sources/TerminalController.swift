@@ -177,7 +177,11 @@ final class TerminalController: UIViewController {
     private func addKey(_ title: String, label: String, binding: TerminalBinding,
                         bytes: @escaping @MainActor () -> Data) {
         let button = UIButton(type: .system, primaryAction: UIAction(title: title) { [weak self] _ in
+#if KHOR_DEVICE_QA
+            DeviceQA.inputTiming.committed { self?.send(bytes(), binding) }
+#else
             self?.send(bytes(), binding)
+#endif
         })
         button.accessibilityLabel = label
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -237,6 +241,9 @@ final class TerminalController: UIViewController {
         do {
             let viewport = try session.frame(for: binding, dark: dark)
             canvas.display(viewport)
+#if KHOR_DEVICE_QA
+            if DeviceQA.inputTiming.presented(binding) { DeviceQA.inputTimingChanged() }
+#endif
             input.bracketedPaste = viewport.bracketedPaste
         } catch {
             canvas.clear()

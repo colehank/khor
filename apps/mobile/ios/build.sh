@@ -148,7 +148,11 @@ elif [[ "${1:-test}" == task-test ]]; then
   python3 apps/mobile/ios/Tests/task_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
 elif [[ "${1:-test}" == remote-test || "${1:-test}" == remote-device-qa-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/p2p
-  python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+  if [[ "${1:-test}" == remote-device-qa-test ]]; then
+    python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence" --device-qa
+  else
+    python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+  fi
 else
   python3 apps/mobile/ios/Tests/pty_smoke.py "$sim" "$root/khor-ios/evidence"
 fi

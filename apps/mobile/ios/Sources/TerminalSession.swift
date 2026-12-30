@@ -274,6 +274,9 @@ final class TerminalSession {
 
     func resize(columns: UInt32, lines: UInt32, for current: TerminalBinding) throws {
         try ensureReady(current)
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.localViewportChange(current)
+#endif
         try requireSuccess(khor_mobile_resize(handle, current.authority, columns, lines))
         if state == .ready(.control) {
             do {
@@ -288,6 +291,9 @@ final class TerminalSession {
 
     func scroll(lines: Int32?, for current: TerminalBinding) throws {
         try ensureReady(current)
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.localViewportChange(current)
+#endif
         if let lines {
             try requireSuccess(khor_mobile_scroll(handle, current.authority, lines))
         } else {

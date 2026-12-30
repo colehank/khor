@@ -47,7 +47,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
 
     override func deleteBackward() {
         if text.isEmpty && markedTextRange == nil {
-            if let binding { onCommit?(binding, Data([0x7f])) }
+            if let binding { emit(binding, Data([0x7f])) }
         } else {
             super.deleteBackward()
         }
@@ -56,7 +56,15 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     override func paste(_ sender: Any?) {
         guard let binding, markedTextRange == nil, let value = UIPasteboard.general.string else { return }
         let payload = bracketedPaste ? "\u{1b}[200~" + value + "\u{1b}[201~" : value
-        onCommit?(binding, Data(payload.utf8))
+        emit(binding, Data(payload.utf8))
+    }
+
+    private func emit(_ binding: TerminalBinding, _ bytes: Data) {
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.committed { onCommit?(binding, bytes) }
+#else
+        onCommit?(binding, bytes)
+#endif
     }
 
     private func flushCommit() {
@@ -65,6 +73,6 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         resetting = true
         text = ""
         resetting = false
-        onCommit?(binding, Data(committed.utf8))
+        emit(binding, Data(committed.utf8))
     }
 }
