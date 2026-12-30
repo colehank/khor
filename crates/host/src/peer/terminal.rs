@@ -1347,6 +1347,9 @@ impl PeerHost {
                 {
                     return error("terminal denied");
                 }
+                if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
+                    return error("session lock wait expired or cancelled");
+                }
                 store.session_lock(&scope.session)
             })
             .await?;
@@ -1480,6 +1483,12 @@ impl PeerHost {
             #[cfg(all(test, unix))]
             if let Some(probe) = &metadata_probe {
                 probe.block(metadata_test_probe::Stage::Identity);
+            }
+            if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
+                return error("request expired before metadata continuation");
+            }
+            #[cfg(all(test, unix))]
+            if let Some(probe) = &metadata_probe {
                 probe.next_io(metadata_test_probe::Stage::Identity);
             }
             let snapshot_started = Instant::now();
@@ -1501,6 +1510,12 @@ impl PeerHost {
             #[cfg(all(test, unix))]
             if let Some(probe) = &metadata_probe {
                 probe.block(metadata_test_probe::Stage::Grant);
+            }
+            if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
+                return error("request expired before metadata continuation");
+            }
+            #[cfg(all(test, unix))]
+            if let Some(probe) = &metadata_probe {
                 probe.next_io(metadata_test_probe::Stage::Grant);
             }
             let current = session(&gateway.runtime, &request.scope.session)?;
