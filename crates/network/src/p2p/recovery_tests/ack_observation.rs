@@ -23,14 +23,14 @@ impl PathSelector for Observe {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let mut samples = self.samples.lock().unwrap();
         for path in ctx.paths() {
-            if let Some(observation) = path.ack_observation() {
-                if !samples.iter().any(|prior| {
+            if let Some(observation) = path.ack_observation()
+                && !samples.iter().any(|prior| {
                     prior.source == observation.source
                         && prior.sample.sequence == observation.sample.sequence
-                }) {
-                    assert!(samples.len() < 128, "bounded native observation fixture");
-                    samples.push(observation);
-                }
+                })
+            {
+                assert!(samples.len() < 128, "bounded native observation fixture");
+                samples.push(observation);
             }
         }
     }
@@ -38,10 +38,10 @@ impl PathSelector for Observe {
         // Preserve the current route. Initial selection is an already validated
         // IP path in this direct-only fixture; no speed policy is introduced.
         let mut selected = PathSelection::none();
-        if ctx.current().is_none() {
-            if let Some(path) = ctx.paths().next() {
-                selected.set(&path);
-            }
+        if ctx.current().is_none()
+            && let Some(path) = ctx.paths().next()
+        {
+            selected.set(&path);
         }
         selected
     }
