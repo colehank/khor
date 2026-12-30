@@ -10,6 +10,8 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+#[cfg(all(test, unix))]
+mod lifetime_tests;
 mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
@@ -377,8 +379,23 @@ impl PeerHost {
         let mut session = self.clone();
         session.zed_workspaces = Arc::default();
         let mut jobs = tokio::task::JoinSet::new();
-        for _ in 0..128 {
-            let (send, recv) = tokio::time::timeout(IDLE, connection.accept_bi()).await??;
+        loop {
+            // Bound retained task handles as well as active global permits.
+            // Reap even when the next stream is refused or arrives immediately.
+            while jobs.try_join_next().is_some() {}
+            let incoming = tokio::time::timeout(IDLE, connection.accept_bi());
+            tokio::pin!(incoming);
+            let (send, recv) = loop {
+                tokio::select! {
+                    _ = jobs.join_next(), if !jobs.is_empty() => {},
+                    accepted = &mut incoming => break accepted??,
+                }
+            };
+            // Completed jobs must not reset this same original idle deadline.
+            while jobs.try_join_next().is_some() {}
+            if jobs.len() >= ROUTING_IO {
+                continue;
+            }
             let Ok(permit) = self.routing_io.clone().try_acquire_owned() else {
                 continue;
             };
@@ -390,8 +407,6 @@ impl PeerHost {
             });
             while jobs.try_join_next().is_some() {}
         }
-        while jobs.join_next().await.is_some() {}
-        Ok(())
     }
 
     pub async fn routing_connect_address(

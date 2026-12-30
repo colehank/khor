@@ -20,6 +20,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 
 const MAX_PEERS: usize = 128;
 const CONNECTIONS: usize = 16;
+const ROUTING_IO: usize = 8;
 const IDLE: Duration = Duration::from_secs(30);
 const REQUEST: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 1024;
@@ -147,7 +148,7 @@ impl PeerHost {
             catalog_clock: (std::time::SystemTime::now(), std::time::Instant::now()),
             terminal: None,
             sharing: None,
-            routing_io: Arc::new(Semaphore::new(8)),
+            routing_io: Arc::new(Semaphore::new(ROUTING_IO)),
             routing_files: Arc::new(Semaphore::new(4)),
             routing_flows: Arc::new(Semaphore::new(4)),
             browser_views: Arc::new(Semaphore::new(4)),
