@@ -42,6 +42,13 @@ class RetentionTests(unittest.TestCase):
         tracker=Retention(rows());tracker.observe(completed())
         with self.assertRaisesRegex(EvidenceError,'transition_not_observed'):tracker.result('new')
 
+    def test_commit_metadata_does_not_silently_replace_the_original_transition_gate(self):
+        tracker=Retention(rows());value=completed()
+        for name in ('wide','narrow'):
+            value[name]['replacement_commit']=dict(old_body_visible=True,new_confirmed=True)
+        tracker.observe(value)
+        with self.assertRaisesRegex(EvidenceError,'transition_not_observed'):tracker.result('new')
+
     def test_one_window_transition_does_not_cover_the_other(self):
         tracker=Retention(rows());value=transition();value['narrow']=rows()['narrow']
         tracker.observe(value);tracker.observe(completed())

@@ -145,6 +145,14 @@ def reassociate(call, endpoint, scope, spec, read, output, within=20):
             evidence['samples'] = tracker.samples
             evidence['transition_samples'] = tracker.transitions.copy()
             evidence['unavailable_report_samples'] = unavailable[0]
+            # Diagnostic only: do not replace the original sampled-transition gate.
+            fields = ('old_body_visible','old_body_bytes','old_fixture','new_body_visible',
+                      'new_body_bytes','new_fixture','new_confirmed','new_retired','complete_ready_snapshot')
+            evidence['production_replacement_commits'] = {
+                name: {key: value.get(key) for key in fields} if isinstance(value, dict) else None
+                for name in ('wide','narrow')
+                for value in [tracker.latest[name].get('replacement_commit')]
+            }
         with output.open('x') as file:
             json.dump(evidence, file, indent=2)
         require(not worker.is_alive() and not errors, 'owned_observer_unconfirmed')

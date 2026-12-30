@@ -86,3 +86,58 @@ Source-only controls (no product, GUI, socket, subprocess or user data):
 ```sh
 python3 -BS -m unittest discover -s tests/desktop -p test_records_reassociation.py
 ```
+
+
+## Separate native failure and coordination candidate
+
+The independent `b2c1fdd3b` / `rec60a` run accepted one normal Configure,
+observed four samples and no replacement transitions, then both affected record
+views were retired/empty while their drafts and the independent view remained.
+This is separate from the later independently confirmed manual-refresh clear.
+The manual fix's native run retained its 1658-byte body and focus/scroll, while
+the subsequent reassociation still failed. Neither result erases the other.
+
+The existing subscription read returns its result inside `Fetched.reply`. A
+revoked existing observation could therefore arrive as an inner error while the
+old coordinator handled only the outer source error. The candidate uses one
+shared coordination function for both revoked layers. It performs the original
+Session's validation and existing public current-configuration query on the
+background executor; the UI does not synchronously reattach or accept a fresh
+execution identity. Only a distinct valid observation id with the same version,
+Session generation and native conversation can stage a replacement. The
+original revoked lease is closed, a fresh fixed reader intent is used, and its
+first read uses no previous revision/cursor. The old token is never reopened.
+No grant, Configure, terminal input, replay or authorization rule is added.
+
+A public query confirming no configuration (including manual reload), a revoked
+current source, or an incompatible replacement retires and clears the record
+view. Temporary query/read uncertainty keeps the last confirmed body and
+notice; it does not install new data. A pending new reader retains its same
+intent, rather than opening a new reader on each uncertain reply. Only a real
+Ready Window from the existing checked subscription is a complete replacement;
+ReaderClosed, AuthorityUnconfirmed and Starting are not successful snapshots.
+A returned unsupported/revoked replacement cannot refill the old page. Existing
+Session input, unrelated views and explicit withdrawal checks remain unchanged.
+
+QA-only `replacement_commit` records bounded fixed-marker/length/visibility and
+new-ready booleans at the actual production snapshot exchange. It contains no
+text, digest or identity. The normal result also retains this evidence for each
+affected window, but the original required observed-transition gate is NOT
+relaxed: an uncaptured fast transition remains red for independent review. A
+new pure control ensures commit metadata alone cannot turn it green. All new
+business IO remains in the original background fetch; the 250ms observer poll,
+open budget, existing IPC limits and product deadlines are unchanged.
+
+Native shared coordinator controls (on the authorized Mac only):
+
+```sh
+cargo test --locked --offline -p khor-desktop --features qa,ghostty-vt \
+  --bin khor-desktop session_view::records::tests -- --nocapture
+```
+
+The module is the binary's `session_view::records::tests`, not a substitute
+model or the library target. The Rust controls cover outer/inner revocation,
+uncertainty, confirmed absence, current-binding rejection, wrong generation or
+conversation, and incomplete/closed reply rejection. The original real
+`records.py` entry, three windows, owner operation, original PTY and withdrawal
+acceptance remain required. Source-only validation does not compile Rust.
