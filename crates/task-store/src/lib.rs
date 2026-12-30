@@ -365,7 +365,7 @@ impl Store {
             .map(|task| std::ops::Bound::Excluded(format!("task:{}", task.task)))
             .unwrap_or_else(|| std::ops::Bound::Included("task:".to_owned()));
         for row in records
-            .range::<&str>((
+            .range((
                 lower.as_ref().map(|key| key.as_str()),
                 std::ops::Bound::Excluded("task;"),
             ))
