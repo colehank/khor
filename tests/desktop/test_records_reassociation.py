@@ -4,7 +4,7 @@ import unittest
 import json
 from pathlib import Path
 import tempfile
-from records_reassociation import Retention, EvidenceError, reassociate
+from records_reassociation import Retention, EvidenceError, reassociate, manual_refresh_retained
 
 
 def rows():
@@ -113,6 +113,32 @@ class OwnerOperationTests(unittest.TestCase):
             original=calls[0]['CliObservationConfigure']['request']
             self.assertEqual(calls[1]['CliObservationReceipt']['request'],original)
             self.assertFalse(json.loads(output.read_text())['passed'])
+
+
+class ManualRefreshTests(unittest.TestCase):
+    def observation(self):
+        return dict(serial=7,before_visible=True,before_confirmed=True,before_retired=False,before_fixture=True,
+                    before_bytes=100,after_visible=True,after_retired=False,after_fixture=True,
+                    after_bytes=100,same_scroll=True,same_focus=True,reloading=True)
+
+    def test_actual_same_handler_outcome_must_be_present(self):
+        manual_refresh_retained(self.observation(),7)
+        for value in [None,{},dict(self.observation(),serial=8)]:
+            with self.assertRaisesRegex(EvidenceError,'handler_not_observed'):manual_refresh_retained(value,7)
+
+    def test_real_cleared_body_is_not_hidden_by_eventual_ready(self):
+        value=dict(self.observation(),after_visible=False,after_bytes=0,after_fixture=False,reloading=False)
+        with self.assertRaisesRegex(EvidenceError,'cleared_original_body'):manual_refresh_retained(value,7)
+
+    def test_preexisting_uncertainty_or_withdrawal_is_not_a_manual_refresh_red(self):
+        for change in [dict(before_confirmed=False),dict(before_visible=False),dict(before_retired=True),dict(before_bytes=0)]:
+            with self.subTest(change=change),self.assertRaisesRegex(EvidenceError,'requires_original_verified_body'):
+                manual_refresh_retained(dict(self.observation(),**change),7)
+
+    def test_focus_scroll_marker_and_reload_are_required(self):
+        for change in [dict(same_focus=False),dict(same_scroll=False),dict(after_fixture=False),dict(reloading=False)]:
+            with self.subTest(change=change),self.assertRaises(EvidenceError):
+                manual_refresh_retained(dict(self.observation(),**change),7)
 
 
 if __name__=='__main__':unittest.main()

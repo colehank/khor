@@ -45,6 +45,8 @@ pub(super) struct RecordsView {
     scroll: gpui::ScrollHandle,
     follow: bool,
     follow_request: bool,
+    #[cfg(feature = "qa")]
+    manual_refresh: Option<serde_json::Value>,
 }
 impl RecordsView {
     pub(super) fn new(
@@ -69,6 +71,8 @@ impl RecordsView {
             scroll: gpui::ScrollHandle::new(),
             follow: true,
             follow_request: false,
+            #[cfg(feature = "qa")]
+            manual_refresh: None,
         }
     }
     fn suspend(&mut self) {
@@ -313,6 +317,31 @@ impl RecordsView {
         })
         .detach();
     }
+    /// Same synchronous handler as the visible "重新读取来源" button.
+    /// Retain its immediate outcome before a later async reply can hide it.
+    #[cfg(feature = "qa")]
+    pub(super) fn qa_manual_refresh(
+        &mut self,
+        serial: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.snapshot();
+        let focused = self.focus.is_focused(window);
+        self.reset(window, cx);
+        let after = self.snapshot();
+        self.manual_refresh = Some(serde_json::json!({
+            "serial": serial,
+            "before_visible": before["visible"], "after_visible": after["visible"],
+            "before_confirmed": before["stream_confirmed"],
+            "before_retired": before["retired"], "after_retired": after["retired"],
+            "before_bytes": before["output_bytes"], "after_bytes": after["output_bytes"],
+            "before_fixture": before["fixture_profile0"], "after_fixture": after["fixture_profile0"],
+            "same_scroll": before["scroll_y"] == after["scroll_y"],
+            "same_focus": focused == self.focus.is_focused(window),
+            "reloading": after["reloading"]
+        }));
+    }
     #[cfg(feature = "qa")]
     pub(super) fn snapshot(&self) -> serde_json::Value {
         // Fixed synthetic QA markers only. Never export a digest of arbitrary
@@ -327,6 +356,7 @@ impl RecordsView {
         serde_json::json!({"profile":"cli-records","source":self.handle.as_ref().map(|handle|handle.binding().id.clone()),
             "native_id":self.handle.as_ref().map(|handle|handle.binding().native_id.clone()),
             "reloading":self.reloading,
+            "manual_refresh":self.manual_refresh,
             "fixture_profile0":fixture("PROFILE0"),"fixture_profile1":fixture("PROFILE1"),
             "stream_confirmed":self.stream.as_ref().is_some_and(|stream|stream.confirmed && stream.visible && !stream.retired),
             "visible":self.stream.as_ref().is_some_and(|stream|stream.visible),"retired":self.stream.as_ref().is_some_and(|stream|stream.retired),

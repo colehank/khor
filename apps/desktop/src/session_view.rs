@@ -1034,6 +1034,17 @@ impl SessionView {
             self.toggle_records(window, cx);
         }
         if self.records_open {
+            if command
+                .get("records_refresh")
+                .and_then(|value| value.as_bool())
+                == Some(true)
+                && let Some((records, _)) = &self.record_view
+                && let Some(serial) = command.get("serial").and_then(|value| value.as_u64())
+            {
+                records.update(cx, |records, cx| {
+                    records.qa_manual_refresh(serial, window, cx)
+                });
+            }
             return;
         }
         use gpui::EntityInputHandler;

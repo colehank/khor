@@ -149,3 +149,20 @@ def reassociate(call, endpoint, scope, spec, read, output, within=20):
             json.dump(evidence, file, indent=2)
         require(not worker.is_alive() and not errors, 'owned_observer_unconfirmed')
     return evidence
+
+
+def manual_refresh_retained(observation, serial):
+    require(isinstance(observation, dict) and observation.get('serial') == serial,
+            'actual_manual_refresh_handler_not_observed')
+    require(observation.get('before_visible') is True and observation.get('before_confirmed') is True
+            and observation.get('before_retired') is False
+            and observation.get('before_fixture') is True
+            and type(observation.get('before_bytes')) is int and observation['before_bytes'] > 0,
+            'manual_refresh_requires_original_verified_body')
+    require(observation.get('after_visible') is True and observation.get('after_retired') is False
+            and observation.get('after_fixture') is True
+            and observation.get('after_bytes') == observation['before_bytes'],
+            'actual_manual_refresh_cleared_original_body_before_replacement')
+    require(observation.get('same_scroll') is True and observation.get('same_focus') is True,
+            'manual_refresh_changed_scroll_or_focus')
+    require(observation.get('reloading') is True, 'manual_refresh_did_not_start_replacement')

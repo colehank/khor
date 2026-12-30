@@ -6,7 +6,7 @@ when requesting its later image. No global input or desktop screenshot is used.
 """
 import json,os,plistlib,signal,socket,struct,subprocess,sys,time
 from pathlib import Path
-from records_reassociation import reassociate
+from records_reassociation import reassociate, manual_refresh_retained
 bins,source,root=map(lambda value:Path(value).resolve(),sys.argv[1:]);root.mkdir(mode=0o700);os.umask(0o077)
 (root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;owned=[];windows=[];serial=0;passed=False;observation_specs=[]
 minimal={'HOME':str(root/'home'),'TMPDIR':str(root/'tmp'),'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8'}
@@ -90,6 +90,20 @@ try:
     for window in [wide,narrow]:assert state(window)['visible'] and state(window)['output_bytes']>0 and not state(window)['retired']
     replacement=path.with_suffix('.fixture');replacement.write_bytes(saved);replacement.chmod(0o600);replacement.replace(path)
     wait(lambda:state(wide)['visible'] and not state(wide)['reading'])
+    # First observe the real manual handler independently of owner replacement.
+    wait(lambda:all(state(window)['stream_confirmed'] and not state(window)['reloading'] for window in windows))
+    manual_before = {name: state(window) for name, window in [('wide',wide),('narrow',narrow),('other',other)]}
+    manual_serial = serial + 1
+    command(wide,records_refresh=True)
+    manual = state(wide).get('manual_refresh')
+    (root/'manual-refresh.json').write_text(json.dumps(manual))
+    manual_refresh_retained(manual, manual_serial)
+    wait(lambda:state(wide)['stream_confirmed'] and not state(wide)['reloading'])
+    for name,window in [('wide',wide),('narrow',narrow),('other',other)]:
+        after=state(window);before=manual_before[name]
+        assert after['visible'] and not after['retired'] and after['source']==before['source']
+        assert after['output_bytes']==before['output_bytes'] and after['input_bytes']==before['input_bytes']
+        assert (after['host_pid'],after['shell_pid'])==(before['host_pid'],before['shell_pid'])
     # Normal owner reselects the same authorized synthetic source. One original
     # request and its receipt only; no direct metadata or authority mutation.
     reassociation = reassociate(call, endpoint, scope, observation_specs[0],
@@ -140,4 +154,4 @@ finally:
     if errors:raise RuntimeError('owned native window cleanup failed') from errors[0]
 for image in [window['image'] for window in windows]:
     subprocess.run([str(bins/'khor-desktop'),'--verify-image',str(image)],check=True,timeout=10,capture_output=True)
-if passed:print(json.dumps({'passed':True,'windows':3,'profiles':2,'readonly_scope_isolation':True,'draft_preserved':True,'transient_recovery':True,'withdraw_clears_only_records':True,'original_pty_input_once':True,'execution_replacement_clears_draft':True,'images_decoded_after_cleanup':3,'normal_reassociation_observed':reassociation['passed']}))
+if passed:print(json.dumps({'passed':True,'windows':3,'profiles':2,'readonly_scope_isolation':True,'draft_preserved':True,'transient_recovery':True,'withdraw_clears_only_records':True,'original_pty_input_once':True,'execution_replacement_clears_draft':True,'images_decoded_after_cleanup':3,'normal_reassociation_observed':reassociation['passed'],'actual_manual_refresh_body_retained':True}))
