@@ -47,7 +47,7 @@ def main():
     run_case(args)
 
 
-def run_case(args,*,isolated=None):
+def run_case(args,*,isolated=None,application=None):
     api,confirm_delivery,wait_for_effect=fixture_api()
     if not __debug__ or not sys.platform.startswith('linux') or sys.byteorder!='little':
         raise RuntimeError('G6 real fixture requires Linux little endian without Python -O')
@@ -122,14 +122,20 @@ def run_case(args,*,isolated=None):
         a,b=root/'caller',root/'provider'
         aid,bid=[run('init',store)[0]['id'] for store in (a,b)]
         run('pair',a,bid);run('pair',b,aid)
+        if application is not None:
+            result['task_context']=application.report
+            application.prepare(root=root,lab=lab,session=session,provider=b,provider_id=bid,host=host,peer=run)
         # Reserve only our own client port; a failed handoff remains preparation failure.
         reserved=socket.socket(family,socket.SOCK_DGRAM)
         if family==socket.AF_INET6:reserved.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
         reserved.bind((host,0));client_address=reserved.getsockname()[:2]
-        serving=launch(peer('serve-terminal',b,text((host,0)),lab.root),gate('provider',client_address[1]))
+        service=(peer('serve-terminal',b,text((host,0)),lab.root) if application is None
+                 else application.server_command(text((host,0)),lab.root))
+        serving=launch(service,gate('provider',client_address[1]))
         ready=receive(serving,time.monotonic()+8)
         assert ready['id']==bid and len(ready['addresses'])==1
         target=parsed(ready['addresses'][0]);assert target[0]==host
+        if application is not None:application.ready(text(target))
         flow=(AddressFlow(family,client_address,target,second_host='127.0.0.2' if family==socket.AF_INET else None)
               if isolated is None else isolated.flow(family,client_address,target))
         run('grant-terminal',b,lab.root,aid,session['id'],'write')
@@ -179,6 +185,13 @@ def run_case(args,*,isolated=None):
         assert receipt['state']=='delivered' and receipt['generation']==session['generation'] and receipt['digest']==hashlib.sha256(command).hexdigest()
         assert effect.read_bytes()==expected and result['input_submissions']==1
         result['original_node_host_shell_and_receipt']=True
+        if application is not None:
+            phase='independent_original_task_context'
+            application.after_change()
+            assert lab.processes[0].poll() is None and serving.poll() is None
+            assert lab.endpoint()==node_before and json.loads(record.read_text())==host_before
+            assert lab.call({'Receipt':lab.target(session,request='1')})==receipt and effect.read_bytes()==expected
+            result['task_context_original_owner_intact']=True
         if args.case!='blackhole':
             phase='withdrawal'
             run('revoke-terminal',b,aid,session['id'])
