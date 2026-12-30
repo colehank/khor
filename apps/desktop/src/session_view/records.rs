@@ -66,6 +66,53 @@ fn replacement_binding(old: Option<&CliObservationBinding>, fresh: &CliObservati
     })
 }
 
+/// Presentation only: never makes an old snapshot visible or grants a read.
+struct ScrollIntent {
+    binding: CliObservationBinding,
+    y: f32,
+    follow: bool,
+}
+#[derive(Debug, PartialEq)]
+enum ScrollTarget {
+    Offset(f32),
+    Bottom,
+}
+impl ScrollIntent {
+    fn target(
+        &self,
+        binding: &CliObservationBinding,
+        ready: bool,
+        active: bool,
+        blocked: bool,
+    ) -> Option<ScrollTarget> {
+        if !ready
+            || !active
+            || blocked
+            || &self.binding != binding
+            || !self.y.is_finite()
+            || self.y > 0.
+        {
+            return None;
+        }
+        Some(if self.follow {
+            ScrollTarget::Bottom
+        } else {
+            ScrollTarget::Offset(self.y)
+        })
+    }
+}
+
+fn cancel_scroll_intent(
+    intent: &mut Option<ScrollIntent>,
+    follow: &mut bool,
+    requested: &mut bool,
+) {
+    if intent.take().is_some() {
+        *follow = false;
+        *requested = false;
+    }
+}
+
 struct Fetched {
     handle: CliReadHandle,
     reader: String,
@@ -93,6 +140,7 @@ pub(super) struct RecordsView {
     scroll: gpui::ScrollHandle,
     follow: bool,
     follow_request: bool,
+    scroll_intent: Option<ScrollIntent>,
     #[cfg(feature = "qa")]
     manual_refresh: Option<serde_json::Value>,
     #[cfg(feature = "qa")]
@@ -124,6 +172,7 @@ impl RecordsView {
             scroll: gpui::ScrollHandle::new(),
             follow: true,
             follow_request: false,
+            scroll_intent: None,
             #[cfg(feature = "qa")]
             manual_refresh: None,
             #[cfg(feature = "qa")]
@@ -161,11 +210,38 @@ impl RecordsView {
             stream.attach(true);
         }
     }
+    fn cancel_scroll_restore(&mut self) {
+        cancel_scroll_intent(
+            &mut self.scroll_intent,
+            &mut self.follow,
+            &mut self.follow_request,
+        );
+    }
+    fn remember_scroll(&mut self) {
+        if self.active.load(Ordering::Acquire)
+            && !self.blocked
+            && !self.reloading
+            && let Some(stream) = &self.stream
+            && stream.confirmed
+            && stream.visible
+            && !stream.retired
+        {
+            self.scroll_intent = Some(ScrollIntent {
+                binding: stream.binding().clone(),
+                y: f32::from(self.scroll.offset().y),
+                follow: self.follow,
+            });
+        }
+        // Repeated hide/show before the fresh reply must not replace an
+        // already remembered position with the empty layout's clamped zero.
+    }
     pub(super) fn deactivate(&mut self) {
+        self.remember_scroll();
         self.active.store(false, Ordering::Release);
         self.suspend();
     }
     pub(super) fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_scroll();
         self.suspend();
         self.active.store(true, Ordering::Release);
         window.focus(&self.focus, cx);
@@ -201,6 +277,7 @@ impl RecordsView {
         cx.notify();
     }
     pub(super) fn revoke(&mut self, cx: &mut Context<Self>) {
+        self.scroll_intent = None;
         self.active.store(false, Ordering::Release);
         self.suspend();
         self.reloading = false;
@@ -216,6 +293,7 @@ impl RecordsView {
         cx.notify();
     }
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_intent = None;
         // Coalesce an already requested replacement; never open another reader
         // merely because the same refresh button was clicked again.
         if self.reloading {
@@ -319,6 +397,9 @@ impl RecordsView {
                         Ok(Some(fetched)) => {
                             this.source_seen = true;
                             let fetched_binding = fetched.handle.binding().clone();
+                            if this.scroll_intent.as_ref().is_some_and(|intent| intent.binding != fetched_binding) {
+                                this.scroll_intent = None;
+                            }
                             if fetched.replacement {
                                 #[cfg(feature = "qa")]
                                 { this.replacement_commit = None; }
@@ -399,6 +480,7 @@ impl RecordsView {
                                 CliReadState::Revoked => "记录来源的访问已失效",
                                 CliReadState::Unconfirmed => "暂时无法确认，保留已读记录",
                             };
+                            if stream.retired { this.scroll_intent = None; }
                             if stream.retired
                                 && let Some(lease) = this.lease.take()
                             {
@@ -459,6 +541,7 @@ impl RecordsView {
     }
     #[cfg(feature = "qa")]
     pub(super) fn qa_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
+        self.scroll_intent = None;
         self.follow = false;
         self.follow_request = false;
         self.scroll.set_offset(point(px(0.), px(offset)));
@@ -612,6 +695,25 @@ impl Render for RecordsView {
             .stream
             .as_ref()
             .is_some_and(|stream| stream.visible && !stream.retired);
+        if let Some(stream) = &self.stream
+            && let Some(target) = self.scroll_intent.as_ref().and_then(|intent| {
+                intent.target(
+                    stream.binding(),
+                    stream.confirmed && visible,
+                    self.active.load(Ordering::Acquire),
+                    self.blocked,
+                )
+            })
+        {
+            // Apply on the fresh body's own layout, not the empty waiting
+            // frame. GPUI computes its real content bounds before clamping
+            // this offset; the bottom request also uses those new bounds.
+            self.scroll_intent = None;
+            match target {
+                ScrollTarget::Offset(y) => self.scroll.set_offset(point(px(0.), px(y))),
+                ScrollTarget::Bottom => self.scroll.scroll_to_bottom(),
+            }
+        }
         div()
             .size_full()
             .min_w_0()
@@ -619,6 +721,8 @@ impl Render for RecordsView {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            .on_any_mouse_down(cx.listener(|this, _, _, _| this.cancel_scroll_restore()))
+            .on_key_down(cx.listener(|this, _, _, _| this.cancel_scroll_restore()))
             .text_color(colors.ink)
             .child(
                 div()
@@ -629,6 +733,7 @@ impl Render for RecordsView {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .on_scroll(cx.listener(|this, _, _, _| {
+                        this.scroll_intent = None;
                         this.follow = false;
                         this.follow_request = false;
                     }))
@@ -1024,5 +1129,79 @@ mod tests {
         assert!(absent_source_is_withdrawal(true, false, false, false));
         assert!(absent_source_is_withdrawal(false, true, false, false));
         assert!(absent_source_is_withdrawal(false, false, false, true));
+    }
+    #[test]
+    fn record_scroll_intent_requires_same_confirmed_active_source() {
+        let original = binding("original", "generation", "native");
+        let intent = ScrollIntent {
+            binding: original.clone(),
+            y: -128.,
+            follow: false,
+        };
+        assert_eq!(
+            intent.target(&original, true, true, false),
+            Some(ScrollTarget::Offset(-128.))
+        );
+        assert_eq!(intent.target(&original, false, true, false), None);
+        assert_eq!(intent.target(&original, true, false, false), None);
+        assert_eq!(intent.target(&original, true, true, true), None);
+        for changed in [
+            binding("new", "generation", "native"),
+            binding("original", "new", "native"),
+            binding("original", "generation", "other"),
+        ] {
+            assert_eq!(intent.target(&changed, true, true, false), None);
+        }
+        let mut version = original.clone();
+        version.version += 1;
+        assert_eq!(intent.target(&version, true, true, false), None);
+    }
+
+    #[test]
+    fn record_scroll_follow_uses_new_native_layout_bottom() {
+        let original = binding("original", "generation", "native");
+        let intent = ScrollIntent {
+            binding: original.clone(),
+            y: -9000.,
+            follow: true,
+        };
+        assert_eq!(
+            intent.target(&original, true, true, false),
+            Some(ScrollTarget::Bottom)
+        );
+        // It is an intent, not permission to paint or scroll an unconfirmed body.
+        assert_eq!(intent.target(&original, false, true, false), None);
+    }
+
+    #[test]
+    fn record_scroll_invalid_offsets_do_not_restore() {
+        let original = binding("original", "generation", "native");
+        for y in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY, 1.] {
+            let intent = ScrollIntent {
+                binding: original.clone(),
+                y,
+                follow: false,
+            };
+            assert_eq!(intent.target(&original, true, true, false), None);
+        }
+    }
+    #[test]
+    fn record_scroll_user_interaction_cancels_pending_restore_and_follow() {
+        let mut intent = Some(ScrollIntent {
+            binding: binding("original", "generation", "native"),
+            y: -128.,
+            follow: true,
+        });
+        let mut follow = true;
+        let mut requested = true;
+        cancel_scroll_intent(&mut intent, &mut follow, &mut requested);
+        assert!(intent.is_none());
+        assert!(!follow && !requested);
+        // Ordinary interaction with no restoration pending keeps the existing
+        // follow policy; this helper does not redefine general scrolling.
+        follow = true;
+        requested = true;
+        cancel_scroll_intent(&mut intent, &mut follow, &mut requested);
+        assert!(follow && requested);
     }
 }

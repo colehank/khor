@@ -125,3 +125,43 @@ records suspends the old lease and hides its body pending a fresh snapshot;
 an empty intermediate body may clamp the retained scroll range to zero. Only
 stable before/returned frame evidence can distinguish that from the old
 premature-scroll fixture assumption. No change to that policy is made here.
+
+### Confirmed product case and narrow candidate
+
+The coordinator's `sa62` run established the missing premise: serial 9 had two
+fresh completed frames at cursor 109/110, y=-128, max_y=9295; serial 12 had two
+fresh completed returned frames at cursor 112/113, y=0, max_y=9487. Both sides
+were visible/confirmed with no read/reload pending, and the draft remained.
+That is retained as the product RED. The strengthened Python gates are unchanged.
+
+The product candidate remembers one presentation-only intent when leaving an
+active confirmed visible source: exact binding, vertical offset, and whether
+it was following the end. The normal lease suspension still hides old contents.
+Only a fresh confirmed visible stream with that exact binding may consume the
+intent. During the render that constructs the fresh body, GPUI's existing
+prepaint computes the new content bounds and clamps the requested offset;
+`scroll_to_bottom` uses those actual new bounds for end-following. There is no
+new timer, I/O, reader, access grant, or stale-body visibility. Repeated hides
+before a fresh body arrives retain the original intent rather than remembering
+the empty layout's zero. Existing epoch checks continue to reject old replies.
+
+Pointer/key interaction or scrolling in this record view cancels the pending
+restoration and its old end-follow request. Explicit withdrawal, binding change,
+retirement, or explicit reset drops the intent. Inactive or unconfirmed views
+cannot apply it. A shorter newly confirmed body is bounded by native layout,
+not fabricated old content. Native return acceptance remains pending until the
+coordinator reruns the original script; the candidate is not declared green
+from source-only checks.
+
+```sh
+# z9, same-source native binary unit checks and ordinary default engine GUI:
+cargo test --locked --offline -p khor-desktop --features qa,browser \
+  --bin khor-desktop record_scroll_
+python3 -BS tests/desktop/views61.py "$BIN_DIR" "$SOURCE_DIR" "$NEW_PRIVATE_ROOT"
+```
+
+The four Rust tests cover exact binding/version/generation/native identity,
+confirmed/active/blocked eligibility, native end-follow intent, invalid positions, and user-interaction cancellation without changing the
+ordinary follow policy when no restoration is pending. They require the macOS binary test target and were not compiled on
+the source machine. Existing actual withdrawal and manual refresh gates remain
+part of the same GUI acceptance; do not substitute only these units for it.
