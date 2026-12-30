@@ -302,7 +302,7 @@ class TaskExitControls(unittest.TestCase):
         self.assertEqual(launched.args[0][-1], 'relay')
         self.assertEqual(launched.kwargs['env'], dict(HOME='synthetic-home', TMPDIR='synthetic-tmp'))
 
-    def executor_failure(self, target_entered):
+    def executor_failure(self, target_entered, observed=('/detached',)):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'owned'
             class Fixture:
@@ -325,7 +325,7 @@ class TaskExitControls(unittest.TestCase):
             def send(stream, event, **fields):
                 if event == 'creator_ready': raise RuntimeError('synthetic stage failure')
             @contextmanager
-            def resource(*args): yield {}, None, None, ['/detached'], [0]
+            def resource(*args): yield {}, None, None, list(observed), [0]
             args = SimpleNamespace(bins=root/'bins',root=root,relay_origin='https://relay.invalid')
             with patch.object(qa, 'Fixture', Fixture), patch.object(qa, 'receive', side_effect=receive), \
                  patch.object(qa, 'send', side_effect=send), patch.object(qa, 'actor_id', side_effect=lambda value:value), \
@@ -335,6 +335,37 @@ class TaskExitControls(unittest.TestCase):
                  self.assertRaises((RuntimeError,EOFError)):
                 qa.executor(args)
             return json.loads((root/'executor-summary.json').read_text())
+
+    def test_original_exit_default_stays_route_only(self):
+        calls, launched = self.exercise_exit(qa.ordinary_exit_resource)
+        self.assertEqual(Path(launched.args[0][0]).name, 'khor-route')
+        self.assertFalse(any(binary == 'khor-task' for binary,*args in calls))
+        self.assertEqual(launched.args[0][-1], 'relay')
+
+    def test_target_runner_keeps_isolated_env_and_closed_reply_classes(self):
+        fixture = SimpleNamespace(binary=Path('/synthetic-bin'), env=dict(HOME='isolated', TMPDIR='isolated-tmp'))
+        for state in ('confirmed','denied','rejected','unknown','private-unrecognized'):
+            report = {}
+            reply = SimpleNamespace(returncode=0, stdout=json.dumps(dict(state=state,value={})).encode(), stderr=b'private output')
+            with patch.object(qa.subprocess, 'run', return_value=reply) as run:
+                invoke = qa.target_invoker(fixture, report)
+                if state == 'confirmed': self.assertEqual(invoke('initialize',Path('/owned'),Path('/action'))['state'],state)
+                else:
+                    with self.assertRaises(RuntimeError): invoke('initialize',Path('/owned'),Path('/action'))
+            self.assertEqual(run.call_args.kwargs['env'], fixture.env)
+            self.assertEqual(report['target_reply_state'], state if state != 'private-unrecognized' else 'invalid')
+            self.assertNotIn('private', json.dumps(report))
+        report = {}
+        with patch.object(qa.subprocess, 'run', side_effect=subprocess.TimeoutExpired('private command',15)), self.assertRaises(RuntimeError):
+            qa.target_invoker(fixture,report)('configure',Path('/owned'),Path('/action'))
+        self.assertEqual(report['target_failure_kind'],'command_timeout')
+        self.assertEqual(report['target_stage'],'configure')
+        self.assertIsNone(report['target_cli_exit'])
+
+    def test_observed_empty_target_is_an_explicit_zero(self):
+        report = self.executor_failure(True, observed=())
+        self.assertEqual(report['gets'], 0)
+        self.assertTrue(report['gets_observed'])
 
     def test_unreached_target_is_unobserved_not_zero(self):
         self.assertIsNone(self.executor_failure(False)['gets'])

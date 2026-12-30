@@ -178,3 +178,38 @@ once while awaiting GET within the same original 100s window. Once GET enters,
 its original 12s hold still applies. A readable pipe is not itself a failure;
 EOF, invalid/duplicate events and the unchanged deadline remain failures. No
 operation is replayed, and normal raw channel interfaces remain unchanged.
+
+## Creator target service and partial-failure counts (d59c)
+
+The second retained ordinary sample d59c failed before prepare_original. The
+outer observed role EOF at native_submit; the executor recorded native_prepare,
+created the isolated publisher directory and the first owner action file, then
+confirmed original cleanup. No phase-A completion was produced. These failures
+remain separate from d59a and from any successful native/Relay result.
+
+The discovery-only exit helper originally launched khor-route serve. That is
+sufficient for its GET but has no Task admin listener. The existing native
+creator fixture instead uses detached.resources(task_exit=True), initializes its
+exit Task store before startup and serves it with ordinary khor-task. The new
+coordinator now explicitly selects the same capability through an opt-in
+exit_resource(task_exit=True). Ordinary ios_discovery callers keep their original
+route-only default. Strict Relay startup, addressing checks and all grant/time
+values are unchanged. Initializing a database after starting a route-only Host
+would not add its missing live management capability and is not attempted.
+
+The creator helper's old transport.run inherits the launching environment; the
+fixture roles explicitly use their isolated environment. This coordinator now
+injects a bounded owner-admin runner into that existing helper, supplying the
+same fixture HOME/TMPDIR. Admin still uses the original authenticated local
+Task management socket: Relay policy and cwd do not provide that capability.
+Closed classifications record target stage (initialize/configure), CLI exit
+code and reply state (confirmed/denied/rejected/unknown/invalid), without stdout,
+stderr, file contents, credentials or exception text. Unknown is unconfirmed,
+never a permission refusal or success. Default helper callers are unchanged.
+
+Before the target has been observed, gets is null and gets_observed is false.
+Once the real target supplies its counter, failure cleanup records that actual
+count, including a measured zero. In particular the old initial gets=0 field in
+a failed sample was not evidence of zero GETs; it is not retroactively rewritten.
+The final observed count is captured even if phase A never completes. Original
+Task/Run/body verification and one-GET/zero-publication assertions remain.

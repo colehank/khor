@@ -196,7 +196,7 @@ class NativeSimulator(Simulator):
 
 
 @contextmanager
-def exit_resource(fixture):
+def exit_resource(fixture, *, task_exit=False):
     """Same original 12s controlled response and 120s grants as detached.py."""
     entered, release, counts, started = threading.Event(), threading.Event(), [], []
     class Target(http.server.BaseHTTPRequestHandler):
@@ -221,8 +221,11 @@ def exit_resource(fixture):
         publication=fixture.run('khor-route','publish-exit',home,'lab-exit',destination)
         network=['--network',str(fixture.root / 'network.json')] if fixture.origin else []
         bind='relay' if fixture.origin else '127.0.0.1:0'
+        gateway = 'khor-task' if task_exit else 'khor-route'
+        if task_exit:
+            fixture.run('khor-task', 'init', home)
         with (fixture.root / 'exit.stderr').open('x') as log:
-            child=subprocess.Popen([str(fixture.binary / 'khor-route'),*network,'serve',str(home),bind],
+            child=subprocess.Popen([str(fixture.binary / gateway),*network,'serve',str(home),bind],
                 env=fixture.env,stdout=subprocess.PIPE,stderr=log,text=True)
         if not select.select([child.stdout],[],[],10)[0]:raise TimeoutError('exit startup deadline')
         status=json.loads(child.stdout.readline(8193))

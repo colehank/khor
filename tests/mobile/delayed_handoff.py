@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 sys.dont_write_bytecode = True
 from device_handoff import Fixture, FixtureCleanup, actor_id, private_json, relay_origin
 from taskref_handoff import Simulator, BUNDLE, read_event, check_single_session, task_reference
-from ios_discovery import native_json, working, accepted_matches, completed_matches, original_hold, exit_resource
+from ios_discovery import native_json, working, accepted_matches, completed_matches, original_hold, exit_resource as ordinary_exit_resource
 from detached import BODY
 from offline_delivery import confirmed, pin_native_creator, pin_review, require_denied
 from file_ttl import clock_consistent
@@ -224,15 +224,62 @@ def owner_rpc(fixture):
     return call
 
 
+def exit_resource(fixture):
+    # The original discovery helper remains route-only by default. Creator
+    # preparation needs its already supported Task management service from start.
+    return ordinary_exit_resource(fixture, task_exit=True)
+
+
+def target_invoker(fixture, report):
+    def invoke(operation, home, path):
+        global PHASE
+        require(operation in {'initialize', 'configure'})
+        PHASE = 'target_' + operation
+        report.update(target_stage=operation, target_cli_exit=None,
+                      target_reply_state='unobserved', target_failure_kind='none')
+        try:
+            result = subprocess.run([str(fixture.binary / 'khor-task'), 'admin', str(home), str(path)],
+                env=fixture.env, capture_output=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            report['target_failure_kind'] = 'command_timeout'
+            raise RuntimeError('target administration unconfirmed') from None
+        except OSError:
+            report['target_failure_kind'] = 'command_unavailable'
+            raise RuntimeError('target administration unconfirmed') from None
+        report['target_cli_exit'] = result.returncode
+        if result.returncode != 0:
+            report['target_failure_kind'] = 'command_exit'
+            raise RuntimeError('target administration unconfirmed')
+        if len(result.stdout) > 262144:
+            report['target_failure_kind'] = 'reply_oversized'
+            raise RuntimeError('target administration unconfirmed')
+        try:
+            reply = json.loads(result.stdout)
+        except (ValueError, UnicodeError):
+            report['target_failure_kind'] = 'reply_invalid'
+            raise RuntimeError('target administration unconfirmed') from None
+        state = reply.get('state') if isinstance(reply, dict) else None
+        if state == 'confirmed' and 'value' not in reply:
+            state = None
+        report['target_reply_state'] = state if state in {'confirmed','denied','rejected','unknown'} else 'invalid'
+        if state != 'confirmed':
+            report['target_failure_kind'] = 'reply_not_confirmed'
+            raise RuntimeError('target administration unconfirmed')
+        return reply
+    return invoke
+
+
 def executor(args):
     global PHASE
     require(not sys.stdin.isatty() and not sys.stdout.isatty())
     fixture = Fixture(args.bins, args.root, origin=args.relay_origin)
     report = dict(passed=False, native_simulator=False, creator_terminated=False,
-        original_task=False, original_run=False, original_body=False, gets=0,
+        original_task=False, original_run=False, original_body=False, gets=None, gets_observed=False,
+        target_stage='unreached', target_cli_exit=None, target_reply_state='unobserved', target_failure_kind='none',
         old_body_grant_denied=False, explicit_body_regrant=False, body_withdrawn=False,
         old_review_not_revived=False, progress_withdrawn=False, published=0,
         physical_phone=False, real_gpui=False, cleanup_confirmed=False)
+    observed_gets = None
     try:
         PHASE = 'executor_prepare'
         fixture.start()
@@ -246,6 +293,7 @@ def executor(args):
         before = (fixture.lab.root / 'sessions' / fixture.session['id'] / 'session.json').read_bytes()
         generation = rpc(dict(op='info'))['identity']['generation']
         with exit_resource(fixture) as (choice, entered, release, counts, started):
+            observed_gets = counts
             PHASE = 'native_submit'
             send(sys.stdout, 'creator_ready', node=fixture.node_id,
                  session={key: fixture.session[key] for key in ('id', 'generation')},
@@ -265,8 +313,10 @@ def executor(args):
             body_confirmed(dict(state='confirmed', value=rpc(dict(op='body', reference=reference))), reference)
             fixture.run('khor-peer', 'revoke-terminal', fixture.store, creator, fixture.session['id'])
             rpc(dict(op='coordination', action=dict(op='initialize')))
-            PHASE = 'native_prepare'
-            with configured_target(args.bins, fixture.store, choice['exit']['node']) as (target, publisher):
+            PHASE = 'target_prepare'
+            with configured_target(args.bins, fixture.store, choice['exit']['node'],
+                    invoke=target_invoker(fixture, report)) as (target, publisher):
+                PHASE = 'native_prepare'
                 send(sys.stdout, 'prepare_original', target=target)
                 prepared = receive(sys.stdin, 'creator_prepared', 100)
                 require(prepared.get('terminated') is True)
@@ -335,6 +385,8 @@ def executor(args):
         report['failure_phase'] = PHASE
         raise
     finally:
+        if observed_gets is not None:
+            report.update(gets=len(observed_gets), gets_observed=True)
         PHASE = 'executor_cleanup'
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(number, signal.SIG_IGN)
         try:
