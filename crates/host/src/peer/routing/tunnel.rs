@@ -49,8 +49,8 @@ impl PeerHost {
         }
         let host = self.clone();
         let check = selected.clone();
-        let ticket = self
-            .routing_blocking(move || host.exit_ticket(executor, actor, &check))
+        let (ticket, flow) = self
+            .routing_blocking(move || host.reserve_exit(executor, actor, &check))
             .await?;
         if (request.headers().contains_key("x-khor-browser")
             || request.headers().contains_key("x-khor-browser-scope"))
@@ -74,13 +74,18 @@ impl PeerHost {
         if current != ticket {
             return error("exit authority changed while connecting");
         }
+        flow.check()?;
         let on_upgrade = hyper::upgrade::on(&mut request);
         let host = self.clone();
         let forward = Box::pin(async move {
             let _permit = permit;
             let upgraded = on_upgrade.await?;
-            let mut tunnel = Metered::new(TokioIo::new(upgraded));
-            let mut tcp = Metered::new(tcp);
+            let parts = upgraded
+                .downcast::<TokioIo<QuicIo>>()
+                .map_err(|_| "CONNECT original native IO unavailable")?;
+            let native = flow.attach(parts.io.into_inner(), parts.read_buf)?;
+            let mut tunnel = Metered::new(native);
+            let mut tcp = Metered::new(flow.fence(tcp));
             let copying = tokio::io::copy_bidirectional_with_sizes(
                 &mut tunnel,
                 &mut tcp,

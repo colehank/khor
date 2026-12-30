@@ -15,6 +15,8 @@ use tokio::{
 };
 #[path = "browser/choices.rs"]
 mod choices_tests;
+#[path = "browser/lifecycle.rs"]
+mod lifecycle;
 #[path = "browser/zed_scope.rs"]
 mod zed_scope;
 

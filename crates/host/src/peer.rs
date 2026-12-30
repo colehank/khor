@@ -102,11 +102,14 @@ pub struct PeerHost {
     routing_io: Arc<Semaphore>,
     routing_files: Arc<Semaphore>,
     routing_flows: Arc<Semaphore>,
+    routing_exits: Arc<routing::exit_fence::Registry>,
     browser_views: Arc<Semaphore>,
     routing_checks: Arc<Semaphore>,
     routing_endpoint: Option<Arc<DirectEndpoint>>,
     routing_epoch: Arc<std::sync::Mutex<Option<String>>>,
     routing_owner: Option<Arc<std::fs::File>>,
+    #[cfg(unix)]
+    routing_exit_admin: Option<Arc<routing::exit_admin::Admin>>,
     /// Versioned execution-device workspaces exposed through the authenticated
     /// routing endpoint. Handles are restored from the durable catalog
     /// publication when a catalog is configured.
@@ -151,11 +154,14 @@ impl PeerHost {
             routing_io: Arc::new(Semaphore::new(ROUTING_IO)),
             routing_files: Arc::new(Semaphore::new(4)),
             routing_flows: Arc::new(Semaphore::new(4)),
+            routing_exits: Arc::default(),
             browser_views: Arc::new(Semaphore::new(4)),
             routing_checks: Arc::new(Semaphore::new(4)),
             routing_endpoint: None,
             routing_epoch: Arc::new(std::sync::Mutex::new(None)),
             routing_owner: None,
+            #[cfg(unix)]
+            routing_exit_admin: None,
             zed_workspaces: Arc::new(std::sync::Mutex::new(routing::ZedRegistry::default())),
             zed_slots: routing::ZedRegistry::lease_capacity(),
             #[cfg(feature = "peer-relay")]
@@ -463,6 +469,8 @@ impl PeerHost {
         let guests = Arc::new(Semaphore::new(CONNECTIONS - 4));
         let routed = guests.clone();
         let mut tasks = JoinSet::new();
+        #[cfg(unix)]
+        self.start_exit_admin(&mut tasks)?;
         #[cfg(all(feature = "tasks", unix))]
         self.start_task_admin(&mut tasks)?;
         #[cfg(all(feature = "ssh-carrier", unix))]

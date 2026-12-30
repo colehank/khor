@@ -73,7 +73,8 @@ async fn main() -> Result<()> {
             };
             println!(
                 "{}",
-                json!({"id":host.id().to_string(),"addresses":endpoint.addresses()})
+                json!({"id":host.id().to_string(),"addresses":endpoint.addresses(),
+                    "exit_administration":host.exit_administration_status()})
             );
             use std::io::Write;
             std::io::stdout().flush()?;
@@ -235,12 +236,13 @@ async fn main() -> Result<()> {
             serde_json::to_value(host.publish_execution_route(&args[2], exit, &args[4])?)?
         }
         "grant-exit" if args.len() == 6 => {
-            host.grant_route_exit(
+            host.grant_route_exit_confirmed(
                 &args[2],
                 args[3].parse()?,
                 args[4].parse()?,
                 args[5].parse()?,
-            )?;
+            )
+            .await?;
             json!({"granted":true})
         }
         "grant-route" if args.len() == 5 => {

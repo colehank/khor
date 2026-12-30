@@ -1,6 +1,7 @@
 //! Routing policy and bounded outcome journal live only on their owning device.
 use super::*;
 use std::path::PathBuf;
+mod exit_grants;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,7 +137,7 @@ impl PeerHost {
         self.routing_endpoint = Some(endpoint);
         Ok(())
     }
-    fn routing_root(&self) -> Result<&Path> {
+    pub(super) fn routing_root(&self) -> Result<&Path> {
         self.catalog_root
             .as_deref()
             .ok_or_else(|| "routing private directory missing".into())
@@ -236,7 +237,16 @@ impl PeerHost {
         *self
             .routing_epoch
             .lock()
-            .map_err(|_| "routing epoch poisoned")? = Some(epoch);
+            .map_err(|_| "routing epoch poisoned")? = Some(epoch.clone());
+        #[cfg(unix)]
+        {
+            let admin = Arc::new(exit_admin::Admin::prepare(self.routing_root()?, &epoch));
+            if admin.status() == ExitAdministrationStatus::Unavailable {
+                let mut wakes = exit_fence::Wakes::default();
+                let _ = self.routing_exits.stop(&mut wakes);
+            }
+            self.routing_exit_admin = Some(admin);
+        }
         self.routing_owner = Some(Arc::new(owner));
         Ok(())
     }
@@ -375,56 +385,6 @@ impl PeerHost {
         })
     }
 
-    /// C explicitly names both the authenticated executor B and original actor A.
-    pub fn grant_route_exit(
-        &self,
-        id: &str,
-        executor: DeviceId,
-        actor: DeviceId,
-        ttl: u64,
-    ) -> Result<()> {
-        let policy = self.routing_load()?;
-        self.live_routing(&policy, false)?;
-        let grant = if ttl == 0 {
-            None
-        } else {
-            Some(Delegation {
-                access: self.new_access(executor, &policy.epoch, ttl)?,
-                actor: actor.to_string(),
-                operation: "connect".into(),
-            })
-        };
-        self.routing_edit(|current| {
-            if current.epoch != policy.epoch {
-                return error("routing epoch changed");
-            }
-            let exit = current
-                .exits
-                .iter_mut()
-                .find(|e| e.info.resource == id)
-                .ok_or("exit not published")?;
-            if policy
-                .exits
-                .iter()
-                .find(|e| e.info.resource == id)
-                .map(|e| &e.info)
-                != Some(&exit.info)
-            {
-                return error("exit generation changed");
-            }
-            exit.grants.retain(|g| {
-                g.access.subject != executor.to_string() || g.actor != actor.to_string()
-            });
-            if let Some(grant) = grant {
-                if exit.grants.len() == 128 {
-                    return error("exit grant capacity");
-                }
-                exit.grants.push(grant);
-            }
-            Ok(())
-        })
-    }
-
     pub fn grant_execution_route(&self, id: &str, actor: DeviceId, ttl: u64) -> Result<()> {
         let policy = self.routing_load()?;
         self.live_routing(&policy, false)?;
@@ -490,6 +450,20 @@ impl PeerHost {
         Ok((route, access))
     }
 
+    pub(super) fn reserve_exit(
+        &self,
+        executor: DeviceId,
+        actor: DeviceId,
+        selected: &ExitInfo,
+    ) -> Result<(String, Arc<exit_fence::Flow>)> {
+        let _lock = routing_lock(self.routing_root()?.join("routing-admin.lock"))?;
+        let ticket = self.exit_ticket(executor, actor, selected)?;
+        let flow = self
+            .routing_exits
+            .register(selected.clone(), executor, actor, &ticket)?;
+        Ok((ticket, flow))
+    }
+
     pub(super) fn exit_ticket(
         &self,
         executor: DeviceId,
@@ -498,6 +472,12 @@ impl PeerHost {
     ) -> Result<String> {
         let policy = self.routing_load()?;
         self.live_routing(&policy, true)?;
+        if matches!(
+            self.exit_administration_status(),
+            ExitAdministrationStatus::Unavailable | ExitAdministrationStatus::Stopped
+        ) {
+            return error("borrowed exit administration unavailable");
+        }
         let exit = policy
             .exits
             .iter()
