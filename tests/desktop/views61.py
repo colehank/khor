@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from views61_evidence import DRAFT, SessionFrames, require, validate, view_ready
+from views61_scroll import RecordFrames, metrics, preserved
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from owned_process import snapshot, stop_owned_process
 
@@ -29,11 +30,17 @@ def main():
     results = []
     images = []
     frames = SessionFrames()
+    def report_frame():
+        with report.open('rb') as stream:
+            before = os.fstat(stream.fileno())
+            value = json.load(stream)
+            after = os.fstat(stream.fileno())
+        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+            raise ValueError('own report changed during read')
+        frames.observe(value)
+        return value, (after.st_ino, after.st_mtime_ns, after.st_size)
     def read(path):
-        value = json.loads(path.read_text())
-        if path == report:
-            frames.observe(value)
-        return value
+        return report_frame()[0] if path == report else json.loads(path.read_text())
     def wait(predicate, label, seconds=20):
         until = time.monotonic() + seconds
         while time.monotonic() < until:
@@ -71,15 +78,24 @@ def main():
     def switch(mode, withdrawn=False):
         before, first = read(report), read(status)
         number = send(refresh_catalog=True, refresh_view=mode)
-        wait(lambda: ready(mode, withdrawn), 'requested_view_not_ready')
-        last = wait(lambda: (value := read(status))['ticks'] > first['ticks'] and value,
-                    'normal_work_stopped')
-        after = read(report)
+        def observed():
+            frame, _ = report_frame()
+            progress = read(status)
+            if view_ready(frame['active_session'], mode, withdrawn) and progress['ticks'] > first['ticks']:
+                return frame, progress
+            return None
+        after, last = wait(observed, 'requested_view_or_work_not_ready')
         result = validate(before, after, first, last, mode, number, withdrawn)
         if mode == 'records':
             require(after['active_session']['source'] == binding['id'], 'record_binding_changed')
         results.append(result)
         return after['active_session']
+    def record_frames(number, target, label):
+        samples = RecordFrames(number, target=target)
+        def sample():
+            frame, token = report_frame()
+            return samples.consider(frame, token)
+        return wait(sample, label)
     def capture(mode):
         image = root / (mode + '.png')
         send(capture_image=str(image))
@@ -148,12 +164,21 @@ def main():
         switch('records')
         capture('records')
         require(state()['source'] == binding['id'], 'different_observer_binding')
-        send(records_scroll_y=-128)
-        wait(lambda: state()['scroll_y'] < 0, 'records_scroll_not_observed')
-        records_scroll = state()['scroll_y']
+        # The real record body must already have enough laid-out extent;
+        # a negative requested offset with max_y=0 is not scroll evidence.
+        record_frames(serial, None, 'records_scrollable_layout_not_ready')
+        scroll_serial = send(records_scroll_y=-128)
+        before_records = record_frames(scroll_serial, -128, 'records_scroll_not_stably_observed')
+        (root / 'record-scroll-before.json').write_text(json.dumps({'frames': [metrics(frame) for frame in before_records]}))
         require(switch('text')['scroll_y'] == text_scroll, 'text_scroll_changed_on_return')
         require(switch('vt')['grid_scroll_y'] == vt_scroll, 'vt_scroll_changed_on_return')
-        require(switch('records')['scroll_y'] == records_scroll, 'records_scroll_changed_on_return')
+        switch('records')
+        # Deliberately do not wait for -128 on return. Capture the first two
+        # fresh, completed, genuinely scrollable layouts, even if y is zero.
+        returned_records = record_frames(serial, None, 'returned_record_layout_not_ready')
+        (root / 'record-scroll-returned.json').write_text(json.dumps({'frames': [metrics(frame) for frame in returned_records]}))
+        scroll_result = preserved(before_records, returned_records)
+        (root / 'record-scroll.json').write_text(json.dumps(scroll_result))
         send(records_refresh=True)
         wait(lambda: (state().get('manual_refresh') or {}).get('serial') == serial, 'manual_refresh_not_executed')
         manual = state()['manual_refresh']

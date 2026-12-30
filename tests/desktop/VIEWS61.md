@@ -86,3 +86,42 @@ the public owner request. After the first confirmed session report, any null or
 missing active session immediately fails, including command/image polling;
 it cannot be silently retried as startup. Malformed non-null values or an
 unrelated scope also fail. No Rust or product behavior changes are required.
+
+## Default-engine return-scroll evidence
+
+The retained `viewsg62` run used the ordinary default Ghostty QA artifact and
+failed at serial 12, `records_scroll_changed_on_return`. Its final visible,
+confirmed record page had y=0, max_y=9423, cursor 111, 11581 bytes, no read or
+reload pending, and the original program was still running at tick 9. The old
+driver saved only a negative requested offset, without its contemporaneous
+extent or a stable-layout premise. The final large extent cannot retrospectively
+prove what the original saved frame contained. This result remains a real
+failed run, not reclassified as a successful test or a proven product defect.
+
+The driver now reads each report and its revision from the same file handle,
+rejecting a file changed during that read. Before the one record-scroll command,
+two distinct fresh completed/visible reports must have at least 128px of real
+extent. After that command, two distinct fresh completed reports must both show
+exactly -128 within their actual extent; these exact frames are saved as safe
+scalars in `record-scroll-before.json`. Content may grow while work continues;
+its extent is not required to stop growing. No arbitrary sleep is added.
+
+On return the driver does **not** wait for the desired offset: it captures the
+first two fresh completed, visible and scrollable layouts, writes them to
+`record-scroll-returned.json`, then requires both to equal the established
+before offset. A zero offset followed by recovery is still a failure. All
+polls retain the original 20-second deadline. The switch's readiness and actual
+work progress now return the same report frame used for validation. Existing
+manual refresh, source withdrawal, draft, process, input and image gates stay.
+There is no Rust/product change. Seven pure frame controls supplement the existing
+suite:
+
+```sh
+python3 -BS tests/desktop/views61_scroll_test.py
+```
+
+A plausible product boundary remains for independent confirmation: reactivating
+records suspends the old lease and hides its body pending a fresh snapshot;
+an empty intermediate body may clamp the retained scroll range to zero. Only
+stable before/returned frame evidence can distinguish that from the old
+premature-scroll fixture assumption. No change to that policy is made here.
