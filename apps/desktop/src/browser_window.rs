@@ -242,6 +242,7 @@ impl BrowserWindow {
             "manager":self.settings.manager.is_some(),"client":self.client.is_some(),"status":self.status(),"notice":self.notice,"glyph_pixels":self.glyph_pixels,
             "active_exit":self.active.as_ref().map(|active|choice_label(&active.choice)),"pending_exit":self.choice.as_ref().map(choice_label),"submitted_revision":self.submitted,"draft_revision":self.input.read(cx).revision(),
             "native_proof":self.proof_results,
+            "qa_native_process":self.state.as_ref().and_then(|state|state.qa_native_process.clone()),
             "barrier":self.barrier.as_ref().map(|(serial,state)|serde_json::json!({"serial":serial,"content":format!("{:?}",state.content),"problem":state.problem.map(|problem|format!("{problem:?}")),"transport":state.transport})),
             "choices":self.choices.as_ref().map(|choices|choices.choices.iter().map(|choice|serde_json::json!({"label":choice.label,"node":choice.selected.exit.node,"scope":choice.selected.original_scope})).collect::<Vec<_>>()),
             "unconfirmed":self.choices.as_ref().map(|choices|choices.unconfirmed),
