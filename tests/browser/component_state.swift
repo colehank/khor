@@ -17,8 +17,10 @@ func runComponent() throws {
     var stopped = 0, closed = 0
     // The observer aborts synchronously at .loading, before production load()
     // can invoke WKWebView.load. Even a RED cannot send a page request.
-    let url = URL(string: "http://127.0.0.1:1/component-only")!
-    let credentials = BrowserProxyConfiguration(address: "127.0.0.1:1", authority: "127.0.0.1:1",
+    let localURL = URL(string: "http://127.0.0.1:1/component-only")!
+    let borrowedURL = URL(string: "http://borrowed.test:1/component-only")!
+    let url = scenario == "early-retry" ? borrowedURL : localURL
+    let credentials = BrowserProxyConfiguration(address: "127.0.0.1:1", authority: "borrowed.test:1",
         username: "component-only", password: "synthetic-component-only")
     let selection: BrowserSelection = scenario == "early-retry" ? .borrowed(url, credentials) : .local(url)
     let controller = try BrowserViewController(

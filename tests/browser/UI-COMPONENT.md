@@ -121,10 +121,21 @@ controller still removes its own list. Failed initialization reports failure and
 can only be retried through another explicit intent; it never retries itself.
 The existing native page/navigation/ticket identity fences are unchanged.
 
-Freeze6ad702890 for early-retry_rejected, then verify early-retry and the original
+The historical6ad702890 used an invalid numeric borrowed origin and cannot reach
+the intended assertion. Preserve it as an invalid probe record; use the corrected
+RED ref (based on4b227501d) for early_retry_rejected, then verify early-retry and the original
 three component cases against this GREEN. The new positive completes only on
 loading(component.2) after its one explicit retry and exits before WKWebView.load.
 This is a normal UI lifecycle fix, not a network recovery mechanism. Current
 production loading callbacks are asynchronous pipe producers; no hypothetical
 synchronous-reentry mechanism was added. The original component and viewport
 controls plus model/private-pipe failure/retry suite remain required.
+
+## Probe origin guard
+
+Only early-retry uses borrowed.test:1, the existing fixtures' valid synthetic DNS
+origin, with matching authority. The proxy address remains127.0.0.1:1. The other
+three local cases retain their original loopback URL and do not enter the borrowed
+origin parser. No DNS or page request occurs: loading terminates the probe before
+WKWebView.load. Run test_component_origin.py as a static wiring guard; it is not
+a substitute for the native origin_policy and component probes.
