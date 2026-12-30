@@ -1,7 +1,44 @@
 //! Original authenticated routing lifetime and capacity, independent of G8 fixtures.
 use super::*;
+use std::time::Instant;
 use std::{os::unix::fs::PermissionsExt, sync::Arc};
 use tokio::sync::oneshot;
+
+fn error_class(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    let mut current = Some(error);
+    for _ in 0..8 {
+        let Some(error) = current else {
+            break;
+        };
+        if error.is::<FileReadDenied>() {
+            return "file_read_denied";
+        }
+        if error.is::<Denied>() {
+            return "http_refusal";
+        }
+        if error.is::<tokio::time::error::Elapsed>() {
+            return "request_deadline";
+        }
+        if khor_network::p2p::is_transport_failure(error) {
+            return "transport_failure";
+        }
+        if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            return match error.kind() {
+                std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::NotConnected
+                | std::io::ErrorKind::UnexpectedEof => "transport_io",
+                _ => "io_failure",
+            };
+        }
+        if error.is::<hyper::Error>() {
+            return "http_exchange_failure";
+        }
+        current = error.source();
+    }
+    "unclassified_error"
+}
 
 struct Lab {
     _root: tempfile::TempDir,
@@ -12,6 +49,8 @@ struct Lab {
     control: crate::peer::PeerClient,
     file: RoutingClient,
     generation: String,
+    grant_issue_started: Instant,
+    grant_issue_completed: Instant,
     stop: oneshot::Sender<()>,
     serving: tokio::task::JoinHandle<Result<()>>,
 }
@@ -52,7 +91,9 @@ impl Lab {
             .await?;
         control.status().await?;
         host.publish_resource("file", "fixture", &source)?;
+        let grant_issue_started = Instant::now();
         host.grant_resource("file", "fixture", accessor.id(), 60_000)?;
+        let grant_issue_completed = Instant::now();
         let generation = control
             .catalog()
             .await?
@@ -73,9 +114,32 @@ impl Lab {
             control,
             file,
             generation,
+            grant_issue_started,
+            grant_issue_completed,
             stop,
             serving,
         })
+    }
+    fn failure(
+        &self,
+        sequence: usize,
+        verified: usize,
+        original: usize,
+        class: &'static str,
+    ) -> String {
+        // Bracket the actual grant issuance without reading private grant
+        // records or assuming its filesystem write was instantaneous.
+        let now = Instant::now();
+        format!(
+            "lifetime sequence={} verified_bytes={} grant_age_lower_ms={} grant_age_upper_ms={} original_connection={} connection_open={} error_class={}",
+            sequence,
+            verified,
+            now.duration_since(self.grant_issue_completed).as_millis(),
+            now.duration_since(self.grant_issue_started).as_millis(),
+            self.file.connection.stable_id() == original,
+            self.file.connection.close_reason().is_none(),
+            class
+        )
     }
     async fn close(self) -> Result<()> {
         self.file.close();
@@ -105,11 +169,12 @@ async fn persistent_file_connection_outlives_128_reads_and_rechecks_withdrawal()
                 offset: offset as u64,
                 revision: revision.clone(),
             };
-            let chunk = lab.file.file(request).await.map_err(|_| {
-                format!(
-                    "original persistent file request {} failed after {} verified bytes",
+            let chunk = lab.file.file(request).await.map_err(|error| {
+                lab.failure(
                     sequence + 1,
-                    verified
+                    verified,
+                    original,
+                    error_class(error.as_ref()),
                 )
             })?;
             assert_eq!(lab.file.connection.stable_id(), original);
@@ -139,10 +204,17 @@ async fn persistent_file_connection_outlives_128_reads_and_rechecks_withdrawal()
                 revision,
             })
             .await;
+        let class = refused
+            .as_ref()
+            .err()
+            .map(|error| error_class(error.as_ref()))
+            .unwrap_or("unexpected_success");
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|error| error.downcast_ref::<FileReadDenied>().is_some())
+                .is_err_and(|error| error.downcast_ref::<FileReadDenied>().is_some()),
+            "{}",
+            lab.failure(258, verified, original, class)
         );
         assert_eq!(lab.file.connection.stable_id(), original);
         assert!(!lab.file.request("/routes", Vec::new()).await?.is_empty());
@@ -178,12 +250,10 @@ async fn persistent_capacity_refusals_do_not_spend_connection_lifetime() -> Resu
                 Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
             };
             tokio::time::timeout(REQUEST, exchange)
-                .await?
-                .map_err(|_| {
-                    format!(
-                        "capacity refusal {} ended the original connection",
-                        sequence + 1
-                    )
+                .await
+                .map_err(|error| lab.failure(sequence + 1, 0, original, error_class(&error)))?
+                .map_err(|error| {
+                    lab.failure(sequence + 1, 0, original, error_class(error.as_ref()))
                 })?;
             assert_eq!(lab.host.routing_io.available_permits(), 0);
             assert_eq!(lab.file.connection.stable_id(), original);
@@ -199,4 +269,17 @@ async fn persistent_capacity_refusals_do_not_spend_connection_lifetime() -> Resu
     let cleanup = lab.close().await;
     outcome?;
     cleanup
+}
+
+#[test]
+fn bounded_failure_classes_separate_actual_refusal_from_exchange_failures() {
+    assert_eq!(error_class(&FileReadDenied), "file_read_denied");
+    assert_eq!(error_class(&Denied), "http_refusal");
+    let transport = std::io::Error::new(
+        std::io::ErrorKind::ConnectionReset,
+        "private fixture detail must not escape",
+    );
+    assert_eq!(error_class(&transport), "transport_io");
+    let opaque: Box<dyn std::error::Error + Send + Sync> = "private fixture detail".into();
+    assert_eq!(error_class(opaque.as_ref()), "unclassified_error");
 }
