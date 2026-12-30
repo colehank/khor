@@ -325,6 +325,26 @@ try{
      });
      assert(samples.every(({drift,gap})=>Math.abs(drift)<=1&&Math.abs(gap)<=1),
        'A resize must keep the reading line fixed and adjacent rows together on the first frame: '+JSON.stringify(samples));
+     // A streamed record can change again in the next animation frame,
+     // before the virtualizer consumes the previous ResizeObserver entry.
+     const burst=await view.evaluate(async el=>{
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      const item=index=>el.querySelector('[data-measure-item="'+index+'"]');
+      const rect=index=>item(index).getBoundingClientRect();
+      const top=rect(50).top, samples=[];
+      await frame();
+      for(const height of [110,50,150,70,50]){
+       item(49).style.height=height+'px';
+       item(52).style.height=height+'px';
+       // Read before the next frame's observer correction can hide a bad paint.
+       await frame();
+       samples.push({drift:rect(50).top-top,gap:rect(53).top-rect(52).bottom});
+      }
+      return samples;
+     });
+     writeFileSync(join(evidence,name+'-burst.json'),JSON.stringify(burst));
+     assert(burst.every(({drift,gap})=>Math.abs(drift)<=1&&Math.abs(gap)<=1),
+       'Streaming row changes must not replay stale heights: '+JSON.stringify(burst));
      const hidden=await view.evaluate(async el=>{
       const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
       const item=el.querySelector('[data-measure-item="52"]');

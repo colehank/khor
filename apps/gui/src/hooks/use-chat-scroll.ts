@@ -42,6 +42,9 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   const layoutUntil = useRef(0);
   const readerFrame = useRef(0);
   const pendingWheel = useRef<{top: number; direction: number} | null>(null);
+  // A real pan can end long before a queued caret or virtualizer scroll.
+  // Only protect an established reading position, never a seek in progress.
+  const detachedByReader = useRef(false);
   const nativeReading = useRef(false), pointerHeld = useRef(false);
   const deferredLayout = useRef(false);
   const composerHadFocus = useRef(false);
@@ -115,6 +118,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     readerUntil.current = performance.now() + SCROLL_IDLE_MS;
     releaseLayout();
     readPosition(el, view);
+    detachedByReader.current = !following.current;
     return true;
   }, [readPosition, releaseLayout]);
   const sync = useCallback(function sync(sample?: ScrollPosition) {
@@ -141,7 +145,11 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     }
     let target = view.top;
     if (following.current) target = view.bottom;
-    else if (viewportReading.current && performance.now() <= viewportReading.current.until) {
+    else if (virtual && detachedByReader.current && !resized && atBottom(view) && view.top > position.current.top) {
+      // No movement grant, viewport change or row-size delta accounts for
+      // this jump. Preserve the last position without invalidating page IO.
+      target = position.current.top;
+    } else if (viewportReading.current && performance.now() <= viewportReading.current.until) {
       target = Math.min(viewportReading.current.top, view.bottom);
     }
     else if (anchor.current?.node.isConnected) {
@@ -157,7 +165,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     if (!following.current) setAway(!latestNow.current || !atBottom(settled));
     updateReturnControl(el, settled);
     position.current = settled;
-  }, [acceptReaderScroll, updateReturnControl]);
+  }, [acceptReaderScroll, updateReturnControl, virtual]);
   useLayoutEffect(() => {
     const el = scroller.current, body = column.current;
     if (!el || !body) return;
@@ -297,7 +305,13 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
   // The page is about to replace DOM in this task. Snapshot any compositor
   // movement and retire the old input lease before the new layout can clamp
   // scrollTop. Subsequent user input still invalidates the returned ticket.
-  const beginPageLayout = useCallback(() => {
+  const beginPageLayout = useCallback((intent: "page" | "navigate" = "page") => {
+    // Paging continues the same reading position. A deliberate seek may
+    // legitimately land at the bottom of an otherwise unchanged viewport.
+    if (intent === "navigate") {
+      detachedByReader.current = false;
+      anchor.current = null;
+    }
     const el = scroller.current;
     releaseReader();
     releaseLayout();
@@ -334,14 +348,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     const composerOwnsLayout = focus?.matches("[data-composer-text]")
       || (composerHadFocus.current && (focus === document.body || !document.hasFocus()));
     const resized = view.height !== position.current.height || view.viewport !== position.current.viewport;
-    // A virtual layout can compensate to the current bottom while a seek is
-    // filling its destination. That write must not retire the seek's ticket.
-    if (virtual && !resized && !following.current && !composerOwnsLayout && !layoutFrame.current
-      && performance.now() >= layoutUntil.current && atBottom(view) && view.top > position.current.top) {
-      releaseLayout();
-      readPosition(el, view);
-      return;
-    }
+    if (virtual && detachedByReader.current && atBottom(view)) { sync(view); return; }
     // Native caret restoration can outlive composer focus; BODY is not a reader action.
     if (following.current || composerOwnsLayout || layoutFrame.current || (virtual && performance.now() < layoutUntil.current) || resized) {
       sync(view);
@@ -360,6 +367,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     positionRevision.current++;
     releaseReader();
     releaseLayout();
+    detachedByReader.current = false;
     anchor.current = { node, top: node.getBoundingClientRect().top - el.getBoundingClientRect().top, kind: 'disclosure' };
     // Inspecting a disclosure pins its geometry. It does not say the reader
     // left latest; only a real reader scroll or explicit history navigation does.
@@ -373,6 +381,7 @@ export function useChatScroll(revision: unknown, virtual = false, latest = true)
     releaseReader();
     releaseLayout();
     viewportReading.current = null;
+    detachedByReader.current = false;
     following.current = true; readingLatest.current = true; anchor.current = null;
     setAway(false); setShowReturn(false); setFresh(false); setReplyComplete(false); sync();
   };

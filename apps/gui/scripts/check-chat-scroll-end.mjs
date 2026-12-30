@@ -41,6 +41,29 @@ assert.equal(reads, 0, 'a settled virtual pan should not force a second layout')
 assert.equal(pane.scrollTop, 1700);
 assert.equal(chat.following.current, false);
 
+// A delayed write from the old layout may land at the end after a real
+// pan has finished. It must not turn following back on or consume a ticket.
+const readingTicket = chat.capturePositionTicket();
+pane.scrollTop = 1800;
+chat.onScroll();
+assert.equal(pane.scrollTop, 1700, 'late layout scroll cannot pull the reader to the end');
+assert.equal(chat.following.current, false);
+assert.equal(chat.readingLatest.current, false);
+assert.equal(chat.capturePositionTicket(), readingTicket);
+// Loading a page is still the same reading gesture. Respect the
+// virtualizer's size correction, then guard the new position too.
+const pageTicket = chat.beginPageLayout();
+pane.scrollHeight += 120;
+pane.scrollTop += 120;
+resize();
+assert.equal(pane.scrollTop, 1820);
+assert(chat.acceptRestoredPosition(pageTicket, () => {}));
+pane.scrollTop = 1920;
+chat.onScroll();
+assert.equal(pane.scrollTop, 1820, 'the guard survives prepending a page');
+pane.scrollHeight -= 120;
+pane.scrollTop -= 120;
+resize();
 pan(-100);
 height = 400;
 resize();
@@ -53,5 +76,16 @@ assert.equal(chat.following.current, true);
 pane.scrollHeight += 100;
 listeners.get('scrollend')();
 assert.equal(pane.scrollTop, 2100, 'returning to latest still follows appended text');
+pan(-150);
+listeners.get('scrollend')();
+chat.beginPageLayout('navigate');
+pane.scrollTop = 2100;
+chat.onScroll();
+assert.equal(pane.scrollTop, 2100, 'deliberate navigation may land at the end');
+pan(-100);
+listeners.get('scrollend')();
+pane.scrollTop = 2100;
+chat.onScroll();
+assert.equal(pane.scrollTop, 2000, 'reading again after navigation protects the new position');
 for (const dispose of cleanup) dispose?.();
 assert.equal(listeners.size, 0);
