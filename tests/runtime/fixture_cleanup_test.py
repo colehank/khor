@@ -5,6 +5,7 @@ import contextlib
 import io
 import fcntl
 import os
+import errno
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +14,33 @@ from fixture_cleanup import FixtureCleanup,require_cleanup,note_failure
 
 
 class CleanupTests(unittest.TestCase):
+    @staticmethod
+    def proc_stat(pid):
+        fields=['1']*20;fields[0]='S';fields[19]='12345'
+        return str(pid)+' (synthetic) '+' '.join(fields)
+
+    def test_proc_read_exit_race_requires_live_procfs_and_absent_pid_directory(self):
+        own=os.getpid();target=own+1000000
+        def read(path,*args,**kwargs):
+            if path==Path('/proc')/str(target)/'stat':raise ProcessLookupError(errno.ESRCH,'PRIVATE_SENTINEL')
+            self.assertEqual(path,Path('/proc')/str(own)/'stat')
+            return self.proc_stat(own)
+        with patch('fixture_cleanup.Path.read_text',read),patch('fixture_cleanup.Path.lstat',side_effect=FileNotFoundError):
+            self.assertIsNone(FixtureCleanup._stamp(target))
+
+    def test_proc_error_never_proves_exit_if_pid_directory_still_exists(self):
+        own=os.getpid();target=own+1000000
+        for error in (FileNotFoundError(),ProcessLookupError(errno.ESRCH,'PRIVATE_SENTINEL')):
+            def read(path,*args,**kwargs):
+                if path==Path('/proc')/str(target)/'stat':raise error
+                return self.proc_stat(own)
+            with patch('fixture_cleanup.Path.read_text',read),patch('fixture_cleanup.Path.lstat',return_value=Mock()):
+                with self.assertRaises((RuntimeError,ProcessLookupError)):FixtureCleanup._stamp(target)
+
+    def test_missing_procfs_is_not_process_exit_proof(self):
+        target=os.getpid()+1000000
+        with patch('fixture_cleanup.Path.read_text',side_effect=FileNotFoundError),patch('fixture_cleanup.Path.lstat',side_effect=FileNotFoundError):
+            with self.assertRaises(RuntimeError):FixtureCleanup._stamp(target)
     def test_publish_keeps_the_existing_safe_failure_stage_visible(self):
         with tempfile.TemporaryDirectory() as parent:
             fixture,_=self.fixture(parent)
