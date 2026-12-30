@@ -48,9 +48,16 @@ termination is not a normal-close witness. Existing FixtureCleanup ends the
 single registered session and retains its report.
 
 Each send records the ready offer's original sequence before one command
-consumption. Read-only Receipt queries use only that original sequence; no Input
-is issued by the Python driver and no send is retried. Matching generation and
-input digest establish delivered. Exact ordered Shell rows separately establish
+consumption. The desktop uses InputOffered, with that sequence as request plus its original
+random intent. Following the existing device_handoff receipt pattern, the driver
+reads only the exact numbered original receipt in its own fixture using
+FixtureCleanup directory/file validation. It requires intent_bound schema and
+matching generation/digest, then retains the original intent for ReceiptOffered.
+Missing records wait inside the unchanged observation allowance; malformed or
+legacy records never trigger another query family or input. The original public
+reply must match request, intent, generation and input digest before delivered
+is accepted. Disk state alone never confirms delivery. No Input is issued by
+the Python driver and no send is retried. Exact ordered Shell rows separately establish
 actual effects; delivered alone does not mean command execution completed.
 There is no concurrent input race, new intent retry or automatic queue replay.
 
@@ -91,10 +98,29 @@ whole QA.1 completion or paused investigations.
 python3 -BS tests/desktop/test_normal_outcomes.py
 ```
 
-Twelve controls use synthetic in-memory records only. They cover complete normal
+Sixteen controls use synthetic in-memory records only. They cover complete normal
 observations with unknown not observed; changed Shell; duplicate dispatch; wrong
 receipt; delivered without an effect witness; failed observation; forced close;
 fabricated unknown/pending; unchanged Node; retained natural unknown before later
 delivery; and refusal to promote the separate withdrawal scope. No process,
 window, network, sampler, signal or real wait is used. Native acceptance remains
 pending.
+
+
+## First native trial and API correction
+
+The first `4829b244b` ordinary trial remains failed. Input 1 advanced both actual
+window cursors from 16 to 109, advanced ready sequence 1 to 2 and cleared the
+sender's pending/draft; one Shell effect row was reported. The fixture queried
+legacy Receipt, so it observed query_unavailable and timed out. This did not
+establish an unknown product result or a replay. The accepted UI operation was
+InputOffered; InputRecord explicitly requires its original intent for reading.
+The request number inference matched prepare_input; the query family was wrong.
+
+The correction changes only the QA lookup to the original intent-bound public
+ReceiptOffered contract. Its raw envelope and original query are retained in the
+private operation evidence; the offline checker matches them exactly and rejects
+legacy fallback. Request/intent mismatch, wrong generation/digest and malformed
+original metadata cannot pass. Two added method controls were first red, then
+green; sixteen controls pass. Input is never issued again and the earlier trial
+is not reclassified. Native revalidation is still required with a fresh root.

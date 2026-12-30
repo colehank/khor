@@ -15,6 +15,10 @@ def fixture():
             expected_digest=digest,receipt=dict(generation='epoch',digest=digest,state='delivered'),actual_effect_count=number,
             confirmed_in_observation_window=True,other_draft_retained=True,both_views_observed_output=True,
             receipt_unknown_observed=False,pending_after_send_observed=False,receipt_observations=[dict(state='delivered',elapsed_seconds=number)]))
+    for op in operations:
+        op.update(intent='intent-'+op['request'],request_source='ui_offer_sequence_and_original_intent_bound_record')
+        op['receipt_query']=dict(ReceiptOffered=dict(session='synthetic',generation='epoch',request=op['request'],intent=op['intent']))
+        op['receipt_envelope']=dict(request=op['request'],intent=op['intent'],receipt=op['receipt'])
     result=dict(passed=True,failures=[],normal_window_close=True,desktop_pids=[10,11],original=original,
         cleanup=dict(failures=[],confirmed=1,ended=1),access_revocation='separate_existing_task_results_acceptance_not_covered',
         operations=operations,final_effects=4,node_transitions=[dict(old_pid=1,new_pid=2,original_session=True,drafts_retained=True)],
@@ -25,6 +29,30 @@ def fixture():
 
 
 class Controls(unittest.TestCase):
+    def test_ui_offered_record_uses_only_matching_intent_query(self):
+        from normal_outcomes import offered_query
+        session=dict(id='synthetic',generation='epoch')
+        record=dict(generation='epoch',digest='a'*64,state='intent_bound',offered=dict(intent='original-intent',state='unknown'))
+        query=offered_query(session,'1','a'*64,record)
+        self.assertEqual(query,dict(ReceiptOffered=dict(session='synthetic',generation='epoch',request='1',intent='original-intent')))
+    def test_legacy_or_malformed_record_cannot_downgrade(self):
+        from normal_outcomes import offered_query
+        session=dict(id='synthetic',generation='epoch')
+        records=[dict(generation='epoch',digest='a'*64,state='delivered'),
+            dict(generation='other',digest='a'*64,state='intent_bound',offered=dict(intent='original',state='delivered')),
+            dict(generation='epoch',digest='b'*64,state='intent_bound',offered=dict(intent='original',state='delivered')),
+            dict(generation='epoch',digest='a'*64,state='intent_bound',offered=dict(intent='',state='delivered'))]
+        for record in records:
+            with self.assertRaises((AssertionError,KeyError)):offered_query(session,'1','a'*64,record)
+    def test_wrong_reply_intent_or_request_refused(self):
+        from normal_outcomes import offered_value
+        query=dict(ReceiptOffered=dict(session='s',generation='g',request='1',intent='original'))
+        valid=dict(request='1',intent='original',receipt=dict(generation='g',digest='a'*64,state='unknown'))
+        self.assertEqual(offered_value(dict(ok=True,value=valid),query,'a'*64)['state'],'unknown')
+        for changes in (dict(request='2'),dict(intent='other')):
+            with self.assertRaises(AssertionError):offered_value(dict(ok=True,value=dict(valid,**changes)),query,'a'*64)
+    def test_receipt_query_never_downgrades_to_legacy(self):
+        self.red(lambda r,e:r['operations'][0].update(receipt_query=dict(Receipt={})))
     def test_complete_ordinary_flow_does_not_claim_unknown(self):
         report=verify(*fixture())
         self.assertTrue(report['evidence_verified'])

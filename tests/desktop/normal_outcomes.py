@@ -11,6 +11,7 @@ import sys
 import time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
 from verify import Lab, wire
+from fixture_cleanup import FixtureCleanup
 from soak import effects
 
 
@@ -20,6 +21,27 @@ def line(number):
 
 def require(value):
     if not value:raise AssertionError('ordinary_outcome_not_verified')
+
+
+def offered_query(session,request,digest,record):
+    """Same original-record pattern as device_handoff; no legacy fallback."""
+    require(set(record)=={'generation','digest','state','offered'})
+    require(record['generation']==session['generation'] and record['digest']==digest and record['state']=='intent_bound')
+    binding=record['offered']
+    require(isinstance(binding,dict) and set(binding)=={'intent','state'})
+    require(FixtureCleanup._valid_id(binding['intent']) and binding['state'] in ('unknown','delivered'))
+    return {'ReceiptOffered':dict(session=session['id'],generation=session['generation'],request=request,intent=binding['intent'])}
+
+
+def offered_value(reply,query,digest):
+    if reply.get('ok') is not True:return None
+    value=reply['value'];target=query['ReceiptOffered']
+    require(isinstance(value,dict) and set(value)=={'request','intent','receipt'})
+    require(value['request']==target['request'] and value['intent']==target['intent'])
+    receipt=value['receipt']
+    require(set(receipt)=={'generation','digest','state'} and receipt['generation']==target['generation'] and receipt['digest']==digest)
+    require(receipt['state'] in ('unknown','delivered'))
+    return receipt
 
 
 def run(args):
@@ -104,9 +126,19 @@ def run(args):
             def completed():
                 rows=observe()
                 if rows[index]['pending'] and not rows[index]['sending']:operation['pending_after_send_observed']=True
-                reply=wire(lab.endpoint(),{'Receipt':lab.target(session,request=request)})
-                value=reply.get('value')
-                receipt_state=value.get('state') if reply.get('ok') is True and isinstance(value,dict) else 'query_unavailable'
+                if 'receipt_query' not in operation:
+                    directory=lab.root/'sessions'/session['id']/'receipts'
+                    try:
+                        for path in (lab.root,lab.root/'sessions',directory.parent,directory):FixtureCleanup._directory(path)
+                        record=FixtureCleanup._load(directory/request)
+                    except FileNotFoundError:
+                        return False  # No original intent visible yet; never query a guessed family.
+                    operation['receipt_query']=offered_query(session,request,operation['expected_digest'],record)
+                    operation['intent']=operation['receipt_query']['ReceiptOffered']['intent']
+                    operation['request_source']='ui_offer_sequence_and_original_intent_bound_record'
+                reply=wire(lab.endpoint(),operation['receipt_query'])
+                value=offered_value(reply,operation['receipt_query'],operation['expected_digest'])
+                receipt_state=value['state'] if value is not None else 'query_unavailable'
                 if receipt_state not in ('unknown','delivered'):receipt_state='query_unavailable'
                 if not operation['receipt_observations'] or operation['receipt_observations'][-1]['state']!=receipt_state:
                     operation['receipt_observations'].append(dict(state=receipt_state,elapsed_seconds=time.monotonic()-started))
@@ -114,6 +146,7 @@ def run(args):
                 require(value['generation']==session['generation'] and value['digest']==operation['expected_digest'])
                 if receipt_state=='unknown':operation['receipt_unknown_observed']=True;return False
                 operation['receipt']=value
+                operation['receipt_envelope']=reply['value']
                 text=(lab.root/'effects.log').read_text()
                 if len(text.splitlines())<number:return False
                 effects(text,number,session['shell_pid'])
