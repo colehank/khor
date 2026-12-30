@@ -3,6 +3,8 @@
 mod single_relay_cause;
 
 use super::*;
+#[cfg(feature = "carrier")]
+mod ack_observation;
 mod dual_pool;
 mod dual_stack;
 use iroh_relay::server::{

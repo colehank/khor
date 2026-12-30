@@ -1,13 +1,13 @@
 #[cfg(feature = "qlog")]
 use alloc::borrow::ToOwned;
-#[cfg(feature = "qlog")]
-use std::path::Path;
 use alloc::sync::Arc;
 use core::{
     fmt,
     net::SocketAddr,
     num::{NonZeroU8, NonZeroU32},
 };
+#[cfg(feature = "qlog")]
+use std::path::Path;
 
 use crate::{
     ConnectionId, Duration, INITIAL_MTU, Instant, MAX_UDP_PAYLOAD, Side, VarInt,
@@ -60,6 +60,7 @@ pub struct TransportConfig {
     pub(crate) initial_key_phase_size: Option<u64>,
 
     pub(crate) congestion_controller_factory: Arc<dyn congestion::ControllerFactory + Send + Sync>,
+    pub(crate) ack_rtt_observer_factory: Option<Arc<dyn crate::AckRttObserverFactory>>,
 
     pub(crate) enable_segmentation_offload: bool,
 
@@ -380,6 +381,16 @@ impl TransportConfig {
         self
     }
 
+    /// Opt in to one local nonblocking wake slot per connection. Disabled by default.
+    /// Factory setup may allocate; ACK processing only signals the fixed slot.
+    pub fn ack_rtt_observer_factory(
+        &mut self,
+        factory: Option<Arc<dyn crate::AckRttObserverFactory>>,
+    ) -> &mut Self {
+        self.ack_rtt_observer_factory = factory;
+        self
+    }
+
     /// Whether to use "Generic Segmentation Offload" to accelerate transmits, when supported by the
     /// environment
     ///
@@ -615,6 +626,7 @@ impl Default for TransportConfig {
             initial_key_phase_size: None,
 
             congestion_controller_factory: Arc::new(congestion::CubicConfig::default()),
+            ack_rtt_observer_factory: None,
 
             enable_segmentation_offload: true,
 
@@ -665,6 +677,7 @@ impl fmt::Debug for TransportConfig {
             #[cfg(test)]
                 initial_key_phase_size: _,
             congestion_controller_factory: _,
+            ack_rtt_observer_factory: _,
             enable_segmentation_offload,
             address_discovery_role,
             max_concurrent_multipath_paths,

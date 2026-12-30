@@ -1,0 +1,420 @@
+diff --git a/src/connection/mod.rs b/src/connection/mod.rs
+index a73b383cb..8328fa830 100644
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -101,0 +102,2 @@ use spaces::{
++mod path_move;
++pub use path_move::{PathMoveCondition, PathMoveError, PathMoveSource};
+@@ -109,0 +112,2 @@ pub(crate) mod ack_source_contract;
++#[cfg(test)]
++pub(crate) mod path_move_contract;
+diff --git a/src/connection/path_move.rs b/src/connection/path_move.rs
+new file mode 100644
+index 000000000..6a9b252bc
+--- /dev/null
++++ b/src/connection/path_move.rs
+@@ -0,0 +1,135 @@
++//! Local, opt-in, single-connection conditional role update.
++use super::{Connection, PathId, PathStatus, SpaceId};
++use crate::{Duration, Instant};
++use core::num::NonZeroU64;
++
++/// Exact latest source expected at the role-update linearization point.
++#[derive(Debug, Clone, Copy)]
++pub struct PathMoveSource {
++    /// Existing native path in this connection.
++    pub path: PathId,
++    /// Native path generation, including same-PathId replacements.
++    pub generation: u64,
++    /// Exact genuine ACK source sequence, not an ACK frame count.
++    pub sequence: u64,
++}
++/// A caller-verified double-fresh decision's bounded lease.
++///
++/// The caller owns history and stability policy. This primitive rechecks the
++/// latest genuine sources, registration, roles and clock under the connection's
++/// exclusive access before changing either role. It grants no remote authority.
++#[derive(derive_more::Debug, Clone, Copy)]
++pub struct PathMoveCondition {
++    /// Current Available path and proposed Backup path, in that order.
++    pub sources: [PathMoveSource; 2],
++    /// Live connection-local observer registration expected by the caller.
++    pub observer_id: NonZeroU64,
++    /// Factory scope expected by the caller; local-only, never serialized.
++    #[debug(skip)]
++    pub observer_scope: usize,
++    /// Decision instant, strictly before each source packet's actual send.
++    pub decision_at: Instant,
++    /// First allowed commit instant, at least two seconds after the decision.
++    pub not_before: Instant,
++    /// Exclusive caller lease expiry, no later than decision plus four seconds.
++    /// The caller also bounds this by both post-decision samples' freshness.
++    pub expires_at: Instant,
++}
++/// A failed condition leaves both roles and pending role frames unchanged.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
++pub enum PathMoveError {
++    /// The original live multipath connection or observer is no longer eligible.
++    #[error("connection or observation registration is no longer eligible")]
++    Connection,
++    /// A path, its generation, validation or expected local role changed.
++    #[error("path identity or role changed")]
++    Path,
++    /// A latest genuine source changed, expired or predates the decision.
++    #[error("genuine ACK source changed or is not fresh")]
++    Source,
++    /// The bounded decision lease is malformed, premature or expired.
++    #[error("decision lease is not current")]
++    Lease,
++}
++impl Connection {
++    /// Atomically demote the current path and promote an existing backup only
++    /// while the caller's exact observation lease still holds.
++    ///
++    /// No path is opened, closed or probed. Rejection has no protocol side
++    /// effects. Runtime wrappers must supply their clock after acquiring their
++    /// connection lock, and wake the driver only on success.
++    pub fn move_path_if_current(
++        &mut self,
++        now: Instant,
++        condition: PathMoveCondition,
++    ) -> Result<(), PathMoveError> {
++        if self.is_closed()
++            || self.is_handshaking()
++            || !self.is_multipath_negotiated()
++            || self.ack_observer.as_ref().is_none_or(|observer| {
++                observer.source_id != condition.observer_id
++                    || observer.scope_id != condition.observer_scope
++                    || !observer.signal.is_enabled()
++            })
++        {
++            return Err(PathMoveError::Connection);
++        }
++        let floor = condition
++            .not_before
++            .checked_duration_since(condition.decision_at);
++        let span = condition
++            .expires_at
++            .checked_duration_since(condition.decision_at);
++        if floor.is_none_or(|floor| floor < Duration::from_secs(2))
++            || span.is_none_or(|span| span > Duration::from_secs(4))
++            || condition.expires_at <= condition.not_before
++            || now < condition.not_before
++            || now >= condition.expires_at
++        {
++            return Err(PathMoveError::Lease);
++        }
++        let [from, to] = condition.sources;
++        if from.path == to.path {
++            return Err(PathMoveError::Path);
++        }
++        for (source, role) in [(from, PathStatus::Available), (to, PathStatus::Backup)] {
++            let path = self.path(source.path).ok_or(PathMoveError::Path)?;
++            if path.generation() != source.generation
++                || !path.validated
++                || path.draining
++                || path.local_status() != role
++            {
++                return Err(PathMoveError::Path);
++            }
++            let sample = self
++                .path_stats
++                .get(source.path)
++                .and_then(|stats| stats.ack_rtt_sample)
++                .ok_or(PathMoveError::Source)?;
++            if sample.sequence != source.sequence
++                || sample.path_generation != source.generation
++                || sample.sent_at <= condition.decision_at
++                || sample.sent_at > sample.ack_processed_at
++                || sample.ack_processed_at > now
++                || now.duration_since(sample.ack_processed_at) >= Duration::from_secs(2)
++            {
++                return Err(PathMoveError::Source);
++            }
++        }
++        // All fallible checks precede both mutations. Exclusive &mut access is
++        // held across the pair; ordinary set_path_status remains unchanged.
++        for (path, role) in [
++            (from.path, PathStatus::Backup),
++            (to.path, PathStatus::Available),
++        ] {
++            let changed = self
++                .path_mut(path)
++                .expect("checked existing path")
++                .status
++                .local_update(role);
++            debug_assert!(changed.is_some());
++            self.spaces[SpaceId::Data].pending.path_status.insert(path);
++        }
++        Ok(())
++    }
++}
+diff --git a/src/connection/path_move_contract.rs b/src/connection/path_move_contract.rs
+new file mode 100644
+index 000000000..21aa9fa25
+--- /dev/null
++++ b/src/connection/path_move_contract.rs
+@@ -0,0 +1,46 @@
++//! State-race controls on a real established, two-path connection. Test-only
++//! replacement below changes a native generation between observation and commit.
++use super::*;
++
++pub(crate) fn reject_replaced(conn: &mut Connection, condition: PathMoveCondition, now: Instant) {
++    let id = condition.sources[1].path;
++    let previous = conn.path_data(id);
++    let replacement = PathData::from_previous(
++        previous.network_path.clone(),
++        previous,
++        previous.generation() + 1,
++        now,
++    );
++    conn.paths.get_mut(&id).unwrap().data = replacement;
++    let before = condition
++        .sources
++        .map(|source| conn.path_status(source.path).unwrap());
++    let pending = conn.spaces[SpaceId::Data].pending.path_status.clone();
++    assert_eq!(
++        conn.move_path_if_current(now, condition),
++        Err(PathMoveError::Path)
++    );
++    assert_eq!(
++        condition
++            .sources
++            .map(|source| conn.path_status(source.path).unwrap()),
++        before
++    );
++    assert_eq!(conn.spaces[SpaceId::Data].pending.path_status, pending);
++    assert!(!conn.is_closed());
++}
++
++pub(crate) fn pending(conn: &Connection) -> Vec<PathId> {
++    let mut ids: Vec<_> = conn.spaces[SpaceId::Data]
++        .pending
++        .path_status
++        .iter()
++        .copied()
++        .collect();
++    ids.sort();
++    ids
++}
++
++pub(crate) fn retire_observer(conn: &Connection) {
++    conn.ack_observer.as_ref().unwrap().signal.stop();
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 5f3db33cf..437e489fb 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -60,3 +60,4 @@ pub use crate::connection::{
+-    NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId, PathStats, PathStatus,
+-    ReadError, ReadableError, RecvStream, RttEstimator, SendDatagramError, SendStream,
+-    SetPathStatusError, ShouldTransmit, StreamAffinity, StreamEvent, Streams, UdpStats, WriteError,
++    NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId, PathMoveCondition,
++    PathMoveError, PathMoveSource, PathStats, PathStatus, ReadError, ReadableError, RecvStream,
++    RttEstimator, SendDatagramError, SendStream, SetPathStatusError, ShouldTransmit,
++    StreamAffinity, StreamEvent, Streams, UdpStats, WriteError,
+diff --git a/src/tests/mod.rs b/src/tests/mod.rs
+index b21e694db..b4bb600aa 100644
+--- a/src/tests/mod.rs
++++ b/src/tests/mod.rs
+@@ -58,0 +59 @@ mod multipath;
++mod path_move;
+diff --git a/src/tests/path_move.rs b/src/tests/path_move.rs
+new file mode 100644
+index 000000000..504cd04f3
+--- /dev/null
++++ b/src/tests/path_move.rs
+@@ -0,0 +1,193 @@
++//! Genuine source fixtures, with no application-clock or counter substitution.
++use super::util::{ConnPair, ManyToManyRouting};
++use super::*;
++use crate::connection::path_move_contract;
++use crate::{
++    AckRttObserver, AckRttObserverFactory, AckRttSignal, PathMoveCondition, PathMoveError,
++    PathMoveSource, Side,
++};
++use core::num::NonZeroU64;
++
++#[derive(Debug)]
++struct Factory;
++impl AckRttObserverFactory for Factory {
++    fn build(&self) -> Option<AckRttObserver> {
++        Some(AckRttObserver {
++            source_id: NonZeroU64::new(1).unwrap(),
++            scope_id: 17,
++            signal: Arc::new(AckRttSignal::new(std::task::Waker::noop().clone())),
++        })
++    }
++}
++fn fixture() -> (ConnPair, PathMoveCondition) {
++    let mut builder = ConnPair::builder().enable_multipath();
++    builder
++        .client_transport_cfg
++        .ack_rtt_observer_factory(Some(Arc::new(Factory)));
++    let mut pair = builder.connect();
++    let first = pair.routes.as_basic().client_addr;
++    let mut second_client = first;
++    second_client.set_port(second_client.port() + 1);
++    let server = pair.routes.as_basic().server_addr;
++    let mut second = server;
++    second.set_port(second.port() + 1);
++    pair.routes = ManyToManyRouting::from_routes(
++        [(first, 0), (second_client, 1)],
++        [(server, 0), (second, 1)],
++    )
++    .into();
++    let id = pair
++        .open_path(
++            Side::Client,
++            FourTuple {
++                local_ip: Some(first.ip()),
++                remote: second,
++            },
++            PathStatus::Backup,
++        )
++        .unwrap();
++    pair.drive();
++    let before = [PathId::ZERO, id].map(|path| {
++        pair.path_stats(Side::Client, path)
++            .unwrap()
++            .ack_rtt_sample
++            .map_or(0, |sample| sample.sequence)
++    });
++    let decision_at = pair.time;
++    pair.time += Duration::from_secs(2);
++    pair.ping_path(Side::Client, PathId::ZERO).unwrap();
++    pair.ping_path(Side::Client, id).unwrap();
++    pair.drive();
++    let sources = [PathId::ZERO, id].map(|path| {
++        let sample = pair
++            .path_stats(Side::Client, path)
++            .unwrap()
++            .ack_rtt_sample
++            .expect("actual path PING must be acknowledged");
++        assert!(sample.sent_at > decision_at);
++        assert!(
++            sample.sequence > before[usize::from(path != PathId::ZERO)],
++            "the emitted path PING must produce a new real ACK source"
++        );
++        PathMoveSource {
++            path,
++            generation: sample.path_generation,
++            sequence: sample.sequence,
++        }
++    });
++    (
++        pair,
++        PathMoveCondition {
++            sources,
++            observer_id: NonZeroU64::new(1).unwrap(),
++            observer_scope: 17,
++            decision_at,
++            not_before: decision_at + Duration::from_secs(2),
++            expires_at: decision_at + Duration::from_secs(4),
++        },
++    )
++}
++fn unchanged(
++    pair: &mut ConnPair,
++    condition: PathMoveCondition,
++    now: Instant,
++    expected: PathMoveError,
++) {
++    let before = condition
++        .sources
++        .map(|source| pair.path_status(Side::Client, source.path).unwrap());
++    let pending = path_move_contract::pending(pair.conn(Side::Client));
++    assert_eq!(
++        pair.conn_mut(Side::Client)
++            .move_path_if_current(now, condition),
++        Err(expected)
++    );
++    assert_eq!(
++        condition
++            .sources
++            .map(|source| pair.path_status(Side::Client, source.path).unwrap()),
++        before
++    );
++    assert_eq!(
++        path_move_contract::pending(pair.conn(Side::Client)),
++        pending
++    );
++    assert!(!pair.is_closed(Side::Client));
++}
++#[test]
++fn exact_current_sources_change_both_roles_without_opening_paths() {
++    let _guard = subscribe();
++    let (mut pair, condition) = fixture();
++    let now = pair.time;
++    let paths = pair.paths(Side::Client);
++    pair.conn_mut(Side::Client)
++        .move_path_if_current(now, condition)
++        .unwrap();
++    assert_eq!(pair.paths(Side::Client), paths);
++    assert_eq!(
++        pair.path_status(Side::Client, condition.sources[0].path)
++            .unwrap(),
++        PathStatus::Backup
++    );
++    assert_eq!(
++        pair.path_status(Side::Client, condition.sources[1].path)
++            .unwrap(),
++        PathStatus::Available
++    );
++}
++#[test]
++fn same_path_id_replacement_is_rejected_before_either_role_changes() {
++    let _guard = subscribe();
++    let (mut pair, condition) = fixture();
++    let now = pair.time;
++    path_move_contract::reject_replaced(pair.conn_mut(Side::Client), condition, now);
++}
++#[test]
++fn lease_expiring_while_waiting_for_lock_is_rejected() {
++    let _guard = subscribe();
++    let (mut pair, condition) = fixture();
++    unchanged(
++        &mut pair,
++        condition,
++        condition.expires_at,
++        PathMoveError::Lease,
++    );
++}
++#[test]
++fn changed_latest_sequence_is_rejected() {
++    let _guard = subscribe();
++    let (mut pair, mut condition) = fixture();
++    let now = pair.time;
++    condition.sources[1].sequence += 1;
++    unchanged(&mut pair, condition, now, PathMoveError::Source);
++}
++#[test]
++fn changed_role_is_rejected_without_a_partial_promotion() {
++    let _guard = subscribe();
++    let (mut pair, condition) = fixture();
++    let now = pair.time;
++    pair.set_path_status(
++        Side::Client,
++        condition.sources[1].path,
++        PathStatus::Available,
++    )
++    .unwrap();
++    unchanged(&mut pair, condition, now, PathMoveError::Path);
++}
++#[test]
++fn changed_registration_is_rejected_without_pending_frames() {
++    let _guard = subscribe();
++    let (mut pair, mut condition) = fixture();
++    let now = pair.time;
++    condition.observer_scope += 1;
++    unchanged(&mut pair, condition, now, PathMoveError::Connection);
++}
++
++#[test]
++fn retired_observer_cannot_commit_a_previously_valid_lease() {
++    let _guard = subscribe();
++    let (mut pair, condition) = fixture();
++    let now = pair.time;
++    path_move_contract::retire_observer(pair.conn(Side::Client));
++    unchanged(&mut pair, condition, now, PathMoveError::Connection);
++}

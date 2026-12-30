@@ -54,11 +54,13 @@ pub use bloom_token_log::BloomTokenLog;
 
 pub(crate) mod connection;
 pub use crate::connection::{
+    AckObservationInstant, AckRttObserver, AckRttObserverFactory, AckRttSample, AckRttSignal,
     Chunk, Chunks, ClosePathError, ClosedPath, ClosedStream, Connection, ConnectionError,
     ConnectionStats, Datagrams, Event, FinishError, FrameStats, MultipathNotNegotiated,
-    NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId, PathStats, PathStatus,
-    ReadError, ReadableError, RecvStream, RttEstimator, SendDatagramError, SendStream,
-    SetPathStatusError, ShouldTransmit, StreamAffinity, StreamEvent, Streams, UdpStats, WriteError,
+    NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId, PathMoveCondition,
+    PathMoveError, PathMoveSource, PathStats, PathStatus, ReadError, ReadableError, RecvStream,
+    RttEstimator, SendDatagramError, SendStream, SetPathStatusError, ShouldTransmit,
+    StreamAffinity, StreamEvent, Streams, UdpStats, WriteError,
 };
 #[cfg(test)]
 use test_strategy::Arbitrary;

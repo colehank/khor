@@ -144,6 +144,14 @@ impl Default for QuicTransportConfig {
 }
 
 impl QuicTransportConfig {
+    pub(crate) fn with_ack_observer(
+        self,
+        factory: Arc<dyn noq_proto::AckRttObserverFactory>,
+    ) -> Self {
+        let mut config = (*self.0).clone();
+        config.ack_rtt_observer_factory(Some(factory));
+        Self(Arc::new(config))
+    }
     pub(crate) fn to_inner_arc(&self) -> Arc<noq::TransportConfig> {
         self.0.clone()
     }

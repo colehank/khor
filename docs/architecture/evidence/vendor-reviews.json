@@ -2,7 +2,8 @@
   "schema": 1,
   "reviews": [
     "docs/architecture/evidence/p42/vte-vendor.json",
-    "docs/architecture/evidence/p24/iroh-vendor.json",
-    "docs/architecture/evidence/noq770/vendor.json"
+    "docs/architecture/evidence/network-common43/iroh-conditional.json",
+    "docs/architecture/evidence/network-common43/noq-proto-conditional.json",
+    "docs/architecture/evidence/g1-conditional38/noq-vendor.json"
   ]
 }

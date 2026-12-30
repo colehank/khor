@@ -54,3 +54,8 @@ results, then update the product dependency and independent audit together. If
 upstream rejects or materially revises #770, or new ACK/loss/cleanup regressions
 appear, suspend promotion and reassess or revert this candidate. These conditions
 do not approve an upgrade, merge or release automatically.
+
+A separate local diagnostic layer may follow this unchanged #770 patch; see
+[the G1 ACK source review](../g1-ack38/README.md). Its provenance and rollback are
+independent. The registered patch chain reverses that layer first, then this
+original backport, to reconstruct the same exact published registry file set.

@@ -88,6 +88,8 @@ use crate::{
     },
 };
 
+pub(crate) mod ack_observation;
+pub(crate) mod ack_optimization;
 mod metrics;
 
 pub(crate) mod biased_rtt_path_selector;
