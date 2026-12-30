@@ -217,3 +217,17 @@ No new task, run, input, grant or review may be created by these reads.
 Native rendering, live discovery across physical devices and WAN behavior
 still require the coordinator's remote acceptance; source tests alone do
 not establish them.
+
+The QA-only read actions can also drive this path without a locator:
+
+```json
+{"serial":1,"receipt":{"action":"discover"}}
+{"serial":2,"receipt":{"action":"select_task","index":0}}
+```
+
+`discover_next` requests the next still-visible page. The report adds only
+`discovered_tasks` and `discovering`, never Task identifiers or titles.
+Selection is resolved from the currently authorized page and invokes the
+same Context lookup handler as a real row click. Keep synthetic fixtures
+small so the intended row can be verified by the independent task store
+fixture; discovery sorting is by exact Task ID, not creation time.

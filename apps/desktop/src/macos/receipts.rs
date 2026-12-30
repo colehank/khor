@@ -31,7 +31,7 @@ impl Desktop {
         if !window.is_window_active() || !window.is_visible() || self.results.is_none() {
             return;
         }
-        if command["action"] == "lookup" {
+        if matches!(command["action"].as_str(), Some("lookup" | "discover")) {
             self.show_receipt(window, cx);
         }
         if let Some(pane) = &self.receipt {
@@ -140,6 +140,22 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         match command["action"].as_str() {
+            Some("discover") => self.discover(window, cx),
+            Some("discover_next") => self.discover_next(window, cx),
+            Some("select_task") => {
+                if let Some(index) = command["index"]
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
+                    && let Some(task) = self
+                        .viewer
+                        .as_ref()
+                        .ok()
+                        .and_then(|view| view.discovered(Instant::now()).get(index))
+                        .cloned()
+                {
+                    self.select_discovered(&task, window, cx);
+                }
+            }
             Some("lookup") => {
                 let Some(input) = command["locator"].as_str().filter(|s| s.len() <= 2048) else {
                     return;
@@ -198,6 +214,8 @@ impl Pane {
         let run = view.progress(now);
         let task = view.task_view(now);
         serde_json::json!({
+            "discovered_tasks":view.discovered(now).len(),
+            "discovering":view.discovering(),
             "task_phase":task.map(|t|t.context.progress.phase),
             "supports_context":task.is_some_and(|t|t.supported),
             "terminal_ready":view.terminal(now).is_some_and(|s|s.ready(now)),
