@@ -2,6 +2,9 @@
 use super::*;
 use std::path::PathBuf;
 
+mod discovery;
+pub(crate) use discovery::authorize as authorize_workspace_discovery;
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Publication {
