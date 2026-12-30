@@ -4,6 +4,7 @@ import copy
 from pathlib import Path
 import unittest
 from viewport62_evidence import readonly, controller, right_endpoint, grid_pair
+from viewport62 import WIDTHS
 
 
 class Evidence(unittest.TestCase):
@@ -92,6 +93,15 @@ class Evidence(unittest.TestCase):
             self.after['active_session']['raw_control'][key] = False if key == 'pending' else 0
         with self.assertRaises(RuntimeError):
             controller(self.before, self.after, {**info, 'geometry': {'columns': 40, 'rows': 12}}, 'resized')
+    def test_wide_fixture_accounts_for_existing_sidebar_budget(self):
+        self.assertEqual(WIDTHS, {'narrow': 400, 'wide': 1024})
+        # Retained native 820px observation: 146px still overflowed. Increasing
+        # only the fixture width must cover that measured deficit; max_x=0
+        # remains a real native gate, never inferred from this arithmetic.
+        self.assertGreater(WIDTHS['wide'] - 820, 146)
+        root = Path(__file__).resolve().parents[2]
+        rust = (root / 'apps/desktop/src/session_view.rs').read_text()
+        self.assertIn('if mode == "narrow" { 400. } else { 1024. }', rust)
     def test_only_owned_window_qa_resize_no_business_input(self):
         root = Path(__file__).resolve().parents[2]
         source = (root / 'tests/desktop/viewport62.py').read_text()

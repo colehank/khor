@@ -13,6 +13,8 @@ from views61_evidence import SessionFrames, require, view_ready
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from owned_process import snapshot, stop_owned_process
 
+WIDTHS = {'narrow': 400, 'wide': 1024}
+
 
 def producer():
     # Exactly 79 ASCII columns, so both fixed edge labels fit the initial 80
@@ -77,7 +79,7 @@ def main():
         return frame
     def resize(mode):
         send(viewport62=mode)
-        return wait_frame(lambda frame: abs(frame['width'] - (400 if mode == 'narrow' else 820)) < 2,
+        return wait_frame(lambda frame: abs(frame['width'] - WIDTHS[mode]) < 2,
                           'own_window_resize_not_observed')
     def wait_grid(predicate, label):
         def sample():
@@ -139,7 +141,7 @@ def main():
             ('left', left), ('left_image', left_image), ('right', right), ('right_image', right_image),
             ('wide', wide), ('returned_left', narrowed), ('returned_right', returned), ('returned_image', returned_image))}
         (root / 'readonly.json').write_text(json.dumps({**first, 'scalar_checks_passed': True,
-             'endpoints': endpoints, 'viewport_sizes': [400, 820, 400], 'visual_review_required': True,
+             'endpoints': endpoints, 'viewport_sizes': [400, 1024, 400], 'visual_review_required': True,
              'review': 'right edge label must be legible in readonly-right and readonly-right-return images'}))
         # Each async phase returns the exact frame paired with matching public
         # geometry/holder state. Never validate a later independent report read.
@@ -181,7 +183,7 @@ def main():
                                   'grid_not_reachable_after_release')
         check(start, returned_pair, 'released-grid')
         resize('wide')
-        wide_released = wait_frame(lambda frame: frame['width'] > 800, 'released_observer_resize_missing')
+        wide_released = wait_frame(lambda frame: abs(frame['width'] - WIDTHS['wide']) < 2, 'released_observer_resize_missing')
         readonly(returned_pair['frame'], wide_released, returned_pair['info'], info())
         (root / 'controller.json').write_text(json.dumps({'scalar_checks_passed': True, 'checks': checks,
                                                         'business_input_sent': False}))

@@ -1028,7 +1028,7 @@ impl SessionView {
         if let Some(mode @ ("narrow" | "wide")) =
             command.get("viewport62").and_then(|value| value.as_str())
         {
-            let width = if mode == "narrow" { 400. } else { 820. };
+            let width = if mode == "narrow" { 400. } else { 1024. };
             window.resize(gpui::size(px(width), px(500.)));
             return;
         }

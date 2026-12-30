@@ -10,7 +10,7 @@ or global keyboard/focus operation is involved.
 
 The only Rust increment is inside the existing `cfg(feature="qa")`
 `SessionView::command`: `viewport62=narrow|wide` calls GPUI's public
-`Window::resize` on its own window, to 400×500 or 820×500. It neither resizes the
+`Window::resize` on its own window, to 400×500 or 1024×500. It neither resizes the
 PTY directly nor obtains control. There is no `macos.rs`, Ghostty, production
 window startup, authorization, deadline or protocol change.
 
@@ -73,7 +73,7 @@ The private root must not already exist. Run in an unlocked interactive macOS
 session; the fixture does not change privacy permissions or force activation.
 Keep raw private Runtime/reports local; public summaries contain only bounded
 scalar conclusions, with no IDs, content digests or paths. The native build and
-real groups are not run on the source machine; twelve pure controls and source
+real groups are not run on the source machine; thirteen pure controls and source
 format/diff checks do not establish native success.
 
 ## Captured-frame correction
@@ -97,3 +97,25 @@ likewise return one exact report frame paired with matching public terminal
 geometry/holder state, and save its scalars. The same 20-second polling deadline
 is retained; this is frame convergence, not an extra scroll/input/retry. The
 original native failure is retained and is not claimed as a product failure.
+
+## Wide fixture budget correction
+
+The retained second native run (`vpb62`) reached the exact right endpoint at
+400px: offset -278, extent 278; independent review found the complete fixed
+right-edge label readable. At 820px the normal wide layout displayed its 340px
+sidebar, leaving a smaller terminal viewport than assumed: offset -146 and
+extent 146, while the actual PTY stayed 80×24. The original 20-second
+`wide_viewport_not_fitted` failure is retained; this is not evidence that
+horizontal scroll or observer geometry preservation failed.
+
+The QA-only wide window is now 1024×500. The production compact threshold and
+sidebar width are unchanged (`macos.rs` uses the existing `LIST_WIDTH`,
+`LIST_MIN`, `GAP_ROW`; theme desktop list width is 340). Compared with the
+measured 820px frame, the extra 204px covers the 146px deficit, but this
+arithmetic is not a pass: the real wide frame must still reach **max_x=0 and
+x=0**. The narrow window remains 400×500 and must still regain its positive
+range and actual right endpoint. Both controller sizes use these same fixed
+QA dimensions, with actual public geometry confirmation before checking the
+held/mode/release combinations. Because the fixed QA resize size lives in
+SessionView's gated command, this correction requires rebuilding the desktop;
+it does not change ordinary product layout, PTY sizing policy, or deadlines.
