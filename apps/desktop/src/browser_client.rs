@@ -55,6 +55,9 @@ pub struct State {
     pub problem: Option<Problem>,
     /// Recent flow observations; not a current reachability or permission promise.
     pub transport: Option<ProxyState>,
+    /// Explicitly spawned helper only; QA ownership evidence, never XPC discovery.
+    #[cfg(feature = "qa")]
+    pub qa_native_process: Option<(u32, PathBuf)>,
 }
 pub enum Command {
     Navigate(String),
@@ -120,6 +123,8 @@ impl BrowserClient {
             content: Content::Loading,
             problem: Some(Problem::Starting),
             transport: None,
+            #[cfg(feature = "qa")]
+            qa_native_process: None,
         });
         std::thread::Builder::new()
             .name("browser-view".into())
@@ -317,6 +322,8 @@ async fn generation(
     let mut native_current = true;
     let mut retry_until: Option<tokio::time::Instant> = None;
     let executable = renderer::executable(&configuration.helper, temporary.path())?;
+    #[cfg(feature = "qa")]
+    let native_executable = executable.clone();
     let mut child = tokio::process::Command::new(executable)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -324,6 +331,10 @@ async fn generation(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| "native renderer unavailable")?;
+    #[cfg(feature = "qa")]
+    state.send_modify(|s| {
+        s.qa_native_process = child.id().map(|pid| (pid, native_executable));
+    });
     let mut input = child.stdin.take().ok_or("missing renderer input")?;
     let mut output = Records::new(BufReader::new(
         child.stdout.take().ok_or("missing renderer output")?,
@@ -635,5 +646,7 @@ async fn generation(
     if !matches!(tokio::time::timeout(WAIT, child.wait()).await, Ok(Ok(_))) {
         let _ = child.kill().await;
     }
+    #[cfg(feature = "qa")]
+    state.send_modify(|s| s.qa_native_process = None);
     outcome
 }

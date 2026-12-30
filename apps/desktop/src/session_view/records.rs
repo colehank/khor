@@ -9,7 +9,8 @@ use khor_desktop::local_sessions::{
     },
 };
 use khor_protocol::{
-    CliObservationReadReply, CliReadState, CliTranscriptEvent, TranscriptRole, TranscriptToolState,
+    CliObservationBinding, CliObservationReadReply, CliReadState, CliTranscriptEvent,
+    TranscriptRole, TranscriptToolState,
 };
 use std::sync::{
     Arc,
@@ -19,7 +20,50 @@ use std::time::Duration;
 type Result<T> = std::result::Result<T, ReadFailure>;
 
 fn replacement_reply_ready(reloading: bool, reply: &Result<CliObservationReadReply>) -> bool {
-    reloading && reply.is_ok()
+    reloading
+        && matches!(reply, Ok(CliObservationReadReply::Window { window }) if window.state == CliReadState::Ready)
+}
+
+fn reply_revoked(reply: &Result<CliObservationReadReply>) -> bool {
+    matches!(
+        reply,
+        Err(ReadFailure::Revoked) | Ok(CliObservationReadReply::Revoked)
+    )
+}
+
+/// Both an outer source failure and an existing lease's inner failure must
+/// consult the same original-authority replacement path, exactly once.
+fn coordinate<T>(
+    read: Result<T>,
+    inner: impl Fn(&T) -> Option<&Result<CliObservationReadReply>>,
+    replacement: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let revoked = match &read {
+        Err(ReadFailure::Revoked) => true,
+        Ok(value) => inner(value).is_some_and(reply_revoked),
+        _ => false,
+    };
+    if revoked { replacement() } else { read }
+}
+
+fn absent_source_is_withdrawal(seen: bool, reloading: bool, current: bool, blocked: bool) -> bool {
+    seen || reloading || current || blocked
+}
+
+fn configured<T>(source: Option<T>) -> Result<T> {
+    // Public Info confirmed absence, not an interrupted/uncertain query.
+    source.ok_or(ReadFailure::Revoked)
+}
+
+fn replacement_binding(old: Option<&CliObservationBinding>, fresh: &CliObservationBinding) -> bool {
+    old.is_some_and(|old| {
+        old.valid()
+            && fresh.valid()
+            && old.id != fresh.id
+            && old.version == fresh.version
+            && old.generation == fresh.generation
+            && old.native_id == fresh.native_id
+    })
 }
 
 struct Fetched {
@@ -27,10 +71,14 @@ struct Fetched {
     reader: String,
     lease: Option<CliSubscription>,
     reply: Option<Result<CliObservationReadReply>>,
+    replacement: bool,
 }
 pub(super) struct RecordsView {
     session: SessionHandle,
     handle: Option<CliReadHandle>,
+    // Presentation history, not permission. Explicit reset must not turn a
+    // formerly associated or withdrawn source back into a never-configured one.
+    source_seen: bool,
     lease: Option<CliSubscription>,
     reader: Option<String>,
     stream: Option<CliStream>,
@@ -45,6 +93,12 @@ pub(super) struct RecordsView {
     scroll: gpui::ScrollHandle,
     follow: bool,
     follow_request: bool,
+    #[cfg(feature = "qa")]
+    manual_refresh: Option<serde_json::Value>,
+    #[cfg(feature = "qa")]
+    replacement_commit: Option<serde_json::Value>,
+    #[cfg(feature = "qa")]
+    cold_wait_confirmations: u64,
 }
 impl RecordsView {
     pub(super) fn new(
@@ -55,6 +109,7 @@ impl RecordsView {
         Self {
             session,
             handle: None,
+            source_seen: false,
             lease: None,
             reader: None,
             stream: None,
@@ -69,6 +124,12 @@ impl RecordsView {
             scroll: gpui::ScrollHandle::new(),
             follow: true,
             follow_request: false,
+            #[cfg(feature = "qa")]
+            manual_refresh: None,
+            #[cfg(feature = "qa")]
+            replacement_commit: None,
+            #[cfg(feature = "qa")]
+            cold_wait_confirmations: 0,
         }
     }
     fn suspend(&mut self) {
@@ -143,6 +204,10 @@ impl RecordsView {
         self.active.store(false, Ordering::Release);
         self.suspend();
         self.reloading = false;
+        #[cfg(feature = "qa")]
+        {
+            self.replacement_commit = None;
+        }
         self.blocked = true;
         if let Some(stream) = &mut self.stream {
             stream.revoke();
@@ -151,6 +216,26 @@ impl RecordsView {
         cx.notify();
     }
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Coalesce an already requested replacement; never open another reader
+        // merely because the same refresh button was clicked again.
+        if self.reloading {
+            return;
+        }
+        if self.active.load(Ordering::Acquire)
+            && !self.blocked
+            && self
+                .stream
+                .as_ref()
+                .is_some_and(|stream| stream.has_snapshot && stream.visible && !stream.retired)
+        {
+            self.suspend_for_reload();
+            self.handle = None;
+            self.reloading = true;
+            self.notice = "正在重新读取来源，保留已读记录";
+            self.refresh(window, cx);
+            cx.notify();
+            return;
+        }
         self.suspend();
         self.handle = None;
         self.stream = None;
@@ -174,6 +259,10 @@ impl RecordsView {
         let lease = self.lease.clone();
         let reader = self.reader.clone();
         let epoch = self.epoch;
+        let previous = handle
+            .as_ref()
+            .map(|handle| handle.binding().clone())
+            .or_else(|| self.stream.as_ref().map(|stream| stream.binding().clone()));
         // A replacement binding must begin with a fresh snapshot. Reusing the
         // retired stream's revision or cursor can make the new authority look
         // inconsistent and keep recovery in a retry loop.
@@ -183,9 +272,9 @@ impl RecordsView {
         let cursor = (!self.reloading)
             .then(|| self.stream.as_ref().and_then(|stream| stream.cursor))
             .flatten();
-        let work = cx
-            .background_executor()
-            .spawn(async move { fetch(session, handle, lease, reader, revision, cursor) });
+        let work = cx.background_executor().spawn(async move {
+            fetch(session, handle, lease, reader, revision, cursor, previous)
+        });
         cx.spawn_in(window, async move |weak, cx| {
             let result = work.await;
             let _ = cx.update(|_, app| {
@@ -195,29 +284,7 @@ impl RecordsView {
                     }
                     this.reading = false;
                     match result {
-                        Err(ReadFailure::Revoked) => {
-                            match this.session.reattach() {
-                                Ok(session) => {
-                                    // Keep the last confirmed records visible while
-                                    // the replacement authority is loading. The old
-                                    // authority is never reused, and the visible
-                                    // stream is atomically replaced only after a
-                                    // complete first reply from the new binding.
-                                    this.suspend_for_reload();
-                                    this.session = session;
-                                    this.handle = None;
-                                    this.reloading = true;
-                                    this.blocked = false;
-                                    this.notice = "读取期间身份或授权已改变，正在重新读取";
-                                    cx.notify();
-                                }
-                                Err(ReadFailure::Revoked) => this.revoke(cx),
-                                Err(_) => {
-                                    this.notice = "读取期间无法确认身份，保留已读记录";
-                                    cx.notify();
-                                }
-                            }
-                        }
+                        Err(ReadFailure::Revoked) => this.revoke(cx),
                         Err(_) => {
                             let changed = this
                                 .stream
@@ -230,13 +297,36 @@ impl RecordsView {
                             }
                         }
                         Ok(None) => {
-                            if this.notice != "尚未确认记录来源" {
-                                this.notice = "尚未确认记录来源";
-                                cx.notify();
+                            if absent_source_is_withdrawal(
+                                this.source_seen, this.reloading,
+                                this.handle.is_some() || this.stream.is_some(), this.blocked,
+                            ) {
+                                this.revoke(cx);
+                            } else {
+                                // Only an actual successful Info(None), consumed
+                                // by this active epoch, can produce this QA witness.
+                                #[cfg(feature = "qa")]
+                                { this.cold_wait_confirmations = this.cold_wait_confirmations.saturating_add(1); }
+                                if this.notice != "尚未确认记录来源" {
+                                    // A normal Shell may never have had a CLI observation.
+                                    // Keep the original active confirmation loop, not a
+                                    // revoked state, until an owner first associates one.
+                                    this.notice = "尚未确认记录来源";
+                                    cx.notify();
+                                }
                             }
                         }
                         Ok(Some(fetched)) => {
+                            this.source_seen = true;
                             let fetched_binding = fetched.handle.binding().clone();
+                            if fetched.replacement {
+                                #[cfg(feature = "qa")]
+                                { this.replacement_commit = None; }
+                                this.suspend_for_reload();
+                                this.reloading = true;
+                                this.blocked = false;
+                                this.notice = "记录来源已更新，保留已读记录直到重新确认";
+                            }
                             if !this.reloading
                                 && this.handle.as_ref().is_some_and(|handle| {
                                     handle.binding() != fetched.handle.binding()
@@ -260,15 +350,29 @@ impl RecordsView {
                                 }
                                 return;
                             };
-                            if this.reloading && reply.is_err() {
-                                this.notice = "正在重新确认记录来源，保留已读记录";
-                                if let Some(lease) = this.lease.take() {
-                                    lease.close();
+                            if reply_revoked(&reply) {
+                                this.revoke(cx);
+                                return;
+                            }
+                            if this.reloading && !replacement_reply_ready(true, &reply) {
+                                if matches!(&reply, Ok(CliObservationReadReply::Window { window })
+                                    if window.state == CliReadState::Unsupported || window.state == CliReadState::Revoked)
+                                {
+                                    this.revoke(cx);
+                                    return;
                                 }
-                                this.reader = None;
+                                this.notice = "正在重新确认记录来源，保留已读记录";
+                                if matches!(&reply, Ok(CliObservationReadReply::ReaderClosed)) {
+                                    if let Some(lease) = this.lease.take() { lease.close(); }
+                                    this.reader = None;
+                                }
                                 cx.notify();
                                 return;
                             }
+                            #[cfg(feature = "qa")]
+                            let replacement_before = (replacement_reply_ready(this.reloading, &reply)
+                                && this.stream.as_ref().is_some_and(|stream| stream.binding() != &fetched_binding))
+                                .then(|| this.snapshot());
                             if replacement_reply_ready(this.reloading, &reply) {
                                 // Keep the old stream visible until this
                                 // complete reply is ready, then atomically
@@ -303,6 +407,21 @@ impl RecordsView {
                             if old_cursor != stream.cursor && this.follow {
                                 this.follow_request = true;
                             }
+                            #[cfg(feature = "qa")]
+                            if let Some(before) = replacement_before {
+                                let after = this.snapshot();
+                                this.replacement_commit = Some(serde_json::json!({
+                                    "old_body_visible":before["visible"],
+                                    "old_body_bytes":before["output_bytes"],
+                                    "old_fixture":before["fixture_profile0"],
+                                    "new_body_visible":after["visible"],
+                                    "new_body_bytes":after["output_bytes"],
+                                    "new_fixture":after["fixture_profile0"],
+                                    "new_confirmed":after["stream_confirmed"],
+                                    "new_retired":after["retired"],
+                                    "complete_ready_snapshot":true
+                                }));
+                            }
                             if advance != Advance::Unchanged && advance != Advance::Ignored {
                                 cx.notify();
                             }
@@ -313,10 +432,52 @@ impl RecordsView {
         })
         .detach();
     }
+    /// Same synchronous handler as the visible "重新读取来源" button.
+    /// Retain its immediate outcome before a later async reply can hide it.
+    #[cfg(feature = "qa")]
+    pub(super) fn qa_manual_refresh(
+        &mut self,
+        serial: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.snapshot();
+        let focused = self.focus.is_focused(window);
+        self.reset(window, cx);
+        let after = self.snapshot();
+        self.manual_refresh = Some(serde_json::json!({
+            "serial": serial,
+            "before_visible": before["visible"], "after_visible": after["visible"],
+            "before_confirmed": before["stream_confirmed"],
+            "before_retired": before["retired"], "after_retired": after["retired"],
+            "before_bytes": before["output_bytes"], "after_bytes": after["output_bytes"],
+            "before_fixture": before["fixture_profile0"], "after_fixture": after["fixture_profile0"],
+            "same_scroll": before["scroll_y"] == after["scroll_y"],
+            "same_focus": focused == self.focus.is_focused(window),
+            "reloading": after["reloading"]
+        }));
+    }
     #[cfg(feature = "qa")]
     pub(super) fn snapshot(&self) -> serde_json::Value {
+        // Fixed synthetic QA markers only. Never export a digest of arbitrary
+        // user records, or their text. This does not affect rendered content.
+        let fixture = |profile: &str| {
+            let expected = format!("{profile}:initial-assistant");
+            self.stream.as_ref().is_some_and(|stream| {
+                stream.records().any(|record| matches!(record,
+                    CliTranscriptEvent::Message { role: TranscriptRole::Assistant, text } if text == &expected))
+            })
+        };
         serde_json::json!({"profile":"cli-records","source":self.handle.as_ref().map(|handle|handle.binding().id.clone()),
             "native_id":self.handle.as_ref().map(|handle|handle.binding().native_id.clone()),
+            "reloading":self.reloading,
+            "source_seen":self.source_seen,"blocked":self.blocked,
+            "records_active":self.active.load(Ordering::Acquire),
+            "cold_wait_confirmations":self.cold_wait_confirmations,
+            "waiting_for_first_source":self.notice == "尚未确认记录来源" && !self.source_seen,
+            "manual_refresh":self.manual_refresh,
+            "replacement_commit":self.replacement_commit,
+            "fixture_profile0":fixture("PROFILE0"),"fixture_profile1":fixture("PROFILE1"),
             "stream_confirmed":self.stream.as_ref().is_some_and(|stream|stream.confirmed && stream.visible && !stream.retired),
             "visible":self.stream.as_ref().is_some_and(|stream|stream.visible),"retired":self.stream.as_ref().is_some_and(|stream|stream.retired),
             "output_bytes":self.stream.as_ref().map_or(0,CliStream::bytes),"cursor":self.stream.as_ref().and_then(|stream|stream.cursor),
@@ -324,6 +485,64 @@ impl RecordsView {
     }
 }
 fn fetch(
+    session: SessionHandle,
+    handle: Option<CliReadHandle>,
+    lease: Option<CliSubscription>,
+    reader: Option<String>,
+    revision: Option<u64>,
+    cursor: Option<u64>,
+    previous: Option<CliObservationBinding>,
+) -> Result<Option<Fetched>> {
+    let attempted = fetch_current(
+        session.clone(),
+        handle,
+        lease.clone(),
+        reader,
+        revision,
+        cursor,
+    );
+    let mut result = coordinate(
+        attempted,
+        |value| value.as_ref().and_then(|fetched| fetched.reply.as_ref()),
+        || {
+            // Revalidate the ORIGINAL Session, not a newly reattached execution
+            // authority. The public Info probe repeats that validation around IPC.
+            if let Some(lease) = &lease {
+                lease.close();
+            }
+            session.validate()?;
+            let fresh = configured(session.cli_records()?)?;
+            if !replacement_binding(previous.as_ref(), fresh.binding()) {
+                return Err(ReadFailure::Revoked);
+            }
+            // Stage the confirmed current configuration without reading with any
+            // old revision/cursor or reopening the retired observation. The existing
+            // poll will open one new reader and request its first fresh snapshot.
+            Ok(Some(Fetched {
+                handle: fresh,
+                reader: format!(
+                    "records-{}",
+                    khor_protocol::token().map_err(|_| ReadFailure::Unconfirmed)?
+                ),
+                lease: None,
+                reply: None,
+                replacement: true,
+            }))
+        },
+    )?;
+    if let Some(fetched) = &mut result
+        && let Some(previous) = &previous
+        && fetched.handle.binding() != previous
+    {
+        if !replacement_binding(Some(previous), fetched.handle.binding()) {
+            return Err(ReadFailure::Revoked);
+        }
+        fetched.replacement = true;
+    }
+    Ok(result)
+}
+
+fn fetch_current(
     session: SessionHandle,
     handle: Option<CliReadHandle>,
     lease: Option<CliSubscription>,
@@ -361,6 +580,7 @@ fn fetch(
         reader,
         lease,
         reply,
+        replacement: false,
     }))
 }
 impl Focusable for RecordsView {
@@ -555,9 +775,17 @@ mod tests {
             true,
             &Err(ReadFailure::Unconfirmed)
         ));
-        assert!(replacement_reply_ready(
+        assert!(!replacement_reply_ready(
             true,
             &Ok(CliObservationReadReply::ReaderClosed)
+        ));
+        assert!(!replacement_reply_ready(
+            true,
+            &Ok(CliObservationReadReply::AuthorityUnconfirmed)
+        ));
+        assert!(replacement_reply_ready(
+            true,
+            &page(binding("fresh", "generation", "native"), 1, "ready")
         ));
     }
 
@@ -624,5 +852,170 @@ mod tests {
             record,
             CliTranscriptEvent::Message { text, .. } if text == "before"
         )));
+    }
+    #[test]
+    fn outer_and_inner_revocation_use_one_original_scope_probe() {
+        type Inner = Option<Result<CliObservationReadReply>>;
+        let cases: [Result<Inner>; 3] = [
+            Err(ReadFailure::Revoked),
+            Ok(Some(Err(ReadFailure::Revoked))),
+            Ok(Some(Ok(CliObservationReadReply::Revoked))),
+        ];
+        for read in cases {
+            let calls = std::cell::Cell::new(0);
+            let result = coordinate(
+                read,
+                |value| value.as_ref(),
+                || {
+                    calls.set(calls.get() + 1);
+                    Err(ReadFailure::Revoked)
+                },
+            );
+            assert!(matches!(result, Err(ReadFailure::Revoked)));
+            assert_eq!(calls.get(), 1);
+        }
+    }
+
+    #[test]
+    fn either_revocation_layer_accepts_only_the_explicit_replacement_result() {
+        type Inner = Option<Result<CliObservationReadReply>>;
+        let cases: [Result<Inner>; 2] = [
+            Err(ReadFailure::Revoked),
+            Ok(Some(Err(ReadFailure::Revoked))),
+        ];
+        for read in cases {
+            let calls = std::cell::Cell::new(0);
+            let result = coordinate(
+                read,
+                |value| value.as_ref(),
+                || {
+                    calls.set(calls.get() + 1);
+                    Ok(Some(page(
+                        binding("fresh", "generation", "native"),
+                        1,
+                        "fresh snapshot",
+                    )))
+                },
+            )
+            .unwrap()
+            .unwrap();
+            assert!(replacement_reply_ready(true, &result));
+            assert_eq!(calls.get(), 1);
+        }
+    }
+
+    #[test]
+    fn absent_configuration_is_not_probed_or_retried_as_a_replacement() {
+        let calls = std::cell::Cell::new(0);
+        let read: Result<Option<Result<CliObservationReadReply>>> = Ok(None);
+        let result = coordinate(
+            read,
+            |value| value.as_ref(),
+            || {
+                calls.set(calls.get() + 1);
+                Err(ReadFailure::Unconfirmed)
+            },
+        );
+        assert!(matches!(result, Ok(None)));
+        assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn uncertainty_does_not_request_a_replacement_or_become_a_revocation() {
+        type Inner = Option<Result<CliObservationReadReply>>;
+        let cases: [Result<Inner>; 3] = [
+            Err(ReadFailure::Unconfirmed),
+            Ok(Some(Err(ReadFailure::Unconfirmed))),
+            Ok(Some(Ok(CliObservationReadReply::AuthorityUnconfirmed))),
+        ];
+        for read in cases {
+            let calls = std::cell::Cell::new(0);
+            let result = coordinate(
+                read,
+                |value| value.as_ref(),
+                || {
+                    calls.set(calls.get() + 1);
+                    Err(ReadFailure::Revoked)
+                },
+            );
+            assert!(!matches!(result, Err(ReadFailure::Revoked)));
+            assert_eq!(calls.get(), 0);
+        }
+    }
+
+    #[test]
+    fn confirmed_absence_clears_but_unconfirmed_probe_does_not_rebind() {
+        assert!(matches!(configured::<u8>(None), Err(ReadFailure::Revoked)));
+        assert_eq!(configured(Some(7)).unwrap(), 7);
+        let read: Result<Option<Result<CliObservationReadReply>>> =
+            Ok(Some(Err(ReadFailure::Revoked)));
+        let result = coordinate(
+            read,
+            |value| value.as_ref(),
+            || Err(ReadFailure::Unconfirmed),
+        );
+        assert!(matches!(result, Err(ReadFailure::Unconfirmed)));
+    }
+
+    #[test]
+    fn only_a_distinct_same_record_configuration_can_replace_the_old_binding() {
+        let old = binding("old", "generation", "native");
+        let fresh = binding("fresh", "generation", "native");
+        assert!(replacement_binding(Some(&old), &fresh));
+        assert!(!replacement_binding(None, &fresh));
+        assert!(!replacement_binding(Some(&old), &old));
+        assert!(!replacement_binding(
+            Some(&old),
+            &binding("fresh", "different", "native")
+        ));
+        assert!(!replacement_binding(
+            Some(&old),
+            &binding("fresh", "generation", "different")
+        ));
+    }
+
+    #[test]
+    fn starting_unsupported_and_closed_replies_never_commit_a_replacement() {
+        for state in [
+            CliReadState::Starting,
+            CliReadState::Unsupported,
+            CliReadState::Unconfirmed,
+        ] {
+            let mut reply = page(binding("fresh", "generation", "native"), 1, "pending");
+            if let Ok(CliObservationReadReply::Window { window }) = &mut reply {
+                window.state = state;
+            }
+            assert!(!replacement_reply_ready(true, &reply));
+        }
+        assert!(!replacement_reply_ready(
+            true,
+            &Ok(CliObservationReadReply::ReaderClosed)
+        ));
+        assert!(!replacement_reply_ready(true, &Err(ReadFailure::Revoked)));
+    }
+    #[test]
+    fn never_configured_cold_view_keeps_waiting_instead_of_claiming_withdrawal() {
+        assert!(!absent_source_is_withdrawal(false, false, false, false));
+        // First-time owner configuration can still be learned by the existing
+        // polling loop; this waiting decision grants no reader or input.
+        assert!(absent_source_is_withdrawal(true, false, false, false));
+    }
+
+    #[test]
+    fn known_pending_reloading_or_blocked_absence_still_clears() {
+        for seen in [false, true] {
+            for reloading in [false, true] {
+                for current in [false, true] {
+                    for blocked in [false, true] {
+                        let clear = absent_source_is_withdrawal(seen, reloading, current, blocked);
+                        assert_eq!(clear, seen || reloading || current || blocked);
+                    }
+                }
+            }
+        }
+        // Reset clears the current handle/stream, not the historical witness.
+        assert!(absent_source_is_withdrawal(true, false, false, false));
+        assert!(absent_source_is_withdrawal(false, true, false, false));
+        assert!(absent_source_is_withdrawal(false, false, false, true));
     }
 }

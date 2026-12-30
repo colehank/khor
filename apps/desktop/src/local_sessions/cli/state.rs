@@ -44,6 +44,10 @@ impl CliStream {
             bytes: 0,
         }
     }
+    /// Display binding only; this is not a live authorization check.
+    pub fn binding(&self) -> &CliObservationBinding {
+        &self.binding
+    }
     pub fn records(&self) -> impl Iterator<Item = &CliTranscriptEvent> {
         self.records.iter().map(|entry| &entry.0)
     }
