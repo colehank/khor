@@ -293,21 +293,26 @@ impl Settings {
                 }
                 Some(discovery)=discoveries.recv()=>{
                     if discovery.reply.is_closed() {continue;}
-                    enum Next { Done(Result<Vec<TaskRef>,Failure>), Open(shell::Connection), Read(Option<Request>), Terminal(shell::Command) }
+                    enum Next { Done, Open, Read, Terminal }
                     // A read-only metadata query can be cancelled before any
                     // queued user operation; no Input is ever cancelled here.
+                    let mut opened=None;
+                    let mut completed=None;
+                    let mut ordinary=None;
+                    let mut terminal_command=None;
                     let next=tokio::select! {
                         biased;
-                        Some(command)=shell::Connection::recv(&mut session)=>Next::Terminal(command),
-                        Some(opened)=sessions.recv()=>Next::Open(opened),
-                        request=queue.recv()=>Next::Read(request),
-                        result=timeout(discovery.deadline.saturating_duration_since(Instant::now()),self.discover(discovery.after,&mut channel,discovery.deadline))=>Next::Done(result.unwrap_or(Err(Failure::Unavailable))),
+                        Some(command)=shell::Connection::recv(&mut session)=>{terminal_command=Some(command);Next::Terminal},
+                        Some(connection)=sessions.recv()=>{opened=Some(connection);Next::Open},
+                        request=queue.recv()=>{ordinary=request;Next::Read},
+                        result=timeout(discovery.deadline.saturating_duration_since(Instant::now()),self.discover(discovery.after,&mut channel,discovery.deadline))=>{completed=Some(result.unwrap_or(Err(Failure::Unavailable)));Next::Done},
                     };
                     match next {
-                        Next::Done(result)=>{let _=discovery.reply.send(result);continue;}
-                        Next::Open(opened)=>{session=Some(opened);continue;}
-                        Next::Read(request)=>request,
-                        Next::Terminal(command)=>{
+                        Next::Done=>{let _=discovery.reply.send(completed.unwrap());continue;}
+                        Next::Open=>{session=opened;continue;}
+                        Next::Read=>ordinary,
+                        Next::Terminal=>{
+                            let command=terminal_command.unwrap();
                             let turn=if let Some(link)=&mut session {
                                 self.terminal_turn(link,channel.as_ref(),command,&mut queue,&mut lease).await
                             } else {Turn::Finished(false)};
