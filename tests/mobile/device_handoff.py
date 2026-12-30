@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Owned synthetic phone fixture; no device access and no phone Input dispatch."""
 import argparse
+import hashlib
 import ipaddress
 import itertools
 import json
@@ -69,7 +70,31 @@ def check_effect(root):
             raise RuntimeError("original input effect is missing or duplicated")
 
 
-def verify_receipts(lab, session):
+class InputContractMismatch(RuntimeError):
+    """Fixed category only; never contains observed input or a digest."""
+
+
+def verify_declared_input(chunks, expected):
+    """Match only known synthetic bytes; never recover or export typed input.
+
+    The pump may split/coalesce the declared command, so compare each ordered
+    digest with a contiguous nonempty partition of that exact bounded value.
+    """
+    if (not isinstance(expected, bytes) or not 1 <= len(expected) <= 1024
+            or not chunks or len(chunks) > len(expected)
+            or [number for number, _ in chunks] != list(range(1, len(chunks) + 1))):
+        raise InputContractMismatch("declared synthetic input mismatch")
+    reachable = {0}
+    for _, digest in chunks:
+        reachable = {end for start in reachable for end in range(start + 1, len(expected) + 1)
+                     if hashlib.sha256(expected[start:end]).hexdigest() == digest}
+        if not reachable:
+            raise InputContractMismatch("declared synthetic input mismatch")
+    if len(expected) not in reachable:
+        raise InputContractMismatch("declared synthetic input mismatch")
+
+
+def verify_receipts(lab, session, expected_input=None):
     """Read the original receipt contract in this fixture, never emit or replay it."""
     directory = lab.root / "sessions" / session["id"] / "receipts"
     for path in (lab.root, lab.root / "sessions", directory.parent, directory):
@@ -78,6 +103,11 @@ def verify_receipts(lab, session):
     paths = list(itertools.islice(directory.iterdir(), 1025))
     if not paths or len(paths) > 1024:
         raise RuntimeError("missing or excessive original receipts")
+    for path in paths:
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", path.name) or int(path.name) > 2**64 - 1:
+            raise RuntimeError("invalid original receipt number")
+    paths.sort(key=lambda path: int(path.name))
+    chunks = []
     for path in paths:
         if time.monotonic() >= deadline:
             raise TimeoutError("original receipt observation deadline")
@@ -112,6 +142,11 @@ def verify_receipts(lab, session):
             raise RuntimeError("original receipt binding mismatch")
         if time.monotonic() >= deadline:
             raise TimeoutError("original receipt observation deadline")
+        chunks.append((int(path.name), record["digest"]))
+    if expected_input is not None:
+        verify_declared_input(chunks, expected_input)
+    if time.monotonic() >= deadline:
+        raise TimeoutError("original receipt observation deadline")
     return len(paths)
 
 
@@ -128,6 +163,7 @@ class Fixture:
         self.cleanup_owner = None
         self.session = None
         self.actor = None
+        self.expected_input = COMMAND.encode()
         self.report = {"verified": [], "operator_attested": [], "physical_network": "unverified"}
 
     def run(self, name, *args):
@@ -206,7 +242,12 @@ class Fixture:
 
     def verify(self):
         check_effect(self.root)
-        count = verify_receipts(self.lab, self.session)
+        try:
+            count = verify_receipts(self.lab, self.session, expected_input=self.expected_input)
+        except InputContractMismatch:
+            self.report["input_contract_verified"] = False
+            raise
+        self.report["input_contract_verified"] = True
         current = self.lab.call({"History": {"session": self.session["id"]}})["session"]
         if any(current[key] != self.session[key] for key in ("id", "generation", "shell_pid", "host_pid")):
             raise RuntimeError("original Shell changed")
@@ -254,13 +295,17 @@ def confirm(word):
 
 
 def phone(fixture, actor):
+    # Ordinary TerminalInput commits Return as CR; the headless ABI below uses
+    # its explicitly declared LF command. Never silently try another contract.
+    fixture.expected_input = COMMAND.replace("\n", "\r").encode()
+    fixture.report["input_contract"] = "declared_typed_command_cr"
     fixture.pair(actor)
     confirm("paired")  # Real app preview/cancel/confirm; no CLI client impersonation.
     fixture.report["operator_attested"].append("app_pair_confirmed")
     fixture.grant()
     confirm("input")
     count = fixture.verify()
-    fixture.report["verified"] += ["one_shell_effect", "original_receipts", "same_shell"]
+    fixture.report["verified"] += ["one_shell_effect", "original_receipts", "exact_declared_input", "same_shell"]
     fixture.report["receipt_count"] = count
     fixture.report["input_latency"] = "unmeasured_manual_checkpoint"
     confirm("roamed")
@@ -277,6 +322,7 @@ def phone(fixture, actor):
 
 def headless(fixture):
     """Actual ABI/QUIC/PTY control, explicitly not a phone or physical roam result."""
+    fixture.report["input_contract"] = "declared_headless_command_lf"
     bridge = Bridge(fixture.binary)
     stage("headless_pair")
     store = fixture.root / "headless-client"
@@ -338,7 +384,7 @@ def headless(fixture):
     finally:
         assert bridge.close(view.handle) == 0
     fixture.report["verified"] = ["actual_abi_quic_pty", "cancelled_pair_denied", "pair_without_grants_empty", "task_bound",
-                                  "file", "original_receipt", "one_shell_effect", "same_shell",
+                                  "file", "original_receipt", "exact_declared_input", "one_shell_effect", "same_shell",
                                   "synthetic_suspend_resume", "revoked_input_denied", "revoked_file_denied"]
 
 
@@ -404,7 +450,7 @@ if __name__ == "__main__":
         kind = type(error).__name__
         print(json.dumps(dict(stage="failed_check_private_fixture_and_cleanup",
                               during=FAILED_STAGE or CURRENT_STAGE,
-                              error=kind if kind in {"RuntimeError", "AssertionError", "TimeoutError",
+                              error=kind if kind in {"RuntimeError", "InputContractMismatch", "AssertionError", "TimeoutError",
                                                     "OSError", "ValueError", "FileExistsError",
                                                     "FileNotFoundError", "EOFError"} else "other")), flush=True)
         sys.exit(1)

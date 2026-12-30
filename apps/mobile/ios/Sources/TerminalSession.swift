@@ -32,6 +32,11 @@ final class TerminalSession {
     private(set) var binding: TerminalBinding?
     private(set) var state = State.detached
     private(set) var active = true
+    struct InputCorrection: Equatable {
+        let binding: TerminalBinding
+        let epoch: UUID
+    }
+    private(set) var inputCorrection: InputCorrection?
     var onReset: (() -> Void)?
     var onFrameChanged: (() -> Void)?
 
@@ -59,6 +64,7 @@ final class TerminalSession {
     func detach() {
         let old = binding
         state = .detached
+        inputCorrection = nil
         binding = nil
         onReset?()
         guard let old else { return }
@@ -102,7 +108,9 @@ final class TerminalSession {
 
     private func suspend() {
         guard let current = binding else { return }
-        binding = TerminalBinding(authority: current.authority)
+        let fresh = TerminalBinding(authority: current.authority)
+        preserveInputCorrection(from: current, to: fresh)
+        binding = fresh
         state = .suspended
         onReset?()
         transport.disconnect(current)
@@ -113,11 +121,26 @@ final class TerminalSession {
         let disconnect = state != .suspended
         guard khor_mobile_begin_reconnect_for(handle, old.authority) == KHOR_MOBILE_OK else { detach(); return }
         let fresh = TerminalBinding(authority: old.authority)
+        preserveInputCorrection(from: old, to: fresh)
         binding = fresh
         state = .reconnecting
         onReset?()
         if disconnect { transport.disconnect(old) }
         if binding == fresh { transport.revalidate(fresh) }
+    }
+
+    private func preserveInputCorrection(from old: TerminalBinding, to fresh: TerminalBinding) {
+        if let correction = inputCorrection, correction.binding == old {
+            inputCorrection = InputCorrection(binding: fresh, epoch: correction.epoch)
+        }
+    }
+
+    /// Explicit local acknowledgement only. It never emits bytes, retries an
+    /// edit, clears an accepted prefix, or changes remote authority/access.
+    func acknowledgeInputLoss(_ expected: InputCorrection) throws {
+        try ensureReady(expected.binding)
+        guard state == .ready(.control), inputCorrection == expected else { throw TerminalError.staleBinding }
+        inputCorrection = nil
     }
 
     func finishReconnect(_ current: TerminalBinding, access: Access) throws {
@@ -153,14 +176,35 @@ final class TerminalSession {
         try ensureReady(current)
         guard state == .ready(.control) else { throw TerminalError.staleBinding }
         guard !input.isEmpty else { return }
+        guard inputCorrection == nil else { throw TerminalError.inputQueueFull }
         // Gate all chunks before submitting a single committed edit. Reject
         // oversized edits atomically rather than typing a truncated command.
-        guard input.count <= 128 * 8 else { throw TerminalError.rejected(Int32(KHOR_MOBILE_REJECTED)) }
+        guard input.count <= 128 * 8 else {
+            // This entire local edit is definitely unsubmitted. Do not let a
+            // following Return execute an already accepted partial command.
+            inputCorrection = InputCorrection(binding: current, epoch: UUID())
+            throw TerminalError.inputTooLarge
+        }
         do {
             try chunks(input) { packed, count in
                 try requireSuccess(khor_mobile_send_input(handle, current.authority, packed, count))
             }
             try enqueue(.input(input), queue: KHOR_MOBILE_QUEUE_INPUT, for: current)
+        } catch TerminalError.inputQueueFull {
+            if inputCorrection == nil {
+                inputCorrection = InputCorrection(binding: current, epoch: UUID())
+            }
+            // Previous accepted edits have already left this CPU queue. Only
+            // this synchronously rejected edit is staged here; never replay it
+            // or retire the transport's accepted prefix to make room.
+            do {
+                try ensureReady(current)
+                try requireSuccess(khor_mobile_clear_queue_for(handle, current.authority, UInt8(KHOR_MOBILE_QUEUE_INPUT)))
+            } catch {
+                if binding == current { revalidate() }
+                throw error
+            }
+            throw TerminalError.inputQueueFull
         } catch {
             if binding == current { revalidate() }
             throw error

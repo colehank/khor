@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -252,6 +253,46 @@ class ControllerTests(unittest.TestCase):
                 qa.recover(Path("synthetic-bin"), root)
             self.assertFalse(clean.called)
 
+
+
+    def test_declared_command_accepts_only_exact_ordered_partition_digests(self):
+        expected = b"abc\r"
+        for parts in ([expected], [b"a", b"bc", b"\r"], [b"ab", b"c\r"]):
+            qa.verify_declared_input([(i + 1, hashlib.sha256(part).hexdigest()) for i, part in enumerate(parts)], expected)
+
+    def test_corrections_extra_commands_reorder_and_missing_bytes_cannot_pass(self):
+        expected = b"abc\r"
+        for parts in ([b"x", b"\x7f", expected], [b"bad;", expected], [b"a", b"c", b"b", b"\r"],
+                      [b"ab", b"\r"], [expected, b"\r"], [b"abc\n"]):
+            with self.subTest(count=len(parts)),self.assertRaises(RuntimeError):
+                qa.verify_declared_input([(i + 1, hashlib.sha256(part).hexdigest()) for i, part in enumerate(parts)], expected)
+
+    def test_missing_or_nonoriginal_sequence_cannot_be_a_complete_input(self):
+        digest=hashlib.sha256(b"abc").hexdigest()
+        for chunks in ([],[(2,digest)],[(0,digest)],[(1,digest),(1,digest)]):
+            with self.assertRaises(RuntimeError):qa.verify_declared_input(chunks,b"abc")
+
+    def test_strict_match_runs_after_actual_original_receipt_query(self):
+        with tempfile.TemporaryDirectory() as parent:
+            lab,session,record,path,_=self.receipt_fixture(parent)
+            record.pop('offered');record['state']='delivered'
+            record['digest']=hashlib.sha256(b'ab\r').hexdigest()
+            path.unlink();qa.private_json(path,record)
+            with patch.object(qa,'wire',return_value=dict(ok=True,value=record)) as invoke:
+                self.assertEqual(qa.verify_receipts(lab,session,expected_input=b'ab\r'),1)
+            self.assertEqual(invoke.call_args.args[1]['Receipt']['request'],'1')
+            with patch.object(qa,'wire',return_value=dict(ok=True,value=record)),self.assertRaises(RuntimeError):
+                qa.verify_receipts(lab,session,expected_input=b'ab\n')
+            self.assertFalse(lab.input.called)
+
+    def test_final_command_validation_cannot_cross_original_observation_deadline(self):
+        with tempfile.TemporaryDirectory() as parent:
+            lab,session,record,path,_=self.receipt_fixture(parent)
+            record.pop('offered');record['state']='delivered';record['digest']=hashlib.sha256(b'a').hexdigest()
+            path.unlink();qa.private_json(path,record)
+            with patch.object(qa,'wire',return_value=dict(ok=True,value=record)), \
+                    patch.object(qa.time,'monotonic',side_effect=[0,0,0,8]), self.assertRaises(TimeoutError):
+                qa.verify_receipts(lab,session,expected_input=b'a')
 
 if __name__ == "__main__":
     unittest.main()

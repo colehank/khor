@@ -10,9 +10,9 @@ case "${1:-test}" in
   test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
   remote-device-qa-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
-        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift) ;;
+        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
-        extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift) ;;
+        extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift) ;;
   approval-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_APPROVAL_TEST apps/mobile/ios/Tests/ApprovalTests.swift) ;;
   enroll-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
@@ -21,6 +21,8 @@ case "${1:-test}" in
         extra=(-D KHOR_ENROLL_TEST -D KHOR_ENROLL_RELAY_LAB apps/mobile/ios/Tests/EnrollmentTests.swift) ;;
   creator-test|creator-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_DETACHED_TEST -D KHOR_CREATOR_TEST apps/mobile/ios/Tests/DetachedTests.swift) ;;
+  artifact-refusal-test|artifact-refusal-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
+        extra=(-D KHOR_DETACHED_TEST -D KHOR_ARTIFACT_REFUSAL_TEST apps/mobile/ios/Tests/DetachedTests.swift apps/mobile/ios/Tests/ArtifactRefusalTests.swift) ;;
   detached-test|detached-blocked-test|detached-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_DETACHED_TEST apps/mobile/ios/Tests/DetachedTests.swift) ;;
   task-test|task-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
@@ -29,7 +31,7 @@ case "${1:-test}" in
         extra=(-D KHOR_TASK_TEST -D KHOR_TASK_HANDOFF_TEST apps/mobile/ios/Tests/TaskTests.swift apps/mobile/ios/Tests/TaskRefHandoffTests.swift) ;;
   file-ttl-test|file-ttl-fixture) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_TASK_TEST -D KHOR_FILE_TTL_TEST apps/mobile/ios/Tests/FileTtlTests.swift) ;;
-  *) echo "Usage: $0 [test|remote-test|remote-device-qa-test|enroll-test|enroll-relay-fixture|approval-test|creator-test|creator-fixture|detached-test|detached-blocked-test|detached-fixture|task-test|task-fixture|task-handoff-fixture|file-ttl-test|file-ttl-fixture|simulator|device|device-qa]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [test|remote-test|remote-device-qa-test|enroll-test|enroll-relay-fixture|approval-test|creator-test|creator-fixture|artifact-refusal-test|artifact-refusal-fixture|detached-test|detached-blocked-test|detached-fixture|task-test|task-fixture|task-handoff-fixture|file-ttl-test|file-ttl-fixture|simulator|device|device-qa]" >&2; exit 2 ;;
 esac
 root="${CARGO_TARGET_DIR:-$PWD/target}"
 app="$root/khor-ios/$sdk/KhorTerminal.app"
@@ -43,6 +45,8 @@ elif [[ "${1:-test}" == enroll-relay-fixture ]]; then
   app="$root/khor-ios/enroll-relay-fixture/KhorTerminal.app"
 elif [[ "${1:-test}" == creator-test || "${1:-test}" == creator-fixture ]]; then
   app="$root/khor-ios/creator-fixture/KhorTerminal.app"
+elif [[ "${1:-test}" == artifact-refusal-test || "${1:-test}" == artifact-refusal-fixture ]]; then
+  app="$root/khor-ios/artifact-refusal-fixture/KhorTerminal.app"
 elif [[ "${1:-test}" == detached-fixture ]]; then
   app="$root/khor-ios/detached-fixture/KhorTerminal.app"
 elif [[ "${1:-test}" == task-fixture ]]; then
@@ -93,6 +97,9 @@ elif [[ "${1:-test}" == enroll-relay-fixture ]]; then
 elif [[ "${1:-test}" == creator-fixture ]]; then
   echo "Disposable original creator fixture (synthetic test commands included): $app"
   exit 0
+elif [[ "${1:-test}" == artifact-refusal-fixture ]]; then
+  echo "Disposable original artifact refusal fixture: $app"
+  exit 0
 elif [[ "${1:-test}" == detached-fixture ]]; then
   echo "Disposable simulator detached Task fixture (test commands included): $app"
   exit 0
@@ -120,6 +127,15 @@ elif [[ "${1:-test}" == enroll-test ]]; then
 elif [[ "${1:-test}" == creator-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/task-fixture
   python3 -BS apps/mobile/ios/Tests/creator_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+elif [[ "${1:-test}" == artifact-refusal-test ]]; then
+  # Explicit frozen counterparts avoid rebuilding unrelated host binaries.
+  if [[ -n "${KHOR_ARTIFACT_TEST_BINS:-}" ]]; then
+    binaries="$KHOR_ARTIFACT_TEST_BINS"
+  else
+    cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
+    binaries="$root/debug"
+  fi
+  python3 -BS apps/mobile/ios/Tests/artifact_refusal_smoke.py "$sim" "$binaries" "$root/khor-ios/evidence"
 elif [[ "${1:-test}" == detached-test || "${1:-test}" == detached-blocked-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/tasks
   python3 apps/mobile/ios/Tests/detached_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence" "$1"
