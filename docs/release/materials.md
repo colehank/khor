@@ -329,3 +329,9 @@ python3 -BS -m unittest discover -s tests/release -p 'test_*.py'
 和许可正文/账号脱敏。实际报告的 21 项、三方 path 归属和输出字段另作纯文本核验。
 所有包和队列保持 unreviewed，不写回原始材料，不减少 unresolved，不生成审批、
 SBOM 或分发结论。原 check_package 的 distribution 拒绝条件完全不变。
+
+## #185 独立回滚实测
+
+指定 #168 与 #185 的双向八场景、#185 同版审批三项均已在 Turing 独立通过。
+角色哈希、证据摘要、原 Host 保留边界与复验命令见 [rollback185.md](rollback185.md)。
+本批仅针对 `4f58c33be`，不将其他工作树或后续变更算入。既有正文与未决保持原样。
