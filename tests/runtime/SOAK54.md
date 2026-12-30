@@ -133,3 +133,64 @@ reused-PID refusal and
 non-replay after transport timeout. They start no native process or sampler
 thread. Turing smoke and multi-hour runs remain required; preserve failed and
 partial roots, fixture source commit and binary hashes alongside passing runs.
+
+## Independent Turing release smoke (2026-12-31)
+
+The coordinator's private `resume-1557/tsoak55/roll39/smoke55` evidence records
+status zero and `passed=true` for the requested 600-second smoke. All five
+fixture/helper hashes match this `3125487bd` source. Supplied primary/alternate
+Node and original Host hashes match `frozen.sha`/`base.sha`. No test, artifact,
+threshold or runtime behavior was changed while adding this record.
+
+There were 115 Input attempts, 115 confirmations/ordered single effects and
+920/920 successful Reads, three interleaved idle windows and two normal Node
+restarts: primary → alternate → primary. Both restarts retained the original
+Session, Host/Shell and receipt; no replacement Shell was created. Original
+Host/Shell exit and registered/confirmed/ended counts of 1/1/1 were verified;
+cleanup and sampling failures were empty. The recorded elapsed 616.702 seconds
+starts after Create and includes post-End idle, excluding cold setup and final
+cleanup. Confirmed-effect latency was p50 190.952 ms, p95 646.144 ms, maximum
+1711.954 ms under the existing eight-second Input/effect contract; this is not
+phone keystroke/UI latency or a new five-second network acceptance result.
+
+### Direct resource observations
+
+There are 364 owned-process samples and 26 separate phase/role/epoch/window
+summaries. Values below are KiB, with first → last PSS/RSS. Sample spans do not
+claim continuous observation of each full scheduled idle interval.
+
+| Window / role | Samples / sampled span | PSS first → last | RSS first → last | Max threads / FDs | CPU ticks / context-switch net delta |
+| --- | --- | --- | --- | --- | --- |
+| Cold idle / primary Node, first process | 3 / 10.080 s | 1489 → 1514 | 3176 → 3328 | 3 / 9 | 0 / 3 |
+| Final idle / returned primary Node, new process | 12 / 55.245 s | 1560 → 1560 | 3304 → 3304 | 2 / 8 | 0 / 0 |
+| Final idle / original Host | 12 / 55.245 s | 3004 → 3004 | 4752 → 4752 | 4 / 8 | 0 / 0 |
+| Final idle / original Shell | 12 / 55.245 s | 183 → 183 | 1656 → 1656 | 1 / 4 | 0 / 0 |
+| Post-End / same returned Node | 4 / 12.086 s | 1582 → 1582 | 3324 → 3324 | 2 / 8 | 0 / 0 |
+
+Final-idle and post-End rows have zero deltas for every recorded `/proc/io`
+counter. Cold idle instead has one write syscall/eight written characters;
+it must not be described as entirely I/O-free. Same-process comparison permits
+the returned Node's final-idle to post-End endpoints (PSS +22 KiB, RSS +20 KiB),
+and the original Host's first-active to final-idle PSS (2886 → 3004 KiB).
+It does **not** permit interpreting the three different Node processes as one
+shrinking or growing memory series. Across sampled activity, maximum Node /
+Host / Shell PSS was 1783 / 3004 / 183 KiB; sampled maxima are not exact peaks.
+Shell PSS varied with shared-page accounting; endpoint equality is not a leak
+or long-term stability proof.
+
+`pressure=unspecified`: no dedicated/exclusive-host claim. Load averages changed
+from 57.66/76.23/62.07 to 24.61/35.03/46.88 on 128 reported CPUs. These existing
+samples are directly comparable within matching role/process epochs and idle
+windows. Historical P1 tmpfs release results in
+[runtime-validation](../../docs/architecture/runtime-validation.md) remain a
+separate workload/storage/build reference, not an interchangeable baseline for
+this run. Preserve normal same-platform/build/storage/load controls before
+making a regression or resource-budget verdict. Context switches are not
+physical wakeups; `/proc/io` is not NFS RPC count, network traffic or energy.
+
+The result remains `resource_budget_verdict=measurement_only_no_new_threshold`.
+This is a ten-minute local Runtime/PTY smoke with one original Host and a Node
+version round trip, not whole-package rollback, domain Task/approval, iPhone or
+GUI acceptance. The three-hour run has only started and supplies no completed
+long-duration conclusion here. **QA.1 remains pending**; no new resource budget
+or additional use case is introduced by this documentation.
