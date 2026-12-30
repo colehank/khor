@@ -29,30 +29,37 @@ Khor 的新终端视图统一以 **libghostty-vt** 作为终端状态机和解�
 ## 当前实现状态
 
 `TerminalEngine` 已经在桌面端接管渲染层的终端契约。共享的 `ghostty-vt` 适配器位于
-`crates/terminal/src/ghostty_vt.rs`，桌面通过 `ghostty-vt` feature，移动端通过
-`khor-mobile` 的 `libghostty-vt` feature 选择它，默认发行配置仍使用 Alacritty 兼容实现。
+`crates/terminal/src/ghostty_vt.rs`，macOS 普通桌面通过目标依赖默认启用它，显式 `ghostty-vt` 选择相同工厂。移动端通过
+`khor-mobile` 的 `libghostty-vt` feature 选择它，现有 iOS/Android native 构建链路保持不变。
+非 macOS 默认仍为兼容实现，原生桌面 GUI 入口目前只在 macOS 提供。
 适配器已覆盖 VT 输入、Unicode、宽字符、替代屏、滚动、尺寸调整、光标模式和 CPR 设备回包，并
-复用 Khor 的 authority epoch 规则。移动端原生视图、双后端快照对照、输入法和真机验收仍然是后续
-迁移门槛。Rust feature 测试只证明共享引擎契约，不代表 iOS 或 Android 已接入。
+复用 Khor 的 authority epoch 规则。双后端对照、输入法和各平台真机验收仍是迁移证据门槛。现有 native 接线不等于
+所有平台体验验收完成，Rust feature 测试也不代替这些证据。
 
 ## 本轮评估与默认选择
 
 VISION 已将 libghostty 列为优先方向，本决定已经选定共享 libghostty-vt，
-Alacritty 只保留迁移兼容作用。桌面暂时默认兼容实现，是为了遵守先数据对照、再原生平台验收的迁移顺序。
+Alacritty 只保留迁移兼容作用。本候选将 macOS 普通桌面默认对齐已选定的 Ghostty，
+保留显式兼容回退与 Unix 双后端对照，不据此宣布完整迁移验收完成。
 此前双后端实测暴露了跨控制代次 CPR、同块查询时点和历史视图差异；本轮已用同一组真实解析输入
 修复并通过无窗口对照，但这些数据测试不代替原生渲染和输入接缝的验收。
 切换默认还需完成桌面与移动真机的中文 IME、直接 PTY 输入、粘贴、TUI/替代屏、尺寸与历史光标、
 控制交接和会话恢复，并记录渲染/内存预算及各平台的 Zig 构建与分发条件。
-通过后将桌面默认 feature 切到 `ghostty-vt`，兼容实现作为显式回退保留到迁移验收完成；
-不会另立长期的第二套行为标准。
+macOS 默认不依赖全局 default feature，避免改变 Windows/Linux 现有默认与构建要求。
+兼容实现保留到迁移验收完成，不另立长期的第二套行为标准。
 
 共享 `TerminalEngine::scroll` 以正数访问较早历史，负数返回实时输出。移动入口将既有负数向历史
 的手势值转换到此契约，不改变 Swift、Kotlin 或 C ABI 的参数意义。设备查询由上游解析器在实际
 查询位置产生，未完成控制串只在同一 authority epoch 内允许回包。历史光标与 `display_offset`
 使用上游 viewport/scrollbar 数据。
 
-桌面默认 `cargo build -p khor-desktop` 仍选择 Alacritty，不因开发依赖启用 Ghostty。Unix 默认
-桌面测试额外比较两种后端，需要明确安装已锁定的 Zig；现有 Linux quality 已具备此步骤。
+macOS 默认 `cargo build -p khor-desktop` 选择 Ghostty。`--features alacritty-compat` 显式
+选择兼容工厂；若同时启用 `ghostty-vt`，后者优先，因此 `--all-features` 仍选择 Ghostty。
+QA 的 terminal_engine 标量与工厂来自同一选择模块，不再凭 feature 名另作推断。
+普通 macOS 构建不启用 Alacritty 依赖或编译旧适配器，测试及显式兼容构建才包含它。
+macOS 目标依赖始终启用 Ghostty，所以行为回退仍需锁定的 Zig 与资源，不是无 Zig 回退。
+Windows/Linux 普通默认不变。Unix 默认桌面测试额外比较两种后端，需要明确安装已锁定的 Zig；
+现有 Linux quality 已具备此步骤。
 Windows 的默认桌面构建和测试不引入这项开发 feature，显式 `--features ghostty-vt` 时才比较并要求 Zig。
 `cargo test --workspace` 原本即包含默认启用 libghostty-vt 的 mobile-ffi，因此其 Zig 要求不是本轮新增。
 现有 Windows storage/Task CI 仅选择对应后端包，不选择桌面或 mobile-ffi，保持不要求 Zig。
@@ -68,3 +75,42 @@ Windows 的默认桌面构建和测试不引入这项开发 feature，显式 `--
 ## 撤销条件
 
 如果 libghostty-vt 在目标平台无法提供稳定的输入回包、快照格式或许可条件，保留接口抽象并回退到经过审查的现有实现。回退不能恢复第二套业务协议或把终端状态重新绑定到客户端版本。
+
+
+## macOS 默认候选的独立验证
+
+候选基线 `2ea27879f8fd8448bad3240ecf4c30cb370538d5`。改动限桌面目标依赖、工厂选择、
+兼容代码分离与 QA 名称，不改变终端字节、权限、回执、文本 vte 投影、移动端或 CI。
+兼容适配器主体与原测试原样保留，其余验收和架构门不放宽。源码机只运行八项纯文本
+manifest/cfg 控制，不运行 Cargo、编译或原生程序。以下由构建机执行并留存原始输出。
+
+macOS 先确认目标依赖解析，再构建普通、显式 Ghostty 与显式兼容候选。使用各自独立
+的 target 目录或先冻结产物，避免同名可执行文件覆盖对照。构建前使用既有锁定 Zig
+0.17.0 和 ghostty-vt 0.9 对应的锁定原生资源，不在验收运行内下载或重编资源。
+
+```sh
+cargo tree --locked -p khor-desktop --target "$MAC_TARGET" -e normal
+cargo tree --locked -p khor-desktop --target "$MAC_TARGET" -e normal --features ghostty-vt
+cargo build --locked --release -p khor-desktop
+cargo build --locked --release -p khor-desktop --features ghostty-vt
+cargo build --locked --release -p khor-desktop --features alacritty-compat
+cargo test --locked -p khor-desktop --lib terminal_grid
+cargo test --locked -p khor-desktop --features ghostty-vt --lib terminal_grid
+cargo test --locked -p khor-desktop --features alacritty-compat --lib terminal_grid
+cargo test --locked -p khor-desktop --all-features --lib terminal_grid
+```
+
+前两棵 normal 依赖树均不得含 alacritty_terminal，测试依赖树有意保留双后端。
+普通和显式 Ghostty 产物都不得编译 terminal_grid/alacritty.rs；构建机可保留 verbose
+构建与 feature 树确认，不以链接器可能删除代码来代替依赖隔离。all-features 明确
+启用兼容依赖并用于对照，但实际工厂仍为 Ghostty，不作为精简普通产物的构建方式。
+已有 qa 窗口报告需分别核对默认为 libghostty-vt、显式 Ghostty 为 libghostty-vt、仅
+显式兼容为 alacritty。沿用既有正常输入、真实 PTY、TUI、尺寸与回放验收，不另加协议。
+
+Windows 与 Linux 在原工具链条件下分别留存默认 normal 树和普通桌面构建，默认树
+不应引入 Ghostty/Zig。Unix 测试仍按既有要求安装 Zig，Windows 默认测试不新增它。
+本节不声称源码控制已经证明 Cargo 解析、链接、体积改善或原生体验通过。
+
+```sh
+python3 -BS tests/desktop/test_engine_selection.py
+```
