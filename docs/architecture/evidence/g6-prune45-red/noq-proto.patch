@@ -1,0 +1,28 @@
+diff --git a/src/tests/mod.rs b/src/tests/mod.rs
+index b4bb600aa..974bc489a 100644
+--- a/src/tests/mod.rs
++++ b/src/tests/mod.rs
+@@ -486,0 +487,23 @@ fn export_keying_material() {
++#[test]
++fn original_send_half_is_pending_before_write_and_between_real_acks() {
++    let _guard = subscribe();
++    let mut pair = Pair::default();
++    let (client, _) = pair.connect();
++    assert_eq!(pair.client_streams(client).send_streams(), 0);
++    let stream = pair.client_streams(client).open(Dir::Uni).unwrap();
++    // No write and therefore no STREAM bytes/unacked data exist yet.
++    assert_eq!(pair.client_streams(client).send_streams(), 1);
++    pair.client_send(client, stream)
++        .write(b"first-key")
++        .unwrap();
++    pair.drive();
++    // A real ACK does not finish the original send half. The next key uses it.
++    assert_eq!(pair.client_streams(client).send_streams(), 1);
++    pair.client_send(client, stream).write(b"next-key").unwrap();
++    pair.drive();
++    assert_eq!(pair.client_streams(client).send_streams(), 1);
++    pair.client_send(client, stream).finish().unwrap();
++    pair.drive();
++    assert_eq!(pair.client_streams(client).send_streams(), 0);
++}
++

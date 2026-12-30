@@ -1,5 +1,8 @@
 //! Opt-in real authenticated streams. No Host grant, terminal or PTY claim.
 use super::*;
+mod pending;
+mod steady;
+mod witness;
 use std::{
     fs::OpenOptions,
     os::unix::fs::{FileExt, MetadataExt},
@@ -86,6 +89,17 @@ impl Gate {
                     | "pool-monitor-v4-v6"
                     | "pool-monitor-v6-v4"
                     | "pool-monitor-relay"
+                    | "steady-monitor-v4-v6"
+                    | "steady-monitor-v6-v4"
+                    | "steady-monitor-relay"
+                    | "pool-steady-monitor-v4-v6"
+                    | "pool-steady-monitor-v6-v4"
+                    | "pool-steady-monitor-relay"
+                    | "empty-first-v4"
+                    | "empty-first-v6"
+                    | "pool-empty-first-v4"
+                    | "pool-empty-first-v6"
+                    | "pool-other-empty"
             ),
             "unsupported dual case",
         )?;
@@ -366,6 +380,8 @@ async fn monitored_case(
     delivered: &Notify,
     server: &iroh::endpoint::Connection,
 ) -> Result<serde_json::Value> {
+    let strict_carrier = case.starts_with("steady-");
+    let case = case.strip_prefix("steady-").unwrap_or(case);
     // The non-initial family has been blocked since before Endpoint creation.
     // Await the actual native winner; do not require two persistent IP paths.
     println!("G6_DUAL_STAGE=monitored_direct_winner");
@@ -415,6 +431,9 @@ async fn monitored_case(
     println!("G6_DUAL_STAGE=monitored_original_request");
     let before_drops = trace.gate.dropped()?;
     let before = stream_frames(connection);
+    let strict_before =
+        strict_carrier.then(|| (steady::rx_snapshot(connection), steady::rx_snapshot(server)));
+    let witness = strict_carrier.then(|| witness::Window::new(connection, server));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     trace.gate.mode(if case == "monitor-relay" {
         1
@@ -422,15 +441,25 @@ async fn monitored_case(
         5 | (first << 16)
     })?;
     // One original stream. Native monitor may validate paths; no payload replay.
-    let elapsed = reply(
+    let operation = reply(
         connection,
         b"g6-dual-after",
-        None,
+        strict_carrier.then_some(if case == "monitor-relay" {
+            0
+        } else if first == 4 {
+            6
+        } else {
+            4
+        }),
         deadline,
         trace,
         (8, true),
-    )
-    .await?;
+    );
+    let elapsed = if let Some(witness) = witness {
+        witness.observe(operation).await?
+    } else {
+        operation.await?
+    };
     let after = stream_frames(connection);
     need(
         tokio::time::Instant::now() < deadline && trace.received.load(Ordering::Acquire) == 3,
@@ -438,19 +467,60 @@ async fn monitored_case(
     )?;
     let drops = trace.gate.dropped()?.saturating_sub(before_drops);
     need(drops > 0, "monitored fault dropped no actual UDP")?;
-    let carrier = if case == "monitor-relay" {
+    let strict_progress = if let Some((caller_before, server_before)) = strict_before {
+        let target = if case == "monitor-relay" {
+            0
+        } else if first == 4 {
+            6
+        } else {
+            4
+        };
+        steady::selected_pair(connection, server, target)?;
+        let progress = (
+            steady::rx_progress(&caller_before, &steady::rx_snapshot(connection)),
+            steady::rx_progress(&server_before, &steady::rx_snapshot(server)),
+        );
+        steady::exclusive(progress.0, target)?;
+        steady::exclusive(progress.1, target)?;
+        need(
+            tokio::time::Instant::now() < deadline,
+            "strict original carrier proof exceeded original five seconds",
+        )?;
+        Some(progress)
+    } else {
+        None
+    };
+    let carrier = if strict_carrier {
+        if case == "monitor-relay" {
+            "relay"
+        } else if first == 4 {
+            "ipv6"
+        } else {
+            "ipv4"
+        }
+    } else if case == "monitor-relay" {
         "relay"
     } else {
         "mixed_or_unknown"
     };
-    Ok(
-        serde_json::json!({"passed":true,"case":case,"same_endpoint_and_connection":true,
+    let mut result = serde_json::json!({"passed":true,"case":case,"same_endpoint_and_connection":true,
         "relay_retained":true,"initial_direct_family":first,"first_direct_reply_ms":first_ms,
         "after_change_reply_ms":elapsed,"application_requests_received":3,"fault_dropped_packets":drops,
         "business_carrier":carrier,"requested_target_family":if first==4 {6} else {4},
         "stream_frames_before":before,"stream_frames_after":after,
-        "target_ip_delivery_proven":false}),
-    )
+        "target_ip_delivery_proven":strict_carrier && case!="monitor-relay"});
+    if let Some((caller, server)) = strict_progress {
+        result["requested_target_family"] = serde_json::json!(if case == "monitor-relay" {
+            0
+        } else if first == 4 {
+            6
+        } else {
+            4
+        });
+        result["strict_original_carrier"] = serde_json::json!({"caller_rx_progress":caller,"server_rx_progress":server,
+            "both_selected_target":true,"within_original_five_seconds":true});
+    }
+    Ok(result)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -465,7 +535,12 @@ pub(super) async fn run(pool: bool) -> Result<()> {
         case.starts_with("pool-") == pool,
         "pool case scope mismatch",
     )?;
-    let business_case = case.strip_prefix("pool-").unwrap_or(&case);
+    let requested = case.strip_prefix("pool-").unwrap_or(&case);
+    if requested.starts_with("empty-first-") || requested == "other-empty" {
+        return pending::run(gate, case, pool).await;
+    }
+    let steady = requested.starts_with("steady-");
+    let business_case = requested.strip_prefix("steady-").unwrap_or(requested);
     let monitored = business_case.starts_with("monitor-");
     let first = if business_case == "monitor-v6-v4" {
         6
@@ -517,9 +592,9 @@ pub(super) async fn run(pool: bool) -> Result<()> {
         if monitored {
             let server = server_connection.lock().unwrap_or_else(|poison| poison.into_inner()).clone().ok_or("original server connection missing after bootstrap")?;
             need(server.remote_id() == caller.id(), "original server peer mismatch")?;
-            let mut result = monitored_case(&connection, &trace, business_case, first, &held, &delivered, &server).await?;
+            let mut result = monitored_case(&connection, &trace, requested, first, &held, &delivered, &server).await?;
             if pool {
-                result["case"] = serde_json::json!(case);
+                result["case"] = serde_json::json!(if steady {format!("pool-{business_case}")} else {case.clone()});
                 result["real_pool_sources"] = serde_json::json!(2);
                 let controls = super::dual_pool::permission_controls(
                     &mut connection, &received, &dispatches, &held, &delivered, _directory.path(),
@@ -536,6 +611,10 @@ pub(super) async fn run(pool: bool) -> Result<()> {
                 && caller.isolated_channels()==0 && connection.route_evidence().authenticated_reconnections==0,
                 "monitored exchange replaced original connection")?;
             connection.check_policy()?;
+            if steady {
+                let stable = steady::run(&connection,&server,&trace,if business_case=="monitor-relay" {0} else if first==4 {6} else {4}).await?;
+                return Ok(serde_json::json!({"schema":1,"case":case,"passed":true,"original_switch":result,"steady":stable}));
+            }
             return Ok(result);
         }
         println!("G6_DUAL_STAGE=simultaneous_paths");
@@ -594,6 +673,10 @@ pub(super) async fn run(pool: bool) -> Result<()> {
     }
     gate.mode(0)?;
     shutdown?;
-    println!("G6_DUAL_RESULT={}", outcome?);
+    let mut result = outcome?;
+    if steady {
+        result["cleanup_confirmed"] = true.into();
+    }
+    println!("G6_DUAL_RESULT={result}");
     Ok(())
 }

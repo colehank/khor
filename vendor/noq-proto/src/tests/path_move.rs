@@ -191,3 +191,50 @@ fn retired_observer_cannot_commit_a_previously_valid_lease() {
     path_move_contract::retire_observer(pair.conn(Side::Client));
     unchanged(&mut pair, condition, now, PathMoveError::Connection);
 }
+
+#[test]
+fn native_pruning_snapshot_rejects_unvalidated_draining_replaced_and_closed_paths() {
+    let _guard = subscribe();
+    let (mut pair, condition) = fixture();
+    let now = pair.time;
+    path_move_contract::pruning_readiness_and_generation_are_original_object_bound(
+        pair.conn_mut(Side::Client),
+        condition.sources[1].path,
+        now,
+    );
+    let mut other = ConnPair::builder().enable_multipath().connect();
+    let cancelled = other.streams(Side::Client).open(Dir::Uni).unwrap();
+    assert_eq!(other.streams(Side::Client).send_streams(), 1);
+    other
+        .send_stream(Side::Client, cancelled)
+        .reset(VarInt::from_u32(0))
+        .unwrap();
+    other.drive();
+    assert_eq!(
+        other.streams(Side::Client).send_streams(),
+        0,
+        "acknowledged original reset cannot keep standby retention active"
+    );
+    assert!(
+        other
+            .conn_mut(Side::Client)
+            .ready_path_stats(PathId::ZERO)
+            .is_some()
+    );
+    let other_now = other.time;
+    other
+        .conn_mut(Side::Client)
+        .close(other_now, VarInt::from_u32(0), bytes::Bytes::new());
+    assert!(
+        other
+            .conn_mut(Side::Client)
+            .path_readiness(PathId::ZERO)
+            .is_none()
+    );
+    assert!(
+        other
+            .conn_mut(Side::Client)
+            .ready_path_stats(PathId::ZERO)
+            .is_none()
+    );
+}

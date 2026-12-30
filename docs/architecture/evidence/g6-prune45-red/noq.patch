@@ -1,0 +1,19 @@
+diff --git a/src/connection.rs b/src/connection.rs
+index e51d8c521..d9ba822d0 100644
+--- a/src/connection.rs
++++ b/src/connection.rs
+@@ -819,0 +820,14 @@ impl Connection {
++    /// Number of original send halves that have not finished or been reset.
++    ///
++    /// This cold snapshot includes an opened half before its first write and the
++    /// interval between acknowledged writes. It does not prove in-flight data,
++    /// path reachability, authorization, or permission to open another stream.
++    pub fn pending_send_streams(&self) -> usize {
++        let mut state = self.0.lock_without_waking("pending_send_streams");
++        if state.inner.is_closed() {
++            0
++        } else {
++            state.inner.streams().send_streams()
++        }
++    }
++

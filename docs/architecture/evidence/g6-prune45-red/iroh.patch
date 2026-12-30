@@ -1,0 +1,71 @@
+diff --git a/src/socket/remote_map/remote_state.rs b/src/socket/remote_map/remote_state.rs
+index b6b2939cd..0d08c9d96 100644
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -1580,0 +1581 @@ impl RemoteStateActor {
++            let pending_send = conn.pending_send_streams() != 0;
+@@ -1591,5 +1592,8 @@ impl RemoteStateActor {
+-                if conn.side().is_client()
+-                    && path_fourtuple.is_ip()
+-                    && path_fourtuple != selected
+-                    && conn_state.paths.values().filter(|a| a.is_ip()).count() > 1
+-                {
++                if prune_direct_path(
++                    conn.side().is_client(),
++                    path_fourtuple,
++                    selected,
++                    conn_state.paths.values().filter(|a| a.is_ip()).count(),
++                    pending_send,
++                    false,
++                ) {
+@@ -2598,0 +2603,13 @@ async fn maybe_next<S: Stream + Unpin>(maybe_stream: Option<&mut S>) -> Option<O
++// Exact existing pruning decision, extracted for independent regression controls.
++// The RED deliberately leaves both original-work/retention inputs ineffective.
++fn prune_direct_path(
++    client: bool,
++    candidate: &transports::FourTuple,
++    selected: &transports::FourTuple,
++    ip_paths: usize,
++    _pending_send: bool,
++    _retain_ready_backup: bool,
++) -> bool {
++    client && candidate.is_ip() && candidate != selected && ip_paths > 1
++}
++
+@@ -2602,0 +2620,36 @@ mod tests {
++    fn direct(address: &str) -> transports::FourTuple {
++        transports::FourTuple::from_remote(transports::Addr::Ip(address.parse().unwrap()))
++    }
++
++    #[test]
++    fn original_empty_send_half_keeps_its_ready_opposite_family_backup() {
++        let old = direct("127.0.0.1:40001");
++        let ready = direct("[::1]:40002");
++        assert!(ready.is_ip() && old.is_ip());
++        assert!(
++            !prune_direct_path(true, &ready, &old, 2, true, true),
++            "newly established opposite-family path was pruned before original work could use it"
++        );
++        // An idle connection and an unretained candidate keep the original policy.
++        assert!(prune_direct_path(true, &ready, &old, 2, false, true));
++        assert!(!prune_direct_path(false, &ready, &old, 2, true, true));
++        assert!(!prune_direct_path(true, &ready, &old, 1, true, false));
++        assert!(prune_direct_path(true, &ready, &old, 2, true, false));
++    }
++
++    #[test]
++    fn original_relay_selection_keeps_one_ready_ip_backup() {
++        let relay = transports::FourTuple::Relay {
++            url: "https://relay.example.invalid".parse().unwrap(),
++            endpoint_id: iroh_base::SecretKey::from_bytes(&[2; 32]).public(),
++        };
++        let ready = direct("[::1]:40003");
++        assert!(
++            !prune_direct_path(true, &ready, &relay, 2, true, true),
++            "static IP map count pruned the last retained native-ready IP backup"
++        );
++        assert!(prune_direct_path(true, &ready, &relay, 2, true, false));
++        assert!(!prune_direct_path(true, &relay, &ready, 2, true, false));
++        assert!(!prune_direct_path(true, &ready, &ready, 2, true, false));
++    }
++

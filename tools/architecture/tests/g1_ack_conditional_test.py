@@ -1,5 +1,5 @@
 """Exact ordered conditional-switch layers, including the published Noq wrapper."""
-from network_common_layers import locks
+from network_common_layers import locks, reviewed
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -30,19 +30,20 @@ class ConditionalSources(unittest.TestCase):
     def test_all_exact_sources_and_complete_original_registry_chain(self):
         for layer in PROOF['layers']:
             row=next(row for row in base.policy.REVIEWS if row['name']==layer['name'])
-            verify(layer,row);base.policy.check_sources(row);base.policy.reconstruct_upstream(row)
+            with reviewed(base.policy,row,layer['patch']) as (prepared,_):verify(layer,prepared)
+            base.policy.reconstruct_upstream(row)
         base.policy.check_audit()
         locks(base.policy,PROOF)
     def test_each_layer_peels_to_its_exact_full_baseline_then_replays(self):
         for layer in PROOF['layers']:
             row=next(row for row in base.policy.REVIEWS if row['name']==layer['name'])
-            with tempfile.TemporaryDirectory(prefix='khor-conditional-') as temporary:
-                copy=Path(temporary)/'source';shutil.copytree(base.policy.local(row['path']),copy)
+            with reviewed(base.policy,row,layer['patch']) as (prepared,copy):
                 base.apply(copy,layer['patch'],True);self.assertEqual(base.policy.file_hashes(copy),layer['baseline_files'])
-                base.apply(copy,layer['patch']);self.assertEqual(base.policy.file_hashes(copy),row['files'])
+                base.apply(copy,layer['patch']);self.assertEqual(base.policy.file_hashes(copy),prepared['files'])
     def test_unknown_duplicate_reordered_metadata_scope_and_patch_changes_reject(self):
         for layer in PROOF['layers']:
             row=next(row for row in base.policy.REVIEWS if row['name']==layer['name'])
+            with reviewed(base.policy,row,layer['patch']) as (prepared,_):row=deepcopy(prepared)
             for tail in ('unknown.patch',layer['patch']):
                 wrong=deepcopy(row);wrong['patches'].append(tail)
                 with self.assertRaises(ValueError):verify(layer,wrong)

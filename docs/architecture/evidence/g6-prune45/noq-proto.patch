@@ -1,0 +1,182 @@
+diff --git a/src/connection/mod.rs b/src/connection/mod.rs
+index 8328fa830..af10ebe7d 100644
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -838,0 +839,61 @@ impl Connection {
++    /// Cold current-object snapshot. The boolean means native validated,
++    /// non-draining, non-abandoned, with a remote CID on this open connection.
++    /// It is not proof of delivery or business authorization.
++    pub fn path_readiness(&self, path_id: PathId) -> Option<(u64, bool)> {
++        if self.is_closed() {
++            return None;
++        }
++        let path = self.path(path_id)?;
++        Some((
++            path.generation(),
++            path.validated
++                && !path.draining
++                && !self.abandoned_paths.contains(&path_id)
++                && self.remote_cids.contains_key(&path_id),
++        ))
++    }
++
++    /// Current ready path statistics from one native exclusive snapshot.
++    pub fn ready_path_stats(&mut self, path_id: PathId) -> Option<(u64, PathStats)> {
++        let (generation, ready) = self.path_readiness(path_id)?;
++        ready
++            .then(|| self.path_stats(path_id).map(|stats| (generation, stats)))
++            .flatten()
++    }
++
++    /// Apply the ordinary native close only to the observed path generation.
++    /// A stale observation cannot close its replacement or renew any lifetime.
++    pub fn close_path_if_generation(
++        &mut self,
++        now: Instant,
++        path_id: PathId,
++        generation: u64,
++        error_code: VarInt,
++    ) -> Result<bool, ClosePathError> {
++        if self.abandoned_paths.contains(&path_id)
++            || self
++                .path_readiness(path_id)
++                .is_none_or(|(current, _)| current != generation)
++        {
++            return Ok(false);
++        }
++        self.close_path(now, path_id, error_code).map(|()| true)
++    }
++
++    /// Apply the ordinary role update only to the observed current generation.
++    pub fn set_path_status_if_generation(
++        &mut self,
++        path_id: PathId,
++        generation: u64,
++        status: PathStatus,
++    ) -> Result<Option<PathStatus>, SetPathStatusError> {
++        if self.abandoned_paths.contains(&path_id)
++            || self
++                .path_readiness(path_id)
++                .is_none_or(|(current, _)| current != generation)
++        {
++            return Ok(None);
++        }
++        self.set_path_status(path_id, status).map(Some)
++    }
++
+diff --git a/src/connection/path_move_contract.rs b/src/connection/path_move_contract.rs
+index 21aa9fa25..5eb7ccc01 100644
+--- a/src/connection/path_move_contract.rs
++++ b/src/connection/path_move_contract.rs
+@@ -46,0 +47,59 @@ pub(crate) fn retire_observer(conn: &Connection) {
++
++// Local negative injection changes only the actual native object generation,
++// just as the pre-existing compare-and-swap replacement controls above.
++pub(crate) fn pruning_readiness_and_generation_are_original_object_bound(
++    conn: &mut Connection,
++    id: PathId,
++    now: Instant,
++) {
++    let (generation, ready) = conn.path_readiness(id).expect("established native path");
++    assert!(ready);
++    assert_eq!(conn.ready_path_stats(id).unwrap().0, generation);
++    assert!(conn.path_readiness(PathId::from(u32::MAX)).is_none());
++    let cids = conn
++        .remote_cids
++        .remove(&id)
++        .expect("original ready path CIDs");
++    assert_eq!(conn.path_readiness(id), Some((generation, false)));
++    assert!(conn.ready_path_stats(id).is_none());
++    conn.remote_cids.insert(id, cids);
++    conn.path_data_mut(id).validated = false;
++    assert_eq!(conn.path_readiness(id), Some((generation, false)));
++    assert!(conn.ready_path_stats(id).is_none());
++    conn.path_data_mut(id).validated = true;
++    conn.path_data_mut(id).draining = true;
++    assert!(conn.ready_path_stats(id).is_none());
++    conn.path_data_mut(id).draining = false;
++    let previous = conn.path_data(id);
++    let replacement =
++        PathData::from_previous(previous.network_path.clone(), previous, generation + 1, now);
++    conn.paths.get_mut(&id).unwrap().data = replacement;
++    let before = pending(conn);
++    let status = conn.path_status(id).unwrap();
++    assert_eq!(
++        conn.close_path_if_generation(now, id, generation, VarInt::from_u32(0)),
++        Ok(false)
++    );
++    assert_eq!(
++        conn.set_path_status_if_generation(id, generation, PathStatus::Backup),
++        Ok(None)
++    );
++    assert_eq!(conn.path_status(id).unwrap(), status);
++    assert_eq!(
++        pending(conn),
++        before,
++        "old snapshot changed replacement's native control queue"
++    );
++    assert!(!conn.is_closed());
++    // Current-generation ordinary close remains possible; final historical
++    // statistics must not qualify as a ready selectable path after close.
++    assert!(
++        conn.close_path_if_generation(now, id, generation + 1, VarInt::from_u32(0))
++            .unwrap()
++    );
++    assert!(conn.ready_path_stats(id).is_none());
++    assert_eq!(
++        conn.set_path_status_if_generation(id, generation + 1, PathStatus::Available),
++        Ok(None)
++    );
++}
+diff --git a/src/tests/path_move.rs b/src/tests/path_move.rs
+index 504cd04f3..a254219a8 100644
+--- a/src/tests/path_move.rs
++++ b/src/tests/path_move.rs
+@@ -193,0 +194,47 @@ fn retired_observer_cannot_commit_a_previously_valid_lease() {
++
++#[test]
++fn native_pruning_snapshot_rejects_unvalidated_draining_replaced_and_closed_paths() {
++    let _guard = subscribe();
++    let (mut pair, condition) = fixture();
++    let now = pair.time;
++    path_move_contract::pruning_readiness_and_generation_are_original_object_bound(
++        pair.conn_mut(Side::Client),
++        condition.sources[1].path,
++        now,
++    );
++    let mut other = ConnPair::builder().enable_multipath().connect();
++    let cancelled = other.streams(Side::Client).open(Dir::Uni).unwrap();
++    assert_eq!(other.streams(Side::Client).send_streams(), 1);
++    other
++        .send_stream(Side::Client, cancelled)
++        .reset(VarInt::from_u32(0))
++        .unwrap();
++    other.drive();
++    assert_eq!(
++        other.streams(Side::Client).send_streams(),
++        0,
++        "acknowledged original reset cannot keep standby retention active"
++    );
++    assert!(
++        other
++            .conn_mut(Side::Client)
++            .ready_path_stats(PathId::ZERO)
++            .is_some()
++    );
++    let other_now = other.time;
++    other
++        .conn_mut(Side::Client)
++        .close(other_now, VarInt::from_u32(0), bytes::Bytes::new());
++    assert!(
++        other
++            .conn_mut(Side::Client)
++            .path_readiness(PathId::ZERO)
++            .is_none()
++    );
++    assert!(
++        other
++            .conn_mut(Side::Client)
++            .ready_path_stats(PathId::ZERO)
++            .is_none()
++    );
++}

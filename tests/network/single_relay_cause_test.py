@@ -18,7 +18,7 @@ def record(case='single_healthy'):
     stages+=['sibling_dispatched','sibling_reply','primary_read_returned','cleanup_finished']
     return dict(case=case,passed=case=='single_healthy',primary='reply' if case=='single_healthy' else 'deadline',sibling='reply',
                 primary_dispatches=1,sibling_dispatches=1,fault_injected=case in ('single_restart','single_connection_loss'),fault_status='not_requested' if case=='single_healthy' else 'unsupported' if case=='single_path_loss' else 'injected',
-                original_open=True,sibling_open=True,identity_preserved=True,probe_eligible=False,probe_attempts=0,
+                original_open=True,sibling_open=True,identity_preserved=True,probe_eligible=True,probe_pool_only_eligible=False,strict_native_auto_eligible=False,legacy_native_auto_eligible=False,probe_attempts=0,
                 cleanup_ok=True,trace_overflow=False,elapsed_ms=len(stages)+1,native_auto_hint=True,registrations_before=2,registrations_after=4 if case=='single_restart' else 2,
                 events=[dict(at_ms=i,stage=stage) for i,stage in enumerate(stages)])
 
@@ -27,6 +27,19 @@ def wire(value):return json.dumps({'single_relay_cause':value},separators=(',','
 
 
 class SingleControls(unittest.TestCase):
+    def test_native_auto_observation_qualification_is_not_an_actual_probe_or_pool_capability(self):
+        value=record()
+        value['probe_eligible']=True
+        self.assertEqual(observation(wire(value),'single_healthy'),value)
+        # An old None/False qualification assertion cannot establish this newer contract.
+        old=copy.deepcopy(value);old['probe_eligible']=False
+        for key in ('probe_pool_only_eligible','strict_native_auto_eligible','legacy_native_auto_eligible'):old.pop(key,None)
+        with self.assertRaises(AssertionError):observation(wire(old),'single_healthy')
+        for key,bad in (('probe_eligible',False),('probe_pool_only_eligible',True),
+            ('strict_native_auto_eligible',True),('legacy_native_auto_eligible',True),('probe_attempts',1)):
+            changed=copy.deepcopy(value);changed[key]=bad
+            with self.subTest(key=key),self.assertRaises(AssertionError):observation(wire(changed),'single_healthy')
+
     def test_actual_red_and_independent_sibling_are_retained(self):
         for case in CASES.values():
             value=observation(b'private URL identity token\n'+wire(record(case)),case)

@@ -836,6 +836,67 @@ impl Connection {
             .map(|path_state| &mut path_state.data)
     }
 
+    /// Cold current-object snapshot. The boolean means native validated,
+    /// non-draining, non-abandoned, with a remote CID on this open connection.
+    /// It is not proof of delivery or business authorization.
+    pub fn path_readiness(&self, path_id: PathId) -> Option<(u64, bool)> {
+        if self.is_closed() {
+            return None;
+        }
+        let path = self.path(path_id)?;
+        Some((
+            path.generation(),
+            path.validated
+                && !path.draining
+                && !self.abandoned_paths.contains(&path_id)
+                && self.remote_cids.contains_key(&path_id),
+        ))
+    }
+
+    /// Current ready path statistics from one native exclusive snapshot.
+    pub fn ready_path_stats(&mut self, path_id: PathId) -> Option<(u64, PathStats)> {
+        let (generation, ready) = self.path_readiness(path_id)?;
+        ready
+            .then(|| self.path_stats(path_id).map(|stats| (generation, stats)))
+            .flatten()
+    }
+
+    /// Apply the ordinary native close only to the observed path generation.
+    /// A stale observation cannot close its replacement or renew any lifetime.
+    pub fn close_path_if_generation(
+        &mut self,
+        now: Instant,
+        path_id: PathId,
+        generation: u64,
+        error_code: VarInt,
+    ) -> Result<bool, ClosePathError> {
+        if self.abandoned_paths.contains(&path_id)
+            || self
+                .path_readiness(path_id)
+                .is_none_or(|(current, _)| current != generation)
+        {
+            return Ok(false);
+        }
+        self.close_path(now, path_id, error_code).map(|()| true)
+    }
+
+    /// Apply the ordinary role update only to the observed current generation.
+    pub fn set_path_status_if_generation(
+        &mut self,
+        path_id: PathId,
+        generation: u64,
+        status: PathStatus,
+    ) -> Result<Option<PathStatus>, SetPathStatusError> {
+        if self.abandoned_paths.contains(&path_id)
+            || self
+                .path_readiness(path_id)
+                .is_none_or(|(current, _)| current != generation)
+        {
+            return Ok(None);
+        }
+        self.set_path_status(path_id, status).map(Some)
+    }
+
     /// Returns all known paths.
     ///
     /// There is no guarantee any of these paths are open or usable.

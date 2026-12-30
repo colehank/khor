@@ -33,11 +33,13 @@ def observation(stderr,case):
     value=records[0]
     assert set(value)=={'case','passed','primary','sibling','primary_dispatches','sibling_dispatches','fault_injected',
         'original_open','sibling_open','identity_preserved','probe_eligible','probe_attempts','cleanup_ok',
-        'trace_overflow','elapsed_ms','events','fault_status','native_auto_hint','registrations_before','registrations_after'}
+        'trace_overflow','elapsed_ms','events','fault_status','native_auto_hint','registrations_before','registrations_after',
+        'probe_pool_only_eligible','strict_native_auto_eligible','legacy_native_auto_eligible'}
     assert value['case']==case and case in CASES.values()
     for key in ('passed','fault_injected','original_open','sibling_open','identity_preserved','cleanup_ok','trace_overflow'):
         assert type(value[key]) is bool
-    assert value['probe_eligible'] is None or type(value['probe_eligible']) is bool
+    for key in ('probe_eligible','probe_pool_only_eligible','strict_native_auto_eligible','legacy_native_auto_eligible'):
+        assert value[key] is None or type(value[key]) is bool
     assert value['native_auto_hint'] is None or value['native_auto_hint'] is True
     for key in ('registrations_before','registrations_after'):
         assert (key=='registrations_before' and value[key] is None) or (type(value[key]) is int and 0<=value[key]<=64)
@@ -66,7 +68,8 @@ def observation(stderr,case):
     if value['passed']:
         assert value['primary']==value['sibling']=='reply' and value['primary_dispatches']==value['sibling_dispatches']==1
         assert value['original_open'] and value['sibling_open'] and value['identity_preserved']
-        assert value['cleanup_ok'] and not value['trace_overflow'] and value['probe_eligible'] is False
+        assert value['cleanup_ok'] and not value['trace_overflow'] and value['probe_eligible'] is True
+        assert all(value[key] is False for key in ('probe_pool_only_eligible','strict_native_auto_eligible','legacy_native_auto_eligible'))
         assert value['probe_attempts']==0 and value['native_auto_hint'] is True
         assert type(value['registrations_before']) is int and value['registrations_before']>=2
         if case=='single_restart':assert value['registrations_after']>value['registrations_before']

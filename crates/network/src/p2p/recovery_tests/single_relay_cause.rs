@@ -207,6 +207,9 @@ async fn run(control: Control) -> Result<()> {
     let mut original_open = false;
     let mut sibling_open = false;
     let mut probe_eligible = None;
+    let mut probe_pool_only_eligible = None;
+    let mut strict_native_auto_eligible = None;
+    let mut legacy_native_auto_eligible = None;
     let mut attempts = None;
     let mut identity_preserved = false;
     let mut native_hint = None;
@@ -260,8 +263,19 @@ async fn run(control: Control) -> Result<()> {
         if gate.lock().await.address!=Some(Address::NativeAuto) {return error("fixture did not retain NativeAuto route");}
         native_hint=Some(true);
         registrations_before=Some(registrations.0.load(Ordering::Acquire));
-        probe_eligible=Some(super::super::recovery::probe_hint(&config,Some(Address::NativeAuto),target_id,true).is_some());
-        if probe_eligible!=Some(false) {return error("non-pool eligibility changed");}
+        let probe = super::super::recovery::probe_hint;
+        let observation = probe(&config,Some(Address::NativeAuto),target_id,true);
+        probe_eligible=Some(observation.is_some());
+        probe_pool_only_eligible=Some(probe(&config,Some(Address::NativeAuto),target_id,false).is_some());
+        let strict = NetworkConfig::public_relay_only("https://relay.example.invalid/")?;
+        let legacy = NetworkConfig::public_auto_direct_relay("https://relay.example.invalid/")?;
+        strict_native_auto_eligible=Some(probe(&strict,Some(Address::NativeAuto),target_id,true).is_some());
+        legacy_native_auto_eligible=Some(probe(&legacy,Some(Address::NativeAuto),target_id,true).is_some());
+        let expected = config.with_relay_hints(EndpointAddr::new(target_id))?;
+        if observation.as_ref().is_none_or(|hint|hint.id!=target_id || hint.addrs!=expected.addrs || hint.addrs.len()!=1)
+            || probe_pool_only_eligible!=Some(false) || strict_native_auto_eligible!=Some(false) || legacy_native_auto_eligible!=Some(false) {
+            return error("single-origin transport observation escaped its native authorization scope");
+        }
         let original_path=connection.paths().iter().find(|p|p.is_selected()).map(|p|p.id()).ok_or("original path absent")?;
         let (mut send,mut recv)=other.open_bi().await?;send.write_all(b"sibling:1").await?;
         trace.mark("sibling_original_stream_open");
@@ -304,6 +318,7 @@ async fn run(control: Control) -> Result<()> {
         original_open=connection.close_reason().is_none();sibling_open=other.close_reason().is_none();
         identity_preserved=caller.id()==caller_id && target.id()==target_id && connection.stable_id()==stable && other.stable_id()==sibling_stable;
         attempts=connection.recovery_snapshot().map(|v|v.probe_attempts_total);
+        if attempts!=Some(0) {return error("single-origin cause control unexpectedly emitted a transport probe");}
         if control==Control::Restart && registrations.0.load(Ordering::Acquire)<=registrations_before.unwrap_or(0) {return error("same origin did not reauthenticate");}
         if (control!=Control::Healthy && !fault) || primary!="reply" || sibling!="reply" || !original_open || !sibling_open || !identity_preserved
             || primary_count.load(Ordering::Acquire)!=1 || sibling_count.load(Ordering::Acquire)!=1 {return error("original business or sibling not preserved");}
@@ -339,7 +354,9 @@ async fn run(control: Control) -> Result<()> {
         "case":control.name(),"passed":outcome.is_ok()&&cleanup&&!overflow,"primary":primary,"sibling":sibling,
         "primary_dispatches":primary_count.load(Ordering::Acquire),"sibling_dispatches":sibling_count.load(Ordering::Acquire),
         "fault_injected":fault,"fault_status":fault_status,"original_open":original_open,"sibling_open":sibling_open,"identity_preserved":identity_preserved,
-        "probe_eligible":probe_eligible,"probe_attempts":attempts,"native_auto_hint":native_hint,
+        "probe_eligible":probe_eligible,"probe_pool_only_eligible":probe_pool_only_eligible,
+        "strict_native_auto_eligible":strict_native_auto_eligible,"legacy_native_auto_eligible":legacy_native_auto_eligible,
+        "probe_attempts":attempts,"native_auto_hint":native_hint,
         "registrations_before":registrations_before,"registrations_after":registrations.0.load(Ordering::Acquire),
         "cleanup_ok":cleanup,"trace_overflow":overflow,
         "elapsed_ms":trace.0.elapsed().as_secs_f64()*1000.0,"events":*trace.1.lock().expect("owned trace")}})
