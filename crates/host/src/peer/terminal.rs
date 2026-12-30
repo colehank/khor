@@ -11,6 +11,8 @@ mod read_choice;
 mod read_completion;
 #[cfg(any(feature = "peer-relay", feature = "ssh-carrier"))]
 mod read_delivery;
+#[cfg(all(test, unix))]
+mod readonly_resume_probe;
 #[cfg(feature = "peer-relay")]
 pub use fallback::{FallbackTerminal, SinglePeerFallback};
 use khor_protocol as local;
@@ -277,6 +279,8 @@ struct WriteEpoch {
 struct Registry {
     // Allocator only: freshness compares the individual view, never this counter.
     next_view_instance: u64,
+    #[cfg(all(test, unix))]
+    readonly_resume_probe: Option<std::sync::Arc<readonly_resume_probe::Probe>>,
     writers: BTreeMap<String, Writer>,
     connections: BTreeMap<usize, TrackedConnection>,
     // Bounded by current grants. Retained after disconnect, cleared on detach.
@@ -1865,6 +1869,16 @@ impl PeerHost {
         .await??;
         if let Some(proof) = read_completion {
             self.complete_observed_read(proof).await?;
+            #[cfg(all(test, unix))]
+            {
+                let probe = self
+                    .terminal
+                    .as_ref()
+                    .and_then(|gateway| gateway.active.lock().ok()?.readonly_resume_probe.clone());
+                if let Some(probe) = probe {
+                    probe.completed().await;
+                }
+            }
         }
         if let Some((scope, grant, live)) = recheck {
             local::qa_input_trace!(
@@ -2656,6 +2670,9 @@ mod tests {
     use super::*;
     mod metadata_expiry {
         include!("terminal/metadata_expiry_tests.rs");
+    }
+    mod readonly_resume {
+        include!("terminal/readonly_resume_tests.rs");
     }
     mod attached_read_regression {
         include!("terminal/attached_read_regression.rs");
