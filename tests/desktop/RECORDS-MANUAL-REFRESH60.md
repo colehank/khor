@@ -54,3 +54,23 @@ python3 -BS -m unittest discover -s tests/desktop -p test_records_reassociation.
 
 Actual native RED and subsequent GREEN require independent executor evidence;
 the source-only machine performs no build or GUI run.
+
+
+## Confirmed native RED and narrow manual GREEN candidate
+
+The independent native RED used `b4189649c`: serial 13, verified visible original
+fixture body 1658 bytes, immediately invisible/zero bytes after the actual
+handler, with focus/scroll unchanged and neither view retired. No owner
+Configure had run yet. This is the manual reset's clear, independently of the
+later reassociation failure.
+
+The manual GREEN candidate preserves only an active, unblocked, visible,
+non-retired previously confirmed snapshot. It reuses the existing reload
+lifecycle, detaches/closes the old reader, requests a fresh snapshot and replaces
+only after the existing complete-reply path. It does not focus the view again.
+Repeated refresh while replacement is pending is coalesced. Cold/empty and
+retired/withdrawn views retain their original reset behavior; confirmed
+revocation still immediately retires/clears. No source configuration, grant,
+terminal input or product deadline is changed. The separate inner-reply
+reassociation failure remains outside this manual commit and must not be
+reported as fixed by a passing manual stage.

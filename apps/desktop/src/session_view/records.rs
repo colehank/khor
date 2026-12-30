@@ -155,6 +155,26 @@ impl RecordsView {
         cx.notify();
     }
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Coalesce an already requested replacement; never open another reader
+        // merely because the same refresh button was clicked again.
+        if self.reloading {
+            return;
+        }
+        if self.active.load(Ordering::Acquire)
+            && !self.blocked
+            && self
+                .stream
+                .as_ref()
+                .is_some_and(|stream| stream.has_snapshot && stream.visible && !stream.retired)
+        {
+            self.suspend_for_reload();
+            self.handle = None;
+            self.reloading = true;
+            self.notice = "正在重新读取来源，保留已读记录";
+            self.refresh(window, cx);
+            cx.notify();
+            return;
+        }
         self.suspend();
         self.handle = None;
         self.stream = None;
