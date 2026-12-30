@@ -39,6 +39,8 @@ pub struct Viewer {
     details: Details,
     notice: &'static str,
     body_notice: &'static str,
+    last_body_failure: Option<Failure>,
+    last_progress_failure: Option<Failure>,
 }
 
 impl Viewer {
@@ -78,6 +80,8 @@ impl Viewer {
             details: Details::default(),
             notice: "",
             body_notice: "",
+            last_body_failure: None,
+            last_progress_failure: None,
         }
     }
 
@@ -91,6 +95,8 @@ impl Viewer {
         self.preview = None;
         self.notice = "";
         self.body_notice = "";
+        self.last_body_failure = None;
+        self.last_progress_failure = None;
     }
     pub fn edited(&mut self, revision: u64) {
         if revision != self.revision {
@@ -133,6 +139,15 @@ impl Viewer {
     }
     pub fn discovered(&self, now: Instant) -> &[TaskRef] {
         self.discovery.rows(now)
+    }
+    pub fn discovery_confirmed(&self, now: Instant) -> bool {
+        self.discovery.confirmed(now)
+    }
+    pub fn body_denied(&self) -> bool {
+        self.last_body_failure == Some(Failure::Denied)
+    }
+    pub fn progress_denied(&self) -> bool {
+        self.last_progress_failure == Some(Failure::Denied)
     }
     pub fn discovery_notice(&self) -> &'static str {
         self.discovery.notice
@@ -267,6 +282,7 @@ impl Viewer {
         }
         self.preview = None;
         self.body_notice = "";
+        self.last_body_failure = None;
         if let Some(watch) = &mut self.follow {
             watch.until = now + FOLLOW;
         }
@@ -395,6 +411,7 @@ impl Viewer {
             }
             Err(error) => {
                 self.clear();
+                self.last_progress_failure = Some(error);
                 self.notice = match error {
                     Failure::Denied => "当前无法访问这次运行，请检查授权",
                     Failure::Changed => "本机身份、配对或网络设置已变化，请重新选择执行设备",
@@ -415,6 +432,7 @@ impl Viewer {
                     self.preview = None;
                 }
                 self.notice = "";
+                self.last_progress_failure = None;
                 self.details.accept(activity, now);
                 self.progress = Some((status, progress_until));
                 if let Some(body) = pending.body {
@@ -426,6 +444,7 @@ impl Viewer {
                                 visible_until,
                             })),
                         ) if now < visible_until.unwrap_or(pending.started + PREVIEW) => {
+                            self.last_body_failure = None;
                             self.preview = Some(Preview {
                                 artifact,
                                 text,
@@ -456,6 +475,10 @@ impl Viewer {
                         }
                         (_, error) => {
                             self.preview = None;
+                            self.last_body_failure = match &error {
+                                Some(Err(failure)) => Some(*failure),
+                                _ => None,
+                            };
                             self.body_notice = match error {
                                 Some(Err(Failure::Denied)) => "正文需要单独授权，请联系任务所有者",
                                 Some(Err(Failure::Invalid)) => "无法核对正文版本，内容已收起",

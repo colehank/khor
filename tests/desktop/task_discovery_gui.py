@@ -133,7 +133,7 @@ def provider(args):
         original = wait(completed)
         reference = original['artifacts'][0]['reference']
         assert counts == ['/controlled']
-        assert all(artifact['reference']['task'] == task and artifact['reference']['run'] == run_id
+        assert all(artifact['reference']['task'] == task and artifact['run'] == run_id
                    for artifact in original['artifacts'])
         emit('ready', node=node, hint=hint, creator_offline=True)
         recv('denied')
@@ -176,6 +176,16 @@ def validate_ready(ready, actor, relay):
         raise ValueError('invalid synthetic execution route or creator lifecycle')
 
 
+def confirmed_listing(state, count):
+    return (state.get('discovery_confirmed') is True and state.get('discovering') is False
+            and type(state.get('discovered_tasks')) is int and state['discovered_tasks'] == count)
+
+
+def denied_preview(state):
+    return (state.get('body_denied') is True and state.get('checking') is False
+            and state.get('preview') is False and state.get('phase') == 'completed')
+
+
 def client(args):
     assert platform.system() == 'Darwin', 'requires a logged-in macOS GUI'
     identity = args.root / 'reader'
@@ -188,12 +198,12 @@ def client(args):
     try:
         window.__init__(args, identity, ready['node'], ready['hint'])
         window.send(receipt={'action': 'discover'})
-        window.state(lambda s: not s['discovering'] and s['discovered_tasks'] == 0)
+        window.state(lambda s: confirmed_listing(s, 0))
         emit('denied'); recv('shared')
 
         def open_original():
             window.send(receipt={'action': 'discover'})
-            window.state(lambda s: not s['discovering'] and s['discovered_tasks'] == 1)
+            window.state(lambda s: confirmed_listing(s, 1))
             window.send(receipt={'action': 'select_task', 'index': 0})
             window.state(lambda s: s['supports_context'] and s['task_phase'] == 'results_available'
                          and not s['plan'] and not s['terminal_ready'])
@@ -202,7 +212,7 @@ def client(args):
 
         open_original()
         window.send(receipt={'action': 'preview', 'index': 0})
-        window.state(lambda s: not s['checking'] and not s['preview'] and s['phase'] == 'completed')
+        window.state(denied_preview)
         emit('body_denied'); recv('granted')
         window.send(receipt={'action': 'preview', 'index': 0})
         window.state(lambda s: s['preview'] and s['phase'] == 'completed')
@@ -213,20 +223,20 @@ def client(args):
             time.sleep(.1)
         window.capture('granted')
         emit('preview_live'); recv('body_revoked')
-        window.state(lambda s: not s['preview'] and s['phase'] == 'completed')
+        window.state(lambda s: s['body_denied'] and not s['preview'] and s['phase'] == 'completed')
         window.send(receipt={'action': 'preview', 'index': 0})
-        window.state(lambda s: not s['checking'] and not s['preview'] and s['phase'] == 'completed')
+        window.state(denied_preview)
         emit('progress_revoke'); recv('progress_revoked')
-        window.state(lambda s: not s['preview'] and not s['phase'] and not s['task_phase'])
+        window.state(lambda s: s['progress_denied'] and not s['preview'] and not s['phase'] and not s['task_phase'])
         window.send(receipt={'action': 'discover'})
-        window.state(lambda s: not s['discovering'] and s['discovered_tasks'] == 0)
+        window.state(lambda s: confirmed_listing(s, 0))
         emit('hidden'); recv('restored')
         open_original()
         window.send(receipt={'action': 'preview', 'index': 0})
-        window.state(lambda s: not s['checking'] and not s['preview'] and s['phase'] == 'completed')
+        window.state(denied_preview)
         emit('grant_not_revived'); recv('creator_repaired')
         window.send(receipt={'action': 'discover'})
-        window.state(lambda s: not s['discovering'] and s['discovered_tasks'] == 0
+        window.state(lambda s: confirmed_listing(s, 0)
                      and not s['phase'] and not s['preview'])
         window.capture('revoked')
         sessions = args.root / 'local-runtime/sessions'

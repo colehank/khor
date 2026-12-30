@@ -43,6 +43,9 @@ impl List {
             .map(|page| page.rows.as_slice())
             .unwrap_or(&[])
     }
+    pub fn confirmed(&self, now: Instant) -> bool {
+        self.visible.as_ref().is_some_and(|page| now < page.until)
+    }
     pub fn start(&mut self, now: Instant) {
         self.page(now, None);
     }
@@ -194,6 +197,40 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn confirmed_empty_page_requires_success_and_expires_without_reviving() {
+        let (queue, mut requests) = mpsc::channel(1);
+        let mut list = List {
+            queue: Some(queue),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        for failure in [Failure::Denied, Failure::Unavailable, Failure::Invalid] {
+            list.start(now);
+            assert!(!list.confirmed(now));
+            requests
+                .try_recv()
+                .unwrap()
+                .reply
+                .send(Err(failure))
+                .unwrap();
+            list.tick(now);
+            assert!(list.rows(now).is_empty());
+            assert!(!list.confirmed(now));
+        }
+        list.start(now);
+        requests
+            .try_recv()
+            .unwrap()
+            .reply
+            .send(Ok(Vec::new()))
+            .unwrap();
+        list.tick(now);
+        assert!(list.rows(now).is_empty() && list.confirmed(now));
+        assert!(!list.confirmed(now + BUDGET));
+        list.clear();
+        assert!(!list.confirmed(now));
+    }
     #[test]
     fn negotiation_requires_explicit_capability_and_selected_store_identity() {
         let mut info =

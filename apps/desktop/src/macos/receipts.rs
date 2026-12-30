@@ -244,6 +244,9 @@ impl Pane {
         let task = view.task_view(now);
         serde_json::json!({
             "discovered_tasks":view.discovered(now).len(),
+            "discovery_confirmed":view.discovery_confirmed(now),
+            "body_denied":view.body_denied(),
+            "progress_denied":view.progress_denied(),
             "discovering":view.discovering(),
             "task_phase":task.map(|t|t.context.progress.phase),
             "supports_context":task.is_some_and(|t|t.supported),

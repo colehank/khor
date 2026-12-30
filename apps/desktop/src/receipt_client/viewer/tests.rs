@@ -348,3 +348,30 @@ fn re_pairing_does_not_inherit_a_pinned_view() {
 
 mod activity;
 mod context;
+
+#[test]
+fn qa_denial_proof_distinguishes_body_refusal_from_timeout_and_resets_on_new_read() {
+    let mut lab = Lab::new();
+    lab.read();
+    for failure in [Failure::Unavailable, Failure::Denied] {
+        lab.ui.open_preview(&lab.run.artifacts[0], 1, lab.now);
+        assert!(!lab.ui.body_denied());
+        let query = lab.rx.try_recv().unwrap();
+        lab.answer(query, Some(Err(failure)));
+        lab.ui.tick(1, lab.now);
+        assert_eq!(lab.ui.body_denied(), failure == Failure::Denied);
+        assert_eq!(lab.ui.progress(lab.now), Some(&lab.run));
+    }
+    let request = lab.next();
+    assert!(request.response.send(Err(Failure::Unavailable)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(!lab.ui.progress_denied());
+    lab.now += Duration::from_millis(1);
+    lab.ui.lookup(&lab.input, 1, lab.now);
+    let request = lab.rx.try_recv().unwrap();
+    assert!(request.response.send(Err(Failure::Denied)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.progress_denied());
+    lab.ui.clear();
+    assert!(!lab.ui.body_denied() && !lab.ui.progress_denied());
+}

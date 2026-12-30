@@ -118,3 +118,23 @@ python3 -B tests/desktop/task_discovery_gui.py --help
 The pure tests reject copied locators/credentials, non-offline creators and
 unintended routes. Existing cleanup tests cover only owned-PID signalling.
 Neither test suite launches a window or proves transport interoperability.
+
+### Positive evidence and negative controls
+
+An empty row count alone is never a pass. The QA report's
+`discovery_confirmed` must show an authenticated, validated page whose original
+issue-time proof is still valid, with no pending discovery. Denied, malformed,
+timed-out, cancelled or expired discovery has no confirmed page. Initial deny
+and hidden checkpoints require this confirmed empty response.
+
+Likewise preview absence alone is never evidence of a refusal. `body_denied`
+is set only by an actual `Failure::Denied` result; beginning another explicit
+preview resets it. `progress_denied` records the independent progress refusal.
+The driver requires these flags alongside retained/completed progress or
+cleared progress as appropriate. Neither timeout, missing payload nor display
+expiry can satisfy the refusal checkpoints. The report exports only these
+booleans, no credentials, references, body bytes or raw errors. Pure Python
+negative controls reject missing/false proof fields, pending operations and
+wrong phases; Rust model tests distinguish explicit refusal from timeout and
+check expiry/reset of the proof observation. These checks are not substitutes
+for running the real services and window.
