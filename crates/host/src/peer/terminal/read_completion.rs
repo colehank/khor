@@ -182,3 +182,17 @@ impl PeerHost {
         .await?
     }
 }
+
+#[cfg(all(test, unix))]
+pub(super) fn check_original_owner_for_test(
+    registry: &mut Registry,
+    connection: usize,
+    key: &View,
+    captured: Instant,
+    observed: Instant,
+    change: impl FnOnce(&mut Registry),
+) -> Result<()> {
+    let owner = Owner::capture(registry, connection, key, captured)?;
+    change(registry);
+    owner.validate(registry, connection, key, observed)
+}

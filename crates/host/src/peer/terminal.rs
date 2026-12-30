@@ -2638,6 +2638,9 @@ mod tests {
     mod metadata_expiry {
         include!("terminal/metadata_expiry_tests.rs");
     }
+    mod attached_read_regression {
+        include!("terminal/attached_read_regression.rs");
+    }
     mod read_lock_regression {
         include!("terminal/read_lock_regression.rs");
     }
