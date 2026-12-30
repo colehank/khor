@@ -104,6 +104,13 @@ const results = [];
 // Reduced-motion-only coverage previously hid a two-second disclosure animation.
 async function checkDisclosureMotion(page, trigger) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Switching the OS preference must not restart unrelated open disclosures
+  // and move the button between pointerdown and pointerup.
+  const replayed = await page.locator('[data-slot="trace-collapsible-content"][data-state="open"]').evaluateAll(
+    nodes => nodes.filter(node => node.getAnimations().some(animation =>
+      animation instanceof CSSAnimation && animation.playState === "running")).length,
+  );
+  assert.equal(replayed, 0, "already open disclosures stay still when motion is enabled");
   if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
   // The button can commit before Radix mounts the controlled content.
   // Require both states on this trigger within the existing transition budget.
