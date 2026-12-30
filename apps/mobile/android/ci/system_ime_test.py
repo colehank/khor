@@ -899,7 +899,6 @@ class SystemImeControls(unittest.TestCase):
 
 
 
-if __name__ == '__main__': unittest.main()
 
 class ActivityFailurePriorityTest(unittest.TestCase):
     def test_wrong_input_remains_primary_before_next_touch(self):
@@ -907,3 +906,6 @@ class ActivityFailurePriorityTest(unittest.TestCase):
             with self.assertRaises(EvidenceFailure) as caught:
                 require_activity_report({'stage': 'FAIL-wrong-input', 'focused': False})
         self.assertEqual(caught.exception.label, 'activity-wrong-input')
+
+
+if __name__ == '__main__': unittest.main()
