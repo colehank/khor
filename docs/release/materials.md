@@ -1,14 +1,14 @@
 # QA.3 来源与打包材料核对
 
-当前源码复核：#185 `0eab400d6`。首轮基线为
+当前源码复核为 #185 `0eab400d6`。首轮基线为
 `e3ab2cbcdde958aabeffda34dda1fef4f8b65e0b`（2026-12-29），下方历史实测保留原版本身份。
 这是工程材料完整性检查，不是法律意见或发布批准。QA.3 与 P4.3 的功能验收记录
 仍以 Project 验收卡和原始证据为准；这里没有运行二进制、签名或分发产品。
 
 ## #185 纯文本复核
 
-本轮只运行已有 `materials.py` 与 `tests/release` 纯文件单测，没有运行 Cargo、
-构建、网络、安装器或包内程序。12 项单测通过。三个锁的实际解析结果如下；包数
+本节源码机复核只运行已有 `materials.py` 与 `tests/release` 纯文件单测，没有运行 Cargo、
+构建、网络、安装器或包内程序。12 项单测通过。三个锁的实际解析结果列于下表。包数
 是各锁内条目数，包含跨平台、可选和开发依赖，不能相加当作产品依赖数。
 
 | 锁 | SHA-256 | 条目 | registry / git / source 缺省 |
@@ -19,14 +19,14 @@
 
 相对首轮基线，根锁和审计锁已变化，Zed 组件锁未变。历史 mat39b 的锁与实际编译
 输入也不能替换本次清单。`source` 缺省仍只表示本地/path 候选，不表示自有代码。
-所有历史 `unreviewed` 和材料缺项保持原状；本轮没有新增实际入包、审批或回滚证明。
+所有历史 `unreviewed` 和材料缺项保持原状。本节没有新增实际入包、审批或回滚证明。
 
 ```sh
 python3 -BS tests/release/materials.py > "$PRIVATE_EVIDENCE/lock-inventory.json"
 python3 -BS -m unittest discover -s tests/release -p 'test_*.py'
 ```
 
-`PRIVATE_EVIDENCE` 由操作者指定为已建的私有证据目录。清单不含本机缓存路径；
+`PRIVATE_EVIDENCE` 由操作者指定为已建的私有证据目录。清单不含本机缓存路径。
 保存的源码身份应明确是本次产品基线，不能仅用之后的文档提交代替构建身份。
 
 ## 可复核清单
@@ -198,38 +198,19 @@ vendor_policy.py 并保留实际源码来源、归档哈希、补丁与反向校
 上表单独登记；compiler-artifact 无法代替链接 map、资源扫描或第三方来源验证。
 现有 check_package 的发行拒绝条件保持适用。QA.3 仍需完整目标平台和回滚记录。
 
-## #185 下一步构建机材料
+## #185 其余平台与真实包
 
-继续复用现有工具，不新增 SBOM 或批准生成器。在获准构建的机器为每个实际目标、
-产品包和 feature 保存同源输入；以下变量由操作者取实际值，输出目录应为空且私有：
-
-```sh
-cargo metadata --locked --offline --format-version 1 --filter-platform "$TARGET" \
-  --features "$FEATURES" > "$PRIVATE_EVIDENCE/meta.json"
-cargo build --release --locked --offline --target "$TARGET" -p "$PACKAGE" \
-  --features "$FEATURES" --message-format=json \
-  > "$PRIVATE_EVIDENCE/artifacts.jsonl" 2> "$PRIVATE_EVIDENCE/build.stderr"
-python3 -BS tests/release/resolved_materials.py \
-  "$PRIVATE_EVIDENCE/meta.json" "$PRIVATE_EVIDENCE/artifacts.jsonl" \
-  > "$PRIVATE_EVIDENCE/cargo-materials.json"
-```
-
-构建失败即保留失败，不以材料解析成功替代构建退出状态。Swift/JNI、Ghostty/Zig、
-系统 SDK 和资源仍按实际平台另收集；Zed 组件沿用自己的锁和 build.py 来源校验。
-本地补丁继续按 [vendor-policy.md](../architecture/vendor-policy.md) 在构建机保留
-现有 policy/audit 结果；该入口调用 Cargo，本轮没有运行它。
-
-真实包已解包并人工完成外置 manifest 后，再运行现有只读门：
+下方同源 Linux 实测补齐了一组构建材料，其他平台仍按“收集 Cargo 实际构建材料”
+保留同目标、同 feature 的输入。Swift/JNI、Ghostty/Zig、系统 SDK 和资源须另收集，
+Zed 沿用独立锁和 build.py 校验，本地补丁沿用 [vendor-policy.md](../architecture/vendor-policy.md)。
+真实包与人工填写的外置 manifest 备齐后，复用现有只读门。
 
 ```sh
 python3 -BS tests/release/check_package.py "$EXTRACTED_PACKAGE" "$MANIFEST" --source-root .
 ```
 
-先使用 candidate 并保留未决；不得为了进入 distribution 自动填写 reviewed、清空
-unresolved，或用历史回滚/审批哈希替代当前包证据。完整五二进制的双向 Task/审批
-回读沿用 `tests/tasks/rollback.py --first BASE_BINS --second CURRENT_BINS --root NEW_ROOT
---scenario all`；Runtime 仍按上文已有入口核对。安装、签名、实际分发及法律判断不在
-这些纯材料工具的证明范围内。
+candidate 保留未决，不自动填写 reviewed 或清空 unresolved。Task/审批和 Runtime
+回滚继续使用上文已有入口，历史结果不替代当前包。安装、签名和分发均未由材料工具证明。
 
 ## 12 月 30 日 · Linux 命令行构建材料实测
 
@@ -255,3 +236,53 @@ python3 -BS tests/release/resolved_materials.py meta.json artifacts.jsonl > inve
 | inventory.json | `9fc46f5e4adfad8e192dcba324ffa04e8cb97ed62368c67b9d5381b542d72acb` |
 
 构建材料的原始记录保存在 mat39b，程序比对记录在 rel39u。原始路径、工具缓存和构建次序会影响记录摘要。这一轮只验证 Linux 上六个命令行程序的实际编译输入。桌面、移动端、原生链接、授权审查和正式发行仍需分别核对。
+
+## #185 同源 Linux 构建材料实测
+
+本批记录位于受控证据集的 `tmat56/materials56`，源码归档和来源标记位于同批
+`materials56`。产品源码为 `0eab400d66a0f9a476d6abc9a5025f5ba6c3fe62`，与已合入
+rebuild 的 `4f58c33be` 均对应 tree `fb463372f868b71a4b9441e42e085a1c2685c9d9`。
+源码机只读复核归档 SHA-256，并逐项核对归档内 1172 个条目的 Git blob，未见缺失、
+新增或内容差异。没有解包执行源码、构建或运行程序。
+
+`run.sh` 记录 Rust/Cargo 1.100.1 与 Python 3.12.13，构建退出状态为 0，最终
+build-finished 为 success=true。目标显式为 `x86_64-unknown-linux-gnu`，release，
+三包为 khor-cli、khor-node 和 khor-session-host。六个 bin 产物与 bins.sha 的
+khor-cli、khor-task、khor-peer、khor-route、khor-node、khor-session-host 一一对应。
+协调者已核对六程序 SHA，本次源码机核对清单名称和材料哈希，不再次读取远端程序。
+
+命令参数以同批 run.sh 为准，以下仅将输出目录改写为可移植变量。
+
+```sh
+cargo metadata --locked --offline --format-version 1 \
+  --filter-platform x86_64-unknown-linux-gnu --features khor-cli/peer-relay,khor-cli/tasks \
+  > "$PRIVATE_EVIDENCE/meta.json"
+nice -n 10 cargo build --locked --offline --release --target x86_64-unknown-linux-gnu \
+  --features khor-cli/peer-relay,khor-cli/tasks -p khor-cli -p khor-node -p khor-session-host \
+  --bins --message-format=json > "$PRIVATE_EVIDENCE/artifacts.jsonl" 2> "$PRIVATE_EVIDENCE/build.log"
+python3 -BS tests/release/resolved_materials.py \
+  "$PRIVATE_EVIDENCE/meta.json" "$PRIVATE_EVIDENCE/artifacts.jsonl" > "$PRIVATE_EVIDENCE/inventory.json"
+```
+
+| 材料 | 本次复核 SHA-256 |
+| --- | --- |
+| source.tar.gz | `f3e21bf9b83244f735b13cff93bc19ba1b53c460e8c8a3b6d21cd4b1e76879b1` |
+| run.sh | `342a4f5cc407940ce693bc14cd6b12582fd42f8edb9f0c38b36d061cb82fb176` |
+| bins.sha | `da9195cc5d780f509cad0db5f6a3d0fa9be859ff9637fc22d6b389da8da73083` |
+| lock-summary.json | `d96a0d57f098a7234b9774944c6c62b8499ebaab65619c9137b114e448cfef1a` |
+| meta.json | `31ec9d1a7f94150788e00f3b09c84b6b6a01ef95b35a6d884987d96d694a9b43` |
+| artifacts.jsonl | `b9414c2de93a12c0b52dbf23b97525e53d1996a7f2e6b583a8277ae37a0d951c` |
+| inventory.json | `16edaad0ede784b39a03f7e11db232d3fe5c032b05c29e783a4fd75ec8f0f3f2` |
+
+四份材料与 evidence.sha 一致，inventory 记录的两个输入摘要也匹配，lock-summary
+与本页 #185 三锁纯解析结果一致。已保存的许可材料文本与其哈希一致，本页不复制
+元数据、许可证原文或构建机绝对路径。同批 tests.log 记录现有 12 项纯控通过。
+
+结果仍为 **299 个包、347 条编译产物、0 条测试产物，21 个包缺根层材料**，全部包
+保持 **unreviewed**。历史 mat39b 使用 #169 等价树，记录的构建命令没有显式
+--target，本批绑定 #185 并显式指定目标。两批材料摘要不同，计数相同不表示依赖和
+材料集合相同，也没有新增两次独立构建逐字节复现的结论。
+
+本批只补齐该目标和 feature 下六个 Linux 程序的构建来源材料，不是装包 SBOM。
+原生链接、资源与适用告知、其他平台、实际发行包、审批及回滚仍须独立证据，所有
+既有未决保持，不据本轮材料解析宣称审阅、分发或 QA.3 完成。
