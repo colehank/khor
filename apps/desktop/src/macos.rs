@@ -125,6 +125,8 @@ struct Desktop {
     #[cfg(feature = "qa")]
     receipt_prepared: bool,
     #[cfg(feature = "qa")]
+    refresh_view: Option<serde_json::Value>,
+    #[cfg(feature = "qa")]
     receipt_command: Option<(u64, bool)>,
     #[cfg(feature = "qa")]
     report: Option<crate::qa::Report>,
@@ -271,6 +273,8 @@ impl Desktop {
             #[cfg(feature = "qa")]
             receipt_prepared: false,
             #[cfg(feature = "qa")]
+            refresh_view: None,
+            #[cfg(feature = "qa")]
             receipt_command: None,
             #[cfg(feature = "qa")]
             report: options.report,
@@ -327,6 +331,22 @@ impl Desktop {
                                         this.refresh(cx);
                                         this.retry_requested(window, cx);
                                         this.refresh_sessions(window, cx);
+                                        // QA-only ordering witness: the ordinary refresh has
+                                        // been dispatched before the same retained view changes.
+                                        // Pending is not a claim that physical I/O overlaps.
+                                        if let Some(mode @ ("text" | "vt" | "records")) = command
+                                            .get("refresh_view")
+                                            .and_then(|value| value.as_str())
+                                        {
+                                            let pending = this.state.refreshing && this.discovering;
+                                            let view = this.active_session.as_ref().and_then(|key| this.views.get(key)).cloned();
+                                            let dispatched = view.is_some();
+                                            if let Some(view) = view {
+                                                let change = serde_json::json!({"records": mode == "records", "grid": mode == "vt"});
+                                                view.update(cx, |view, cx| view.command(&change, window, cx));
+                                            }
+                                            this.refresh_view = Some(serde_json::json!({"serial":serial,"mode":mode,"refresh_pending":pending,"dispatched":dispatched}));
+                                        }
                                         this.command_serial = serial;
                                         cx.notify();
                                     } else if command
@@ -893,7 +913,7 @@ impl Desktop {
                 TaskState::Finished(artifact) => Some(artifact.content.clone()),
                 _ => None,
             });
-            let snapshot = serde_json::json!({"terminal_engine":if cfg!(feature = "ghostty-vt") { "libghostty-vt" } else { "alacritty" },"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"receipt_readiness":receipt_readiness,"receipt_command":self.receipt_command.map(|(serial,guard_passed)|serde_json::json!({"serial":serial,"guard_passed":guard_passed})),"creation":self.launch_open.and_then(|kind|self.launchers.get(&kind)).map(|view|view.read(cx).snapshot()),"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
+            let snapshot = serde_json::json!({"terminal_engine":if cfg!(feature = "ghostty-vt") { "libghostty-vt" } else { "alacritty" },"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"refresh_view":self.refresh_view,"receipt_readiness":receipt_readiness,"receipt_command":self.receipt_command.map(|(serial,guard_passed)|serde_json::json!({"serial":serial,"guard_passed":guard_passed})),"creation":self.launch_open.and_then(|kind|self.launchers.get(&kind)).map(|view|view.read(cx).snapshot()),"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
             #[cfg(feature = "browser")]
             let snapshot = {
                 let mut snapshot = snapshot;

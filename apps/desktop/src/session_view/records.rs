@@ -458,6 +458,13 @@ impl RecordsView {
         }));
     }
     #[cfg(feature = "qa")]
+    pub(super) fn qa_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
+        self.follow = false;
+        self.follow_request = false;
+        self.scroll.set_offset(point(px(0.), px(offset)));
+        cx.notify();
+    }
+    #[cfg(feature = "qa")]
     pub(super) fn snapshot(&self) -> serde_json::Value {
         // Fixed synthetic QA markers only. Never export a digest of arbitrary
         // user records, or their text. This does not affect rendered content.

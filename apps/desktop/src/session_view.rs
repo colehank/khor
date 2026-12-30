@@ -1034,6 +1034,14 @@ impl SessionView {
             self.toggle_records(window, cx);
         }
         if self.records_open {
+            if let Some(offset) = command
+                .get("records_scroll_y")
+                .and_then(|value| value.as_f64())
+                && offset.is_finite()
+                && let Some((records, _)) = &self.record_view
+            {
+                records.update(cx, |records, cx| records.qa_scroll(offset as f32, cx));
+            }
             if command
                 .get("records_refresh")
                 .and_then(|value| value.as_bool())
@@ -1153,6 +1161,9 @@ impl SessionView {
             snapshot["session"] = self.handle.key().id.into();
             snapshot["generation"] = self.handle.key().generation.into();
             snapshot["input_bytes"] = self.input.read(cx).text().len().into();
+            snapshot["fixture_draft_present"] =
+                (self.input.read(cx).text() == "VIEWS61_UNSENT_DRAFT").into();
+            snapshot["view_focused"] = records.read(cx).focus_handle(cx).is_focused(window).into();
             snapshot["raw_input_bytes"] = self.raw_input.read(cx).text().len().into();
             snapshot["host_pid"] = self.handle.host_pid().into();
             snapshot["shell_pid"] = self.handle.shell_pid().into();
@@ -1163,6 +1174,7 @@ impl SessionView {
             "grid_scroll_y":f32::from(self.grid_scroll.offset().y),"grid_scroll_x":f32::from(self.grid_scroll.offset().x),"grid_scroll_max_y":f32::from(self.grid_scroll.max_offset().y),"grid_scroll_max_x":f32::from(self.grid_scroll.max_offset().x),
             "raw_events":self.raw_events.len(),"raw_event_bytes":self.raw_event_bytes,"raw_input_painted":self.raw_input.read(cx).painted(),"raw_input_focused":self.raw_input.read(cx).focus_handle(cx).is_focused(window),"raw_control":self.raw.report(),"grid_open":self.grid_open,"grid_loading":self.grid_loading,"grid_dimensions":self.grid_geometry,"grid":self.grid_report,
             "output_bytes":self.transcript.len(),"input_bytes":self.input.read(cx).text().len(),
+            "fixture_draft_present":self.input.read(cx).text() == "VIEWS61_UNSENT_DRAFT","view_focused":self.focus.is_focused(window),
             "input_revision":self.input.read(cx).revision(),"input_focused":self.input.read(cx).focus_handle(cx).is_focused(window),
             "scroll_y":f32::from(self.scroll.offset().y),"output_width":self.list_scroll.0.borrow().last_item_size.map(|size|f32::from(size.item.width)),"row_cells":self.row_cells,"retired":self.stream==StreamState::Revoked,
             "stream_confirmed":matches!(self.stream,StreamState::Live|StreamState::Ended),"pending":self.pending.is_some(),
