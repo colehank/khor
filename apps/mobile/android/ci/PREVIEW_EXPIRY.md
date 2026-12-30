@@ -12,6 +12,10 @@ The preview must first be visible before expiry. Until expiry it must remain
 visible with its Done control. Clearance passes only with the exact file
 authorization-change message, no preview body or Done control, and a visible
 terminal. Temporary read failure, terminal withdrawal and a missing page fail.
+A hierarchy dump spanning the deadline may observe a legitimate file denial.
+That exact file-only state is inconclusive and requires a fresh dump started
+after expiry. All other missing/transient/revoked states still fail even in a
+spanning dump. This does not extend the existing observation deadline.
 Sampling uses the existing UI hierarchy boundary. This proves sampled
 continuity, not absence of changes between samples. The original session,
 Shell PID and Host PID are independently checked through History.
@@ -51,3 +55,24 @@ No XML, actor/session IDs, paths or synthetic contents are logged. Original
 20-second UI waits, four-minute outer budget, package ownership checks,
 KhorIsolated AVD, 16-KiB page and hosted-environment guards are unchanged.
 This source-only candidate has not yet received native emulator acceptance.
+
+## Source contract cross-check
+
+`tests/mobile/transport.py` starts `/bin/sh -i` with `cwd=lab.root` and yields
+its original Session. `crates/protocol/src/lib.rs` declares Session `id`,
+`host_pid` and `shell_pid`; History returns that same Session structure.
+`crates/host/src/peer/catalog/sources.rs` serializes a publications array with
+`kind`, `id`, PathBuf `source`, and per-subject integer `issued_ms`/`until_ms`.
+Replacing the subject's grant preserves publication generation. The checker
+uses that structure and the exact synthetic source, not a guessed TTL.
+
+The effect command is POSIX `printf X >> preview-x` (Y analogously). ADB receives
+one shell-quoted `input text` argument with spaces encoded as `%s`; `>>` is
+inside that quote and therefore is typed rather than redirected on Android.
+Android's normal input command maps the typed characters to key events;
+TerminalView forwards key events to TerminalInput, which uses Unicode scalars
+and a carriage return for Enter. The relative output resolves in the original
+fixture Shell cwd and the independent file check fails on missing/duplicate
+output. Pure controls check exact quoting and one submission only. This is a
+source-contract check, not native proof of the emulator keyboard mapping;
+that final mapping and actual effect remain required hosted acceptance.

@@ -6,13 +6,15 @@ BODY = "Android UI preview"
 DENIED = "文件授权或版本已变化，终端仍可用"
 
 
-def classify(rows, expired):
+def classify(rows, expired, *, crossed=False):
     texts = {row.get("text", "") for row in rows}
     if BODY in texts and "完成" in texts:
         return False
-    if (expired and DENIED in texts and "完成" not in texts and BODY not in texts
+    if ((expired or crossed) and DENIED in texts and "完成" not in texts and BODY not in texts
             and any(row.get("content-desc") == "终端" for row in rows)):
-        return True
+        # A straddling dump may legitimately contain the first denial. It
+        # cannot establish when clearance occurred; require another fresh dump.
+        return expired
     raise RuntimeError("open preview continuity or file-only expiry unconfirmed")
 
 

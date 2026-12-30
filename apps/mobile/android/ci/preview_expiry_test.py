@@ -19,6 +19,14 @@ class PreviewExpiryControls(unittest.TestCase):
         for expired in (False, True):
             self.assertFalse(classify([BODY, DONE], expired))
 
+    def test_crossing_deadline_requires_a_fresh_post_deadline_sample(self):
+        self.assertFalse(classify([DENIED, TERMINAL], False, crossed=True))
+        self.assertTrue(classify([DENIED, TERMINAL], True))
+        for rows in ([], [TERMINAL], [{'text':'暂时无法核实文件'}, TERMINAL],
+                     [{'text':'终端授权已失效'}], [DENIED, TERMINAL, DONE]):
+            with self.assertRaises(RuntimeError):
+                classify(rows, False, crossed=True)
+
     def test_only_expired_file_denial_with_live_terminal_passes(self):
         self.assertTrue(classify([DENIED, TERMINAL], True))
 

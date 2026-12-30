@@ -283,7 +283,8 @@ def open_preview_expiry(peer, home, actor, lab, session, source):
         assert abs(now - wall - elapsed) <= 100, "clock changed during expiry"
         assert catalog.read_bytes() == baseline and source.read_bytes() == source_bytes
         assert adb("shell", "pidof", PACKAGE).strip() == pid, "app process changed"
-        if classify(rows, observed_ms >= deadline):
+        if classify(rows, observed_ms >= deadline,
+                    crossed=observed_ms < deadline <= now):
             history = lab.call({"History": {"session": session["id"]}})["session"]
             assert all(history[key] == session[key] for key in ("id", "shell_pid", "host_pid"))
             mark("file-only-expiry-cleared-original-terminal")
