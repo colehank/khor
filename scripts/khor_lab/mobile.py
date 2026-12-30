@@ -273,6 +273,19 @@ def wait_for_terminal_paste(command, read_input, expected):
         time.sleep(.12)
 
 
+def unchanged_terminal_sizes(samples, expected, observed):
+    """Compare full requests, keeping only numeric dimensions on a failed handoff."""
+    if observed == expected:
+        return True
+
+    def dimensions(requests):
+        return [[row['cols'], row['rows']] for row in requests[-32:]
+                if isinstance(row, dict) and type(row.get('cols')) is int and type(row.get('rows')) is int]
+
+    samples['pty_mismatch'] = {'before': dimensions(expected), 'after': dimensions(observed)}
+    return False
+
+
 def terminal_keyboard_check(command, documents, simulator, report, *, paste_text=None):
     """Tap the production terminal in WKWebView and observe UIKit's keyboard."""
     samples = {}
@@ -430,7 +443,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             expected_top = up['visible']
             if abs(panel['panel']['top']-expected_top)>2 or abs(panel['panel']['bottom']-panel['screen'])>2:
                 raise ValueError(f'Picker is outside the keyboard band: {panel}')
-            if grid(panel) != grid(up) or sizes() != resized:
+            if grid(panel) != grid(up) or not unchanged_terminal_sizes(samples, resized, sizes()):
                 raise ValueError(f'Opening attachments resized the terminal: {panel}')
             if close == 'send':
                 evaluate("""const input=document.querySelector('[data-files-input]');
@@ -446,7 +459,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
             tap(target, keyboard=True, phase=3+index*2)
             returned = wait_for(lambda:evaluate(state), lambda s:s and not s['panel'] and
                                 abs(s['visible']-up['visible'])<=1, 'Original keyboard did not return')
-            if grid(returned) != grid(up) or sizes() != resized:
+            if grid(returned) != grid(up) or not unchanged_terminal_sizes(samples, resized, sizes()):
                 raise ValueError(f'Closing attachments resized the terminal: {returned}')
             samples[f'after_{close}'] = returned
         evaluate("""window.__tabProbe = [];

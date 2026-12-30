@@ -24,11 +24,13 @@ createRoot(document.getElementById('root')).render(<Probe/>);
       Object.defineProperties(viewport,{height:{get:()=>innerHeight-cover},width:{get:()=>innerWidth}});
       Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport});
       const change=value=>{cover=value;viewport.dispatchEvent(new Event('resize'));};
+      window.__finishKeyboardReturn=()=>change(300);
       document.addEventListener('focusin',event=>{
         if(!event.target?.matches('textarea'))return;
         clearTimeout(timer);
         if(event.target.getAttribute('inputmode')==='text'){
-          change(160);timer=setTimeout(()=>change(300),45);
+          change(window.__returnCover??160);
+          if(window.__returnCover===undefined)timer=setTimeout(window.__finishKeyboardReturn,45);
         }else change(0);
       });
     });
@@ -51,5 +53,46 @@ createRoot(document.getElementById('root')).render(<Probe/>);
     evidence.settled=await page.evaluate(()=>window.__panel.state());
     assert.equal(evidence.settled.height,evidence.before.height);
     assert.equal(evidence.settled.held,null,'The settled system keyboard releases the temporary reservation');
+    // A short, stationary intermediate frame is still a returning keyboard.
+    // Hold it beyond the normal settling interval, then complete the return.
+    await page.evaluate(()=>{window.__returnCover=160;window.__panel.show();});
+    await page.waitForFunction(()=>!window.__panel.state().shown);
+    await page.evaluate(()=>window.__panel.close());
+    await page.waitForTimeout(220);
+    evidence.paused=await page.evaluate(()=>window.__panel.state());
+    assert.equal(evidence.paused.height,evidence.before.height,'An intermediate keyboard height cannot resize the terminal');
+    assert.equal(evidence.paused.held,300);
+    await page.evaluate(()=>window.__finishKeyboardReturn());
+    await page.waitForTimeout(250);
+    evidence.resumed=await page.evaluate(()=>window.__panel.state());
+    assert.equal(evidence.resumed.height,evidence.before.height);
+    assert.equal(evidence.resumed.held,null);
+    // A busy iOS webview can deliver its first resize after the old
+    // 1.5 s fallback. Wait with the original field focused and no cover.
+    await page.evaluate(()=>{window.__returnCover=0;window.__panel.show();});
+    await page.waitForFunction(()=>!window.__panel.state().shown);
+    await page.evaluate(()=>window.__panel.close());
+    await page.waitForTimeout(1800);
+    evidence.delayed=await page.evaluate(()=>window.__panel.state());
+    assert.equal(evidence.delayed.height,evidence.before.height,'Keep the band until the first delayed viewport resize');
+    assert.equal(evidence.delayed.held,300);
+    await page.evaluate(()=>{window.__returnCover=160;window.__finishKeyboardReturn();});
+    await page.waitForFunction(()=>window.__panel.state().held===null,null,{timeout:1000});
+    evidence.returned=await page.evaluate(()=>window.__panel.state());
+    assert.equal(evidence.returned.height,evidence.before.height);
+    // If the keyboard really is shorter, the reservation must still expire.
+    await page.evaluate(()=>window.__panel.show());
+    await page.waitForFunction(()=>!window.__panel.state().shown);
+    await page.evaluate(()=>window.__panel.close());
+    await page.waitForFunction(()=>window.__panel.state().held===null,null,{timeout:2500});
+    evidence.shorter=await page.evaluate(()=>window.__panel.state());
+    assert.equal(evidence.shorter.height,evidence.before.height+140);
+    // A focused field with a hardware keyboard may never get a resize.
+    await page.evaluate(()=>{window.__returnCover=0;window.__panel.show();});
+    await page.waitForFunction(()=>!window.__panel.state().shown);
+    await page.evaluate(()=>window.__panel.close());
+    await page.waitForFunction(()=>window.__panel.state().held===null,null,{timeout:4000});
+    evidence.uncovered=await page.evaluate(()=>window.__panel.state());
+    assert.equal(evidence.uncovered.height,evidence.before.height+300);
   }finally {rmSync(fixture,{recursive:true,force:true});}
 }
