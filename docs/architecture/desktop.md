@@ -38,6 +38,15 @@ Core packages retain their 1.95 minimum; desktop declares 1.100. Both `gpui` and
 `font-kit` is required for real macOS glyphs; without it upstream intentionally
 uses NoopTextSystem. `runtime_shaders` avoids requiring the standalone Metal compiler.
 
+On macOS the ordinary default uses the shared Ghostty factory, as does explicit
+`ghostty-vt`. The locked sys package uses its matching Apple XCFramework zip and
+SHA-256 by default; this path needs no Zig. For offline builds place the matching
+zip under `GHOSTTY_RELEASE_DIR` as described in [decision 0016](../decisions/0016-terminal-engine.md).
+Cargo `--offline` alone does not provide native resources. Explicit source/library
+or custom URL overrides are different paths, with their own preparation.
+`alacritty-compat` selects the retained behavior fallback; explicit `ghostty-vt`
+wins when both are enabled. The fallback still resolves the macOS Ghostty resource.
+
 Normal builds contain no acceptance reporter or image writer. An explicit QA
 build enables them:
 
@@ -211,7 +220,8 @@ cargo build --locked -p khor-desktop -p khor-node -p khor-session-host --feature
 python3 tests/desktop/vt_native.py /absolute/new/private/qa2-vt --bin-dir /absolute/target/debug
 ```
 
-The pinned Zig/toolchain requirements from decision 0016 still apply. The wrapper
+The target-specific toolchain/resource requirements from decision 0016 apply;
+default Apple XCFramework builds need no Zig. The wrapper
 verifies actual native window reports say `libghostty-vt`, including with supplied
 binaries; a requested feature or passing default-backend run is insufficient.
 `vt-native.json` records completion only after each existing harness passes and

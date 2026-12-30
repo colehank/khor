@@ -44,7 +44,7 @@ Alacritty 只保留迁移兼容作用。本候选将 macOS 普通桌面默认对
 此前双后端实测暴露了跨控制代次 CPR、同块查询时点和历史视图差异；本轮已用同一组真实解析输入
 修复并通过无窗口对照，但这些数据测试不代替原生渲染和输入接缝的验收。
 切换默认还需完成桌面与移动真机的中文 IME、直接 PTY 输入、粘贴、TUI/替代屏、尺寸与历史光标、
-控制交接和会话恢复，并记录渲染/内存预算及各平台的 Zig 构建与分发条件。
+控制交接和会话恢复，并记录渲染/内存预算及各平台的原生资源构建与分发条件。
 macOS 默认不依赖全局 default feature，避免改变 Windows/Linux 现有默认与构建要求。
 兼容实现保留到迁移验收完成，不另立长期的第二套行为标准。
 
@@ -57,11 +57,15 @@ macOS 默认 `cargo build -p khor-desktop` 选择 Ghostty。`--features alacritt
 选择兼容工厂；若同时启用 `ghostty-vt`，后者优先，因此 `--all-features` 仍选择 Ghostty。
 QA 的 terminal_engine 标量与工厂来自同一选择模块，不再凭 feature 名另作推断。
 普通 macOS 构建不启用 Alacritty 依赖或编译旧适配器，测试及显式兼容构建才包含它。
-macOS 目标依赖始终启用 Ghostty，所以行为回退仍需锁定的 Zig 与资源，不是无 Zig 回退。
-Windows/Linux 普通默认不变。Unix 默认桌面测试额外比较两种后端，需要明确安装已锁定的 Zig；
-现有 Linux quality 已具备此步骤。
-Windows 的默认桌面构建和测试不引入这项开发 feature，显式 `--features ghostty-vt` 时才比较并要求 Zig。
-`cargo test --workspace` 原本即包含默认启用 libghostty-vt 的 mobile-ffi，因此其 Zig 要求不是本轮新增。
+macOS 目标依赖始终启用 Ghostty，但锁定 sys 的 Apple 默认分支读取同版本 XCFramework
+zip 并验证 SHA-256，不需要 Zig。显式兼容也保持该目标依赖，仍需这份锁定资源。
+`GHOSTTY_RELEASE_DIR` 可指向已有离线归档目录，不改变文件名或校验；不能将 Cargo 的
+`--offline` 误当作 sys 构建脚本已具备资源。明确要求源码构建时才走另一条 Zig 路径。
+Windows/Linux 普通默认不变。Unix 双后端测试在 Linux 等源码构建目标需要锁定 Zig，
+Apple 默认预编译分支不需要；现有 Linux quality 已准备 Zig。
+Windows 默认桌面构建和测试不引入该开发 feature，显式 Ghostty 时由 sys 的目标和
+显式选项决定预编译库或源码路径，不将所有 Windows 目标一概写成需要 Zig。
+`cargo test --workspace` 原本包含默认启用 Ghostty 的 mobile-ffi，资源条件仍按目标区分。
 现有 Windows storage/Task CI 仅选择对应后端包，不选择桌面或 mobile-ffi，保持不要求 Zig。
 
 ## 验收
@@ -81,12 +85,18 @@ Windows 的默认桌面构建和测试不引入这项开发 feature，显式 `--
 
 候选基线 `2ea27879f8fd8448bad3240ecf4c30cb370538d5`。改动限桌面目标依赖、工厂选择、
 兼容代码分离与 QA 名称，不改变终端字节、权限、回执、文本 vte 投影、移动端或 CI。
-兼容适配器主体与原测试原样保留，其余验收和架构门不放宽。源码机只运行八项纯文本
+兼容适配器主体与原测试原样保留，其余验收和架构门不放宽。源码机只运行九项纯文本
 manifest/cfg 控制，不运行 Cargo、编译或原生程序。以下由构建机执行并留存原始输出。
 
 macOS 先确认目标依赖解析，再构建普通、显式 Ghostty 与显式兼容候选。使用各自独立
-的 target 目录或先冻结产物，避免同名可执行文件覆盖对照。构建前使用既有锁定 Zig
-0.17.0 和 ghostty-vt 0.9 对应的锁定原生资源，不在验收运行内下载或重编资源。
+的 target 目录或先冻结产物，避免同名可执行文件覆盖对照。构建前准备锁定 sys
+`0.9.0+ghostty-vt.1.0.1` 所需的 Apple release 资源，不在验收运行内下载或重编资源。
+默认文件为 `ghostty-vt-1.0.1.xcframework.zip`，SHA-256 为
+`c0f9631277f726154c8f521954d17cdc41aac4626fc0df8cf925a19ee58e829b`。
+可把该文件放入显式 `GHOSTTY_RELEASE_DIR` 供默认 sys 离线读取，校验仍由原版 sys 执行。
+没有提供本地目录时 sys 使用锁定发布来源。GHOSTTY_SOURCE_DIR、强制源码、静态库目录
+或自定义预编译 URL 属于不同的显式构建路径，不能拿它们推断默认 Apple 分支。
+无需为本次候选安装 hosted Zig、修改工作流 YAML 或新建 macOS 库构建桥。
 
 ```sh
 cargo tree --locked -p khor-desktop --target "$MAC_TARGET" -e normal
@@ -108,9 +118,24 @@ cargo test --locked -p khor-desktop --all-features --lib terminal_grid
 显式兼容为 alacritty。沿用既有正常输入、真实 PTY、TUI、尺寸与回放验收，不另加协议。
 
 Windows 与 Linux 在原工具链条件下分别留存默认 normal 树和普通桌面构建，默认树
-不应引入 Ghostty/Zig。Unix 测试仍按既有要求安装 Zig，Windows 默认测试不新增它。
+不应引入 Ghostty/Zig。Linux 的双后端测试仍按既有要求准备 Zig，Apple 默认预编译路径
+不新增 Zig，Windows 默认测试条件不变。
 本节不声称源码控制已经证明 Cargo 解析、链接、体积改善或原生体验通过。
 
 ```sh
 python3 -BS tests/desktop/test_engine_selection.py
 ```
+
+
+### 构建机已有回归与结论边界
+
+z9 对 `fcce018e6` 的默认、显式 Ghostty、显式兼容、all-features 四组终端契约各为
+13/13，normal 依赖树及格式检查通过。这不等于普通产品的 IME、TUI、会话恢复或
+资源预算已经验收。上述原生体验仍按既有清单独立检查。
+
+共享 `tests/ci/macos-desktop.sh` 已有默认完整测试及 all-features 完整测试，本次仅
+追加显式兼容的 selection_tests 库测试，复用暖依赖和同一锁定预编译资源，不重复
+整套重型构建，不覆盖随后检查的普通桌面二进制。公开/私有路由调用的仍是原脚本，
+不修改触发器、权限、runner、私库或冻结 job 清单。
+
+本次轻量复核为选型纯控 9/9、既有路由纯控 8/8，冻结 job 核对保持通过。

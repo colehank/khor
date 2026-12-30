@@ -76,6 +76,17 @@ class SelectionControls(unittest.TestCase):
         self.assertIn('selected::NAME',SOURCE)
         self.assertIn('pub use selected::new_engine;',SOURCE)
         self.assertIn('GhosttyEngine::new(columns, lines)',SOURCE)
+    def test_apple_resource_contract_and_lightweight_fallback_entry(self):
+        decision=(ROOT/'docs/decisions/0016-terminal-engine.md').read_text()
+        self.assertIn('ghostty-vt-1.0.1.xcframework.zip',decision)
+        self.assertIn('c0f9631277f726154c8f521954d17cdc41aac4626fc0df8cf925a19ee58e829b',decision)
+        self.assertIn('GHOSTTY_RELEASE_DIR',decision)
+        script=(ROOT/'tests/ci/macos-desktop.sh').read_text()
+        self.assertIn('cargo test --locked -p khor-desktop\n',script)
+        self.assertIn('cargo test --locked -p khor-desktop --features alacritty-compat --lib terminal_grid::selection_tests',script)
+        self.assertNotIn('zig build',script)
+        self.assertNotIn('setup-zig',script)
+
     def test_all_alacritty_declarations_keep_same_pin(self):
         rows=[MANIFEST['dev-dependencies']['alacritty_terminal']]+[values['dependencies']['alacritty_terminal']
             for values in MANIFEST['target'].values() if 'alacritty_terminal' in values.get('dependencies',{})]
