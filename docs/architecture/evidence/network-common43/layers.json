@@ -1,0 +1,62 @@
+{
+  "historical_groups": {
+    "g1-conditional38": "1218d9638938ee11ed8ceb62714c4a783f96944fd8bef1eb8873ad4f3979bb25",
+    "g1-observation38": "a9a0bd1b96027dbe21134ffeff4933143f270618144613fbc9fcf781d7f27ccb",
+    "g1-optimization38": "2a06d55c962b4c528f4dd5d8e66dc87a38e8d74e20c8c46151ab0ef00b4016df"
+  },
+  "lock_overlays": [
+    {
+      "after_sha256": "ad20b489269f1d0bf1c80ce88a616e6d6fd12f79879d6b97e7fc6246d0207478",
+      "before_sha256": "e4cd5a160deeb2df0df9cff33dc31d78231776f860e45a968f64a26145c85a60",
+      "patch": "docs/architecture/evidence/network-common43/zbus-lock.patch",
+      "patch_sha256": "49078c504a4e06b072b2859177b1dca11c353a9315d490541d4148173bd9a68a",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "deb47f7667c52d973567312d639241796557b7f0c7abbde3b7400b6bbe6b2992",
+      "before_sha256": "e4cd5a160deeb2df0df9cff33dc31d78231776f860e45a968f64a26145c85a60",
+      "patch": "docs/architecture/evidence/network-common43/noq-root-lock.patch",
+      "patch_sha256": "ac1bb9e0c4bc8c00cbf613f73886c4fe4794e3c1bd740ef21a3896e5fe5bec79",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e",
+      "before_sha256": "ad20b489269f1d0bf1c80ce88a616e6d6fd12f79879d6b97e7fc6246d0207478",
+      "patch": "docs/architecture/evidence/network-common43/noq-root-lock.patch",
+      "patch_sha256": "ac1bb9e0c4bc8c00cbf613f73886c4fe4794e3c1bd740ef21a3896e5fe5bec79",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e",
+      "before_sha256": "deb47f7667c52d973567312d639241796557b7f0c7abbde3b7400b6bbe6b2992",
+      "patch": "docs/architecture/evidence/network-common43/zbus-lock.patch",
+      "patch_sha256": "49078c504a4e06b072b2859177b1dca11c353a9315d490541d4148173bd9a68a",
+      "path": "Cargo.lock"
+    },
+    {
+      "after_sha256": "eaff8e5c774db8e77f99ad0f5ed9ca2e50857f7a998724cf275b3ba90edfed86",
+      "before_sha256": "7ca14430ca1813e67b998be0d7738a1ae4b4e877b2a7d1285d33c64cde318229",
+      "patch": "docs/architecture/evidence/network-common43/noq-audit-lock.patch",
+      "patch_sha256": "0c01db3f133a9b2b846034fd434ab65aa24bb910ddfb71c7e88dd938f337d834",
+      "path": "tools/architecture/upstream-audit/Cargo.lock"
+    }
+  ],
+  "preserved_files": {
+    "crates/host/src/peer/terminal.rs": "4318100bc73eba789d49da403b001698571867ab75c1fe17a5c6622865d9ea5b",
+    "crates/network/src/p2p/recovery_tests/dual_pool.rs": "2e4a4c5a89f0be54561c0ab83f6f3d2426bc1478bf6fcadfa647bdffdf450a25",
+    "docs/architecture/evidence/g1-ack38/provenance.json": "cf48421943227e0086f1b47fec68943e925c89ec8f82e6341fef5f1e1bad2153",
+    "docs/architecture/evidence/noq770/vendor.json": "6649d9272c315fe0d60aae137ad089032b69fccccd49d8017a6e2878df999544",
+    "docs/architecture/evidence/p24/iroh-vendor.json": "7b0371361b9817b147ef27a0178a50ba0824b6d59619ffa2ff31e13b1634d7dd",
+    "tests/coexistence/metrics.py": "1586b62664c271c18b9e487191193e76e529d29a23a65a18b6e0d0c816eb58a7",
+    "tests/coexistence/verify.py": "abc74ffde9aef02959e3eff18afb0416aa0a5d432c7ea99fa495ce0e2b82f10a",
+    "tools/architecture/vendor_policy.py": "cc85185fbbf03a1ae9b024d309be75ef369ff1fc3ccef820f899a3e0b447e3a3"
+  },
+  "review_snapshots": [
+    {
+      "historical_path": "docs/architecture/evidence/noq770/vendor.json",
+      "path": "docs/architecture/evidence/network-common43/noq-proto-observer.json",
+      "sha256": "e5260a70d16ea1946f8f67883005cd3176da003e172008ec47687415009473af"
+    }
+  ],
+  "schema": 1
+}

@@ -972,6 +972,12 @@ async fn build_with_until(
         .relay_mode(RelayMode::Disabled)
         .net_report_config(config.net_report_config())
         .transport_config(transport);
+    #[cfg(feature = "carrier")]
+    if config.ack_speed_optimization() {
+        builder = builder.path_selector(Arc::new(
+            iroh::endpoint::transports::AckSpeedSelector::default(),
+        ));
+    }
     if config.relay_pool() {
         builder = builder
             .hooks(policy::PoolHooks(config.clone()))

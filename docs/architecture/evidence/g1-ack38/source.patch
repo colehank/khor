@@ -1,0 +1,318 @@
+diff --git a/src/connection/ack_source_contract.rs b/src/connection/ack_source_contract.rs
+new file mode 100644
+index 000000000..38d59925d
+--- /dev/null
++++ b/src/connection/ack_source_contract.rs
+@@ -0,0 +1,116 @@
++//! Test-only state checks starting with a real established connection and an
++//! actual transmitted PING. Explicit ACK injection is a local state fixture,
++//! not a claim about wire authentication or a complete path-selection policy.
++use super::*;
++
++#[derive(Clone, Copy)]
++pub(crate) enum Case {
++    InitialEstimate,
++    DelayedRead,
++    BackloggedAck,
++    ExpiredSample,
++    ReplacedGeneration,
++}
++
++pub(crate) fn verify(conn: &mut Connection, case: Case) {
++    let path = PathId::ZERO;
++    let space = SpaceId::Data;
++    assert!(!conn.is_handshaking() && !conn.is_closed());
++    let before = conn.path_stats(path).unwrap().ack_rtt_sample;
++    if matches!(case, Case::InitialEstimate) {
++        conn.path_data_mut(path).rtt = RttEstimator::new(Duration::from_millis(100));
++        conn.path_data_mut(path)
++            .rtt
++            .reset_initial_rtt(Duration::from_millis(7));
++        assert_eq!(conn.path_stats(path).unwrap().rtt, Duration::from_millis(7));
++        assert_eq!(
++            conn.path_stats(path).unwrap().ack_rtt_sample,
++            before,
++            "initial estimate changes cannot create or refresh an ACK source"
++        );
++        return;
++    }
++    let pn = conn.spaces[space].for_path(path).largest_ack_eliciting_sent;
++    let packet = conn.spaces[space]
++        .for_path(path)
++        .sent_packets
++        .get(pn)
++        .expect("the actual transmitted PING remains retained");
++    assert!(packet.ack_eliciting && packet.size > 0);
++    let sent_at = packet.time_sent;
++    let generation = packet.path_generation;
++    let processed_at = sent_at + Duration::from_millis(40);
++    let mut ranges = ArrayRangeSet::new();
++    ranges.insert_one(pn);
++    let ack = frame::Ack {
++        largest: pn,
++        delay: 0,
++        ranges,
++        ecn: None,
++    };
++    conn.inner_on_ack_received(processed_at, space, path, ack.clone())
++        .unwrap();
++    let sample = conn
++        .path_stats(path)
++        .unwrap()
++        .ack_rtt_sample
++        .expect("real retained packet supplies a source");
++    assert_eq!(
++        sample.sequence,
++        before.map_or(1, |sample| sample.sequence + 1)
++    );
++    assert_eq!(sample.path_generation, generation);
++    assert_eq!(sample.sent_at, sent_at);
++    assert_eq!(sample.ack_processed_at, processed_at);
++    assert_eq!(sample.rtt, Duration::from_millis(40));
++    conn.inner_on_ack_received(processed_at + Duration::from_millis(1), space, path, ack)
++        .unwrap();
++    assert_eq!(
++        conn.path_stats(path).unwrap().ack_rtt_sample,
++        Some(sample),
++        "a duplicate ACK cannot invent another source sample"
++    );
++    match case {
++        Case::DelayedRead => {
++            let read_at = processed_at + Duration::from_secs(1);
++            for _ in 0..8 {
++                assert_eq!(conn.path_stats(path).unwrap().ack_rtt_sample, Some(sample));
++            }
++            assert!(
++                sample.ack_processed_at < read_at,
++                "reading stats must not move ACK time"
++            );
++        }
++        Case::BackloggedAck => {
++            let decision = sent_at + Duration::from_millis(20);
++            assert!(
++                sample.ack_processed_at > decision && sample.sent_at < decision,
++                "processing an old packet's ACK after a decision is not a new round trip"
++            );
++        }
++        Case::ExpiredSample => {
++            let read_at = processed_at + Duration::from_secs(2) + Duration::from_millis(1);
++            let repeated = conn.path_stats(path).unwrap().ack_rtt_sample.unwrap();
++            assert_eq!(repeated, sample);
++            assert!(
++                read_at.duration_since(repeated.ack_processed_at) > Duration::from_secs(2),
++                "an expired source remains visibly old, never refreshed by a read"
++            );
++        }
++        Case::ReplacedGeneration => {
++            let previous = conn.path_data(path);
++            let replacement = PathData::from_previous(
++                previous.network_path.clone(),
++                previous,
++                previous.generation() + 1,
++                processed_at + Duration::from_millis(1),
++            );
++            conn.paths.get_mut(&path).unwrap().data = replacement;
++            assert!(
++                conn.path_stats(path).unwrap().ack_rtt_sample.is_none(),
++                "a replacement path generation must not borrow its predecessor's ACK source"
++            );
++        }
++        Case::InitialEstimate => unreachable!(),
++    }
++}
+diff --git a/src/connection/mod.rs b/src/connection/mod.rs
+index 72665df19..d66cbf41b 100644
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -98 +98,3 @@ pub(crate) use spaces::SpaceKind;
+-use spaces::{OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits};
++use spaces::{
++    OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits,
++};
+@@ -101 +103,3 @@ mod stats;
+-pub use stats::{ConnectionStats, FrameStats, PathStats, UdpStats};
++pub use stats::{AckRttSample, ConnectionStats, FrameStats, PathStats, UdpStats};
++#[cfg(test)]
++pub(crate) mod ack_source_contract;
+@@ -2714,0 +2719,3 @@ impl Connection {
++        stats.ack_rtt_sample = stats
++            .ack_rtt_sample
++            .filter(|sample| sample.path_generation == path.data.generation());
+@@ -2979,0 +2987,8 @@ impl Connection {
++        // Capture provenance before ACK processing removes retained packet records.
++        // Missing/reclaimed largest records never manufacture a source timestamp.
++        let sampled_packet = self.spaces[space]
++            .for_path(path)
++            .sent_packets
++            .get(ack.largest)
++            .map(|info| (info.time_sent, info.path_generation));
++        let record_sample = space == SpaceId::Data && !self.is_handshaking();
+@@ -3083 +3098,2 @@ impl Connection {
+-            path_data.rtt.update(ack_delay, rtt);
++            let adjusted_rtt = path_data.rtt.update(ack_delay, rtt);
++            let generation = path_data.generation();
+@@ -3086,0 +3103,19 @@ impl Connection {
++            if record_sample
++                && let Some((sent_at, sent_generation)) = sampled_packet
++                && sent_generation == generation
++                && sent_at <= now
++            {
++                let stats = self.path_stats.get_mut(path);
++                if let Some(sequence) = stats
++                    .ack_rtt_sample
++                    .map_or(Some(1), |sample| sample.sequence.checked_add(1))
++                {
++                    stats.ack_rtt_sample = Some(AckRttSample {
++                        sequence,
++                        path_generation: generation,
++                        sent_at,
++                        ack_processed_at: now,
++                        rtt: adjusted_rtt,
++                    });
++                }
++            }
+diff --git a/src/connection/paths.rs b/src/connection/paths.rs
+index 6a3afbc63..0bc6ef3bb 100644
+--- a/src/connection/paths.rs
++++ b/src/connection/paths.rs
+@@ -845 +845 @@ impl RttEstimator {
+-    pub(crate) fn update(&mut self, ack_delay: Duration, rtt: Duration) {
++    pub(crate) fn update(&mut self, ack_delay: Duration, rtt: Duration) -> Duration {
+@@ -849,0 +850,6 @@ impl RttEstimator {
++        // Return the very sample used below; this does not change estimation.
++        let adjusted_rtt = if self.smoothed.is_some() && self.min + ack_delay <= self.latest {
++            self.latest - ack_delay
++        } else {
++            self.latest
++        };
+@@ -852,5 +857,0 @@ impl RttEstimator {
+-            let adjusted_rtt = if self.min + ack_delay <= self.latest {
+-                self.latest - ack_delay
+-            } else {
+-                self.latest
+-            };
+@@ -864,0 +866 @@ impl RttEstimator {
++        adjusted_rtt
+diff --git a/src/connection/stats.rs b/src/connection/stats.rs
+index cdb911f71..cebcd1842 100644
+--- a/src/connection/stats.rs
++++ b/src/connection/stats.rs
+@@ -3 +2,0 @@
+-use crate::Duration;
+@@ -5,0 +5 @@ use crate::FxHashMap;
++use crate::{Duration, Instant};
+@@ -213,0 +214,19 @@ impl core::fmt::Debug for FrameStats {
++/// One real, retained-packet, post-handshake ACK-based RTT observation.
++///
++/// This is local metadata only. Its sequence and generation are scoped to this
++/// connection and path, never a global identity or proof of application delivery.
++#[derive(Debug, Copy, Clone, PartialEq, Eq)]
++#[non_exhaustive]
++pub struct AckRttSample {
++    /// Monotonic observation sequence for this connection/path.
++    pub sequence: u64,
++    /// Native path generation of the packet used by the RTT estimator.
++    pub path_generation: u64,
++    /// Actual transmission time of that retained packet.
++    pub sent_at: Instant,
++    /// Time its real ACK was processed, not when statistics were read.
++    pub ack_processed_at: Instant,
++    /// This observation's RTT, with exactly the estimator's ACK-delay correction.
++    pub rtt: Duration,
++}
++
+@@ -219,0 +239,4 @@ pub struct PathStats {
++    /// Latest qualifying real ACK observation; absent before one exists or after
++    /// this PathId is replaced by another native path generation. Reading this
++    /// snapshot never refreshes its sequence or timestamps.
++    pub ack_rtt_sample: Option<AckRttSample>,
+@@ -329,0 +353 @@ impl core::ops::Add<PathStats> for ConnectionStats {
++            ack_rtt_sample: _,
+@@ -367,0 +392 @@ impl core::ops::AddAssign<PathStats> for ConnectionStats {
++            ack_rtt_sample: _,
+diff --git a/src/lib.rs b/src/lib.rs
+index 03227a524..edd9a46ef 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -57,5 +57,6 @@ pub use crate::connection::{
+-    Chunk, Chunks, ClosePathError, ClosedPath, ClosedStream, Connection, ConnectionError,
+-    ConnectionStats, Datagrams, Event, FinishError, FrameStats, MultipathNotNegotiated,
+-    NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId, PathStats, PathStatus,
+-    ReadError, ReadableError, RecvStream, RttEstimator, SendDatagramError, SendStream,
+-    SetPathStatusError, ShouldTransmit, StreamAffinity, StreamEvent, Streams, UdpStats, WriteError,
++    AckRttSample, Chunk, Chunks, ClosePathError, ClosedPath, ClosedStream, Connection,
++    ConnectionError, ConnectionStats, Datagrams, Event, FinishError, FrameStats,
++    MultipathNotNegotiated, NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId,
++    PathStats, PathStatus, ReadError, ReadableError, RecvStream, RttEstimator, SendDatagramError,
++    SendStream, SetPathStatusError, ShouldTransmit, StreamAffinity, StreamEvent, Streams, UdpStats,
++    WriteError,
+diff --git a/src/tests/ack_source.rs b/src/tests/ack_source.rs
+new file mode 100644
+index 000000000..e983b16c5
+--- /dev/null
++++ b/src/tests/ack_source.rs
+@@ -0,0 +1,58 @@
++//! Local-only diagnostic source tests; no path policy or wire format changes.
++use super::*;
++use crate::connection::ack_source_contract::{Case, verify};
++
++fn check(case: Case) {
++    let _guard = subscribe();
++    let mut pair = Pair::default_with_deterministic_pns();
++    let (client, _) = pair.connect_with(client_config_with_deterministic_pns());
++    pair.client_conn_mut(client).ping();
++    pair.drive_client();
++    verify(pair.client_conn_mut(client), case);
++}
++#[test]
++fn a_real_ack_records_a_source_without_application_timing() {
++    let _guard = subscribe();
++    let mut pair = Pair::default();
++    let (client, _) = pair.connect();
++    let before = pair
++        .client_conn_mut(client)
++        .path_stats(PathId::ZERO)
++        .unwrap()
++        .ack_rtt_sample;
++    let decision = pair.time;
++    pair.client_conn_mut(client).ping();
++    pair.drive();
++    let sample = pair
++        .client_conn_mut(client)
++        .path_stats(PathId::ZERO)
++        .unwrap()
++        .ack_rtt_sample
++        .unwrap();
++    assert!(sample.sequence > before.map_or(0, |sample| sample.sequence));
++    assert!(
++        sample.sent_at >= decision
++            && sample.ack_processed_at >= sample.sent_at
++            && sample.ack_processed_at <= pair.time
++    );
++}
++#[test]
++fn an_initial_estimate_change_is_not_a_fresh_ack_source() {
++    check(Case::InitialEstimate);
++}
++#[test]
++fn a_delayed_stats_read_does_not_make_an_old_ack_source_new() {
++    check(Case::DelayedRead);
++}
++#[test]
++fn a_backlogged_ack_keeps_the_actual_predecision_send_time() {
++    check(Case::BackloggedAck);
++}
++#[test]
++fn an_expired_source_is_not_refreshed_by_a_stats_read() {
++    check(Case::ExpiredSample);
++}
++#[test]
++fn a_replaced_generation_cannot_borrow_its_predecessors_source() {
++    check(Case::ReplacedGeneration);
++}
+diff --git a/src/tests/mod.rs b/src/tests/mod.rs
+index df7a604c5..b21e694db 100644
+--- a/src/tests/mod.rs
++++ b/src/tests/mod.rs
+@@ -54,0 +55 @@ use util::{
++mod ack_source;

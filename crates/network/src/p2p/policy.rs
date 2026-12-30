@@ -43,6 +43,7 @@ pub struct NetworkConfig {
     relay: Option<Arc<RelaySettings>>,
     observe_discovery: bool,
     platform_network_changes: bool,
+    ack_speed_optimization: bool,
 }
 #[derive(PartialEq, Eq)]
 struct RelaySettings {
@@ -322,6 +323,7 @@ impl NetworkConfig {
             })),
             observe_discovery: false,
             platform_network_changes: false,
+            ack_speed_optimization: false,
         })
     }
     fn from_pool(enabled: bool, entries: Vec<PoolEntry>, parent: Option<&Path>) -> Result<Self> {
@@ -383,6 +385,7 @@ impl NetworkConfig {
             })),
             observe_discovery: false,
             platform_network_changes: false,
+            ack_speed_optimization: false,
         })
     }
     pub fn mode(&self) -> &'static str {
@@ -463,6 +466,20 @@ impl NetworkConfig {
         self.platform_network_changes = true;
         self
     }
+    /// Explicit experimental speed selection for an existing NativeAuto policy.
+    /// Ordinary defaults, allowed origins and authorization are unchanged.
+    #[cfg(feature = "carrier")]
+    pub fn with_native_ack_speed_optimization(mut self) -> Result<Self> {
+        if !self.native_automatic() {
+            return error("ACK speed experiment requires NativeAuto policy");
+        }
+        self.ack_speed_optimization = true;
+        Ok(self)
+    }
+    #[cfg(feature = "carrier")]
+    pub(super) fn ack_speed_optimization(&self) -> bool {
+        self.ack_speed_optimization
+    }
     pub(super) fn platform_network_changes(&self) -> bool {
         self.platform_network_changes
     }
@@ -481,11 +498,15 @@ impl NetworkConfig {
     /// Discard transports when the policy, authorization source or auxiliary files change.
     /// This cannot substitute for same_instance when attaching an endpoint.
     pub fn same_configuration(&self, other: &Self) -> bool {
-        self.observe_discovery == other.observe_discovery
+        self.ack_speed_optimization == other.ack_speed_optimization
+            && self.observe_discovery == other.observe_discovery
             && self.platform_network_changes == other.platform_network_changes
             && self.relay == other.relay
     }
     pub(super) fn same_instance(&self, other: &Self) -> bool {
+        if self.ack_speed_optimization != other.ack_speed_optimization {
+            return false;
+        }
         match (&self.relay, &other.relay) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1110,5 +1131,34 @@ mod qad_tests {
         }
         assert_eq!(NetworkConfig::default().qad_port(), None);
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "carrier"))]
+mod ack_speed_mode_tests {
+    use super::*;
+    #[test]
+    fn measured_mode_is_explicit_native_only_and_cannot_retag_an_old_cache_owner() {
+        assert!(
+            NetworkConfig::default()
+                .with_native_ack_speed_optimization()
+                .is_err()
+        );
+        let baseline = NetworkConfig::native_auto_fixture("http://127.0.0.1:19001/").unwrap();
+        assert!(!baseline.ack_speed_optimization());
+        let measured = baseline
+            .clone()
+            .with_native_ack_speed_optimization()
+            .unwrap();
+        assert!(measured.ack_speed_optimization());
+        assert_eq!(measured.mode(), baseline.mode());
+        assert!(Arc::ptr_eq(
+            measured.relay.as_ref().unwrap(),
+            baseline.relay.as_ref().unwrap()
+        ));
+        assert!(!measured.same_configuration(&baseline));
+        assert!(!measured.same_instance(&baseline));
+        assert!(measured.same_configuration(&measured.clone()));
+        assert!(measured.same_instance(&measured.clone()));
     }
 }
