@@ -2,7 +2,7 @@
 from copy import deepcopy
 import hashlib
 import unittest
-from network_common_layers import reviewed,locks,registry
+from network_common_layers import reviewed,locks,registry,historical_review
 from g1_ack_observation_test import policy,PROOF
 
 
@@ -26,6 +26,13 @@ class CommonLayerControls(unittest.TestCase):
             if kind=='files':changed['files']['unreviewed.rs']='0'*64
             with self.subTest(kind=kind),self.assertRaises(ValueError):
                 with reviewed(policy,changed,target):pass
+
+    def test_historical_ledger_requires_registered_exact_current_predecessor(self):
+        snapshot=registry(policy)['review_snapshots'][0]
+        historical_review(policy,snapshot['historical_path'],snapshot['sha256'])
+        for path,sha in ((snapshot['historical_path'],'0'*64),('unknown.json',snapshot['sha256'])):
+            with self.subTest(path=path,sha=sha),self.assertRaises(ValueError):
+                historical_review(policy,path,sha)
 
     def test_registry_protects_preexisting_rebuild_and_evidence_bytes(self):
         data=registry(policy)

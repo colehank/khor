@@ -44,6 +44,7 @@ pub mod transports {
         AckMeasurement, AckObservationRegistry, FreshAckPair, PathAckObservation,
         PathObservationSource,
     };
+    pub use super::socket::ack_optimization::AckSpeedSelector;
     pub use super::socket::{
         remote_map::{PathSelection, PathSelectionContext, PathSelectionData, PathSelector},
         transports::{

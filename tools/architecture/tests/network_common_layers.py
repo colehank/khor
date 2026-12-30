@@ -12,6 +12,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[3]
 MANIFEST='docs/architecture/evidence/network-common43/layers.json'
 SCOPES={
+ ('g1-optimization38','iroh'):{'src/endpoint.rs','src/socket.rs','src/socket/ack_observation.rs','src/socket/ack_optimization.rs','src/socket/remote_map/remote_state.rs'},
  ('g1-observation38','noq-proto'):{'src/config/transport.rs','src/connection/ack_observer.rs','src/connection/mod.rs','src/connection/stats.rs','src/lib.rs'},
  ('g1-observation38','iroh'):{'src/endpoint.rs','src/endpoint/quic.rs','src/socket.rs','src/socket/ack_observation.rs','src/socket/remote_map/remote_state.rs'},
 }
@@ -23,7 +24,7 @@ def digest(raw):return hashlib.sha256(raw).hexdigest()
 
 def registry(policy):
     data=json.loads(policy.local(MANIFEST).read_text())
-    policy.require(data['schema']==1 and set(data)=={'schema','historical_groups','preserved_files','lock_overlays'},'unknown common-layer registry')
+    policy.require(data['schema']==1 and set(data)=={'schema','historical_groups','preserved_files','lock_overlays','review_snapshots'},'unknown common-layer registry')
     policy.require(set(data['historical_groups'])<=set(group for group,_ in SCOPES),'unregistered historical source group')
     for path,sha in data['preserved_files'].items():
         policy.require(digest(policy.local(path).read_bytes())==sha,'protected rebuild/evidence bytes changed')
@@ -35,6 +36,10 @@ def registry(policy):
         policy.require(set(layer)=={'path','patch','patch_sha256','before_sha256','after_sha256'},'unknown lock overlay fields')
         policy.require(layer['patch'] in LOCK_PATCHES and layer['path']=='Cargo.lock','unregistered lock overlay scope')
         policy.require(digest(policy.local(layer['patch']).read_bytes())==layer['patch_sha256'],'lock overlay patch changed')
+    policy.require(len(data['review_snapshots'])<=8,'unbounded historical review snapshots')
+    for snapshot in data['review_snapshots']:
+        policy.require(set(snapshot)=={'historical_path','path','sha256'},'unknown historical review snapshot fields')
+        policy.require(snapshot['path'].startswith('docs/architecture/evidence/network-common43/'),'historical review escaped additive evidence')
     return data
 
 
@@ -81,6 +86,19 @@ def reviewed(policy,current,target):
         policy.require(current['patches'][:len(baseline['patches'])]==baseline['patches'],'common replay prefix changed')
         for path in current['patches'][len(baseline['patches']):]:apply(policy,copy,path)
         policy.require(policy.file_hashes(copy)==current['files'],'common replay did not restore current complete source')
+
+
+def historical_review(policy,historical_path,expected):
+    data=registry(policy)
+    matches=[row for row in data['review_snapshots'] if row['historical_path']==historical_path and row['sha256']==expected]
+    policy.require(len(matches)==1,'unknown historical review snapshot')
+    snapshot=matches[0]
+    raw=policy.local(snapshot['path']).read_bytes()
+    policy.require(digest(raw)==expected,'historical review snapshot changed')
+    row=json.loads(raw)
+    current=next(review for review in policy.REVIEWS if review['name']==row['name'])
+    with reviewed(policy,current,row['patches'][-1]) as (prepared,_):
+        policy.require(prepared==row,'historical ledger does not match full current source predecessor')
 
 
 def locks(policy,proof):

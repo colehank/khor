@@ -28,6 +28,14 @@ pub struct PathObservationSource {
     path: PathId,
     generation: u64,
 }
+impl PathObservationSource {
+    pub(crate) fn belongs_to_connection(&self, connection: usize) -> bool {
+        self.connection == connection
+    }
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+}
 /// One genuine ACK observation bound to its exact live local source.
 #[derive(Debug, Clone, Copy)]
 pub struct PathAckObservation {
@@ -281,6 +289,32 @@ impl AckRegistration {
 impl Drop for AckRegistration {
     fn drop(&mut self) {
         self.signal.stop();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn observation_for_test(
+    connection: usize,
+    generation: u64,
+    sequence: u64,
+    sent_at: Instant,
+    rtt: Duration,
+) -> PathAckObservation {
+    PathAckObservation {
+        source: PathObservationSource {
+            scope: 42,
+            registration: NonZeroU64::new(connection as u64).unwrap(),
+            connection,
+            path: PathId::ZERO,
+            generation,
+        },
+        sample: AckMeasurement {
+            sequence,
+            path_generation: generation,
+            sent_at,
+            ack_processed_at: sent_at + rtt,
+            rtt,
+        },
     }
 }
 

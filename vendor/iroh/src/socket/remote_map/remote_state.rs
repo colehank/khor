@@ -37,6 +37,7 @@ use crate::{
     address_lookup::{AddressLookupFailed, AddressLookupServices, Item as AddressLookupItem},
     endpoint::DirectAddr,
     socket::ack_observation::{AckObservationRegistry, AckRegistration, PathAckObservation},
+    socket::ack_optimization::{AckMove, AckOptimizer},
     socket::{
         Metrics as SocketMetrics, RELAY_PATH_MAX_IDLE_TIMEOUT,
         remote_map::remote_state::path_watcher::PathStateSender,
@@ -143,6 +144,8 @@ struct State {
         >,
     >,
     ack_at: Option<Instant>,
+    ack_optimizer: Option<AckOptimizer>,
+    ack_optimization_at: Option<Instant>,
     ack_pending: Vec<(ConnId, std::num::NonZeroU64)>,
     /// Events emitted by Noq about path changes, for all paths, all connections.
     path_events: PathEvents,
@@ -198,6 +201,7 @@ impl RemoteStateActor {
         path_selector: Arc<dyn PathSelector>,
     ) -> Self {
         let observe_acks = path_selector.ack_observation_registry().is_some();
+        let optimize_acks = path_selector.ack_speed_optimization();
         Self {
             connections: FxHashMap::default(),
             state: State {
@@ -209,6 +213,8 @@ impl RemoteStateActor {
                 connections_close: Default::default(),
                 ack_wakes: observe_acks.then(|| FuturesUnorderedBounded::new(MAX_ACK_OBSERVERS)),
                 ack_at: None,
+                ack_optimizer: optimize_acks.then(AckOptimizer::default),
+                ack_optimization_at: None,
                 ack_pending: if observe_acks {
                     Vec::with_capacity(MAX_ACK_OBSERVERS)
                 } else {
@@ -303,6 +309,11 @@ impl RemoteStateActor {
                 None => MaybeFuture::None,
             };
             n0_future::pin!(ack_timer);
+            let optimization_timer = match self.state.ack_optimization_at {
+                Some(when) => MaybeFuture::Some(time::sleep_until(when)),
+                None => MaybeFuture::None,
+            };
+            n0_future::pin!(optimization_timer);
             let scheduled_hp = match self.state.scheduled_holepunch {
                 Some(when) => MaybeFuture::Some(time::sleep_until(when)),
                 None => MaybeFuture::None,
@@ -342,6 +353,7 @@ impl RemoteStateActor {
                     self.handle_ack_wake(id, source);
                 }
                 _ = &mut ack_timer => { self.handle_ack_samples(); }
+                _ = &mut optimization_timer => { self.handle_ack_optimization(); }
                 res = self.state.local_direct_addrs.updated() => {
                     if let Err(n0_watcher::Disconnected) = res {
                         trace!("direct address watcher disconnected, shutting down");
@@ -1004,6 +1016,10 @@ impl RemoteStateActor {
             self.state.metrics.num_conns_closed.inc();
             conn_state.path_state.close(closed);
         }
+        if let Some(optimizer) = self.state.ack_optimizer.as_mut() {
+            optimizer.closed(conn_id.0);
+        }
+        self.state.ack_optimization_at = None;
         self.state.ack_pending.retain(|(id, _)| *id != conn_id);
         if self.state.ack_pending.is_empty() {
             self.state.ack_at = None;
@@ -1130,7 +1146,61 @@ impl RemoteStateActor {
             let context =
                 PathSelectionContext::new(self.state.selected_path.as_ref(), &self.connections);
             self.state.path_selector.observe_ack_samples(&context);
+            self.handle_ack_optimization();
         }
+    }
+    fn handle_ack_optimization(&mut self) {
+        self.state.ack_optimization_at = None;
+        let Some(optimizer) = self.state.ack_optimizer.as_mut() else {
+            return;
+        };
+        if self.connections.len() != 1
+            || self
+                .connections
+                .values()
+                .any(|state| state.recovery.is_some() || state.pending_preparation.is_some())
+        {
+            optimizer.defer();
+            return;
+        }
+        let now = noq_proto::AckObservationInstant::now();
+        let context =
+            PathSelectionContext::new(self.state.selected_path.as_ref(), &self.connections);
+        let proposal = optimizer.evaluate(&context, now);
+        self.state.ack_optimization_at =
+            optimizer.next_wake(now).map(|delay| Instant::now() + delay);
+        if let Some(proposal) = proposal {
+            if self.apply_ack_move(&proposal) {
+                self.state.ack_optimizer.as_mut().unwrap().applied(now);
+            } else {
+                self.state.ack_optimizer.as_mut().unwrap().defer();
+            }
+            self.state.ack_optimization_at = None;
+        }
+    }
+    fn apply_ack_move(&mut self, proposal: &AckMove) -> bool {
+        if self.connections.len() != 1 || self.state.selected_path.as_ref() != Some(&proposal.from)
+        {
+            return false;
+        }
+        let context =
+            PathSelectionContext::new(self.state.selected_path.as_ref(), &self.connections);
+        let matching = context
+            .paths()
+            .filter_map(|path| {
+                path.ack_observation()
+                    .map(|sample| (path.network_path().clone(), sample.source))
+            })
+            .collect::<Vec<_>>();
+        if !matching.contains(&(proposal.from.clone(), proposal.sources[0]))
+            || !matching.contains(&(proposal.to.clone(), proposal.sources[1]))
+        {
+            return false;
+        }
+        // The existing Noq wrapper cannot compare native generations and change
+        // both roles under one lock. This passive slice refuses the commit;
+        // a separately reviewed conditional primitive must enable it.
+        false
     }
 
     /// Updates the local [`DirectAddr`]s to all connections.
@@ -1221,6 +1291,10 @@ impl RemoteStateActor {
                 // guess topology or replace/close an authenticated connection.
                 state.ack.take();
             }
+            if let Some(optimizer) = self.state.ack_optimizer.as_mut() {
+                optimizer.closed(conn_id.0);
+            }
+            self.state.ack_optimization_at = None;
             self.state.ack_pending.retain(|(id, _)| *id != conn_id);
             if self.state.ack_pending.is_empty() {
                 self.state.ack_at = None;
@@ -1399,7 +1473,28 @@ impl RemoteStateActor {
         let current_path = self.state.selected_path.as_ref();
         let selected_addr = {
             let ctx = PathSelectionContext::new(current_path, &self.connections);
-            self.state.path_selector.select(&ctx).selected().cloned()
+            let hold =
+                self.state.ack_optimizer.as_ref().is_some_and(|optimizer| {
+                    optimizer.bootstrapped() && optimizer.commits_enabled()
+                }) && self.connections.len() == 1
+                    && self.connections.values().all(|state| {
+                        state.recovery.is_none() && state.pending_preparation.is_none()
+                    })
+                    && current_path.is_some_and(|current| {
+                        self.connections.values().any(|state| {
+                            state.handle.upgrade().is_some_and(|conn| {
+                                state.paths.iter().any(|(id, road)| {
+                                    road == current
+                                        && conn.path(*id).is_some_and(|path| path.status().is_ok())
+                                })
+                            })
+                        })
+                    });
+            if hold {
+                None
+            } else {
+                self.state.path_selector.select(&ctx).selected().cloned()
+            }
         };
 
         if let Some(addr) = selected_addr
@@ -1418,6 +1513,12 @@ impl RemoteStateActor {
         }
 
         self.apply_selected_path();
+        if let Some(optimizer) = self.state.ack_optimizer.as_mut() {
+            optimizer.mark_bootstrapped(&PathSelectionContext::new(
+                self.state.selected_path.as_ref(),
+                &self.connections,
+            ));
+        }
     }
 
     /// Propagates a change of [`State::selected_path`] to noq.
@@ -2359,6 +2460,10 @@ pub trait PathSelector: Send + Sync + std::fmt::Debug + 'static {
     /// Observe genuine ACK-source changes on the actor's bounded opt-in wake.
     /// This callback cannot select, open or close a path. Default is no work.
     fn observe_ack_samples(&self, _ctx: &PathSelectionContext<'_>) {}
+    /// Explicit experimental single-connection speed optimization. Disabled by default.
+    fn ack_speed_optimization(&self) -> bool {
+        false
+    }
 
     /// Pick the selected path to carry application data among the currently
     /// open network paths to the remote endpoint.

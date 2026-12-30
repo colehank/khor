@@ -79,3 +79,27 @@ archive checks and negative advisories, using unchanged deny policy. Compare
 actual frozen binary hashes and rerun the established Network/terminal/G6/G8
 regressions before integration. Neither source reconstruction nor a unit-test
 pass establishes real transport recovery or combined G1/G3 behavior.
+
+## Slice 2: passive optimizer and explicit opt-in configuration
+
+The exact runtime source delta `35b02bb46..8bbf99346` adds passive ACK
+selection and explicit `NativeAuto` optimizer configuration. The default is
+false and `commits_enabled()` remains false: neither path authority nor a
+native runtime move is enabled. No subsequent G1/G3 guard or activation is
+imported. Only the five proven Iroh source paths plus the existing Network
+configuration builder are changed. Historical `g1-optimization38` bytes remain
+unchanged; its active ledger is the new `iroh-optimization.json`. The historical
+Noq ledger is checked as an exact reconstructed predecessor of the complete
+current tree, through a separately hashed additive snapshot.
+
+Pure source checks now include all three optimizer controls and a negative
+for an unknown or forged historical ledger. Required build-host additions:
+
+```sh
+python3 -B tools/architecture/tests/g1_ack_optimization_test.py
+cargo test --locked -p khor-network --features p2p,carrier
+cargo test --locked --manifest-path vendor/iroh/Cargo.toml ack_optimization
+```
+
+These commands supplement slice 1 and full vendor/advisory checks; they do not
+claim transport acceptance. This slice leaves both Cargo locks unchanged.

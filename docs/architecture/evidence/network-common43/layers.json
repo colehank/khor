@@ -1,6 +1,7 @@
 {
   "historical_groups": {
-    "g1-observation38": "a9a0bd1b96027dbe21134ffeff4933143f270618144613fbc9fcf781d7f27ccb"
+    "g1-observation38": "a9a0bd1b96027dbe21134ffeff4933143f270618144613fbc9fcf781d7f27ccb",
+    "g1-optimization38": "2a06d55c962b4c528f4dd5d8e66dc87a38e8d74e20c8c46151ab0ef00b4016df"
   },
   "lock_overlays": [
     {
@@ -21,5 +22,12 @@
     "tests/coexistence/verify.py": "abc74ffde9aef02959e3eff18afb0416aa0a5d432c7ea99fa495ce0e2b82f10a",
     "tools/architecture/vendor_policy.py": "cc85185fbbf03a1ae9b024d309be75ef369ff1fc3ccef820f899a3e0b447e3a3"
   },
+  "review_snapshots": [
+    {
+      "historical_path": "docs/architecture/evidence/noq770/vendor.json",
+      "path": "docs/architecture/evidence/network-common43/noq-proto-observer.json",
+      "sha256": "e5260a70d16ea1946f8f67883005cd3176da003e172008ec47687415009473af"
+    }
+  ],
   "schema": 1
 }
