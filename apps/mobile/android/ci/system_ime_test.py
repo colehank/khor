@@ -9,7 +9,7 @@ import io
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
-from system_ime import EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_editor, prepare_keyboard, tree_signature, gboard_diagnostics
+from system_ime import require_activity_report, EvidenceFailure, PACKAGE, emulator_only, isolated_avd, owned_probe, require_ime_owner, tap_ime_key, evidence_summary, report_evidence, exact_failure, wait_state, automation_target, InputConnectionGuard, KeyboardGeometryGuard, continuous_automation, prepare_editor, prepare_keyboard, tree_signature, gboard_diagnostics
 
 
 class SystemImeControls(unittest.TestCase):
@@ -900,3 +900,10 @@ class SystemImeControls(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+class ActivityFailurePriorityTest(unittest.TestCase):
+    def test_wrong_input_remains_primary_before_next_touch(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(EvidenceFailure) as caught:
+                require_activity_report({'stage': 'FAIL-wrong-input', 'focused': False})
+        self.assertEqual(caught.exception.label, 'activity-wrong-input')

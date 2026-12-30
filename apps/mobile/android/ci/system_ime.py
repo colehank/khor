@@ -157,6 +157,15 @@ def automation_target(row, request, *, emit=True):
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
     if row.get('status') != 'key-ready':
+        if emit and request.startswith('editor') and row.get('status') == 'key-outside-window':
+            geometry = {}
+            for name in ('key', 'window'):
+                value = row.get(name)
+                if (isinstance(value, list) and len(value) == 4 and
+                        all(type(v) is int and 0 <= v <= 16384 for v in value)):
+                    geometry[name] = value
+            print(json.dumps(dict(scope='system-latin-input-only', evidence='editor-geometry-rejected',
+                                  request=request, geometry=geometry)), flush=True)
         if row.get('geometry_mode') == 'gboard-observed-qwerty' and emit:
             print(json.dumps(dict(scope='system-latin-input-only', evidence='gboard-selection-failed',
                                   state=gboard_diagnostics(row))), flush=True)
@@ -655,6 +664,14 @@ def exact_failure(row):
     return 'exact-evidence-inconsistent'
 
 
+def require_activity_report(row):
+    stage = row.get('stage', '') if isinstance(row, dict) else ''
+    if not isinstance(stage, str): fail('activity-report-malformed')
+    if stage.startswith('FAIL-'):
+        report_evidence('activity-failed', row)
+        fail('activity-' + stage[5:] if stage[5:] in ACTIVITY_FAILURES else 'activity-rejected')
+
+
 def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout', *, clock=time.monotonic, pause=time.sleep):
     end = clock() + seconds
     row = None
@@ -666,11 +683,7 @@ def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout'
             pause(.1); continue
         except ValueError:
             fail('activity-report-malformed')
-        stage = row.get('stage', '') if isinstance(row, dict) else ''
-        if not isinstance(stage, str): fail('activity-report-malformed')
-        if stage.startswith('FAIL-'):
-            report_evidence('activity-failed', row)
-            fail('activity-' + stage[5:] if stage[5:] in ACTIVITY_FAILURES else 'activity-rejected')
+        require_activity_report(row)
         # Blocking run-as/ADB and predicate work share the original deadline.
         # Even exact bytes observed after it cannot make the gate green.
         if clock() >= end: break
@@ -758,6 +771,7 @@ def main():
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):
                 mark('tap-' + key)
+                require_activity_report(snapshot())
                 focused()
                 before_windows = wait(live, failure='focus-ime-connection-timeout')
                 method = adb('shell', 'dumpsys', 'input_method')
@@ -768,7 +782,9 @@ def main():
                 if key == 'space': before_separator = snapshot()['bytes']
                 tap_ime_key(adb, focused, live, snapshot, lambda: observer(key), keyboard, key, connection, geometry,
                             deadline=deadline, family=family)
-                report_evidence('after-' + key, snapshot())
+                after = snapshot()
+                report_evidence('after-' + key, after)
+                require_activity_report(after)
             mark('exact-submission')
             committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
             connection.check(adb('shell', 'dumpsys', 'input_method'))

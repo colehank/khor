@@ -330,7 +330,7 @@ public final class SystemImeAutomation extends Instrumentation {
             Rect key = matches.get(0), frame = new Rect();
             selected.getBoundsInScreen(frame);
             String failure = keyFailure(key, frame, selected, windows);
-            if (failure != null) { report(request, failure, null, null, 0); return; }
+            if (failure != null) { report(request, failure, key, frame, rotation()); return; }
             report(request, "key-ready", key, frame, rotation());
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
     }
