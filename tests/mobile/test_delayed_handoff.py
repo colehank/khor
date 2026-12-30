@@ -1,5 +1,6 @@
 """Pure controls; never starts an App, product process, device or connection."""
 import base64
+from contextlib import contextmanager
 import io
 import json
 import re
@@ -254,6 +255,92 @@ class DelayedControls(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn('--minimum-gap', result.stdout)
         self.assertNotIn('Traceback', result.stderr)
+
+
+class TaskExitControls(unittest.TestCase):
+    def exercise_exit(self, helper):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = []
+            class Target:
+                server_port = 1
+                def serve_forever(self): pass
+                def shutdown(self): pass
+                def server_close(self): pass
+            class Worker:
+                def start(self): pass
+                def join(self, **fields): pass
+                def is_alive(self): return False
+            class Fixture:
+                binary = root / 'bins'
+                store = root / 'executor'
+                actor = 'creator'
+                node_id = 'executor'
+                origin = 'https://relay.invalid'
+                env = dict(HOME='synthetic-home', TMPDIR='synthetic-tmp')
+                def run(self, binary, *args):
+                    calls.append((binary, *args))
+                    if args[0] == 'init': return dict(id='exit')
+                    if args[0] == 'publish-exit': return dict(generation='exit-generation')
+                    return {}
+            fixture = Fixture(); fixture.root = root
+            process = SimpleNamespace(stdout=io.StringIO(json.dumps(dict(id='exit',addresses=[]))+'\n'))
+            import ios_discovery as original
+            with patch.object(original.http.server, 'ThreadingHTTPServer', return_value=Target()), \
+                 patch.object(original.threading, 'Thread', return_value=Worker()), \
+                 patch.object(original.subprocess, 'Popen', return_value=process) as popen, \
+                 patch.object(original.select, 'select', return_value=([process.stdout],[],[])), \
+                 patch.object(original.desktop, 'stop_children'):
+                with helper(fixture): pass
+            return calls, popen.call_args
+
+    def test_creator_exit_uses_real_task_service_with_strict_relay(self):
+        calls, launched = self.exercise_exit(qa.exit_resource)
+        self.assertEqual(Path(launched.args[0][0]).name, 'khor-task')
+        self.assertTrue(any(binary == 'khor-task' and args[0] == 'init' for binary,*args in calls))
+        self.assertEqual(launched.args[0][1:3], ['--network', str(Path(launched.args[0][4]).parent/'network.json')])
+        self.assertEqual(launched.args[0][-1], 'relay')
+        self.assertEqual(launched.kwargs['env'], dict(HOME='synthetic-home', TMPDIR='synthetic-tmp'))
+
+    def executor_failure(self, target_entered):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'owned'
+            class Fixture:
+                node_id = 'executor'
+                session = dict(id='session', generation='generation')
+                def __init__(self, *args, **fields):
+                    self.root = root; self.store = root/'executor'
+                    self.lab = SimpleNamespace(root=root/'runtime')
+                def start(self):
+                    root.mkdir(mode=0o700)
+                    path = self.lab.root/'sessions/session'; path.mkdir(parents=True)
+                    (path/'session.json').write_text('{}')
+                def pair(self,*args): pass
+                def grant(self): pass
+                def run(self,*args): return {}
+                def close(self): qa.private_json(root/'fixture-cleanup.json', dict(confirmed=1,ended=1,failures=[]))
+            def receive(*args):
+                if not target_entered: raise EOFError()
+                return dict(creator='creator',reader='reader')
+            def send(stream, event, **fields):
+                if event == 'creator_ready': raise RuntimeError('synthetic stage failure')
+            @contextmanager
+            def resource(*args): yield {}, None, None, ['/detached'], [0]
+            args = SimpleNamespace(bins=root/'bins',root=root,relay_origin='https://relay.invalid')
+            with patch.object(qa, 'Fixture', Fixture), patch.object(qa, 'receive', side_effect=receive), \
+                 patch.object(qa, 'send', side_effect=send), patch.object(qa, 'actor_id', side_effect=lambda value:value), \
+                 patch.object(qa, 'owner_rpc', return_value=lambda action:dict(identity=dict(generation='store'))), \
+                 patch.object(qa, 'exit_resource', resource), patch.object(qa.signal, 'signal'), \
+                 patch.object(qa.sys, 'stdin', io.StringIO()), patch.object(qa.sys, 'stdout', io.StringIO()), \
+                 self.assertRaises((RuntimeError,EOFError)):
+                qa.executor(args)
+            return json.loads((root/'executor-summary.json').read_text())
+
+    def test_unreached_target_is_unobserved_not_zero(self):
+        self.assertIsNone(self.executor_failure(False)['gets'])
+
+    def test_failure_after_get_keeps_the_actual_observed_count(self):
+        self.assertEqual(self.executor_failure(True)['gets'], 1)
 
 
 if __name__ == '__main__': unittest.main()
