@@ -492,7 +492,23 @@ def initial_context(adb):
     return parts[0],row,parts[2]
 
 
-def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection, *, context=None, deadline=None):
+def initial_change_summary(before, after, *, object_changed=False):
+    """Bounded diagnostics only; never changes an acceptance decision."""
+    before=before if isinstance(before,dict) else {}
+    after=after if isinstance(after,dict) else {}
+    def changed(keys):
+        if any(type(before.get(key)) is not int or type(after.get(key)) is not int for key in keys):
+            return 'unobserved'
+        return any(before[key]!=after[key] for key in keys)
+    visible=(before['ime_visible']!=after['ime_visible'] if type(before.get('ime_visible')) is bool
+             and type(after.get('ime_visible')) is bool else 'unobserved')
+    return dict(input_object_changed=object_changed is True,
+                lifecycle_changed=changed(('resume','pause','stop')),
+                authorization_scope_reset=changed(('authorize_reset_calls','hold_reset_calls','clear_reset_calls','sink_reset_calls')),
+                visibility_changed=visible)
+
+
+def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection, *, context=None, deadline=None, baseline=None):
     """Before any key only: align the real tree with the already pinned connection.
 
     Pending samples never count as stable trees. No tap, editor restart, new
@@ -504,6 +520,7 @@ def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, con
     row, focus_verified, pending = None, False, False
     ownership = dict(verified=False, status='unobserved')
     rejected = True
+    object_changed = False
     try:
         if context is None:
             focused()
@@ -535,6 +552,7 @@ def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, con
         rejected = False
         return tree
     except EvidenceFailure as error:
+        object_changed = error.label == 'input-connection-changed'
         if error.label in ('ime-user-unconfirmed', 'ime-binding-unconfirmed', 'ime-binding-ambiguous',
                            'ime-ownership', 'input-connection-unconfirmed', 'input-connection-changed'):
             ownership = dict(verified=False, status=error.label)
@@ -545,10 +563,10 @@ def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, con
             print(json.dumps(dict(scope='system-latin-input-only',evidence='initial-observation-timing',
                 tree_ms=round((tree_finished-started)*1000,3),post_tree_ms=round((now-tree_finished)*1000,3),
                 remaining_ms=round(max(0,deadline-now)*1000,3) if deadline is not None else None,
-                deadline_exhausted=now>=deadline if deadline is not None else None)),flush=True)
-        if pending or rejected:
-            report_evidence('initial-ime-rejected' if rejected else 'initial-ime-preparing', row,
-                            focus_verified=focus_verified, ownership=ownership)
+                deadline_exhausted=now>=deadline if deadline is not None else None,
+                changes_since_focus_ready=initial_change_summary(baseline,row,object_changed=object_changed))),flush=True)
+        report_evidence('initial-ime-rejected' if rejected else 'initial-ime-preparing' if pending else 'initial-ime-confirmed', row,
+                        focus_verified=focus_verified, ownership=ownership)
 
 
 
@@ -626,7 +644,8 @@ def evidence_summary(row):
                          ('finish_calls', 10000), ('key_calls', 10000),
                          *[(name,10000) for name in ('commit_retired_calls','commit_invalid_calls',
                            'submit_context_calls','empty_calls','native_rejected_calls','sink_rejected_calls',
-                           'accepted_calls','editor_created_calls','editor_retired_calls','close_calls')]):
+                           'accepted_calls','editor_created_calls','editor_retired_calls','close_calls',
+                           'authorize_reset_calls','hold_reset_calls','clear_reset_calls','sink_reset_calls')]):
         if key.endswith('_calls') and key not in row: continue
         value = row.get(key)
         result[key] = value if type(value) is int and 0 <= value <= maximum else 'out-of-range'
@@ -635,7 +654,7 @@ def evidence_summary(row):
 
 def report_evidence(point, row, *, focus_verified=None, ownership=None):
     allowed = {'after-a', 'after-b', 'after-space', 'exact-timeout', 'activity-failed',
-               'initial-ime-preparing', 'initial-ime-rejected'}
+               'initial-ime-preparing', 'initial-ime-rejected', 'initial-ime-confirmed', 'initial-focus-ready'}
     allowed |= {prefix + key for prefix in ('before-windows-', 'pre-touch-') for key in ('a', 'b', 'space')}
     report = dict(scope='system-latin-input-only', evidence=point if point in allowed else 'unknown',
                   state=evidence_summary(row))
@@ -756,7 +775,8 @@ def main():
             tap_editor()
             focus_until = min(deadline, time.monotonic() + 15)
             live = lambda r: r['focused'] and r['ime_active'] and r['accepting'] and r['ime_visible']
-            wait(live, seconds=max(0, focus_until - time.monotonic()), failure='focus-ime-connection-timeout')
+            focus_ready=wait(live, seconds=max(0, focus_until - time.monotonic()), failure='focus-ime-connection-timeout')
+            report_evidence('initial-focus-ready',focus_ready)
             before_separator = None
             connection = InputConnectionGuard()
             method = adb('shell', 'dumpsys', 'input_method')
@@ -766,7 +786,7 @@ def main():
             def initial_tree(request):
                 if request != 'keyboard': fail('observer-protocol')
                 return initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection,
-                    context=lambda:initial_context(adb),deadline=focus_until)
+                    context=lambda:initial_context(adb),deadline=focus_until,baseline=focus_ready)
             prepared = prepare_keyboard(initial_tree, focus_until, family=family)
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):

@@ -15,7 +15,7 @@ public final class SystemImeActivity extends Activity {
     private TerminalView.Binding owner, paused;
     private boolean foreground, readonly;
     private int bytes, events, resumes, pauses, stops;
-    private final int[] inputCalls = new int[14];
+    private final int[] inputCalls = new int[18];
     private String stage = "starting", lastReport = "";
     private static final byte[] EXPECTED = "ab ".getBytes(StandardCharsets.UTF_8);
 
@@ -41,7 +41,9 @@ public final class SystemImeActivity extends Activity {
                     .put("submit_context_calls", inputCalls[6]).put("empty_calls", inputCalls[7])
                     .put("native_rejected_calls", inputCalls[8]).put("sink_rejected_calls", inputCalls[9])
                     .put("accepted_calls", inputCalls[10]).put("editor_created_calls", inputCalls[11])
-                    .put("editor_retired_calls", inputCalls[12]).put("close_calls", inputCalls[13]).toString();
+                    .put("editor_retired_calls", inputCalls[12]).put("close_calls", inputCalls[13])
+                    .put("authorize_reset_calls", inputCalls[14]).put("hold_reset_calls", inputCalls[15])
+                    .put("clear_reset_calls", inputCalls[16]).put("sink_reset_calls", inputCalls[17]).toString();
             if (!value.equals(lastReport)) {
                 ProbeLaunch.write(this, "system-ime.tmp", value);
                 if (!getFileStreamPath("system-ime.tmp").renameTo(getFileStreamPath("system-ime.json")))

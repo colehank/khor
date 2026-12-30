@@ -908,4 +908,54 @@ class ActivityFailurePriorityTest(unittest.TestCase):
         self.assertEqual(caught.exception.label, 'activity-wrong-input')
 
 
+class InitialChangeDiagnosticsTest(unittest.TestCase):
+    def test_object_lifecycle_scope_and_visibility_are_independent_evidence(self):
+        base=dict(resume=1,pause=0,stop=0,ime_visible=True,authorize_reset_calls=1,
+                  hold_reset_calls=0,clear_reset_calls=1,sink_reset_calls=0)
+        visibility=ime.initial_change_summary(base,dict(base,ime_visible=False))
+        self.assertTrue(visibility['visibility_changed'])
+        self.assertFalse(visibility['input_object_changed'])
+        self.assertFalse(visibility['lifecycle_changed'])
+        self.assertFalse(visibility['authorization_scope_reset'])
+        object_change=ime.initial_change_summary(base,dict(base,ime_visible=False),object_changed=True)
+        self.assertTrue(object_change['input_object_changed'])
+        self.assertFalse(object_change['lifecycle_changed'])
+        self.assertTrue(ime.initial_change_summary(base,dict(base,pause=1))['lifecycle_changed'])
+        self.assertTrue(ime.initial_change_summary(base,dict(base,clear_reset_calls=2))['authorization_scope_reset'])
+        self.assertEqual(ime.initial_change_summary({},base)['authorization_scope_reset'],'unobserved')
+
+    def test_visibility_only_is_pending_but_real_object_replacement_still_fails_without_repin(self):
+        fixture=SystemImeControls()
+        connected=fixture.ime_state()+fixture.served_connection()
+        for replaced in (False,True):
+            guard=InputConnectionGuard();guard.check(connected)
+            original=guard.original
+            method=connected.replace('@abc123','@def456') if replaced else connected
+            observer=Mock(return_value=fixture.tree())
+            adb=Mock(return_value=method)
+            with self.subTest(replaced=replaced),contextlib.redirect_stdout(io.StringIO()):
+                if replaced:
+                    with self.assertRaises(EvidenceFailure) as caught:
+                        ime.initial_keyboard_observation(adb,Mock(),lambda:fixture.activity_state(ime_visible=False),
+                            observer,'system.keyboard/.LatinIME',guard)
+                    self.assertEqual(caught.exception.label,'input-connection-changed')
+                else:
+                    result=ime.initial_keyboard_observation(adb,Mock(),lambda:fixture.activity_state(ime_visible=False),
+                        observer,'system.keyboard/.LatinIME',guard)
+                    self.assertEqual(result['status'],'observer-ime-preparing')
+            self.assertEqual(guard.original,original)
+            observer.assert_called_once_with('keyboard')
+            self.assertEqual(adb.call_count,1)
+            self.assertEqual(adb.call_args.args,('shell','dumpsys','input_method'))
+
+    def test_new_counters_are_bounded_and_never_export_unknown_fields(self):
+        row=dict(authorize_reset_calls=1,hold_reset_calls=True,clear_reset_calls=10001,
+                 sink_reset_calls=-1,private_instance='never-output')
+        result=evidence_summary(row)
+        self.assertEqual(result['authorize_reset_calls'],1)
+        for key in ('hold_reset_calls','clear_reset_calls','sink_reset_calls'):
+            self.assertEqual(result[key],'out-of-range')
+        self.assertNotIn('private_instance',result)
+
+
 if __name__ == '__main__': unittest.main()
