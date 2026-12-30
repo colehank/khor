@@ -12,10 +12,24 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+#[cfg(unix)]
+pub(super) mod exit_admin;
+pub(super) mod exit_fence;
 #[cfg(all(test, unix))]
 mod lifetime_tests;
 mod policy;
 pub use policy::{ExitInfo, RouteInfo};
+/// Local management capability, never evidence that a revocation reached its peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitAdministrationStatus {
+    NotOwner,
+    Bound,
+    Serving,
+    Stopped,
+    Unavailable,
+}
+
 mod binary;
 mod browser;
 mod diagnostic;

@@ -286,3 +286,52 @@ python3 -BS tests/release/resolved_materials.py \
 本批只补齐该目标和 feature 下六个 Linux 程序的构建来源材料，不是装包 SBOM。
 原生链接、资源与适用告知、其他平台、实际发行包、审批及回滚仍须独立证据，所有
 既有未决保持，不据本轮材料解析宣称审阅、分发或 QA.3 完成。
+
+## 缺材料处理队列 gaps57
+
+已有 resolved_materials 收集实际材料，check_package 核对包声明。本轮只补充离线
+处理队列，不重复采集器或发布门，也不执行 Cargo。工具为
+[material_gaps.py](../../tests/release/material_gaps.py)，本批脱敏结果见
+[material-gaps57.json](evidence/material-gaps57.json)。
+
+输入为同批 inventory.json 与 meta.json。工具先验证 inventory 中保存的 metadata
+SHA-256，再用捕获的包身份、workspace_members、相对 manifest 与源码声明核对。
+metadata 的构建机路径只作字符串比较，不打开、不解析为本机路径，也不输出账号、
+绝对路径、源 URL、Cargo package ID 或许可正文。来源指纹与源码文件哈希保留。
+此匹配不认证构建本身，实际构建来源仍按原材料记录核对。
+
+本批基于 #185 同源树 `4f58c33be`，299 个已观察包中，12 个由 workspace 成员身份
+和实际相对 manifest 佐证，284 个由 metadata 来源指纹与根锁共同佐证为 registry，
+另有 3 个由实际路径与注册补丁记录佐证为三方 vendored。iroh、noq、noq-proto 虽然
+source 缺省，仍不被归为 workspace 自身。它们有根层材料，仍保持 unreviewed。
+
+实际 21 个缺口分成两组，均指采集器未找到包根层材料，不判断法律上需要什么告知。
+
+| 处理队列 | 数量 | 下一步材料工作 |
+| --- | ---: | --- |
+| workspace 成员 | 12 | 集中核对项目来源与拟采用的材料，再逐成员记录适用性，不批量自动赋予许可 |
+| 锁定的 registry 包 | 9 | 按精确包版本和来源指纹查看原归档的根层、子目录及内嵌资源告知，不按 SPDX 声明补造文件 |
+
+JSON 保留每项包名、版本、inventory 行号、身份佐证和固定行动类别，可按队列处理，
+不用重复定位 21 次来源。声明是否存在与实际材料是否采集分开。NOTICE 适用性审阅
+和原生链接、资源、本地修改证据没有由本工具补齐。其他版本遇到多义身份、未注册
+path 或无法匹配来源时保持 unresolved，不按名字或 source=null 猜测归属。
+
+```sh
+python3 -BS tests/release/material_gaps.py \
+  --inventory "$CAPTURED_INVENTORY" --metadata "$CAPTURED_METADATA" --source-root . \
+  > "$PRIVATE_EVIDENCE/material-gaps.json"
+python3 -BS -m unittest discover -s tests/release -p 'test_*.py'
+```
+
+本次 19 项纯控通过，包含 7 项新归类负控。覆盖错批 metadata、同名不同来源、
+名字伪装、三方 path、未注册 path、外部路径与源码软链接不跟随、已审状态输入拒绝
+和许可正文/账号脱敏。实际报告的 21 项、三方 path 归属和输出字段另作纯文本核验。
+所有包和队列保持 unreviewed，不写回原始材料，不减少 unresolved，不生成审批、
+SBOM 或分发结论。原 check_package 的 distribution 拒绝条件完全不变。
+
+## #185 独立回滚实测
+
+指定 #168 与 #185 的双向八场景、#185 同版审批三项均已在 Turing 独立通过。
+角色哈希、证据摘要、原 Host 保留边界与复验命令见 [rollback185.md](rollback185.md)。
+本批仅针对 `4f58c33be`，不将其他工作树或后续变更算入。既有正文与未决保持原样。
