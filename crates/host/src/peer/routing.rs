@@ -10,6 +10,8 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+#[cfg(all(test, unix))]
+mod lifetime_tests;
 mod policy;
 pub use policy::{ExitInfo, RouteInfo};
 mod binary;
