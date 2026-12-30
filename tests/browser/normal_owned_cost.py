@@ -4,6 +4,8 @@ import argparse
 import http.server
 import hashlib
 import json
+import math
+import statistics
 import os
 from pathlib import Path
 import plistlib
@@ -93,9 +95,32 @@ def wait(read, predicate, label, seconds=10):
     raise CheckError(label)
 
 
+def distribution(values):
+    require(bool(values) and all(type(v) in (int,float) and math.isfinite(v) and v>=0 for v in values),
+            'invalid_interval_values')
+    ordered=sorted(values)
+    return dict(samples=len(values),minimum=ordered[0],p50=statistics.median(ordered),
+                p95=ordered[min(len(ordered)-1,int(len(ordered)*.95))],maximum=ordered[-1])
+
+
+def options(args):
+    cycles=getattr(args,'cycles',1)
+    stable=getattr(args,'stable_samples',None)
+    stable=(3 if cycles>1 else 1) if stable is None else stable
+    require(type(cycles) is int and 1<=cycles<=5,'cycles_outside_1_to_5')
+    require(type(stable) is int and 1<=stable<=10 and (cycles==1 or stable>=3),
+            'multi_cycle_requires_3_to_10_samples')
+    require(math.isfinite(args.interval) and 1<=args.interval<=5,'interval_outside_1_to_5_seconds')
+    return cycles,stable
+
+
+def cycle_counts(index, before, after):
+    require(before==index-1 and after==index,'normal_get_count_changed')
+
+
 def run(args):
     require(sys.platform == 'darwin', 'macos_required')
-    require(1 <= args.interval <= 5, 'interval_outside_1_to_5_seconds')
+    cycle_count,stable_samples=options(args)
     require(not args.root.exists(), 'evidence_root_already_exists')
     require(args.desktop.is_file() and args.sampler.is_file(), 'missing_built_program')
     os.umask(0o077)
@@ -111,6 +136,8 @@ def run(args):
                   webkit_xpc_attributed=False, physical_memory_reclaimed_proven=False,
                   interval_seconds=args.interval, phases=phases, measured_subset=metrics,
                   binary_sha256=dict(desktop=digest(args.desktop), sampler=digest(args.sampler)))
+    if cycle_count>1 or stable_samples>1:
+        result.update(cycles_requested=cycle_count,stable_interval_samples=stable_samples,cycles=[])
     requests = []
 
     class Target(http.server.BaseHTTPRequestHandler):
@@ -151,15 +178,24 @@ def run(args):
     def pair(name, specs):
         start, end = root / (name + '-start.json'), root / (name + '-end.json')
         first = sample(args.sampler, start, specs)
-        for row in first['owned']:
-            pid, birth = row['pid'], row['sample']['start_abstime']
-            require(identities.get(pid, birth) == birth, 'process_replaced_between_phases')
-            identities[pid] = birth
-        time.sleep(args.interval)
-        last = sample(args.sampler, end, specs, start)
-        metrics[name] = dict(footprint_bytes=last['owned'][0]['sample']['physical_bytes'],
-                             resident_bytes=last['owned'][0]['sample']['resident_bytes'],
-                             cpu_percent_one_core=last['owned'][0]['interval']['cpu_percent_one_core'])
+        for row,(_,marker) in zip(first['owned'],specs):
+            key,birth=(row['pid'],marker,0 if row['pid']==gui_pid else cycle_index),row['sample']['start_abstime']
+            require(identities.get(key,birth)==birth,'process_replaced_between_phases')
+            identities[key]=birth
+        values=[];previous=start
+        for index in range(1,stable_samples+1):
+            time.sleep(args.interval)
+            output=end if index==stable_samples else root/(name+'-interval-'+str(index)+'.json')
+            last=sample(args.sampler,output,specs,previous)
+            previous=output
+            values.append(dict(footprint_bytes=last['owned'][0]['sample']['physical_bytes'],
+                resident_bytes=last['owned'][0]['sample']['resident_bytes'],
+                cpu_percent_one_core=last['owned'][0]['interval']['cpu_percent_one_core']))
+            state()
+        metrics[name]=values[-1].copy()
+        if stable_samples>1:
+            metrics[name]['interval_samples']=values
+            metrics[name]['distributions']={key:distribution([v[key] for v in values]) for key in values[0]}
         phases.append(name)
         state()
 
@@ -184,37 +220,46 @@ def run(args):
         original = (initial.get('active_task'), initial.get('result'))
         require(original[0] is not None, 'missing_original_task')
         desktop = (gui_pid, str(report))
-        pair('before-open', [desktop])
-        require(not cache.exists(), 'renderer_started_before_open')
-        action('show')
-        wait(state, lambda value: (value.get('browser') or {}).get('manager') is False, 'local_mode_unconfirmed')
-        action('url', url='http://127.0.0.1:' + str(target.server_port) + '/normal')
-        action('local')
-        action('open')
-        ready = wait(state, lambda value: ((value.get('browser') or {}).get('page') or {}).get('content') == 'Ready',
-                     'native_page_not_ready', 30)
-        helper = helper_identity(ready['browser'], cache)
-        require(helper[0] != gui_pid, 'helper_is_desktop')
-        private_json(root / 'owned-inputs.json', dict(desktop=desktop, helper=helper))
-        pair('opened-desktop', [desktop])
-        pair('opened-helper', [helper])
-        require(helper_identity(state()['browser'], cache) == helper, 'original_helper_changed')
-        require(len(requests) == 1, 'normal_get_count_changed')
-        action('close')
-        wait(state, lambda value: (value.get('browser') or {}).get('client') is False, 'last_view_not_closed')
-        wait(lambda: gone(helper[0]), lambda value: value is True, 'helper_not_exited', 6)
-        sample(args.sampler, root / 'helper-closed.json', [helper], root / 'opened-helper-end.json', True)
-        phases.append('helper-closed')
-        pair('after-close-desktop', [desktop])
-        wait(lambda: list(cache.iterdir()), lambda value: not value, 'temporary_profile_not_removed', 6)
-        require(not absent.exists() and len(requests) == 1, 'unexpected_node_or_navigation')
+        for cycle_index in range(1,cycle_count+1):
+            def label(name):return name if cycle_count==1 else 'cycle-'+str(cycle_index).zfill(2)+'-'+name
+            pair(label('before-open'), [desktop])
+            require(not cache.exists() if cycle_index==1 else cache.is_dir() and not list(cache.iterdir()),
+                    'renderer_or_cache_before_open')
+            before_gets=len(requests)
+            if cycle_index==1:action('show')
+            wait(state, lambda value: (value.get('browser') or {}).get('manager') is False, 'local_mode_unconfirmed')
+            action('url', url='http://127.0.0.1:' + str(target.server_port) + '/normal')
+            action('local')
+            action('open')
+            ready = wait(state, lambda value: ((value.get('browser') or {}).get('page') or {}).get('content') == 'Ready',
+                         'native_page_not_ready', 30)
+            helper = helper_identity(ready['browser'], cache)
+            require(helper[0] != gui_pid, 'helper_is_desktop')
+            private_json(root / (label('owned-inputs')+'.json'), dict(desktop=desktop, helper=helper))
+            pair(label('opened-desktop'), [desktop])
+            pair(label('opened-helper'), [helper])
+            require(helper_identity(state()['browser'], cache) == helper, 'original_helper_changed')
+            cycle_counts(cycle_index,before_gets,len(requests))
+            action('close')
+            wait(state, lambda value: (value.get('browser') or {}).get('client') is False, 'last_view_not_closed')
+            wait(lambda: gone(helper[0]), lambda value: value is True, 'helper_not_exited', 6)
+            sample(args.sampler, root / (label('helper-closed')+'.json'), [helper], root / (label('opened-helper')+'-end.json'), True)
+            phases.append(label('helper-closed'))
+            pair(label('after-close-desktop'), [desktop])
+            wait(lambda: list(cache.iterdir()), lambda value: not value, 'temporary_profile_not_removed', 6)
+            require(not absent.exists(),'unexpected_node')
+            cycle_counts(cycle_index,before_gets,len(requests))
+            if 'cycles' in result:
+                result['cycles'].append(dict(index=cycle_index,target_gets=1,original_task_retained=True,
+                    original_desktop_retained=True,helper_exit_verified=True,cache_entries_after_close=0,
+                    phases={key:metrics[label(key)] for key in ('before-open','opened-desktop','opened-helper','after-close-desktop')}))
         action('close_workspace', ack=False)
         require(child.wait(timeout=8) == 0, 'workspace_exit_not_clean')
-        sample(args.sampler, root / 'desktop-closed.json', [desktop], root / 'after-close-desktop-end.json', True)
+        sample(args.sampler, root / 'desktop-closed.json', [desktop], root / (label('after-close-desktop')+'-end.json'), True)
         gui_pid = None
         phases.append('desktop-closed')
-        result.update(passed=True, target_gets=1, original_task_retained=True,
-                      desktop_footprint_delta_bytes=metrics['after-close-desktop']['footprint_bytes'] - metrics['before-open']['footprint_bytes'],
+        result.update(passed=True, target_gets=cycle_count, original_task_retained=True,
+                      desktop_footprint_delta_bytes=metrics[label('after-close-desktop')]['footprint_bytes'] - metrics['before-open' if cycle_count==1 else 'cycle-01-before-open']['footprint_bytes'],
                       normal_last_view_close=True, desktop_alive_after_view_close=True)
     except Exception as error:
         result['failure'] = str(error) if isinstance(error, CheckError) else type(error).__name__
@@ -260,6 +305,8 @@ def main():
     for name in ('desktop', 'sampler', 'root'):
         parser.add_argument('--' + name, required=True, type=Path)
     parser.add_argument('--interval', type=float, default=1.0)
+    parser.add_argument('--cycles',type=int,default=1)
+    parser.add_argument('--stable-samples',type=int,help='interval samples per phase; default 1, or 3 for multi-cycle')
     args = parser.parse_args()
     for name in ('desktop', 'sampler', 'root'):
         setattr(args, name, getattr(args, name).absolute())

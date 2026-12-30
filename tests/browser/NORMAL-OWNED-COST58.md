@@ -89,3 +89,66 @@ sampler, missing/short intervals, explicit close confirmation and existing-root
 preflight. No actual product, process sampler or network fixture runs in them.
 They do not certify the native/GPUI runtime. Preserve failed runtime artifacts
 and validate actual one-GET/normal-close results independently.
+
+
+## Explicit same-process cycles
+
+Baseline `ac3d850f8`. The original invocation still runs one page once, with one
+interval per phase, the same filenames and result shape. Optional `--cycles`
+accepts 1..5. For multiple cycles the default is three stable-interval samples
+per phase; `--stable-samples` may explicitly select 3..10. The interval stays
+1..5 finite seconds and all existing Ready/action/profile/process/sampler waits
+remain unchanged. No product or control behavior is changed.
+
+After building separately on the authorized GUI machine, reuse those binaries
+and the existing sampler. Do not rebuild during measurement.
+
+```sh
+python3 -BS tests/browser/normal_owned_cost.py \
+  --desktop "$CARGO_TARGET_DIR/release/khor-desktop" \
+  --sampler "$BUILD_DIR/owned-cost" --root "$NEW_PRIVATE_RUN" \
+  --interval 2 --cycles 5 --stable-samples 3
+```
+
+The same desktop process and original text task stay alive. The browser window
+is shown once; each cycle sets the loopback URL, explicitly selects Local and
+opens once through the same controls. It requires exactly one additional GET,
+closes the page, confirms that exact registered Helper exited and verifies the
+owned temporary cache is empty before proceeding. Only after the last cycle
+does it close the workspace normally and confirm desktop exit. A failed cycle
+stops the run; it is not retried or replaced. Cleanup remains failed-run cleanup,
+never a witness of a normal close.
+
+Cycle-prefixed raw files preserve every phase's initial sample and all interval
+endpoints, each chained to the preceding sample for identity and CPU interval
+validation. No raw file is reused as a replacement sample. The same desktop
+start identity is checked across phases. A later Helper may legitimately reuse
+a PID; its identity baseline is scoped to that cycle and exclusive helper context.
+Each cycle first
+verifies the previous Helper's disappearance and uses the new explicit spawn
+registration. No name-based lookup or process inventory is added.
+
+Each cycle retains before-open, opened-desktop, opened-helper and after-close
+phase scalars plus all interval samples and their min/p50/p95/max. P50 is the
+median; p95 is sorted zero-based index `min(n-1,int(n*0.95))`, without
+interpolation. With only three samples it is the maximum. Samples occur at
+regular requested intervals, but collection itself adds elapsed time, and the
+observed interval is retained in each raw sampler file. This does not establish
+that the application has reached an equilibrium. Desktop and Helper phases are
+sequential, not a simultaneous group footprint.
+
+Per-cycle GET count, original-task/process retention, normal Helper exit and
+zero cache entries are explicit assertions. Five cycles require five total
+GETs. `complete:false`, `webkit_xpc_attributed:false` and
+`physical_memory_reclaimed_proven:false` remain on every outcome. Neither an
+individual footprint delta, the retained endpoint delta nor these small-sample
+quantiles establish a leak, release threshold, whole-WebKit cost or QA.1
+completion. WebKit content/network/GPU XPC services remain unmeasured. No user
+windows, browsing state, external site, permission or system setting is used.
+
+The 12 pure controls pass, including mocked one-cycle compatibility and five
+full ordinary cycles without GUI, real process, network service, sampler or
+thread startup. They verify action counts, five individual Helper exits/cache
+resets, interval sample counts, distribution definition and finite bounded
+options. Native five-cycle acceptance is still pending and must retain the
+actual raw files and normal close witnesses.
