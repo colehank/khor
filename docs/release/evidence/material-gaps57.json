@@ -1,0 +1,493 @@
+{
+  "schema": 1,
+  "scope": "offline material work queues; not SBOM or approval",
+  "status": "unreviewed",
+  "inventory_sha256": "16edaad0ede784b39a03f7e11db232d3fe5c032b05c29e783a4fd75ec8f0f3f2",
+  "metadata_sha256": "31ec9d1a7f94150788e00f3b09c84b6b6a01ef95b35a6d884987d96d694a9b43",
+  "source_manifest_sha256": "71161657bd59aca89eedd22916d70d7c9f9351396b3b2cc9bf926af2bac06d73",
+  "source_lock_sha256": "b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e",
+  "packages": 299,
+  "source_classes": {
+    "registry": 284,
+    "third_party_vendored": 3,
+    "workspace_member": 12
+  },
+  "missing_packages": 21,
+  "missing_source_classes": {
+    "registry": 9,
+    "workspace_member": 12
+  },
+  "action_groups": [
+    {
+      "action": "inspect_exact_locked_archive_including_nested_notices",
+      "count": 9,
+      "inventory_rows": [
+        3,
+        4,
+        5,
+        66,
+        121,
+        122,
+        124,
+        157,
+        165
+      ]
+    },
+    {
+      "action": "review_shared_project_materials_and_each_member_applicability",
+      "count": 12,
+      "inventory_rows": [
+        129,
+        130,
+        131,
+        132,
+        133,
+        134,
+        135,
+        136,
+        137,
+        138,
+        139,
+        140
+      ]
+    }
+  ],
+  "local_third_party": [
+    {
+      "name": "iroh",
+      "version": "1.7.0",
+      "status": "unreviewed",
+      "evidence": {
+        "identity": "captured_path_and_registered_review",
+        "source_manifest": "vendor/iroh/Cargo.toml",
+        "manifest_sha256": "00ea2e81d700b3af54d9965102de9fe6c06ec6bd2b290d0bd90a70c3fb76d8b1",
+        "vendor_review": "docs/architecture/evidence/g6-prune45/iroh-vendor.json",
+        "review_sha256": "8940e2552e7adf7d28ade9b46a2b8078543c0dc7c6b10ba257d03e708931dae6"
+      },
+      "collected_root_materials": 1
+    },
+    {
+      "name": "noq",
+      "version": "1.7.0",
+      "status": "unreviewed",
+      "evidence": {
+        "identity": "captured_path_and_registered_review",
+        "source_manifest": "vendor/noq/Cargo.toml",
+        "manifest_sha256": "62472b64602fcd871ea3d4f9ffdd27cfa1d8ac8e48968dc3b03963ee8c88dc65",
+        "vendor_review": "docs/architecture/evidence/g6-prune45/noq-vendor.json",
+        "review_sha256": "5bc8c2b788b8978a11092f8ab34322305762395d8efc4ccf4bfbb2a28cdf3e03"
+      },
+      "collected_root_materials": 2
+    },
+    {
+      "name": "noq-proto",
+      "version": "1.7.0",
+      "status": "unreviewed",
+      "evidence": {
+        "identity": "captured_path_and_registered_review",
+        "source_manifest": "vendor/noq-proto/Cargo.toml",
+        "manifest_sha256": "3512ee4ef9001beef7138b53bbc9e7b3c423e35d526f79822926bc94b7760a76",
+        "vendor_review": "docs/architecture/evidence/g6-prune45/noq-proto-vendor.json",
+        "review_sha256": "d49f37a65a6f88136f044172df7acd85fca19ffc542eb7a8e60f26f81720ba81"
+      },
+      "collected_root_materials": 2
+    }
+  ],
+  "gaps": [
+    {
+      "name": "agent-client-protocol",
+      "version": "5.9.0",
+      "inventory_row": 3,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "agent-client-protocol-derive",
+      "version": "5.9.0",
+      "inventory_row": 4,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "agent-client-protocol-schema",
+      "version": "1.25.0",
+      "inventory_row": 5,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "enum-assoc",
+      "version": "1.5.0",
+      "inventory_row": 66,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "iroh-base",
+      "version": "1.7.0",
+      "inventory_row": 121,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "iroh-dns",
+      "version": "1.7.0",
+      "inventory_row": 122,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "iroh-metrics-derive",
+      "version": "1.0.1",
+      "inventory_row": 124,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "khor-cli",
+      "version": "0.1.0",
+      "inventory_row": 129,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "apps/cli/Cargo.toml",
+        "manifest_sha256": "9828c50c78f460d9b1f627425bfd03ceb1913334f3b36050ab6f33ccdd3a0262"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-host",
+      "version": "0.1.0",
+      "inventory_row": 130,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/host/Cargo.toml",
+        "manifest_sha256": "65457bfe7604624b6bccf23d9c3f5d1a83f220ce6c3e1d92ffe9cdfc635f4e5a"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-network",
+      "version": "0.1.0",
+      "inventory_row": 131,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/network/Cargo.toml",
+        "manifest_sha256": "275e5a6950b30355a0b3f58f9445a9b8ee4bbb7281a93c336c8e5c5b52d65fc4"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-node",
+      "version": "0.1.0",
+      "inventory_row": 132,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "apps/node/Cargo.toml",
+        "manifest_sha256": "1656ca4951e164768224eff45e636d588aa1e0bf1af9fbd2bd2d871182def994"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-protocol",
+      "version": "0.1.0",
+      "inventory_row": 133,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/protocol/Cargo.toml",
+        "manifest_sha256": "39f0af513fe640b59ba123d43141ef05d2d49b4cb201b60bfb1792133ca5ba90"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-resource-graph",
+      "version": "0.1.0",
+      "inventory_row": 134,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/resource-graph/Cargo.toml",
+        "manifest_sha256": "5208856ab5c6b9edbdf6e20f20dff56cf2360927847337f3432854c7ffc11c0f"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-runtime",
+      "version": "0.1.0",
+      "inventory_row": 135,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/runtime/Cargo.toml",
+        "manifest_sha256": "2c874a34d9d32185e77b0b7b16f6df179560883e2627c04a7084a01abcc14d33"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-session-host",
+      "version": "0.1.0",
+      "inventory_row": 136,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "apps/session-host/Cargo.toml",
+        "manifest_sha256": "9afa442b4ba6626ecd37fa6bd26856b9727f571e61632f82ab30e6339184b0f6"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-task-store",
+      "version": "0.1.0",
+      "inventory_row": 137,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/task-store/Cargo.toml",
+        "manifest_sha256": "a526c3051b19841072101330dea04cfc441953f7568c92d1e7f85fc93c44a63a"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-text-stats",
+      "version": "0.1.0",
+      "inventory_row": 138,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "plugins/text-stats/Cargo.toml",
+        "manifest_sha256": "5bb8f739f5af9e97a0b9dc72ec74c9e6371fc70f61e093faf82519746938f9e6"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-trust",
+      "version": "0.1.0",
+      "inventory_row": 139,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/trust/Cargo.toml",
+        "manifest_sha256": "a929c96520809284ec67f3dd75b33de839e29fe162db336e28f3543eb1e9a737"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "khor-workbench",
+      "version": "0.1.0",
+      "inventory_row": 140,
+      "status": "unreviewed",
+      "source_class": "workspace_member",
+      "evidence": {
+        "identity": "captured_workspace_id_and_source_manifest",
+        "source_manifest": "crates/workbench/Cargo.toml",
+        "manifest_sha256": "de3e56c15ac54efe0a957a787a0868c139c50c2369987dee6a42822f3b13e388"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": false,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "review_shared_project_materials_and_each_member_applicability"
+    },
+    {
+      "name": "n0-error-macros",
+      "version": "1.0.3",
+      "inventory_row": 157,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    },
+    {
+      "name": "netwatch",
+      "version": "0.20.3",
+      "inventory_row": 165,
+      "status": "unreviewed",
+      "source_class": "registry",
+      "evidence": {
+        "identity": "metadata_and_source_lock",
+        "source_fingerprint": "sha256:c19b7c6f923b580ac259164a89f2577984ad5ab09ee9d583b888f934adbbe8d0"
+      },
+      "missing": [
+        "package_root_material_not_collected"
+      ],
+      "declaration_recorded": true,
+      "notice_review": "not_supplied_not_a_notice_requirement_verdict",
+      "other_evidence": "native_links_resources_modifications_not_assessed",
+      "action": "inspect_exact_locked_archive_including_nested_notices"
+    }
+  ],
+  "limitations": [
+    "captured_metadata_hash_binds_inputs_not_build_authenticity",
+    "root_material_absence_is_not_a_legal_notice_verdict",
+    "source_classes_do_not_assign_license_or_approve_distribution"
+  ]
+}
