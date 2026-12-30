@@ -18,8 +18,14 @@ protocol TerminalTransport: AnyObject {
     /// Accept the write synchronously into a bounded, authority-checked queue.
     /// Never block the main thread on I/O or replay bytes on a new route.
     func enqueue(_ write: TerminalWrite, for binding: TerminalBinding) throws
+    /// Synchronous local-queue observation, not permission or delivery proof.
+    func hasUnsentInput(for binding: TerminalBinding) -> Bool
     func disconnect(_ binding: TerminalBinding)
     func revalidate(_ binding: TerminalBinding)
+}
+
+extension TerminalTransport {
+    func hasUnsentInput(for binding: TerminalBinding) -> Bool { false }
 }
 
 @MainActor
@@ -108,6 +114,7 @@ final class TerminalSession {
 
     private func suspend() {
         guard let current = binding else { return }
+        noteInputLossBeforeDisconnect(current)
         let fresh = TerminalBinding(authority: current.authority)
         preserveInputCorrection(from: current, to: fresh)
         binding = fresh
@@ -120,6 +127,7 @@ final class TerminalSession {
         guard active, let old = binding else { return }
         let disconnect = state != .suspended
         guard khor_mobile_begin_reconnect_for(handle, old.authority) == KHOR_MOBILE_OK else { detach(); return }
+        if disconnect { noteInputLossBeforeDisconnect(old) }
         let fresh = TerminalBinding(authority: old.authority)
         preserveInputCorrection(from: old, to: fresh)
         binding = fresh
@@ -129,9 +137,26 @@ final class TerminalSession {
         if binding == fresh { transport.revalidate(fresh) }
     }
 
+    /// Only this Session's synchronous owned transition may carry a loss notice
+    /// while inactive. It grants no access, and is never used by attach/revoke.
+    private func noteInputLossBeforeDisconnect(_ current: TerminalBinding) {
+        guard binding == current, transport.hasUnsentInput(for: current), inputCorrection == nil else { return }
+        inputCorrection = InputCorrection(binding: current, epoch: UUID())
+    }
+
     private func preserveInputCorrection(from old: TerminalBinding, to fresh: TerminalBinding) {
         if let correction = inputCorrection, correction.binding == old {
             inputCorrection = InputCorrection(binding: fresh, epoch: correction.epoch)
+        }
+    }
+
+    /// The transport has discarded edits which never left its local queue.
+    /// This is independent of the in-flight batch's remote receipt. Keep the
+    /// existing correction epoch until the user checks the resulting command.
+    func noteDiscardedInput(for current: TerminalBinding) {
+        guard active, binding == current, case .ready = state else { return }
+        if inputCorrection == nil {
+            inputCorrection = InputCorrection(binding: current, epoch: UUID())
         }
     }
 
@@ -249,6 +274,9 @@ final class TerminalSession {
 
     func resize(columns: UInt32, lines: UInt32, for current: TerminalBinding) throws {
         try ensureReady(current)
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.localViewportChange(current)
+#endif
         try requireSuccess(khor_mobile_resize(handle, current.authority, columns, lines))
         if state == .ready(.control) {
             do {
@@ -263,6 +291,9 @@ final class TerminalSession {
 
     func scroll(lines: Int32?, for current: TerminalBinding) throws {
         try ensureReady(current)
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.localViewportChange(current)
+#endif
         if let lines {
             try requireSuccess(khor_mobile_scroll(handle, current.authority, lines))
         } else {

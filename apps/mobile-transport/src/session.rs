@@ -9,7 +9,27 @@ use khor_protocol::{InputReceipt, Output, digest};
 use khor_workbench::durable::SessionBinding;
 use khor_workbench::routing::{Selection, Target};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn input_deadline(deadline: Instant) -> Result<()> {
+    if tokio::time::Instant::now() >= deadline.into() {
+        return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into());
+    }
+    Ok(())
+}
+
+async fn original_input<T>(
+    deadline: Instant,
+    operation: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    input_deadline(deadline)?;
+    let value = tokio::time::timeout_at(deadline.into(), operation).await??;
+    input_deadline(deadline)?;
+    Ok(value)
+}
 
 /// Device identities and resource generations are intent. Both endpoints
 /// independently check pairing and the executor checks the live grant.
@@ -38,13 +58,49 @@ pub struct FileSelection {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    Read { cursor: u64 },
-    Input { bytes: Vec<u8> },
-    Receipt { request: u64 },
-    File { offset: u64 },
+    Read {
+        cursor: u64,
+        #[serde(default)]
+        within_ms: Option<u64>,
+    },
+    Input {
+        bytes: Vec<u8>,
+        #[serde(default)]
+        within_ms: Option<u64>,
+    },
+    Receipt {
+        request: u64,
+        #[serde(default)]
+        within_ms: Option<u64>,
+    },
+    File {
+        offset: u64,
+    },
     Suspend,
-    Reconnect { bind: String, hint: String },
+    Reconnect {
+        bind: String,
+        hint: String,
+    },
     Detach,
+}
+
+impl Command {
+    // A local caller may shorten its existing operation budget. This is not a
+    // remote capability or a new timeout window after Task verification.
+    // As with other optional local ABI fields, null means absent. Input still
+    // has its original five-second cap; Swift omits nil fields entirely.
+    fn budget(&self) -> Result<Option<Duration>> {
+        let (supplied, fallback) = match self {
+            Self::Input { within_ms, .. } => (*within_ms, Some(Duration::from_secs(5))),
+            Self::Read { within_ms, .. } | Self::Receipt { within_ms, .. } => (*within_ms, None),
+            _ => return Ok(None),
+        };
+        match supplied {
+            Some(ms @ 1..=5000) => Ok(Some(Duration::from_millis(ms))),
+            Some(_) => Err("invalid remaining operation budget".into()),
+            None => Ok(fallback),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -77,6 +133,20 @@ struct InputFence {
 }
 
 impl InputFence {
+    fn checkpoint(&self) -> (Option<u64>, bool) {
+        (
+            self.last.as_ref().map(|(request, _)| *request),
+            self.pending,
+        )
+    }
+
+    fn restore_unconfirmed(&mut self, before: (Option<u64>, bool)) {
+        // Input admission is irreversible. A new number begun while the
+        // operation was running must remain unresolved even if its reply was
+        // decoded just before the final deadline check rejected it.
+        self.pending = before.1 || self.last.as_ref().map(|(request, _)| *request) != before.0;
+    }
+
     fn begin(&mut self, request: u64, bytes: &[u8]) -> Result<()> {
         if self.pending
             || request == 0
@@ -107,11 +177,28 @@ impl InputFence {
         {
             return Err("receipt does not match the original input".into());
         }
-        if receipt.state == "delivered" {
-            self.pending = false;
-        }
-        Ok(!self.pending)
+        let delivered = receipt.state == "delivered";
+        self.pending = !delivered;
+        Ok(delivered)
     }
+}
+
+fn finish_bounded<T>(
+    fence: &mut InputFence,
+    before: (Option<u64>, bool),
+    deadline: Instant,
+    result: Result<T>,
+) -> Result<T> {
+    if let Err(error) = input_deadline(deadline) {
+        fence.restore_unconfirmed(before);
+        // An already observed authority refusal remains authoritative even
+        // when scheduling delivered it after the local acceptance boundary.
+        return match result {
+            Ok(_) => Err(error),
+            Err(error) => Err(error),
+        };
+    }
+    result
 }
 
 struct Live {
@@ -317,6 +404,22 @@ impl MobilePeer {
     }
 
     async fn perform(&mut self, command: Command) -> Result<Response> {
+        if let Some(budget) = command.budget()? {
+            let deadline = Instant::now() + budget;
+            let before = self.fence.checkpoint();
+            let result =
+                original_input(deadline, self.perform_within(command, Some(deadline))).await;
+            finish_bounded(&mut self.fence, before, deadline, result)
+        } else {
+            self.perform_within(command, None).await
+        }
+    }
+
+    async fn perform_within(
+        &mut self,
+        command: Command,
+        deadline: Option<Instant>,
+    ) -> Result<Response> {
         let Link::Ready(link) = &mut self.link else {
             return refused();
         };
@@ -333,9 +436,12 @@ impl MobilePeer {
             return Err("terminal renewal rejected".into());
         }
         match command {
-            Command::Read { cursor } => {
+            Command::Read { cursor, .. } => {
                 let reply = link.terminal.act(Action::Read { cursor }).await?;
                 reply.check_authority()?;
+                if let Some(deadline) = deadline {
+                    input_deadline(deadline)?;
+                }
                 if !reply.ok {
                     return Err("read temporarily unavailable".into());
                 }
@@ -345,19 +451,26 @@ impl MobilePeer {
                 }
                 Ok(Response::Output { value })
             }
-            Command::Input { bytes } => {
+            Command::Input { bytes, .. } => {
                 if !self.write || self.fence.pending || !(1..=1024).contains(&bytes.len()) {
                     return refused();
                 }
+                let deadline = deadline.ok_or("missing original input deadline")?;
+                input_deadline(deadline)?;
                 let fence = &mut self.fence;
                 let reply = link
                     .terminal
-                    .input_next(bytes, |request, data| fence.begin(request, data))
+                    .input_next_within(bytes, deadline, async move |request, data| {
+                        fence.begin(request, data)
+                    })
                     .await?;
+                reply.check_authority()?;
+                // Never clear the original pending fence using a late reply.
+                input_deadline(deadline)?;
                 let request = self.pending().ok_or("missing input fence")?;
                 self.record(request, reply)
             }
-            Command::Receipt { request } => {
+            Command::Receipt { request, .. } => {
                 if self.fence.original(request).is_err() {
                     return refused();
                 }
@@ -367,6 +480,10 @@ impl MobilePeer {
                         request: request.to_string(),
                     })
                     .await?;
+                reply.check_authority()?;
+                if let Some(deadline) = deadline {
+                    input_deadline(deadline)?;
+                }
                 self.record(request, reply)
             }
             Command::File { offset } => {
@@ -494,6 +611,267 @@ impl Drop for MobilePeer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_unknown_receipt_cannot_reuse_an_earlier_delivered_pending_bit() {
+        let mut fence = InputFence::default();
+        fence.begin(17, b"one").unwrap();
+        let receipt = |state: &str| InputReceipt {
+            generation: "generation".into(),
+            digest: digest(b"one"),
+            state: state.into(),
+        };
+        assert!(
+            fence
+                .record(17, "generation", receipt("delivered"))
+                .unwrap()
+        );
+        assert!(!fence.pending);
+        assert!(!fence.record(17, "generation", receipt("unknown")).unwrap());
+        assert!(fence.pending);
+        assert!(fence.original(17).is_ok());
+        assert!(fence.begin(18, b"two").is_err());
+        assert!(
+            fence
+                .record(17, "generation", receipt("delivered"))
+                .unwrap()
+        );
+        assert!(fence.begin(18, b"two").is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_acceptance_preserves_explicit_authority_errors() {
+        for kind in 0..3 {
+            let mut fence = InputFence::default();
+            fence.begin(17, b"one").unwrap();
+            let before = fence.checkpoint();
+            let deadline = (tokio::time::Instant::now() + Duration::from_millis(37)).into_std();
+            tokio::time::advance(Duration::from_millis(38)).await;
+            let error: Box<dyn std::error::Error + Send + Sync> = match kind {
+                0 => Box::new(tasks::StaleTask),
+                1 => Box::new(khor_host::peer::terminal::AuthorityLost),
+                _ => Box::new(Refused),
+            };
+            let error = finish_bounded::<()>(&mut fence, before, deadline, Err(error)).unwrap_err();
+            assert!(match kind {
+                0 => error.is::<tasks::StaleTask>(),
+                1 => error.is::<khor_host::peer::terminal::AuthorityLost>(),
+                _ => error.is::<Refused>(),
+            });
+            assert!(fence.pending);
+            assert!(fence.original(17).is_ok());
+            assert!(fence.begin(18, b"two").is_err());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn final_deadline_rejection_restores_original_pending_after_record() {
+        for admitted_before in [false, true] {
+            let mut fence = InputFence::default();
+            if admitted_before {
+                fence.begin(17, b"one").unwrap();
+            }
+            let before = fence.checkpoint();
+            let deadline = (tokio::time::Instant::now() + Duration::from_millis(37)).into_std();
+            let result = original_input(deadline, async {
+                if !admitted_before {
+                    fence.begin(17, b"one")?;
+                }
+                assert!(fence.record(
+                    17,
+                    "generation",
+                    InputReceipt {
+                        generation: "generation".into(),
+                        digest: digest(b"one"),
+                        state: "delivered".into(),
+                    }
+                )?);
+                assert!(!fence.pending);
+                // Deterministically suspend between record and the final
+                // acceptance check, rather than relying on thread scheduling.
+                tokio::time::advance(Duration::from_millis(38)).await;
+                Result::<()>::Ok(())
+            })
+            .await;
+            let result = finish_bounded(&mut fence, before, deadline, result);
+            assert!(result.is_err());
+            assert!(fence.pending);
+            assert!(fence.original(17).is_ok());
+            assert!(fence.begin(18, b"two").is_err());
+            assert!(
+                fence
+                    .record(
+                        17,
+                        "generation",
+                        InputReceipt {
+                            generation: "generation".into(),
+                            digest: digest(b"one"),
+                            state: "delivered".into(),
+                        }
+                    )
+                    .unwrap()
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bounded_acceptance_keeps_timely_confirmation_and_does_not_invent_admission() {
+        let deadline = (tokio::time::Instant::now() + Duration::from_millis(37)).into_std();
+        let mut fence = InputFence::default();
+        let before = fence.checkpoint();
+        fence.begin(17, b"one").unwrap();
+        fence
+            .record(
+                17,
+                "generation",
+                InputReceipt {
+                    generation: "generation".into(),
+                    digest: digest(b"one"),
+                    state: "delivered".into(),
+                },
+            )
+            .unwrap();
+        assert!(finish_bounded(&mut fence, before, deadline, Ok(true)).unwrap());
+        assert!(!fence.pending);
+
+        let mut unsent = InputFence::default();
+        let before = unsent.checkpoint();
+        tokio::time::advance(Duration::from_millis(38)).await;
+        assert!(finish_bounded(&mut unsent, before, deadline, Ok(())).is_err());
+        assert!(!unsent.pending);
+        assert!(unsent.last.is_none());
+    }
+
+    #[test]
+    fn local_remaining_budget_is_optional_and_can_only_shorten() {
+        for (json, expected) in [
+            (r#"{"op":"input","bytes":[65]}"#, Some(5000)),
+            (r#"{"op":"read","cursor":0}"#, None),
+            (r#"{"op":"receipt","request":17}"#, None),
+            (
+                r#"{"op":"input","bytes":[65],"within_ms":null}"#,
+                Some(5000),
+            ),
+            (r#"{"op":"receipt","request":17,"within_ms":null}"#, None),
+            (r#"{"op":"input","bytes":[65],"within_ms":37}"#, Some(37)),
+            (r#"{"op":"read","cursor":0,"within_ms":37}"#, Some(37)),
+            (r#"{"op":"receipt","request":17,"within_ms":37}"#, Some(37)),
+        ] {
+            let command: Command = serde_json::from_str(json).unwrap();
+            assert_eq!(
+                command.budget().unwrap(),
+                expected.map(Duration::from_millis)
+            );
+        }
+        for op in ["input", "read", "receipt"] {
+            for ms in [0, 5001, u64::MAX] {
+                let fields = match op {
+                    "input" => r#""bytes":[65]"#,
+                    "read" => r#""cursor":0"#,
+                    _ => r#""request":17"#,
+                };
+                let command: Command =
+                    serde_json::from_str(&format!(r#"{{"op":"{op}",{fields},"within_ms":{ms}}}"#))
+                        .unwrap();
+                assert!(command.budget().is_err());
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shortened_receipt_budget_includes_task_check_and_preserves_original_fence() {
+        let mut fence = InputFence::default();
+        fence.begin(17, b"one").unwrap();
+        let began = tokio::time::Instant::now();
+        let deadline = (began + Duration::from_millis(37)).into_std();
+        let result = original_input(deadline, async {
+            tokio::time::sleep(Duration::from_millis(30)).await; // Task verification.
+            tokio::time::sleep(Duration::from_millis(8)).await; // Original receipt exchange.
+            input_deadline(deadline)?;
+            fence.record(
+                17,
+                "generation",
+                InputReceipt {
+                    generation: "generation".into(),
+                    digest: digest(b"one"),
+                    state: "delivered".into(),
+                },
+            )
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(began.elapsed(), Duration::from_millis(37));
+        assert!(fence.pending);
+        assert!(fence.original(17).is_ok());
+        assert!(fence.begin(18, b"two").is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn task_validation_cannot_create_a_second_input_window() {
+        let mut inputs = 0;
+        let deadline = (tokio::time::Instant::now() + Duration::from_secs(5)).into_std();
+        let result = original_input(deadline, async {
+            tokio::time::sleep(Duration::from_millis(5100)).await; // Task verification.
+            inputs += 1;
+            Result::<()>::Ok(())
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(inputs, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn admitted_input_keeps_only_original_receipt_after_shared_budget_expires() {
+        let mut fence = InputFence::default();
+        let began = tokio::time::Instant::now();
+        let deadline = (began + Duration::from_secs(5)).into_std();
+        let result = original_input(deadline, async {
+            tokio::time::sleep(Duration::from_millis(4800)).await; // Task verification.
+            fence.begin(17, b"one")?;
+            tokio::time::sleep(Duration::from_secs(5)).await; // Original Input remains unknown.
+            Result::<()>::Ok(())
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(began.elapsed(), Duration::from_secs(5));
+        assert!(fence.original(17).is_ok());
+        assert!(fence.original(18).is_err());
+        assert!(fence.begin(18, b"two").is_err());
+        assert!(
+            fence
+                .record(
+                    17,
+                    "generation",
+                    InputReceipt {
+                        generation: "generation".into(),
+                        digest: digest(b"one"),
+                        state: "delivered".into(),
+                    }
+                )
+                .unwrap()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fast_original_reply_uses_only_remaining_budget_and_late_reply_is_not_recorded() {
+        let began = tokio::time::Instant::now();
+        let deadline = (began + Duration::from_secs(5)).into_std();
+        let answer = original_input(deadline, async {
+            tokio::time::sleep(Duration::from_millis(4800)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Result::<u8>::Ok(7)
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer, 7);
+        assert_eq!(began.elapsed(), Duration::from_millis(4900));
+        let mut fence = InputFence::default();
+        fence.begin(17, b"one").unwrap();
+        tokio::time::advance(Duration::from_millis(101)).await;
+        assert!(input_deadline(deadline).is_err());
+        assert!(fence.original(17).is_ok());
+        assert!(fence.begin(18, b"two").is_err());
+    }
 
     #[test]
     fn uncertain_input_only_allows_original_receipt_even_after_lost_callback() {

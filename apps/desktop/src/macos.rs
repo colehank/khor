@@ -123,6 +123,10 @@ struct Desktop {
     #[cfg(feature = "qa")]
     command_serial: u64,
     #[cfg(feature = "qa")]
+    receipt_prepared: bool,
+    #[cfg(feature = "qa")]
+    receipt_command: Option<(u64, bool)>,
+    #[cfg(feature = "qa")]
     report: Option<crate::qa::Report>,
     #[cfg(feature = "qa")]
     image: Option<crate::qa::Image>,
@@ -265,6 +269,10 @@ impl Desktop {
             #[cfg(feature = "qa")]
             command_serial: 0,
             #[cfg(feature = "qa")]
+            receipt_prepared: false,
+            #[cfg(feature = "qa")]
+            receipt_command: None,
+            #[cfg(feature = "qa")]
             report: options.report,
             #[cfg(feature = "qa")]
             image: options.image,
@@ -321,11 +329,31 @@ impl Desktop {
                                         this.refresh_sessions(window, cx);
                                         this.command_serial = serial;
                                         cx.notify();
+                                    } else if command
+                                        .get("prepare_receipt")
+                                        .and_then(|v| v.as_bool())
+                                        == Some(true)
+                                    {
+                                        this.command_serial = serial;
+                                        #[cfg(feature = "task-results")]
+                                        let enabled = this.results.is_some();
+                                        #[cfg(not(feature = "task-results"))]
+                                        let enabled = false;
+                                        crate::qa::prepare_receipt_once(
+                                            &mut this.receipt_prepared,
+                                            enabled,
+                                            || window.activate_window(),
+                                        );
+                                        cx.notify();
                                     } else if command.get("receipt").is_some() {
                                         // Consume once even if focus or the expected version was lost.
                                         this.command_serial = serial;
                                         #[cfg(feature = "task-results")]
-                                        this.receipt_qa(&command["receipt"], window, cx);
+                                        let passed =
+                                            this.receipt_qa(&command["receipt"], window, cx);
+                                        #[cfg(not(feature = "task-results"))]
+                                        let passed = false;
+                                        this.receipt_command = Some((serial, passed));
                                         cx.notify();
                                     } else if command.get("browser_action").is_some() {
                                         #[cfg(feature = "browser")]
@@ -849,6 +877,11 @@ impl Desktop {
         let session_status = self.session_attention().map(|attention| attention.short());
         #[cfg(feature = "editor")]
         let workspace_snapshot = self.workspace_qa_snapshot();
+        #[cfg(feature = "task-results")]
+        let enabled = self.results.is_some();
+        #[cfg(not(feature = "task-results"))]
+        let enabled = false;
+        let receipt_readiness = serde_json::json!({"results_enabled":enabled,"active":window.is_window_active(),"visible":window.is_visible(),"ready":crate::qa::receipt_ready(enabled,window.is_window_active(),window.is_visible())});
         if let Some(report) = self.report.as_mut() {
             let viewport = window.viewport_size();
             let active = self
@@ -860,7 +893,7 @@ impl Desktop {
                 TaskState::Finished(artifact) => Some(artifact.content.clone()),
                 _ => None,
             });
-            let snapshot = serde_json::json!({"terminal_engine":if cfg!(feature = "ghostty-vt") { "libghostty-vt" } else { "alacritty" },"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"creation":self.launch_open.and_then(|kind|self.launchers.get(&kind)).map(|view|view.read(cx).snapshot()),"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
+            let snapshot = serde_json::json!({"terminal_engine":if cfg!(feature = "ghostty-vt") { "libghostty-vt" } else { "alacritty" },"pid":std::process::id(),"window_title":window.window_title(),"width":f32::from(viewport.width),"height":f32::from(viewport.height),"appearance":format!("{:?}",window.appearance()),"connection":format!("{:?}",self.state.connection),"node_pid":self.state.last_node.as_ref().map(|node|node.pid),"active_task":self.state.active_task,"task_count":self.state.tasks.len(),"result":result,"glyph_pixels":self.glyph_pixels,"image_ready":self.glyph_pixels.is_some(),"scroll_y":f32::from(self.list_scroll.offset().y),"scroll_max_y":f32::from(self.list_scroll.max_offset().y),"bottom_task_index":self.list_scroll.bottom_item(),"session_count":self.order.len(),"discovery_passes":self.discovery_passes,"discovering":self.discovering,"session_status":session_status,"command_serial":self.command_serial,"receipt_readiness":receipt_readiness,"receipt_command":self.receipt_command.map(|(serial,guard_passed)|serde_json::json!({"serial":serial,"guard_passed":guard_passed})),"creation":self.launch_open.and_then(|kind|self.launchers.get(&kind)).map(|view|view.read(cx).snapshot()),"view_count":self.views.len(),"cached_sessions":self.views.iter().map(|(key,view)|{let status=view.read(cx).snapshot(window,cx);serde_json::json!({"session":key.id,"generation":key.generation,"retired":status["retired"],"input_bytes":status["input_bytes"],"output_bytes":status["output_bytes"]})}).collect::<Vec<_>>(),"active_session":self.active_session.as_ref().and_then(|key|self.views.get(key)).map(|view|view.read(cx).snapshot(window,cx))});
             #[cfg(feature = "browser")]
             let snapshot = {
                 let mut snapshot = snapshot;

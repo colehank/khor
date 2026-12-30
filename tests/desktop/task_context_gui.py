@@ -190,24 +190,59 @@ class Window:
                 log.write(json.dumps({'elapsed_ms': round((time.monotonic() - self.start) * 1000), 'receipt': state}) + '\n')
         return value
 
-    def wait(self, predicate, seconds=20):
-        end = time.monotonic() + seconds
+    def wait(self, predicate, seconds=20, before=None):
+        end = time.monotonic() + seconds if before is None else before
         while time.monotonic() < end:
             value = self.read()
+            if time.monotonic() >= end:
+                break
             if predicate(value):
                 return value
-            time.sleep(.05)
+            time.sleep(min(.05, max(0, end - time.monotonic())))
         raise TimeoutError('owned task GUI state did not converge')
 
-    def state(self, predicate):
-        return self.wait(lambda value: isinstance(value.get('receipt'), dict) and predicate(value['receipt']))
+    @staticmethod
+    def receipt_ready(value):
+        ready = value.get('receipt_readiness')
+        return isinstance(ready, dict) and all(ready.get(key) is True for key in
+            ('results_enabled', 'active', 'visible', 'ready'))
 
-    def send(self, **fields):
+    def state(self, predicate, before=None):
+        def observed(value):
+            if getattr(self, '_receipt_started', False) and not self.receipt_ready(value):
+                raise RuntimeError('owned task GUI focus or readiness lost')
+            return isinstance(value.get('receipt'), dict) and predicate(value['receipt'])
+        return self.wait(observed, before=before)
+
+    def _write(self, fields, before):
+        if time.monotonic() >= before:
+            raise TimeoutError('owned task GUI command deadline')
         self.serial += 1
         temp = self.commands.with_suffix('.new')
         temp.write_text(json.dumps(dict(serial=self.serial, **fields))); temp.chmod(0o600)
         temp.replace(self.commands)
-        self.wait(lambda value: value.get('command_serial') == self.serial)
+        return self.wait(lambda value: value.get('command_serial') == self.serial, before=before)
+
+    def send(self, before=None, **fields):
+        end = time.monotonic() + 20 if before is None else before
+        if 'receipt' in fields:
+            value = self.wait(lambda value: isinstance(value.get('receipt_readiness'), dict), before=end)
+            ready = value['receipt_readiness']
+            if ready.get('results_enabled') is not True:
+                raise RuntimeError('owned task GUI results unavailable')
+            if not self.receipt_ready(value):
+                if getattr(self, '_receipt_started', False) or getattr(self, '_receipt_prepared', False):
+                    raise RuntimeError('owned task GUI focus lost')
+                self._receipt_prepared = True
+                self._write(dict(prepare_receipt=True), end)
+                self.wait(self.receipt_ready, before=end)
+            self._receipt_started = True
+        value = self._write(fields, end)
+        if 'receipt' in fields:
+            ack = value.get('receipt_command')
+            if not isinstance(ack, dict) or ack.get('serial') != self.serial or ack.get('guard_passed') is not True:
+                raise RuntimeError('owned task GUI command guard rejected')
+        return value
 
     def capture(self, name):
         image = self.root / (name + '.png')
@@ -262,9 +297,10 @@ def client(args):
     window = Window.__new__(Window)
     try:
         window.__init__(args, identity, ready['node'], ready['hint'])
-        window.send(receipt={'action': 'lookup', 'locator': json.dumps(ready['task'])})
+        lookup_deadline = time.monotonic() + 20
+        window.send(before=lookup_deadline, receipt={'action': 'lookup', 'locator': json.dumps(ready['task'])})
         window.state(lambda s: s['supports_context'] and s['has_current'] and s['sessions'] == 1
-                     and not s['phase'] and not s['plan'] and not s['can_request_input'])
+                     and not s['phase'] and not s['plan'] and not s['can_request_input'], before=lookup_deadline)
         window.send(receipt={'action': 'observe'})
         window.state(lambda s: s['terminal_ready'] and s['terminal_fixture_visible'] and not s['terminal_controller'])
         window.send(receipt={'action': 'terminal_control'})

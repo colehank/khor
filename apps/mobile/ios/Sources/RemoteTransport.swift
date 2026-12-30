@@ -97,21 +97,40 @@ enum DeviceQA {
         flush()
     }
     struct Document: Encodable, Sendable {
-        let schema = 1
+        let schema = 2
+        let input_timing: DeviceInputTiming.Snapshot
         let actual_route = "unavailable"
         let first_network_packet_ms: UInt64? = nil
         let events: [Row]
-        enum CodingKeys: String, CodingKey { case schema, actual_route, first_network_packet_ms, events }
+        enum CodingKeys: String, CodingKey { case schema, input_timing, actual_route, first_network_packet_ms, events }
         func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(schema, forKey: .schema)
+            try box.encode(input_timing, forKey: .input_timing)
             try box.encode(actual_route, forKey: .actual_route)
             try box.encodeNil(forKey: .first_network_packet_ms)
             try box.encode(events, forKey: .events)
         }
     }
     private static let origin = DispatchTime.now().uptimeNanoseconds
+    static func timestamp() -> UInt64 {
+        let now = DispatchTime.now().uptimeNanoseconds
+        return (now >= origin ? now - origin : 0) / 1_000
+    }
+    static let inputTiming = DeviceInputTiming(clock: { timestamp() })
     private static var rows: [Row] = []
+    private static var timingFlush: Task<Void, Never>?
+    // At most one delayed flush, reusing the existing single writer. Stages do
+    // no I/O; frame completion cannot be stranded by five-second Read sampling.
+    static func inputTimingChanged() {
+        dirty = true
+        guard timingFlush == nil else { return }
+        timingFlush = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            timingFlush = nil
+            flush()
+        }
+    }
     private static var writing = false
     private static var dirty = false
     static func record(_ event: Event) {
@@ -124,7 +143,7 @@ enum DeviceQA {
         guard !writing, dirty else { return }
         writing = true
         dirty = false
-        let snapshot = Document(events: rows)
+        let snapshot = Document(input_timing: inputTiming.snapshot(), events: rows)
         Task.detached(priority: .utility) {
             if let bytes = try? JSONEncoder().encode(snapshot), bytes.count < 65536 {
                 let root = URL.applicationSupportDirectory
@@ -137,6 +156,7 @@ enum DeviceQA {
     }
 #if KHOR_REMOTE_TEST && targetEnvironment(simulator)
     static func checkSchemaAndRotation() throws {
+        try DeviceInputTiming.checkBoundaries()
         var sampler = ReadSampler()
         guard sampler.accept(.read, path: "ip", first: true, now: 0) == 0,
               sampler.accept(.read, path: "ip", first: false, now: 4999) == nil,
@@ -167,12 +187,12 @@ enum DeviceQA {
             Row(event: .response, elapsed_ms: UInt64.max, operation: .reconnect,
                 selected_path_after_response: "unknown", successful_response_ms: UInt64.max, first_read: index == 255)
         }
-        guard try JSONEncoder().encode(Document(events: responseRows)).count < 65536 else { throw TerminalError.invalidFrame }
+        guard try JSONEncoder().encode(Document(input_timing: inputTiming.snapshot(), events: responseRows)).count < 65536 else { throw TerminalError.invalidFrame }
         let known = Data("{\"selected_path_after_response\":\"ip\",\"successful_response_ms\":12}".utf8)
         guard try JSONDecoder().decode(Evidence.self, from: known).selected_path_after_response == .ip else { throw TerminalError.invalidFrame }
         let forbidden = Data("{\"selected_path_after_response\":\"address\",\"successful_response_ms\":12}".utf8)
         if let _ = try? JSONDecoder().decode(Evidence.self, from: forbidden) { throw TerminalError.invalidFrame }
-        let data = try JSONEncoder().encode(Document(events: sample))
+        let data = try JSONEncoder().encode(Document(input_timing: inputTiming.snapshot(), events: sample))
         let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard decoded?["actual_route"] as? String == "unavailable",
               decoded?["first_network_packet_ms"] is NSNull,
@@ -209,7 +229,12 @@ final class RemoteTransport: TerminalTransport {
     private var pause: Task<Void, Never>?
     private var route: UInt64 = 0
     private var cursor: UInt64 = 0
-    private struct QueuedInput { let bytes: Data; let joinsPrevious: Bool }
+    private struct QueuedInput {
+        let bytes: Data; let joinsPrevious: Bool
+#if KHOR_DEVICE_QA
+        var timing: DeviceInputTiming.Commit? = nil
+#endif
+    }
     private var input: [QueuedInput] = []
     private var mergeTail = false
     private var writesSinceRead = 0
@@ -219,6 +244,12 @@ final class RemoteTransport: TerminalTransport {
     private var lastPath: NWPath?
     private var retryRequested = false
     private var unresolved = false
+    private struct InputBatch {
+        let id = UUID()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    }
+    private var batch: InputBatch?
+    private var batchTimer: Task<Void, Never>?
     private var retryCount = 0
     private var desiredWrite = false
     private var opening = UUID()
@@ -256,9 +287,21 @@ final class RemoteTransport: TerminalTransport {
     }
 
     func stop() {
+#if KHOR_DEVICE_QA
+        if let current = session?.binding {
+            DeviceQA.inputTiming.interrupt(current)
+            DeviceQA.inputTimingChanged()
+        }
+#endif
         monitor?.cancel()
         task?.cancel()
         pause?.cancel()
+        batchTimer?.cancel()
+        batchTimer = nil
+        batch = nil
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.discardedCommits(input.compactMap(\.timing).count)
+#endif
         input.removeAll()
         mergeTail = false
         writesSinceRead = 0
@@ -324,7 +367,13 @@ final class RemoteTransport: TerminalTransport {
             guard input.count < 32 else { throw TerminalError.inputQueueFull }
             guard data.count <= 1024 else { throw TerminalError.disconnected }
             let compatible = Self.mergeable(data)
-            input.append(QueuedInput(bytes: data, joinsPrevious: compatible && mergeTail))
+#if KHOR_DEVICE_QA
+            var queued = QueuedInput(bytes: data, joinsPrevious: compatible && mergeTail)
+            queued.timing = DeviceQA.inputTiming.admitted()
+#else
+            let queued = QueuedInput(bytes: data, joinsPrevious: compatible && mergeTail)
+#endif
+            input.append(queued)
             mergeTail = compatible
             pause?.cancel()
         case .resize, .response:
@@ -334,7 +383,18 @@ final class RemoteTransport: TerminalTransport {
         }
     }
 
+    func hasUnsentInput(for binding: TerminalBinding) -> Bool {
+        session?.binding == binding && !input.isEmpty
+    }
+
     func disconnect(_ binding: TerminalBinding) {
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.interrupt(binding)
+        DeviceQA.inputTimingChanged()
+#endif
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.discardedCommits(input.compactMap(\.timing).count)
+#endif
         input.removeAll()
         mergeTail = false
         writesSinceRead = 0
@@ -428,42 +488,106 @@ final class RemoteTransport: TerminalTransport {
         return nil
     }
 
-    private func verify(_ session: TerminalSession, _ current: TerminalBinding) async throws {
+    private func unknown(_ session: TerminalSession, _ current: TerminalBinding, batch id: UUID) {
+        guard batch?.id == id, session.binding == current else { return }
+        // The original in-flight batch remains unknown. These later edits,
+        // however, are definitely unsent and must not disappear behind a
+        // successful explicit check followed by a fresh Return.
+        if !input.isEmpty { session.noteDiscardedInput(for: current) }
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.discardedCommits(input.compactMap(\.timing).count)
+#endif
+        input.removeAll()
+        mergeTail = false
+        writesSinceRead = 0
+        // Expiry is not evidence that the original Input failed. Keep its
+        // number and the real terminal; do not cover an authority/route error.
+        guard case .ready = session.state else { return }
+        if session.state == .ready(.control) {
+            do { try session.setAccess(.observe, for: current) }
+            catch { return }
+        }
+        guard status == .ready || status == .verifying || status == .unknown else { return }
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.unknown(id)
+        if status != .unknown { DeviceQA.record(.receiptUnknown) }
+#endif
+        status = .unknown
+    }
+
+    private func beginBatch(_ session: TerminalSession, _ current: TerminalBinding) -> InputBatch {
+        let fresh = InputBatch()
+        batch = fresh
+        batchTimer?.cancel()
+        batchTimer = Task { [weak self] in
+            try? await Task.sleep(until: fresh.deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.unknown(session, current, batch: fresh.id)
+        }
+        return fresh
+    }
+
+    private func confirm(_ session: TerminalSession, _ current: TerminalBinding, batch id: UUID,
+                         before deadline: ContinuousClock.Instant) throws {
+        guard batch?.id == id, session.binding == current, !Task.isCancelled,
+              session.active, !mustSuspend else { return }
+        guard ContinuousClock.now < deadline else {
+            unknown(session, current, batch: id)
+            return
+        }
+        if desiredWrite, session.state != .ready(.control) {
+            try session.setAccess(.control, for: current)
+        }
+        guard batch?.id == id, session.binding == current, session.active, !mustSuspend else { return }
+        guard ContinuousClock.now < deadline else {
+            unknown(session, current, batch: id)
+            return
+        }
+        unresolved = false
+        batchTimer?.cancel()
+        batchTimer = nil
+        batch = nil
+#if KHOR_DEVICE_QA
+        DeviceQA.inputTiming.confirmed(id)
+        DeviceQA.record(.receiptConfirmed)
+#endif
+        status = .ready
+    }
+
+    private func verify(_ session: TerminalSession, _ current: TerminalBinding, explicit: Bool = false) async throws {
+        guard let original = batch else { return }
+        // A user's explicit check is still a fresh lookup of the same number.
+        // It neither reopens the expired automatic window nor replays keys.
+        let deadline = explicit ? ContinuousClock.now.advanced(by: .seconds(5)) : original.deadline
+        guard ContinuousClock.now < deadline else {
+            unknown(session, current, batch: original.id)
+            return
+        }
 #if KHOR_DEVICE_QA
         DeviceQA.record(.receiptChecking)
 #endif
         status = .verifying
         retryRequested = false
         for delay in [0, 80, 160, 320, 640] {
+            guard ContinuousClock.now.advanced(by: .milliseconds(delay)) < deadline else { break }
             if delay != 0 { await idle(delay) }
-            guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
+            guard batch?.id == original.id, session.binding == current, !Task.isCancelled,
+                  session.active, !mustSuspend else { return }
+            guard ContinuousClock.now < deadline else { break }
             do {
-                let confirmed = try await client.checkReceipt()
-                guard session.binding == current, !Task.isCancelled, session.active, !mustSuspend else { return }
+                let confirmed = try await client.checkReceipt(batch: original.id, before: deadline)
+                guard batch?.id == original.id, session.binding == current, !Task.isCancelled,
+                      session.active, !mustSuspend else { return }
+                guard ContinuousClock.now < deadline else { break }
                 if confirmed {
-#if KHOR_DEVICE_QA
-        DeviceQA.record(.receiptConfirmed)
-#endif
-                    unresolved = false
-                    if desiredWrite, session.state != .ready(.control) {
-                        try session.setAccess(.control, for: current)
-                    }
-                    status = .ready
+                    try confirm(session, current, batch: original.id, before: deadline)
                     return
                 }
             } catch TerminalError.rejected(let code) where code == KHOR_TRANSPORT_UNCONFIRMED {
                 continue
             }
         }
-        guard session.binding == current else { return }
-        input.removeAll()
-        mergeTail = false
-        writesSinceRead = 0
-        if session.state == .ready(.control) { try session.setAccess(.observe, for: current) }
-#if KHOR_DEVICE_QA
-        DeviceQA.record(.receiptUnknown)
-#endif
-        status = .unknown
+        unknown(session, current, batch: original.id)
     }
 
     // Keep the fast-backend eight-write ceiling, but hand back the lane after
@@ -511,32 +635,51 @@ final class RemoteTransport: TerminalTransport {
                     retryCount = 0
                     readAt = ContinuousClock.now
                     delay = 40
-                    if unresolved { try await verify(session, current) }
+                    if unresolved {
+                        // The reconnect and original binding were authenticated
+                        // above. Retire the old route error before checking the
+                        // original batch; expiry must expose its existing check.
+                        status = .verifying
+                        try await verify(session, current)
+                    }
                     else { status = .ready }
                 case .ready:
                     guard session.active else { continue }
                     if unresolved && retryRequested {
-                        try await verify(session, current)
+                        try await verify(session, current, explicit: true)
                         continue
                     }
                     if !unresolved && !input.isEmpty
                         && !Self.needsRead(after: writesSinceRead, elapsed: readAt.duration(to: ContinuousClock.now)) {
-                        var bytes = input.removeFirst().bytes
+                        let first = input.removeFirst()
+                        var bytes = first.bytes
+#if KHOR_DEVICE_QA
+                        var observations = first.timing.map { [$0] } ?? []
+#endif
                         // Preserve the original 32-event capacity. Coalesce only
                         // after dequeue, never mutate in-flight or unknown bytes.
                         while let next = input.first, next.joinsPrevious,
                               bytes.count + next.bytes.count <= 1024 {
-                            bytes.append(input.removeFirst().bytes)
+                            let dequeued = input.removeFirst()
+                            bytes.append(dequeued.bytes)
+#if KHOR_DEVICE_QA
+                            if let observation = dequeued.timing { observations.append(observation) }
+#endif
                         }
                         if input.isEmpty { mergeTail = false }
                         writesSinceRead += 1
                         unresolved = true
+                        let original = beginBatch(session, current)
+#if KHOR_DEVICE_QA
+                        DeviceQA.inputTiming.dispatch(observations, batch: original.id, binding: current)
+#endif
                         let confirmed: Bool
                         do {
 #if KHOR_DEVICE_QA
                             DeviceQA.record(.inputDispatch)
+                            defer { DeviceQA.inputTiming.returned(original.id) }
 #endif
-                            confirmed = try await client.type(bytes, on: route)
+                            confirmed = try await client.type(bytes, on: route, batch: original.id, before: original.deadline)
                         } catch TerminalError.rejected(let code) where code != KHOR_TRANSPORT_REVOKED
                             && code != KHOR_TRANSPORT_STALE_TASK {
                             guard session.binding == current else { continue }
@@ -544,6 +687,18 @@ final class RemoteTransport: TerminalTransport {
                             // and is handled inside the client. Other rejection
                             // here was before the executor offered a number.
                             unresolved = false
+                            batchTimer?.cancel()
+                            batchTimer = nil
+                            batch = nil
+                            // Queued edits are definitely unsent. REJECTED also
+                            // identifies this current pre-offer edit as unsent;
+                            // unknown/revoked/stale keep their original paths.
+                            if !input.isEmpty || code == KHOR_TRANSPORT_REJECTED {
+                                session.noteDiscardedInput(for: current)
+                            }
+#if KHOR_DEVICE_QA
+                            DeviceQA.inputTiming.discardedCommits(input.compactMap(\.timing).count)
+#endif
                             input.removeAll()
                             mergeTail = false
                             writesSinceRead = 0
@@ -551,16 +706,34 @@ final class RemoteTransport: TerminalTransport {
                             status = .inputRefused
                             continue
                         }
-                        guard session.binding == current else { continue }
-                        unresolved = !confirmed
-                        if unresolved { try await verify(session, current) }
+                        guard batch?.id == original.id, session.binding == current else { continue }
+                        if confirmed { try confirm(session, current, batch: original.id, before: original.deadline) }
+                        else { try await verify(session, current) }
                         delay = 40
                         // Always return through cancellation, suspend, binding
                         // and retry checks. A slow batch yields to Read on the
                         // next turn; fast batches retain the eight-write bound.
                         continue
                     }
-                    let output = try await client.read(cursor, on: route)
+#if KHOR_DEVICE_QA
+                    let readObservation = DeviceQA.inputTiming.readBegan(current)
+#endif
+                    let output: TerminalOutput
+                    if unresolved, let original = batch, ContinuousClock.now < original.deadline {
+                        do { output = try await client.read(cursor, on: route, before: original.deadline) }
+                        catch TerminalError.rejected(let code) where ContinuousClock.now >= original.deadline
+                            && (code == KHOR_TRANSPORT_UNCONFIRMED || code == KHOR_TRANSPORT_UNAVAILABLE) {
+                            unknown(session, current, batch: original.id)
+                            continue
+                        }
+                    } else {
+                        // After expiry output remains readable on its own live
+                        // authority. It cannot confirm or replay the old Input.
+                        output = try await client.read(cursor, on: route)
+                    }
+#if KHOR_DEVICE_QA
+                    let readEnded = DeviceQA.timestamp()
+#endif
                     guard !Task.isCancelled, session.active, !mustSuspend,
                           session.binding == current else { continue }
                     guard case .ready = session.state else { continue }
@@ -571,6 +744,9 @@ final class RemoteTransport: TerminalTransport {
                     else { throw TerminalError.invalidFrame }
                     if !output.bytes.isEmpty {
                         try session.receive(Data(output.bytes), for: current)
+#if KHOR_DEVICE_QA
+                        DeviceQA.inputTiming.fed(readObservation, readEnded: readEnded)
+#endif
                         cursor = output.next
                         delay = 40
                     } else if output.exited {

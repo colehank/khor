@@ -1,6 +1,7 @@
 """Offline schema-1 DeviceQA reducer. No device or transport dependencies."""
 import json
 import sys
+from input_timing import reduce_timing
 
 EVENTS = set('pathChanged inactive foreground opening attached reconnecting recovered inputDispatch receiptChecking receiptConfirmed receiptUnknown fileStarted fileCompleted revoked response'.split())
 OPS = set('read input receipt file reconnect suspend detach'.split())
@@ -16,8 +17,10 @@ def reduce_document(doc):
     def require(ok):
         if not ok:
             raise ValueError('invalid device journal')
-    require(type(doc) is dict and set(doc) == {'schema', 'actual_route', 'first_network_packet_ms', 'events'})
-    require(type(doc['schema']) is int and doc['schema'] == 1)
+    require(type(doc) is dict and type(doc.get('schema')) is int and doc['schema'] in {1, 2})
+    fields = {'schema', 'actual_route', 'first_network_packet_ms', 'events'}
+    require(set(doc) == (fields | {'input_timing'} if doc['schema'] == 2 else fields))
+    timing = reduce_timing(doc['input_timing']) if doc['schema'] == 2 else None
     require(doc['actual_route'] == 'unavailable' and doc['first_network_packet_ms'] is None)
     rows = doc['events']
     require(type(rows) is list and len(rows) <= 256)
@@ -61,11 +64,14 @@ def reduce_document(doc):
                 active['uncertainty'] = 'dispatch_time_unknown_bounded_history'
                 active = None
     require(responses <= 128)
-    return dict(source='device_qa_schema_1_snapshot', history='bounded_may_be_rotated',
+    result = dict(source='device_qa_schema_' + str(doc['schema']) + '_snapshot', history='bounded_may_be_rotated',
                 events=len(rows), responses=responses,
                 boundaries=boundaries,
                 original_input_receipt='not_supplied_by_journal',
                 physical_route='unmeasured', first_packet='unmeasured', energy='unmeasured')
+    if timing is not None:
+        result['input_timing'] = timing
+    return result
 
 
 def unique(pairs):

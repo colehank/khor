@@ -10,9 +10,9 @@ case "${1:-test}" in
   test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_SIM_TEST apps/mobile/ios/Tests/SimulatorTests.swift) ;;
   remote-device-qa-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
-        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift) ;;
+        extra=(-D KHOR_REMOTE_TEST -D KHOR_DEVICE_QA apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift apps/mobile/ios/Tests/InterruptedInputTests.swift) ;;
   remote-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
-        extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift) ;;
+        extra=(-D KHOR_REMOTE_TEST apps/mobile/ios/Tests/RemoteTests.swift apps/mobile/ios/Tests/SlowInputTests.swift apps/mobile/ios/Tests/InterruptedInputTests.swift) ;;
   approval-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
         extra=(-D KHOR_APPROVAL_TEST apps/mobile/ios/Tests/ApprovalTests.swift) ;;
   enroll-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; swift=arm64-apple-ios18.0-simulator
@@ -148,7 +148,11 @@ elif [[ "${1:-test}" == task-test ]]; then
   python3 apps/mobile/ios/Tests/task_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
 elif [[ "${1:-test}" == remote-test || "${1:-test}" == remote-device-qa-test ]]; then
   cargo build --locked -p khor-cli -p khor-node -p khor-session-host --features khor-cli/p2p
-  python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+  if [[ "${1:-test}" == remote-device-qa-test ]]; then
+    python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence" --device-qa
+  else
+    python3 apps/mobile/ios/Tests/remote_smoke.py "$sim" "$root/debug" "$root/khor-ios/evidence"
+  fi
 else
   python3 apps/mobile/ios/Tests/pty_smoke.py "$sim" "$root/khor-ios/evidence"
 fi

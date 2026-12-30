@@ -7,6 +7,28 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::{SyncSender, sync_channel},
 };
+
+pub fn receipt_ready(results_enabled: bool, active: bool, visible: bool) -> bool {
+    results_enabled && active && visible
+}
+#[cfg(feature = "task-results")]
+pub fn dispatch_receipt(
+    results_enabled: bool,
+    active: bool,
+    visible: bool,
+    action: impl FnOnce(),
+) -> bool {
+    if !receipt_ready(results_enabled, active, visible) {
+        return false;
+    }
+    action();
+    true
+}
+pub fn prepare_receipt_once(prepared: &mut bool, enabled: bool, activate: impl FnOnce()) {
+    if !std::mem::replace(prepared, true) && enabled {
+        activate();
+    }
+}
 pub struct Report {
     sender: SyncSender<Vec<u8>>,
     last: Option<Value>,
@@ -137,6 +159,32 @@ pub fn ink_pixels(image: &image::RgbaImage, dark: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(feature = "task-results")]
+    fn receipt_guard_dispatches_only_for_the_same_complete_ready_predicate() {
+        for enabled in [false, true] {
+            for active in [false, true] {
+                for visible in [false, true] {
+                    let mut dispatched = 0;
+                    let passed = dispatch_receipt(enabled, active, visible, || dispatched += 1);
+                    assert_eq!(passed, receipt_ready(enabled, active, visible));
+                    assert_eq!(dispatched, usize::from(enabled && active && visible));
+                }
+            }
+        }
+    }
+    #[test]
+    fn receipt_prepare_can_activate_only_once_and_never_without_results() {
+        let mut prepared = false;
+        let mut activations = 0;
+        prepare_receipt_once(&mut prepared, true, || activations += 1);
+        prepare_receipt_once(&mut prepared, true, || activations += 1);
+        assert_eq!(activations, 1);
+        let mut unavailable = false;
+        prepare_receipt_once(&mut unavailable, false, || activations += 1);
+        assert!(unavailable);
+        assert_eq!(activations, 1);
+    }
     #[test]
     fn existing_report_and_adjacent_paths_are_never_overwritten() {
         let directory = tempfile::tempdir().unwrap();

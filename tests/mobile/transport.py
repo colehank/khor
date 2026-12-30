@@ -30,18 +30,42 @@ def exited(pid):
     return False
 
 
+def session_end_key(session):
+    # Private fixture ledger only; never printed or used as product authority.
+    return (session['id'], session['generation'], session['shell_pid'], session['host_pid'])
+
+
+def end_session(lab, session):
+    """Record only the actual successful End of this owned process generation."""
+    key = session_end_key(session)
+    if not any(session_end_key(owned) == key for owned in lab.sessions):
+        raise RuntimeError('end target is not owned')
+    ended = getattr(lab, '_mobile_ended_sessions', set())
+    if key in ended:
+        raise RuntimeError('owned End already confirmed')
+    reply = lab.call({'End': lab.target(session)})
+    if reply != 'ending':
+        raise RuntimeError('owned End reply unconfirmed')
+    ended.add(key)
+    lab._mobile_ended_sessions = ended
+    return reply
+
+
 def finish_sessions(lab):
     # End acknowledges the kill request. The host still drains the PTY and
     # publishes final.json. Keep the Node alive to reap it before deleting the
     # fixture, and require both processes to be gone on macOS as well as Linux.
     for session in lab.sessions:
         final = lab.root / "sessions" / session["id"] / "final.json"
-        if not final.is_file():
-            lab.call({"End": lab.target(session)})
+        ended = getattr(lab, '_mobile_ended_sessions', set())
+        if not final.is_file() and session_end_key(session) not in ended:
+            end_session(lab, session)
         wait_for(final.is_file)
         for key in ("shell_pid", "host_pid"):
             wait_for(lambda: exited(session[key]))
     lab.sessions.clear()
+    if hasattr(lab, '_mobile_ended_sessions'):
+        lab._mobile_ended_sessions.clear()
 
 
 @contextmanager
