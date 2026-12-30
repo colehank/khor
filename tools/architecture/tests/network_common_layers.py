@@ -12,6 +12,12 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[3]
 MANIFEST='docs/architecture/evidence/network-common43/layers.json'
 SCOPES={
+ ('g6-prune45', 'iroh'):{'src/socket/remote_map/remote_state.rs'},
+ ('g6-prune45', 'noq-proto'):{'src/connection/path_move_contract.rs', 'src/tests/path_move.rs', 'src/connection/mod.rs'},
+ ('g6-prune45', 'noq'):{'src/connection.rs', 'src/path.rs'},
+ ('g6-prune45-red', 'iroh'):{'src/socket/remote_map/remote_state.rs'},
+ ('g6-prune45-red', 'noq-proto'):{'src/tests/mod.rs'},
+ ('g6-prune45-red', 'noq'):{'src/connection.rs'},
  ('g1-conditional38','noq-proto'):{'src/connection/mod.rs','src/connection/path_move.rs','src/connection/path_move_contract.rs','src/lib.rs','src/tests/mod.rs','src/tests/path_move.rs'},
  ('g1-conditional38','iroh'):{'src/socket/ack_observation.rs','src/socket/ack_optimization.rs','src/socket/remote_map/remote_state.rs'},
  ('g1-conditional38','noq'):{'src/connection.rs','src/lib.rs'},

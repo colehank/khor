@@ -485,6 +485,29 @@ fn export_keying_material() {
 }
 
 #[test]
+fn original_send_half_is_pending_before_write_and_between_real_acks() {
+    let _guard = subscribe();
+    let mut pair = Pair::default();
+    let (client, _) = pair.connect();
+    assert_eq!(pair.client_streams(client).send_streams(), 0);
+    let stream = pair.client_streams(client).open(Dir::Uni).unwrap();
+    // No write and therefore no STREAM bytes/unacked data exist yet.
+    assert_eq!(pair.client_streams(client).send_streams(), 1);
+    pair.client_send(client, stream)
+        .write(b"first-key")
+        .unwrap();
+    pair.drive();
+    // A real ACK does not finish the original send half. The next key uses it.
+    assert_eq!(pair.client_streams(client).send_streams(), 1);
+    pair.client_send(client, stream).write(b"next-key").unwrap();
+    pair.drive();
+    assert_eq!(pair.client_streams(client).send_streams(), 1);
+    pair.client_send(client, stream).finish().unwrap();
+    pair.drive();
+    assert_eq!(pair.client_streams(client).send_streams(), 0);
+}
+
+#[test]
 fn finish_stream_simple() {
     let _guard = subscribe();
     let mut pair = Pair::default();

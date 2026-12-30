@@ -1,0 +1,55 @@
+diff --git a/src/connection.rs b/src/connection.rs
+index d9ba822d0..3b8cd7460 100644
+--- a/src/connection.rs
++++ b/src/connection.rs
+@@ -820 +820,18 @@ impl Connection {
+-    /// Number of original send halves that have not finished or been reset.
++    /// Cold native path generation/readiness, not delivery or authorization.
++    pub fn path_readiness(&self, path_id: PathId) -> Option<(u64, bool)> {
++        self.0
++            .lock_without_waking("path_readiness")
++            .inner
++            .path_readiness(path_id)
++    }
++
++    /// Ready current native statistics from one lock, excluding final/retired stats.
++    pub fn ready_path_stats(&self, path_id: PathId) -> Option<(u64, PathStats)> {
++        self.0
++            .lock_without_waking("ready_path_stats")
++            .inner
++            .ready_path_stats(path_id)
++    }
++
++    /// Original send halves not yet retired by native stream confirmation.
++    /// Pending FIN/RESET confirmation can still be included.
+diff --git a/src/path.rs b/src/path.rs
+index 0f02d504a..3816d5245 100644
+--- a/src/path.rs
++++ b/src/path.rs
+@@ -206,0 +207,26 @@ impl Path {
++    /// Close only the observed native generation using the ordinary native close.
++    /// Returns false without mutation for a replaced or closed connection/path.
++    pub fn close_if_generation(&self, generation: u64) -> Result<bool, ClosePathError> {
++        self.conn
++            .lock_and_wake("close_path_if_generation")
++            .inner
++            .close_path_if_generation(
++                crate::Instant::now(),
++                self.id(),
++                generation,
++                TransportErrorCode::APPLICATION_ABANDON_PATH.into(),
++            )
++    }
++
++    /// Change the ordinary local role only for the observed native generation.
++    pub fn set_status_if_generation(
++        &self,
++        generation: u64,
++        status: PathStatus,
++    ) -> Result<Option<PathStatus>, SetPathStatusError> {
++        self.conn
++            .lock_and_wake("set_path_status_if_generation")
++            .inner
++            .set_path_status_if_generation(self.id(), generation, status)
++    }
++

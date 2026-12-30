@@ -1,0 +1,216 @@
+diff --git a/src/socket/remote_map/remote_state.rs b/src/socket/remote_map/remote_state.rs
+index 0d08c9d96..146c570c8 100644
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -876,4 +876,7 @@ impl RemoteStateActor {
+-        let Some(preferred) = origin.paths.iter().find_map(|(id, addr)| {
+-            (addr != &bad && conn.path(*id).is_some_and(|p| p.status().is_ok()))
+-                .then(|| addr.clone())
+-        }) else {
++        let preferred = self
++            .state
++            .path_selector
++            .select(&PathSelectionContext::original(None, origin, Some(&bad)))
++            .selected()
++            .cloned();
++        let Some(preferred) = preferred else {
+@@ -1422,0 +1426,5 @@ impl RemoteStateActor {
++                        if let Some(preferred) = self.state.current_recovery_preference(conn_state)
++                            && let Some(recovery) = conn_state.recovery.as_mut()
++                        {
++                            recovery.preferred = preferred;
++                        }
+@@ -1441,0 +1450,5 @@ impl RemoteStateActor {
++                if let Some(preferred) = self.state.current_recovery_preference(conn_state)
++                    && let Some(recovery) = conn_state.recovery.as_mut()
++                {
++                    recovery.preferred = preferred;
++                }
+@@ -1555 +1568,2 @@ impl RemoteStateActor {
+-    /// - Closes non-selected IP paths (but keeps one IP path open still)
++    /// - Prunes redundant IP paths; active original work can retain one native-ready
++    ///   opposite-family backup in addition to its selected IP path
+@@ -1581,0 +1596,17 @@ impl RemoteStateActor {
++            // One already validated backup at most, and only for actual original
++            // send halves (including before write / between acknowledged keys).
++            // No new path, timer, probe or cross-connection preference is created.
++            let retained_backup = if pending_send && conn.side().is_client() {
++                conn_state
++                    .paths
++                    .iter()
++                    .filter(|(_, road)| backup_family(road, selected))
++                    .filter_map(|(id, _)| {
++                        conn.ready_path_stats(*id)
++                            .map(|(generation, stats)| (*id, generation, stats.rtt))
++                    })
++                    .min_by_key(|(id, _, rtt)| (*rtt, *id))
++                    .map(|(id, generation, _)| (id, generation))
++            } else {
++                None
++            };
+@@ -1582,0 +1614,3 @@ impl RemoteStateActor {
++                let Some((generation, ready)) = conn.path_readiness(*path_id) else {
++                    continue;
++                };
+@@ -1587 +1621,2 @@ impl RemoteStateActor {
+-                // Closes redundant IP paths so that at most one remains per connection.
++                // Closes redundant IP paths. Active original work may retain one
++                // current ready opposite-family backup in addition to selected IP.
+@@ -1598 +1633 @@ impl RemoteStateActor {
+-                    false,
++                    ready && retained_backup == Some((*path_id, generation)),
+@@ -1601 +1636 @@ impl RemoteStateActor {
+-                    match path.close() {
++                    match path.close_if_generation(generation) {
+@@ -1611 +1646 @@ impl RemoteStateActor {
+-                        Ok(()) => {}
++                        Ok(_) => {}
+@@ -1618,2 +1653,7 @@ impl RemoteStateActor {
+-                self.state
+-                    .set_path_status(*conn_id, &path, path_fourtuple, Some(selected));
++                self.state.set_path_status(
++                    *conn_id,
++                    &path,
++                    path_fourtuple,
++                    Some(selected),
++                    Some(generation),
++                );
+@@ -1932 +1972 @@ impl State {
+-        self.set_path_status(conn_id, path, &network_path, selected.as_ref());
++        self.set_path_status(conn_id, path, &network_path, selected.as_ref(), None);
+@@ -1937,0 +1978,20 @@ impl State {
++    // A fresh native Established event may supply a better original-connection
++    // primary after fallback. Reuse the existing selector and exact recovery
++    // generation/expiry; never renew that recovery or mutate peer-global choice.
++    fn current_recovery_preference(
++        &self,
++        connection: &ConnectionState,
++    ) -> Option<transports::FourTuple> {
++        let recovery = connection.recovery.as_ref().filter(|r| {
++            r.generation == connection.recovery_generation && Instant::now() < r.expires
++        })?;
++        self.path_selector
++            .select(&PathSelectionContext::original(
++                None,
++                connection,
++                Some(&recovery.original),
++            ))
++            .selected()
++            .cloned()
++    }
++
+@@ -1943,0 +2004 @@ impl State {
++        generation: Option<u64>,
+@@ -1950 +2011,5 @@ impl State {
+-        match path.set_status(status) {
++        let changed = match generation {
++            Some(generation) => path.set_status_if_generation(generation, status),
++            None => path.set_status(status).map(Some),
++        };
++        match changed {
+@@ -1952 +2017 @@ impl State {
+-            Ok(prev_status) if prev_status != status => {
++            Ok(Some(prev_status)) if prev_status != status => {
+@@ -2309,0 +2375,4 @@ enum PathsSource<'a> {
++    Original {
++        state: &'a ConnectionState,
++        excluded: Option<&'a transports::FourTuple>,
++    },
+@@ -2325,0 +2395,11 @@ impl<'a> PathSelectionContext<'a> {
++    fn original(
++        current: Option<&'a transports::FourTuple>,
++        state: &'a ConnectionState,
++        excluded: Option<&'a transports::FourTuple>,
++    ) -> Self {
++        Self {
++            current,
++            source: PathsSource::Original { state, excluded },
++        }
++    }
++
+@@ -2372,0 +2453,20 @@ impl<'a> PathSelectionContext<'a> {
++            PathsSource::Original { state, excluded } => {
++                Box::new(state.handle.upgrade().into_iter().flat_map(move |conn| {
++                    state
++                        .paths
++                        .iter()
++                        .filter(move |(_, road)| *excluded != Some(*road))
++                        .map(move |(id, road)| {
++                            PathSelectionData::live(
++                                road,
++                                *id,
++                                conn.clone(),
++                                state
++                                    .ack
++                                    .as_ref()
++                                    .filter(|r| r.signal.is_enabled())
++                                    .and_then(|_| state.ack_seen.get(id).map(|entry| entry.0)),
++                            )
++                        })
++                }))
++            }
+@@ -2475 +2575,3 @@ impl<'a> PathSelectionData<'a> {
+-            StatsSource::Live { path_id, conn, .. } => conn.path_stats(*path_id),
++            StatsSource::Live { path_id, conn, .. } => {
++                conn.ready_path_stats(*path_id).map(|(_, stats)| stats)
++            }
+@@ -2603,2 +2705,18 @@ async fn maybe_next<S: Stream + Unpin>(maybe_stream: Option<&mut S>) -> Option<O
+-// Exact existing pruning decision, extracted for independent regression controls.
+-// The RED deliberately leaves both original-work/retention inputs ineffective.
++// Only this connection's current, native-ready opposite-family backup can be
++// retained. Opening an empty half does not prove traffic, but it must not lose
++// its already admitted route before the next key. Native idle limits still run.
++fn backup_family(candidate: &transports::FourTuple, selected: &transports::FourTuple) -> bool {
++    match (candidate, selected) {
++        (
++            transports::FourTuple::Ip {
++                remote: candidate, ..
++            },
++            transports::FourTuple::Ip {
++                remote: selected, ..
++            },
++        ) => candidate.is_ipv4() != selected.is_ipv4(),
++        (transports::FourTuple::Ip { .. }, _) => true,
++        _ => false,
++    }
++}
++
+@@ -2610,2 +2728,2 @@ fn prune_direct_path(
+-    _pending_send: bool,
+-    _retain_ready_backup: bool,
++    pending_send: bool,
++    retain_ready_backup: bool,
+@@ -2613 +2731,5 @@ fn prune_direct_path(
+-    client && candidate.is_ip() && candidate != selected && ip_paths > 1
++    client
++        && candidate.is_ip()
++        && candidate != selected
++        && ip_paths > 1
++        && !(pending_send && retain_ready_backup)
+@@ -2639,0 +2762,26 @@ mod tests {
++    #[test]
++    fn standby_family_retention_does_not_expand_same_family_idle_or_custom_candidates() {
++        let v4 = direct("127.0.0.1:41001");
++        let other_v4 = direct("127.0.0.2:41002");
++        let v6 = direct("[::1]:41003");
++        let relay = transports::FourTuple::Relay {
++            url: "https://relay.example.invalid".parse().unwrap(),
++            endpoint_id: iroh_base::SecretKey::from_bytes(&[3; 32]).public(),
++        };
++        assert!(!backup_family(&v4, &v4));
++        assert!(!backup_family(&other_v4, &v4));
++        assert!(backup_family(&v6, &v4));
++        assert!(backup_family(&v4, &v6));
++        assert!(!backup_family(&relay, &v4));
++        assert!(backup_family(&v4, &relay));
++        // Even many candidate paths receive only one retained marker; every
++        // unmarked candidate and all idle client candidates retain pruning.
++        for retained in [false, true] {
++            assert!(prune_direct_path(true, &v6, &v4, 8, false, retained));
++            assert_eq!(
++                prune_direct_path(true, &v6, &v4, 8, true, retained),
++                !retained
++            );
++        }
++    }
++

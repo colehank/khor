@@ -204,6 +204,32 @@ impl Path {
         )
     }
 
+    /// Close only the observed native generation using the ordinary native close.
+    /// Returns false without mutation for a replaced or closed connection/path.
+    pub fn close_if_generation(&self, generation: u64) -> Result<bool, ClosePathError> {
+        self.conn
+            .lock_and_wake("close_path_if_generation")
+            .inner
+            .close_path_if_generation(
+                crate::Instant::now(),
+                self.id(),
+                generation,
+                TransportErrorCode::APPLICATION_ABANDON_PATH.into(),
+            )
+    }
+
+    /// Change the ordinary local role only for the observed native generation.
+    pub fn set_status_if_generation(
+        &self,
+        generation: u64,
+        status: PathStatus,
+    ) -> Result<Option<PathStatus>, SetPathStatusError> {
+        self.conn
+            .lock_and_wake("set_path_status_if_generation")
+            .inner
+            .set_path_status_if_generation(self.id(), generation, status)
+    }
+
     /// Sets the max idle timeout for a specific path
     ///
     /// See [`TransportConfig::default_path_max_idle_timeout`] for details.

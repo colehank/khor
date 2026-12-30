@@ -817,6 +817,37 @@ impl Connection {
         self.0.lock_without_waking("path_stats").path_stats(path_id)
     }
 
+    /// Cold native path generation/readiness, not delivery or authorization.
+    pub fn path_readiness(&self, path_id: PathId) -> Option<(u64, bool)> {
+        self.0
+            .lock_without_waking("path_readiness")
+            .inner
+            .path_readiness(path_id)
+    }
+
+    /// Ready current native statistics from one lock, excluding final/retired stats.
+    pub fn ready_path_stats(&self, path_id: PathId) -> Option<(u64, PathStats)> {
+        self.0
+            .lock_without_waking("ready_path_stats")
+            .inner
+            .ready_path_stats(path_id)
+    }
+
+    /// Original send halves not yet retired by native stream confirmation.
+    /// Pending FIN/RESET confirmation can still be included.
+    ///
+    /// This cold snapshot includes an opened half before its first write and the
+    /// interval between acknowledged writes. It does not prove in-flight data,
+    /// path reachability, authorization, or permission to open another stream.
+    pub fn pending_send_streams(&self) -> usize {
+        let mut state = self.0.lock_without_waking("pending_send_streams");
+        if state.inner.is_closed() {
+            0
+        } else {
+            state.inner.streams().send_streams()
+        }
+    }
+
     /// Current state of the congestion control algorithm, for debugging purposes
     pub fn congestion_state(&self, path_id: PathId) -> Option<Box<dyn Controller>> {
         self.0

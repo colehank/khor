@@ -2,7 +2,9 @@
   "historical_groups": {
     "g1-conditional38": "1218d9638938ee11ed8ceb62714c4a783f96944fd8bef1eb8873ad4f3979bb25",
     "g1-observation38": "a9a0bd1b96027dbe21134ffeff4933143f270618144613fbc9fcf781d7f27ccb",
-    "g1-optimization38": "2a06d55c962b4c528f4dd5d8e66dc87a38e8d74e20c8c46151ab0ef00b4016df"
+    "g1-optimization38": "2a06d55c962b4c528f4dd5d8e66dc87a38e8d74e20c8c46151ab0ef00b4016df",
+    "g6-prune45": "5a45b2832a88a03964e816b00bdd5b57b95060b899718cbb9b5d05c83d534da3",
+    "g6-prune45-red": "24a4eb963333a0eee1828b683fb652346ec52d79b0804aedc7c1fe60cc5838cf"
   },
   "lock_overlays": [
     {
