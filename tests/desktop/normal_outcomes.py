@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Owned ordinary two-window Shell outcomes; no proxy or fault scenarios."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import time
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'runtime'))
+from verify import Lab, wire
+from soak import effects
+
+
+def line(number):
+    return f"printf '%s %s\\n' '{number}' $$ >> effects.log; printf 'OUTCOME-{number} %s\\n' $$"
+
+
+def require(value):
+    if not value:raise AssertionError('ordinary_outcome_not_verified')
+
+
+def run(args):
+    require(sys.platform=='darwin' and __debug__ and args.root.is_absolute() and not args.root.exists())
+    os.umask(0o077);args.root.mkdir(mode=0o700);root=args.root
+    (root/'home').mkdir();(root/'scratch').mkdir()
+    os.environ.clear();os.environ.update(HOME=str(root/'home'),TMPDIR=str(root/'scratch'),PATH='/usr/bin:/bin',LANG='en_US.UTF-8')
+    result=dict(passed=False,failures=[],unknown_observed=False,unknown_coverage='not_observed',
+        access_revocation='separate_existing_task_results_acceptance_not_covered',operations=[],node_transitions=[])
+    result['binary_sha256']={}
+    for name in ('khor-desktop','khor-node','khor-session-host'):
+        with (args.bins/name).open('rb') as source:
+            result['binary_sha256'][name]=hashlib.file_digest(source,'sha256').hexdigest()
+    result['fixture_sha256']={name:hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+        for name in ('normal_outcomes.py','check_normal_outcomes.py')}
+    lab=None;windows=[];events=[];started=time.monotonic();phase='setup';original=None
+    def observe():
+        rows=[]
+        for window in windows:
+            value=json.loads(window['report'].read_text());state=value['active_session']
+            require(value['pid']==window['child'].pid and window['child'].poll() is None)
+            if original:
+                require(all(state[key]==original[key] for key in ('session','generation','host_pid','shell_pid')))
+                require(not state['retired'])
+            selected={key:state[key] for key in ('session','generation','host_pid','shell_pid','pending','sending','checking','input_bytes','cursor','retired','ready_sequence')}
+            rows.append(dict(window=window['name'],desktop_pid=window['child'].pid,**selected))
+        record=dict(phase=phase,elapsed_seconds=time.monotonic()-started,windows=rows)
+        if not events or events[-1]['phase']!=phase or events[-1]['windows']!=rows:events.append(record)
+        return rows
+    def until(fn,seconds=20,before=None):
+        deadline=before if before is not None else time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            try:
+                value=fn()
+                if value and time.monotonic()<deadline:return value
+            except (OSError,KeyError,TypeError,ValueError):pass
+            time.sleep(.025)
+        raise TimeoutError('ordinary_observation_deadline')
+    def send(window,**values):
+        window['serial']+=1
+        temp=window['commands'].with_suffix('.new')
+        temp.write_text(json.dumps(dict(serial=window['serial'],**values)));temp.replace(window['commands'])
+        until(lambda:json.loads(window['report'].read_text())['command_serial']>=window['serial'])
+    try:
+        lab=Lab(root/'runtime',args.bins/'khor-node',args.bins/'khor-session-host')
+        owner=lab.start();lab.ready();session=lab.create('ordinary-two-windows',args=['-i'])
+        original=dict(session=session['id'],generation=session['generation'],host_pid=session['host_pid'],shell_pid=session['shell_pid'])
+        result['original']=original
+        for name,size in (('wide','820x600'),('narrow','400x500')):
+            bundle=root/(name+'.app');exe=bundle/'Contents/MacOS/khor-desktop';exe.parent.mkdir(parents=True);exe.symlink_to(args.bins/'khor-desktop')
+            (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='khor-desktop',CFBundleIdentifier='org.khor.qa.outcome.'+name,CFBundleName='Khor Outcome QA',CFBundlePackageType='APPL',NSPrincipalClass='NSApplication')))
+            report=root/(name+'.json');commands=root/(name+'-commands.json')
+            log=(root/(name+'.log')).open('w')
+            child=subprocess.Popen([str(exe),'--node-data',str(lab.root),'--session',session['id'],'--session-generation',session['generation'],
+                '--acceptance-report',str(report),'--acceptance-commands',str(commands),'--window-size',size],stdout=log,stderr=log)
+            windows.append(dict(name=name,report=report,commands=commands,child=child,log=log,serial=0))
+            until(lambda:len(observe())==len(windows) and all(row['ready_sequence'] for row in observe()))
+        result['desktop_pids']=[w['child'].pid for w in windows]
+        cursor=0
+        for number in range(1,5):
+            if number==3:
+                phase='normal_node_handoff'
+                for window in windows:send(window,text='synthetic retained draft',focus=True)
+                before=observe();old=owner.pid;owner.terminate();owner.wait(timeout=4)
+                if owner.stderr:owner.stderr.close()
+                owner=lab.start()
+                until(lambda:lab.endpoint()['pid']==owner.pid and wire(lab.endpoint(),'Ping')['ok'])
+                require(lab.call({'History':{'session':session['id']}})['session']==session)
+                after=until(lambda:observe())
+                require([r['input_bytes'] for r in before]==[r['input_bytes'] for r in after])
+                result['node_transitions'].append(dict(old_pid=old,new_pid=owner.pid,original_session=True,drafts_retained=True))
+            phase='input_'+str(number)
+            for window in windows:send(window,refresh=True)
+            before=until(lambda:(rows:=observe()) and all(r['ready_sequence'] and not r['pending'] for r in rows) and rows)
+            index=(number-1)%2;window=windows[index];request=str(before[index]['ready_sequence'])
+            operation=dict(number=number,window=window['name'],request=request,dispatches=1,
+                expected_digest=hashlib.sha256((line(number)+'\n').encode()).hexdigest(),pending_after_send_observed=False,
+                receipt_unknown_observed=False,confirmed_in_observation_window=False,receipt_observations=[])
+            result['operations'].append(operation)
+            send(window,text=line(number),focus=True,send=True)
+            observation_deadline=time.monotonic()+20
+            def completed():
+                rows=observe()
+                if rows[index]['pending'] and not rows[index]['sending']:operation['pending_after_send_observed']=True
+                reply=wire(lab.endpoint(),{'Receipt':lab.target(session,request=request)})
+                value=reply.get('value')
+                receipt_state=value.get('state') if reply.get('ok') is True and isinstance(value,dict) else 'query_unavailable'
+                if receipt_state not in ('unknown','delivered'):receipt_state='query_unavailable'
+                if not operation['receipt_observations'] or operation['receipt_observations'][-1]['state']!=receipt_state:
+                    operation['receipt_observations'].append(dict(state=receipt_state,elapsed_seconds=time.monotonic()-started))
+                if receipt_state=='query_unavailable':return False
+                require(value['generation']==session['generation'] and value['digest']==operation['expected_digest'])
+                if receipt_state=='unknown':operation['receipt_unknown_observed']=True;return False
+                operation['receipt']=value
+                text=(lab.root/'effects.log').read_text()
+                if len(text.splitlines())<number:return False
+                effects(text,number,session['shell_pid'])
+                if rows[index]['pending'] or rows[index]['input_bytes']!=0:return False
+                require(rows[1-index]['input_bytes']==before[1-index]['input_bytes'])
+                if time.monotonic()>=observation_deadline:return False
+                operation.update(receipt=value,confirmed_in_observation_window=True,actual_effect_count=number,other_draft_retained=True)
+                return True
+            until(completed,before=observation_deadline)
+            output=lab.until_text(session,f"OUTCOME-{number} {session['shell_pid']}\r\n",cursor);cursor=output['next']
+            until(lambda:all(r['cursor']>=cursor for r in observe()))
+            operation['both_views_observed_output']=True
+        phase='completed'
+        effects((lab.root/'effects.log').read_text(),4,session['shell_pid'])
+        result['final_effects']=4
+        for window in windows:
+            # Existing QA action closes only this owned workspace; no global UI input.
+            window['serial']+=1;temp=window['commands'].with_suffix('.new')
+            temp.write_text(json.dumps(dict(serial=window['serial'],browser_action='close_workspace')));temp.replace(window['commands'])
+            require(window['child'].wait(timeout=8)==0)
+        result['normal_window_close']=True
+    except Exception as error:result['failures'].append(dict(phase=phase,kind=type(error).__name__))
+    finally:
+        for window in windows:
+            if window['child'].poll() is None:
+                result['failures'].append(dict(phase='forced_window_cleanup',kind='not_normal_close'))
+                window['child'].terminate()
+                try:window['child'].wait(timeout=5)
+                except subprocess.TimeoutExpired:window['child'].kill();window['child'].wait(timeout=5)
+            window['log'].close()
+        if lab:
+            try:
+                lab.cleanup();result['cleanup']=json.loads((lab.root/'fixture-cleanup.json').read_text())
+            except Exception as error:result['failures'].append(dict(phase='runtime_cleanup',kind=type(error).__name__))
+        result['unknown_observed']=any(r['receipt_unknown_observed'] or r['pending_after_send_observed'] for r in result['operations'])
+        result['unknown_coverage']='natural_observation_only_not_forced' if result['unknown_observed'] else 'not_observed'
+        result['passed']=not result['failures'] and len(result['operations'])==4 and result.get('normal_window_close') is True
+        (root/'window-events.json').write_text(json.dumps(events,indent=2)+'\n')
+        (root/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+    print(json.dumps(dict(passed=result['passed'],operations=len(result['operations']),unknown_coverage=result['unknown_coverage'],access_revocation=result['access_revocation'])))
+    return result
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bins',type=Path,required=True);parser.add_argument('--root',type=Path,required=True)
+    args=parser.parse_args();args.bins=args.bins.resolve(strict=True);args.root=args.root.absolute()
+    if not run(args)['passed']:raise SystemExit(1)
+
+
+if __name__=='__main__':main()
