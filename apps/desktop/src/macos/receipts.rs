@@ -167,6 +167,35 @@ impl Pane {
                     self.lookup(window, cx);
                 }
             }
+            Some("current_run") => {
+                let selected = self
+                    .viewer
+                    .as_ref()
+                    .ok()
+                    .and_then(|view| view.task_view(Instant::now()))
+                    .and_then(|task| {
+                        task.context
+                            .progress
+                            .latest_run
+                            .as_ref()
+                            .map(|run| (task.context.progress.task.clone(), run.id.clone()))
+                    });
+                if let Some((task, run)) = selected
+                    && let Ok(reference) = serde_json::to_string(&task)
+                {
+                    let revision = self.input.read(cx).revision();
+                    if self.input.update(cx, |field, cx| {
+                        field.replace_if_revision(
+                            revision,
+                            format!("{reference} {run}"),
+                            window,
+                            cx,
+                        )
+                    }) {
+                        self.lookup(window, cx);
+                    }
+                }
+            }
             Some("observe") => {
                 if let Ok(view) = &mut self.viewer
                     && view.terminal(Instant::now()).is_none()

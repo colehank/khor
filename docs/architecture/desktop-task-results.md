@@ -249,3 +249,11 @@ an in-flight metadata read before proceeding. No terminal Input is cancelled
 or replayed. The list may therefore expire under sustained terminal traffic;
 use an explicit discovery when ready. A discovery failure does not retire an
 existing terminal or clear independently authorized progress or body views.
+
+A repeatable synthetic offline-creator → discovery → Context → Run/body-policy
+real-window driver is documented in
+[Task discovery GUI acceptance](../../tests/desktop/TASK_DISCOVERY_GUI.md).
+It reuses the existing owned-window cleanup and exposes only route metadata
+to the desktop. `current_run` is a QA-only action selecting the Run already
+present in the current Context; it accepts no Task or Run locator. Physical
+iPhone lifecycle acceptance remains separately identified in that guide.
