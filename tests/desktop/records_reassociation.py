@@ -1,0 +1,151 @@
+"""Normal owner reconfiguration evidence; only explicitly supplied fixture reports."""
+import json
+import threading
+import time
+
+
+class EvidenceError(RuntimeError):
+    pass
+
+
+def require(value, label):
+    if not value:
+        raise EvidenceError(label)
+
+
+class Retention:
+    def __init__(self, initial):
+        require(set(initial) == {'wide', 'narrow', 'other'}, 'three_owned_views_required')
+        self.initial = initial
+        self.latest = initial
+        self.samples = 0
+        self.transitions = dict(wide=0, narrow=0)
+        self.old = initial['wide'].get('source')
+        require(isinstance(self.old, str) and self.old == initial['narrow'].get('source')
+                and self.old != initial['other'].get('source'), 'original_scopes_unconfirmed')
+        for name, value in initial.items():
+            require(value.get('reloading') is False and value.get('stream_confirmed') is True,
+                    'initial_ready_capability_missing')
+        self.observe(initial)
+
+    def observe(self, rows):
+        for name in ('wide', 'narrow', 'other'):
+            value, before = rows[name], self.initial[name]
+            require(value.get('profile') == 'cli-records' and value.get('visible') is True
+                    and value.get('retired') is False, 'record_body_not_visible')
+            require(type(before.get('output_bytes')) is int and before['output_bytes'] > 0
+                    and value.get('output_bytes') == before['output_bytes'], 'record_body_length_changed')
+            require(value.get('input_bytes') == before.get('input_bytes')
+                    and type(before.get('input_bytes')) is int, 'terminal_draft_changed')
+            require(all(before.get(key) is not None and value.get(key) == before[key]
+                        for key in ('session', 'generation', 'host_pid', 'shell_pid')),
+                    'original_session_or_process_changed')
+            marker = 'fixture_profile1' if name == 'other' else 'fixture_profile0'
+            require(value.get(marker) is True, 'original_synthetic_body_marker_missing')
+            if name == 'other':
+                require(value.get('source') == before.get('source')
+                        and value.get('reloading') is False and value.get('stream_confirmed') is True,
+                        'unrelated_view_changed')
+            else:
+                require(type(value.get('reloading')) is bool, 'reload_capability_missing')
+                if value['reloading']:
+                    self.transitions[name] += 1
+        self.samples += 1
+        self.latest = rows
+
+    def complete(self, new):
+        require(isinstance(new, str) and new != self.old, 'configuration_did_not_create_new_binding')
+        return all(value.get('source') == new and value.get('stream_confirmed') is True
+                   and value.get('reloading') is False for name, value in self.latest.items() if name != 'other')
+
+    def result(self, new):
+        require(self.complete(new), 'new_binding_not_displayed')
+        require(all(self.transitions.values()), 'replacement_transition_not_observed')
+        return dict(passed=True, samples=self.samples, transition_samples=self.transitions.copy(),
+                    observed_body_marker_and_length_retained=True, unrelated_view_retained=True,
+                    new_binding_confirmed=True, continuously_rendered_pixels_proven=False)
+
+
+def reassociate(call, endpoint, scope, spec, read, output, within=20):
+    """One owner Configure, only its Receipt queries; never edits authorization files."""
+    end = time.monotonic() + within
+    initial = read()
+    while True:
+        require(all(type(value.get('reloading')) is bool for value in initial.values()),
+                'initial_qa_capability_missing')
+        if all(value.get('stream_confirmed') is True and value.get('reloading') is False
+               for value in initial.values()):
+            break
+        require(time.monotonic() < end, 'initial_records_not_ready')
+        time.sleep(min(.025, max(0, end-time.monotonic())))
+        initial = read()
+    tracker = Retention(initial)
+    require(all(initial[name].get('session') == scope['session']
+                and initial[name].get('generation') == scope['generation']
+                for name in ('wide', 'narrow')), 'original_gui_session_scope_changed')
+    lock, stop = threading.Lock(), threading.Event()
+    errors = []
+    unavailable = [0]
+    request = 'records-normal-owner-reassociation'
+    evidence = dict(passed=False, configuration_requests=0)
+
+    def observe():
+        while not stop.is_set() and time.monotonic() < end:
+            try:
+                rows = read()
+                with lock:
+                    tracker.observe(rows)
+            except (OSError, ValueError, KeyError):
+                # A report being atomically replaced supplies no observation.
+                unavailable[0] += 1
+            except Exception as error:
+                errors.append(str(error) if isinstance(error, EvidenceError) else type(error).__name__)
+                stop.set()
+            stop.wait(.025)
+
+    worker = threading.Thread(target=observe, daemon=True)
+    worker.start()
+    try:
+        require(time.monotonic() < end, 'original_reassociation_deadline')
+        evidence['configuration_requests'] = 1
+        reply = call(endpoint, {'CliObservationConfigure': dict(scope, request=request,
+                     expected=tracker.old, spec=spec)})
+        require(reply.get('ok') is True, 'normal_owner_configuration_not_accepted')
+        new = None
+        while time.monotonic() < end:
+            require(not errors, errors[0] if errors else 'observer_failed')
+            if new is None:
+                receipt = call(endpoint, {'CliObservationReceipt': dict(scope, request=request)})
+                require(receipt.get('ok') is True, 'original_configuration_receipt_unconfirmed')
+                value = receipt.get('value') or {}
+                if value.get('state') == 'configured':
+                    binding = value.get('binding') or {}
+                    require(binding.get('generation') == scope['generation']
+                            and binding.get('native_id') == spec['native_id'], 'configured_scope_changed')
+                    new = binding.get('id')
+                    require(isinstance(new, str) and new != tracker.old, 'new_binding_missing')
+            require(time.monotonic() < end, 'original_reassociation_deadline')
+            with lock:
+                complete = new is not None and tracker.complete(new)
+                if complete:
+                    evidence.update(tracker.result(new))
+                    break
+            time.sleep(min(.025, max(0, end-time.monotonic())))
+        require(evidence['passed'], 'original_reassociation_deadline')
+    except Exception as error:
+        evidence['failure'] = str(error) if isinstance(error, EvidenceError) else type(error).__name__
+        raise
+    finally:
+        stop.set()
+        worker.join(1)
+        if worker.is_alive() or errors:
+            evidence['passed'] = False
+            evidence['observer_failure'] = errors[0] if errors else 'observer_not_stopped'
+        with lock:
+            evidence['samples'] = tracker.samples
+            evidence['transition_samples'] = tracker.transitions.copy()
+            evidence['unavailable_report_samples'] = unavailable[0]
+        with output.open('x') as file:
+            json.dump(evidence, file, indent=2)
+        require(not worker.is_alive() and not errors, 'owned_observer_unconfirmed')
+    return evidence

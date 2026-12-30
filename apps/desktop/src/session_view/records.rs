@@ -315,8 +315,19 @@ impl RecordsView {
     }
     #[cfg(feature = "qa")]
     pub(super) fn snapshot(&self) -> serde_json::Value {
+        // Fixed synthetic QA markers only. Never export a digest of arbitrary
+        // user records, or their text. This does not affect rendered content.
+        let fixture = |profile: &str| {
+            let expected = format!("{profile}:initial-assistant");
+            self.stream.as_ref().is_some_and(|stream| {
+                stream.records().any(|record| matches!(record,
+                    CliTranscriptEvent::Message { role: TranscriptRole::Assistant, text } if text == &expected))
+            })
+        };
         serde_json::json!({"profile":"cli-records","source":self.handle.as_ref().map(|handle|handle.binding().id.clone()),
             "native_id":self.handle.as_ref().map(|handle|handle.binding().native_id.clone()),
+            "reloading":self.reloading,
+            "fixture_profile0":fixture("PROFILE0"),"fixture_profile1":fixture("PROFILE1"),
             "stream_confirmed":self.stream.as_ref().is_some_and(|stream|stream.confirmed && stream.visible && !stream.retired),
             "visible":self.stream.as_ref().is_some_and(|stream|stream.visible),"retired":self.stream.as_ref().is_some_and(|stream|stream.retired),
             "output_bytes":self.stream.as_ref().map_or(0,CliStream::bytes),"cursor":self.stream.as_ref().and_then(|stream|stream.cursor),

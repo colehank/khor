@@ -6,8 +6,9 @@ when requesting its later image. No global input or desktop screenshot is used.
 """
 import json,os,plistlib,signal,socket,struct,subprocess,sys,time
 from pathlib import Path
+from records_reassociation import reassociate
 bins,source,root=map(lambda value:Path(value).resolve(),sys.argv[1:]);root.mkdir(mode=0o700);os.umask(0o077)
-(root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;owned=[];windows=[];serial=0;passed=False
+(root/'home').mkdir();(root/'tmp').mkdir();runtime=root/'runtime';node=None;owned=[];windows=[];serial=0;passed=False;observation_specs=[]
 minimal={'HOME':str(root/'home'),'TMPDIR':str(root/'tmp'),'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8'}
 def exact(stream,count):
     data=b''
@@ -68,6 +69,7 @@ try:
         session=json.loads((runtime/'sessions'/identifier/'session.json').read_text());scope={'session':identifier,'generation':session['generation']};owned.append((session,scope))
         wait(lambda:history.exists() and len(history.read_text().splitlines())==2)
         spec={'native_id':sid,'program':str(adapter),'args':['--adapter'],'home':str(home)}
+        observation_specs.append(spec.copy())
         assert call(endpoint,{'CliObservationConfigure':{**scope,'request':request,'expected':None,'spec':spec}})['ok']
         wait(lambda:(r:=call(endpoint,{'CliObservationReceipt':{**scope,'request':request}}))['ok'] and r['value']['state']=='configured')
     for name,size,index in [('other','820x600',1),('wide','820x600',0),('narrow','400x500',0)]:
@@ -88,6 +90,11 @@ try:
     for window in [wide,narrow]:assert state(window)['visible'] and state(window)['output_bytes']>0 and not state(window)['retired']
     replacement=path.with_suffix('.fixture');replacement.write_bytes(saved);replacement.chmod(0o600);replacement.replace(path)
     wait(lambda:state(wide)['visible'] and not state(wide)['reading'])
+    # Normal owner reselects the same authorized synthetic source. One original
+    # request and its receipt only; no direct metadata or authority mutation.
+    reassociation = reassociate(call, endpoint, scope, observation_specs[0],
+        lambda: {name: state(window) for name, window in [('wide',wide),('narrow',narrow),('other',other)]},
+        root/'normal-reassociation.json')
     command(wide,records=False)
     wait(lambda:state(wide).get('profile')!='cli-records')
     assert state(wide)['input_bytes']==len('保留原终端草稿'.encode()) and state(wide)['input_focused']
@@ -133,4 +140,4 @@ finally:
     if errors:raise RuntimeError('owned native window cleanup failed') from errors[0]
 for image in [window['image'] for window in windows]:
     subprocess.run([str(bins/'khor-desktop'),'--verify-image',str(image)],check=True,timeout=10,capture_output=True)
-if passed:print(json.dumps({'passed':True,'windows':3,'profiles':2,'readonly_scope_isolation':True,'draft_preserved':True,'transient_recovery':True,'withdraw_clears_only_records':True,'original_pty_input_once':True,'execution_replacement_clears_draft':True,'images_decoded_after_cleanup':3}))
+if passed:print(json.dumps({'passed':True,'windows':3,'profiles':2,'readonly_scope_isolation':True,'draft_preserved':True,'transient_recovery':True,'withdraw_clears_only_records':True,'original_pty_input_once':True,'execution_replacement_clears_draft':True,'images_decoded_after_cleanup':3,'normal_reassociation_observed':reassociation['passed']}))

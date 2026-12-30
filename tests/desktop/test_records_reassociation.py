@@ -1,0 +1,118 @@
+"""Pure synthetic UI-report controls: no GUI, subprocess, network or owner store."""
+import copy
+import unittest
+import json
+from pathlib import Path
+import tempfile
+from records_reassociation import Retention, EvidenceError, reassociate
+
+
+def rows():
+    def view(source, profile):
+        return dict(profile='cli-records',source=source,visible=True,retired=False,
+                    reloading=False,stream_confirmed=True,output_bytes=100,input_bytes=12,
+                    fixture_profile0=profile==0,fixture_profile1=profile==1,
+                    session='owned' if profile==0 else 'other-owned',generation='original',
+                    host_pid=201 if profile==0 else 202,shell_pid=301 if profile==0 else 302)
+    return dict(wide=view('old',0),narrow=view('old',0),other=view('independent',1))
+
+
+def transition():
+    value=rows()
+    for name in ('wide','narrow'):
+        value[name].update(source=None,reloading=True,stream_confirmed=False)
+    return value
+
+
+def completed():
+    value=rows()
+    for name in ('wide','narrow'):value[name]['source']='new'
+    return value
+
+
+class RetentionTests(unittest.TestCase):
+    def test_observed_transition_then_new_confirmation_is_required(self):
+        tracker=Retention(rows());tracker.observe(transition());tracker.observe(completed())
+        result=tracker.result('new')
+        self.assertTrue(result['passed'])
+        self.assertEqual(result['transition_samples'],dict(wide=1,narrow=1))
+        self.assertFalse(result['continuously_rendered_pixels_proven'])
+
+    def test_eventual_success_without_transition_is_not_evidence(self):
+        tracker=Retention(rows());tracker.observe(completed())
+        with self.assertRaisesRegex(EvidenceError,'transition_not_observed'):tracker.result('new')
+
+    def test_one_window_transition_does_not_cover_the_other(self):
+        tracker=Retention(rows());value=transition();value['narrow']=rows()['narrow']
+        tracker.observe(value);tracker.observe(completed())
+        with self.assertRaisesRegex(EvidenceError,'transition_not_observed'):tracker.result('new')
+
+    def test_status_only_or_changed_body_cannot_pass(self):
+        for change in [dict(visible=False),dict(retired=True),dict(output_bytes=0),
+                       dict(output_bytes=99),dict(fixture_profile0=False),dict(input_bytes=0),
+                       dict(session='different'),dict(generation='different'),dict(shell_pid=999)]:
+            tracker=Retention(rows());value=transition();value['wide'].update(change)
+            with self.subTest(change=change),self.assertRaises(EvidenceError):tracker.observe(value)
+
+    def test_other_authorized_window_must_remain_unchanged(self):
+        for change in [dict(source='new'),dict(reloading=True),dict(fixture_profile1=False),dict(stream_confirmed=False)]:
+            tracker=Retention(rows());value=transition();value['other'].update(change)
+            with self.subTest(change=change),self.assertRaises(EvidenceError):tracker.observe(value)
+
+    def test_old_binding_or_unconfirmed_replacement_cannot_pass(self):
+        tracker=Retention(rows());tracker.observe(transition())
+        self.assertFalse(tracker.complete('new'))
+        with self.assertRaises(EvidenceError):tracker.result('new')
+        with self.assertRaises(EvidenceError):tracker.result('old')
+        value=completed();value['wide']['stream_confirmed']=False;tracker.observe(value)
+        self.assertFalse(tracker.complete('new'))
+
+    def test_old_binary_without_qa_marker_capability_is_not_accepted(self):
+        value=rows();value['wide'].pop('reloading')
+        with self.assertRaises(EvidenceError):Retention(value)
+        value=rows();value['wide'].pop('fixture_profile0')
+        with self.assertRaises(EvidenceError):Retention(value)
+
+    def test_baseline_is_not_modified_by_later_observations(self):
+        initial=rows();saved=copy.deepcopy(initial);tracker=Retention(initial)
+        tracker.observe(transition());tracker.observe(completed())
+        self.assertEqual(initial,saved)
+
+
+class OwnerOperationTests(unittest.TestCase):
+    def test_refused_owner_configuration_is_one_request_not_a_replay(self):
+        calls=[]
+        def call(endpoint, operation):
+            calls.append(operation)
+            return dict(ok=False)
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'evidence.json'
+            with self.assertRaises(EvidenceError):
+                reassociate(call, {}, dict(session='owned',generation='original'),
+                            dict(native_id='synthetic'), rows, output)
+            self.assertEqual(len(calls),1)
+            configured=calls[0]['CliObservationConfigure']
+            self.assertEqual(configured['expected'],'old')
+            self.assertEqual(configured['generation'],'original')
+            self.assertFalse(json.loads(output.read_text())['passed'])
+
+    def test_wrong_receipt_generation_is_not_new_authority(self):
+        calls=[]
+        def call(endpoint, operation):
+            calls.append(operation)
+            if 'CliObservationConfigure' in operation:return dict(ok=True)
+            return dict(ok=True,value=dict(state='configured',binding=dict(
+                id='new',generation='different',native_id='synthetic')))
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'evidence.json'
+            with self.assertRaisesRegex(EvidenceError,'configured_scope_changed'):
+                reassociate(call, {}, dict(session='owned',generation='original'),
+                            dict(native_id='synthetic'), rows, output)
+            self.assertEqual([next(iter(value)) for value in calls],
+                             ['CliObservationConfigure','CliObservationReceipt'])
+            original=calls[0]['CliObservationConfigure']['request']
+            self.assertEqual(calls[1]['CliObservationReceipt']['request'],original)
+            self.assertFalse(json.loads(output.read_text())['passed'])
+
+
+if __name__=='__main__':unittest.main()
