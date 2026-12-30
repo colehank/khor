@@ -48,7 +48,9 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     private var expected: WKNavigation?
     private var retired: WKWebView?
     private var mounted = true
+    private var navigationStopped = false
     private var rulesReady = false
+    private var initializationStarted = false
     private var siteError = false
 
     init(selection: BrowserSelection, ticket: String, rulesDirectory: URL,
@@ -109,15 +111,22 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     }
 
     func start() {
-        guard mounted else { return }
+        guard mounted, !initializationStarted else { return }
+        initializationStarted = true
         guard let origin = origin else { rulesReady = true; load(); return }
-        let captured = ticket
-        guard let rules = try? origin.contentRules() else { transportLost(); return }
+        guard let rules = try? origin.contentRules() else {
+            initializationStarted = false; transportLost(); return
+        }
         store.compileContentRuleList(forIdentifier: ruleID, encodedContentRuleList: rules) { [weak self, store, ruleID] rules, error in
-            guard let self = self, self.mounted, self.ticket == captured else {
+            guard let self = self, self.mounted else {
                 store.removeContentRuleList(forIdentifier: ruleID) { _ in }; return
             }
-            guard let rules = rules, error == nil else { self.transportLost(); return }
+            guard let rules = rules, error == nil else {
+                self.initializationStarted = false; self.transportLost(); return
+            }
+            // Rules belong to this controller's immutable origin. A validated
+            // explicit Retry may have replaced its desired ticket while this
+            // initialization was pending; no old URL/content is replayed here.
             self.webView.configuration.userContentController.add(rules)
             self.rulesReady = true; self.load()
         }
@@ -140,7 +149,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         proxy = credentials
     }
     private func replace(to url: URL, ticket next: String, configuration: WKWebViewConfiguration) throws {
-        guard mounted, rulesReady, !next.isEmpty, next.utf8.count <= 128, next != ticket else {
+        guard mounted, !next.isEmpty, next.utf8.count <= 128, next != ticket else {
             throw BrowserOriginError.unsupportedOrigin
         }
         let request = URLRequest(url: url)
@@ -163,17 +172,22 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         // view identity fences them too, including a retry of the identical URL.
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self; webView.uiDelegate = self
-        desired = url; ticket = next; load()
+        // Only this explicitly validated new ticket may resume a stopped page.
+        desired = url; ticket = next; navigationStopped = false
+        if rulesReady { load() } else { start() }
     }
     private func load() {
-        guard mounted, rulesReady else { return }
+        // Rules may finish after transportLost. Completion is not a new user
+        // navigation and cannot revive the stopped ticket.
+        guard mounted, rulesReady, !navigationStopped else { return }
         siteError = false; event(.loading(ticket))
         expected = webView.load(URLRequest(url: desired))
     }
     /// Retains the selected URL and rendered document; it never reloads or switches exit.
     func transportLost() {
-        guard mounted else { return }
-        webView.stopLoading(); expected = nil; event(.exitUnconfirmed(ticket))
+        guard mounted, !navigationStopped else { return }
+        navigationStopped = true; expected = nil
+        webView.stopLoading(); event(.exitUnconfirmed(ticket))
     }
     func close() {
         guard mounted else { return }; mounted = false

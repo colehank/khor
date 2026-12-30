@@ -10,6 +10,7 @@ struct RetryInput: Decodable {
     let proxy: BrowserProxyConfiguration
     let replacement: BrowserProxyConfiguration
     let rules: String
+    let partialViewport: Bool?
 }
 @available(macOS 14.0, *)
 final class RetryDriver {
@@ -47,9 +48,14 @@ final class RetryDriver {
             switch event {
             case .responseStarted(let current):
                 self.require(current == self.ticket); self.responseSeen = true
+                if self.input.partialViewport == true && current == "retry.1" {
+                    self.awaitPartial(self.controller.webView, current,
+                        ProcessInfo.processInfo.systemUptime + 2)
+                }
             case .loaded(let current):
                 self.require(current == self.ticket && self.responseSeen)
                 if current == "retry.1" {
+                    self.require(self.input.partialViewport != true)
                     self.inspect("original-page") { self.original = self.controller.webView; self.emit("original_loaded") }
                 } else if current == "retry.refresh" {
                     self.inspect("original-page") { self.original = self.controller.webView; self.emit("refreshed") }
@@ -72,6 +78,23 @@ final class RetryDriver {
         window.isReleasedWhenClosed = false; window.title = "Khor controlled retry QA"
         window.contentViewController = controller; window.setContentSize(NSSize(width: 640, height: 480))
         window.contentView?.layoutSubtreeIfNeeded(); window.orderFront(nil); controller.start()
+    }
+    // Public read-only DOM observation of this fixture's fixed first document.
+    // One absolute test-only ceiling; never another load or a reset budget.
+    func awaitPartial(_ content: WKWebView, _ captured: String, _ until: TimeInterval) {
+        require(ticket == captured && captured == "retry.1" && content === controller.webView
+            && content.window === window && window.isVisible && content.isLoading)
+        content.evaluateJavaScript("document.body && document.body.innerText.trim() === 'original-page' && document.body.scrollHeight > window.innerHeight") { value, error in
+            self.require(self.ticket == captured && content === self.controller.webView && content.isLoading)
+            if error == nil && value as? Bool == true {
+                self.original = content; self.emit("original_partial_ready")
+            } else {
+                self.require(ProcessInfo.processInfo.systemUptime < until)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    self.awaitPartial(content, captured, until)
+                }
+            }
+        }
     }
 #if KHOR_NATIVE_PROOF
     // Fixed synthetic origin/document and fixed names only. No caller JS/path.
@@ -128,6 +151,28 @@ final class RetryDriver {
     func command(_ action: String) {
         do {
             switch action {
+            case "retain-position":
+                let current = controller.webView
+                require(current === original && current.superview != nil && window.isVisible)
+                let partial = input.partialViewport == true && ticket == "retry.1"
+                require(!partial || current.isLoading)
+                current.evaluateJavaScript("window.scrollTo(0, 300); window.scrollY") { value, error in
+                    guard error == nil, let before = (value as? NSNumber)?.doubleValue,
+                          before > 0, before <= 10000 else { exit(3) }
+                    self.require(!partial || current.isLoading)
+                    self.controller.transportLost()
+                    self.require(self.controller.webView === current && current.superview != nil)
+                    current.evaluateJavaScript("window.scrollY") { value, error in
+                        guard error == nil, let after = (value as? NSNumber)?.doubleValue,
+                              abs(after - before) < 0.5 else { exit(3) }
+                        self.inspect("original-page") {
+                            var row: [String: Any] = ["stage": partial ? "retained_partial_position" : "retained_position", "same_view":true,
+                                "mounted":true, "before_y":Int(before), "after_y":Int(after)]
+                            if partial { row["loading_before_stop"] = true }
+                            FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: row) + Data([10]))
+                        }
+                    }
+                }
             case "refresh":
                 let data = controller.webView.configuration.websiteDataStore
                 ticket = "retry.refresh"; responseSeen = false
