@@ -1023,6 +1023,15 @@ impl SessionView {
             native.update(cx, |native, cx| native.command(command, window, cx));
             return;
         }
+        // Only resize this QA window. This does not resize the PTY: the
+        // ordinary controller/viewport logic retains that responsibility.
+        if let Some(mode @ ("narrow" | "wide")) =
+            command.get("viewport62").and_then(|value| value.as_str())
+        {
+            let width = if mode == "narrow" { 400. } else { 820. };
+            window.resize(gpui::size(px(width), px(500.)));
+            return;
+        }
         #[cfg(feature = "markdown-export")]
         if let Some(action) = command.get("markdown") {
             self.markdown_command(action, window, cx);

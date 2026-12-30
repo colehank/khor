@@ -1,0 +1,77 @@
+# Narrow VT reachability and normal control lifecycle
+
+Two independently reported normal-use groups share one real private PTY and one
+GPUI window. This does not repeat the eight-switch/records-source acceptance in
+`VIEWS61.md`. The PTY runs a bounded synthetic program that prints 20 identical
+79-column lines, with `VIEW62_LEFT_EDGE` at the left and `VIEW62_RIGHT_EDGE` at
+the right, then waits for input for at most 90 seconds. The test sends no input.
+No agent, remote device, user history, proxy, metadata mutation, external site,
+or global keyboard/focus operation is involved.
+
+The only Rust increment is inside the existing `cfg(feature="qa")`
+`SessionView::command`: `viewport62=narrow|wide` calls GPUI's public
+`Window::resize` on its own window, to 400×500 or 820×500. It neither resizes the
+PTY directly nor obtains control. There is no `macos.rs`, Ghostty, production
+window startup, authorization, deadline or protocol change.
+
+## Separate judgments
+
+1. **Read-only scroll/viewport group.** Public `TerminalInfo` must initially
+   confirm 80×24 and no controller. The real grid must have a positive horizontal
+   extent at 400px; scoped horizontal scroll must change the actual offset to
+   the right within that extent. A wide viewport must fit the whole grid, and
+   narrowing must restore the horizontal range and allow another right scroll.
+   Public geometry and controller epoch must remain identical throughout:
+   observing a narrow window cannot resize the shared PTY. Four own-window
+   captures show left, right, wide, and right again after the viewport return.
+2. **Normal explicit controller group.** The existing acquire handler must
+   confirm control and the existing viewport sizing must fit the narrow view.
+   Requests to leave VT for text or records while control is held must execute
+   but keep VT/control/geometry. Wide then narrow changes must be reflected in
+   actual public terminal geometry and the displayed grid. Explicit release
+   must confirm no holder, permit text with input focus, and permit return to
+   VT as an observer. A subsequent observer window resize must preserve the
+   last actual PTY size. Release does **not** promise restoration to the initial
+   80×24: the current terminal size remains shared state until an authorized
+   controller changes it. A fifth capture shows the controlled wide viewport.
+
+`readonly.json` and `controller.json` deliberately say `scalar_checks_passed`,
+not whole visual acceptance. If the second group fails, the first group's own
+observations remain available without cancelling that failure. The combined
+`summary.json` is written only after both groups, normal own-window closure,
+public End with the original Host's natural exit, owned cleanup, and decoding
+all five PNGs. Each convergence retains a 20-second deadline. No business
+request is retried; an unresolved Create is queried only via its original
+CreateReceipt. Failure cleanup addresses only created process handles or the
+already registered Host PID plus its private marker.
+
+**Independent visual gate:** inspect `readonly-right.png` and
+`readonly-right-return.png`: the complete fixed `VIEW62_RIGHT_EDGE` label must
+be legible. Inspect `readonly-wide.png` for both labels on a line. An offset,
+nonblank-cell count, decoded PNG or model text alone cannot prove those glyphs
+were painted. The summary explicitly retains `right_edge_visual_review_required`.
+This fixture does not yet establish discoverability of horizontal scrolling
+for a new user, nor test restoring a nonempty pending input, another viewer,
+or a remote controller. If real behavior fails, preserve the result before any
+product fix.
+
+## Coordinator commands (macOS native only)
+
+Use one same-source artifact set including Node, Host and desktop. Desktop
+needs `qa,ghostty-vt,browser`; browser is only used for the existing own-window
+close action and no browser/helper is opened. No editor/task-results required.
+
+```sh
+python3 -BS tests/desktop/viewport62_test.py
+python3 -BS tests/desktop/views61_test.py
+cargo build --locked --release -p khor-node -p khor-session-host
+cargo build --locked --release -p khor-desktop --features qa,ghostty-vt,browser
+python3 -BS tests/desktop/viewport62.py "$BIN_DIR" "$NEW_PRIVATE_ROOT"
+```
+
+The private root must not already exist. Run in an unlocked interactive macOS
+session; the fixture does not change privacy permissions or force activation.
+Keep raw private Runtime/reports local; public summaries contain only bounded
+scalar conclusions, with no IDs, content digests or paths. The native build and
+real groups are not run on the source machine; eight pure controls and source
+format/diff checks do not establish native success.
