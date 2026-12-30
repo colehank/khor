@@ -9,10 +9,35 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock,patch
-from fixture_cleanup import FixtureCleanup,require_cleanup
+from fixture_cleanup import FixtureCleanup,require_cleanup,note_failure
 
 
 class CleanupTests(unittest.TestCase):
+    def test_publish_keeps_the_existing_safe_failure_stage_visible(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            report=dict(registered=2,confirmed=2,ended=1,failures=[])
+            note_failure(report,'process_exit',ProcessLookupError('PRIVATE_SENTINEL'))
+            output=io.StringIO()
+            with contextlib.redirect_stderr(output):fixture.publish(report,fixture.root/'fixture-cleanup.json')
+            summary=json.loads(output.getvalue())
+            self.assertEqual(summary['failure_details'],[dict(stage='process_exit',error='ProcessLookupError')])
+            self.assertEqual((summary['confirmed'],summary['ended'],summary['failure_count']),(2,1,1))
+            self.assertNotIn('PRIVATE_SENTINEL',output.getvalue())
+            with self.assertRaises(RuntimeError):require_cleanup(report)
+
+    def test_publish_summary_does_not_forward_arbitrary_details(self):
+        with tempfile.TemporaryDirectory() as parent:
+            fixture,_=self.fixture(parent)
+            report=dict(confirmed=2,ended=1,failures=['PRIVATE_SENTINEL'],failure_details=[
+                dict(stage='end',error='RuntimeError',body='PRIVATE_SENTINEL'),
+                dict(stage='PRIVATE_SENTINEL',error='RuntimeError'),
+                dict(stage='end',error='PRIVATE_SENTINEL'),dict(stage=[],error={})])
+            output=io.StringIO()
+            with contextlib.redirect_stderr(output):fixture.publish(report,fixture.root/'fixture-cleanup.json')
+            summary=json.loads(output.getvalue())
+            self.assertEqual(summary['failure_details'],[dict(stage='end',error='RuntimeError')])
+            self.assertNotIn('PRIVATE_SENTINEL',output.getvalue())
     def fixture(self,parent):
         root=Path(parent)/'runtime';root.mkdir(mode=0o700)
         fixture=FixtureCleanup(root,'synthetic-node','synthetic-host')
