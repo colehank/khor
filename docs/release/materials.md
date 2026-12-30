@@ -1,8 +1,33 @@
 # QA.3 来源与打包材料核对
 
-核对基线：`e3ab2cbcdde958aabeffda34dda1fef4f8b65e0b`（2026-12-29）。
+当前源码复核：#185 `0eab400d6`。首轮基线为
+`e3ab2cbcdde958aabeffda34dda1fef4f8b65e0b`（2026-12-29），下方历史实测保留原版本身份。
 这是工程材料完整性检查，不是法律意见或发布批准。QA.3 与 P4.3 的功能验收记录
 仍以 Project 验收卡和原始证据为准；这里没有运行二进制、签名或分发产品。
+
+## #185 纯文本复核
+
+本轮只运行已有 `materials.py` 与 `tests/release` 纯文件单测，没有运行 Cargo、
+构建、网络、安装器或包内程序。12 项单测通过。三个锁的实际解析结果如下；包数
+是各锁内条目数，包含跨平台、可选和开发依赖，不能相加当作产品依赖数。
+
+| 锁 | SHA-256 | 条目 | registry / git / source 缺省 |
+| --- | --- | ---: | --- |
+| Cargo.lock | `b5cc0e9a46fb659f4f4e439dbe26c090a556d6833df02993740cb9243d6d525e` | 919 | 873 / 22 / 24 |
+| apps/desktop/zed/component.lock | `0e1df935b36b780d88b449fdd6c2bcd26c68101c5c13664e0cc5daa2d6a17c70` | 1076 | 958 / 28 / 90 |
+| tools/architecture/upstream-audit/Cargo.lock | `eaff8e5c774db8e77f99ad0f5ed9ca2e50857f7a998724cf275b3ba90edfed86` | 366 | 365 / 0 / 1 |
+
+相对首轮基线，根锁和审计锁已变化，Zed 组件锁未变。历史 mat39b 的锁与实际编译
+输入也不能替换本次清单。`source` 缺省仍只表示本地/path 候选，不表示自有代码。
+所有历史 `unreviewed` 和材料缺项保持原状；本轮没有新增实际入包、审批或回滚证明。
+
+```sh
+python3 -BS tests/release/materials.py > "$PRIVATE_EVIDENCE/lock-inventory.json"
+python3 -BS -m unittest discover -s tests/release -p 'test_*.py'
+```
+
+`PRIVATE_EVIDENCE` 由操作者指定为已建的私有证据目录。清单不含本机缓存路径；
+保存的源码身份应明确是本次产品基线，不能仅用之后的文档提交代替构建身份。
 
 ## 可复核清单
 
@@ -19,9 +44,9 @@
 | --- | --- | --- |
 | GPUI 桌面、浏览器探针 | 固定 GPUI `72729192efec27c9f1072f5fba3c272dc38ee2fa`；根 Cargo.lock、deny.toml、p41/dependency-review.json | 按真实目标保留 GPUI、zed-font-kit、zed-scap、字形/图像相关传递依赖的原文许可和 NOTICE；根 deny 通过不代替文件收集 |
 | 独立 khor-zed | Zed `3b41dc26161f439597e42a189131869c46775d8c`；build.py 校验源码归档、上游锁、manifest 和 component.lock；--offline --locked 构建 | 必须单独审查组件实际解析图及全部上游 path 包、资源和修改；根 deny 不覆盖此 workspace |
-| libghostty-vt | 根锁固定 ghostty-vt / ghostty-vt-sys `0.9.0+ghostty-vt.1.0.1`；crates/terminal 可选 ghostty-vt；移动端 opt-in libghostty-vt | macOS、Android、iOS 分别保存 sys 构建取得的 Ghostty/Zig/原生静态库来源、校验和、许可证及实际链接证据；Cargo checksum 只证明 crate，不证明另行下载/预编译库 |
-| 浏览器与系统界面 | crates/browser-embed/native/BrowserEmbed.swift 直接使用 WebKit；iOS UIKit；见 architecture/mobile-workbench.md | 不以 Wry 的研究或架构禁入词证明实际链接 Wry；以目标解析图/链接命令核实。系统 SDK 版本、运行时依赖及平台分发条款单列 |
-| 字形与视觉 | architecture/desktop.md 说明系统字体、font-kit；iOS TerminalCanvas 使用 UIKit 字体；p41 已记录字体解析依赖 | 区分调用系统字体与打包字体。逐项列出最终包内字体、图标、主题、语法、图像及其来源/修改/许可原文；未扫描最终包前不声明资源完整 |
+| libghostty-vt | 根锁固定 ghostty-vt / ghostty-vt-sys `0.9.0+ghostty-vt.1.0.1`；桌面按 ghostty-vt feature 区分；移动端普通 native 经 mobile-ffi 明确启用 libghostty-vt | macOS、Android、iOS 分别保存 sys 构建取得的 Ghostty/Zig/原生静态库来源、校验和、许可证及实际链接证据；Cargo checksum 只证明 crate，不证明另行下载/预编译库 |
+| 浏览器与系统界面 | macOS browser 的 apps/desktop/native/browser/BrowserView.swift 使用 WebKit；crates/browser-embed 的 inprocess 探针独立；iOS UIKit | 不以 Wry 的研究或架构禁入词证明实际链接 Wry；以目标解析图/链接命令核实。系统 SDK 版本、运行时依赖及平台分发条款单列 |
+| 字形与视觉 | architecture/desktop.md 说明系统字体、font-kit；iOS TerminalCanvas 使用 UIKit 字体，界面通过 UIImage(systemName:) 取系统图标；p41 已记录字体解析依赖 | 区分调用系统字体与打包字体。逐项列出最终包内字体、图标、主题、语法、图像及其来源/修改/许可原文；未扫描最终包前不声明资源完整 |
 | 本地补丁 | architecture/vendor-policy.md、evidence/vendor-reviews.json、third_party/vte 许可、p24/licenses | 复用 vendor_policy.py 的归档/反向补丁/原文件哈希核对；保留对应源码与变更说明 |
 
 Zed editor 的固定版本 Cargo.toml 明确声明 `GPL-3.0-or-later`，不能沿用 GPUI
@@ -30,9 +55,21 @@ Zed editor 的固定版本 Cargo.toml 明确声明 `GPL-3.0-or-later`，不能�
 此处仅记录声明，未对链接、再分发或授权兼容性作法律结论。正式分发前需复核实际
 组件来源树的逐包声明、对应原文、适用告知及源码提供材料，并由负责人决定。
 
+#185 的普通输入修复与实验边界见 [CLEAN-MOBILE53.md](../../tests/mobile/CLEAN-MOBILE53.md)：
+B1 事件 provider/私有 IPC、实验 feature 和旧实验 runner 没有纳入该普通切片。
+`device-qa`、`qa`、`task-fixture`、开发依赖与审计 workspace 也不能默认计入分发包；
+应以本次实际 feature、compiler-artifact 和包文件分别登记。审计镜像与运行中的
+本地补丁不是两份同时链接的库。
+
+当前还需逐平台补齐以下材料，不能仅重跑锁清单：
+
+- iOS 普通 native 静态库、SDK/系统框架与最终安装包；Android 现有 apk.sh 明确打入 x86_64 原生库，不能外推所有 ABI。
+- iroh 1.7.0 的本地源带 LICENSE-BSD3 派生代码材料；p24/licenses 的 MIT/Apache 来源索引绑定较早上游提交，需与当前归档和补丁实际对应，不据名称推断材料齐全。
+- 现有 mat39b 仍只覆盖旧版 Linux CLI；最终资源文件清单未扫描，本轮不生成汇总 NOTICE 或声称其不需要。
+
 ## 发布包应附的可追溯材料
 
-- 源码提交、干净/脏状态、源码归档哈希、双锁及平台解析图、工具链与 SDK 版本。
+- 源码提交、干净/脏状态、源码归档哈希、三个锁及平台解析图、工具链与 SDK 版本。
 - 实际启用特性、上游源码/补丁/构建脚本、原生依赖和资源文件哈希清单。
 - 实际入包依赖的许可证原文、版权声明、NOTICE、修改说明与适用源码材料。
 - 构建日志、独立测试证据、最终包哈希、签名核实记录及审批回执；未执行的填“未执行”。
@@ -160,6 +197,39 @@ vendor_policy.py 并保留实际源码来源、归档哈希、补丁与反向校
 理解为自有代码。GPUI/Zed 的非 Cargo 资源、Ghostty/Zig/native 链接和系统 SDK 仍按
 上表单独登记；compiler-artifact 无法代替链接 map、资源扫描或第三方来源验证。
 现有 check_package 的发行拒绝条件保持适用。QA.3 仍需完整目标平台和回滚记录。
+
+## #185 下一步构建机材料
+
+继续复用现有工具，不新增 SBOM 或批准生成器。在获准构建的机器为每个实际目标、
+产品包和 feature 保存同源输入；以下变量由操作者取实际值，输出目录应为空且私有：
+
+```sh
+cargo metadata --locked --offline --format-version 1 --filter-platform "$TARGET" \
+  --features "$FEATURES" > "$PRIVATE_EVIDENCE/meta.json"
+cargo build --release --locked --offline --target "$TARGET" -p "$PACKAGE" \
+  --features "$FEATURES" --message-format=json \
+  > "$PRIVATE_EVIDENCE/artifacts.jsonl" 2> "$PRIVATE_EVIDENCE/build.stderr"
+python3 -BS tests/release/resolved_materials.py \
+  "$PRIVATE_EVIDENCE/meta.json" "$PRIVATE_EVIDENCE/artifacts.jsonl" \
+  > "$PRIVATE_EVIDENCE/cargo-materials.json"
+```
+
+构建失败即保留失败，不以材料解析成功替代构建退出状态。Swift/JNI、Ghostty/Zig、
+系统 SDK 和资源仍按实际平台另收集；Zed 组件沿用自己的锁和 build.py 来源校验。
+本地补丁继续按 [vendor-policy.md](../architecture/vendor-policy.md) 在构建机保留
+现有 policy/audit 结果；该入口调用 Cargo，本轮没有运行它。
+
+真实包已解包并人工完成外置 manifest 后，再运行现有只读门：
+
+```sh
+python3 -BS tests/release/check_package.py "$EXTRACTED_PACKAGE" "$MANIFEST" --source-root .
+```
+
+先使用 candidate 并保留未决；不得为了进入 distribution 自动填写 reviewed、清空
+unresolved，或用历史回滚/审批哈希替代当前包证据。完整五二进制的双向 Task/审批
+回读沿用 `tests/tasks/rollback.py --first BASE_BINS --second CURRENT_BINS --root NEW_ROOT
+--scenario all`；Runtime 仍按上文已有入口核对。安装、签名、实际分发及法律判断不在
+这些纯材料工具的证明范围内。
 
 ## 12 月 30 日 · Linux 命令行构建材料实测
 
