@@ -1022,4 +1022,87 @@ class InitialEditorDeadlineTest(unittest.TestCase):
             self.assertEqual(query.call_count,2)
 
 
+class AdbDiagnosticTest(unittest.TestCase):
+    def test_failure_never_exports_command_serial_or_system_text_and_runs_once(self):
+        secret = b'PRIVATE_SYSTEM_TEXT_AND_ID'
+        result = subprocess.CompletedProcess([], 7, secret, secret)
+        run = Mock(return_value=result); output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(EvidenceFailure) as caught:
+            ime.adb_command('PRIVATE_SERIAL', ('shell','dumpsys','input_method'), run=run, clock=Mock(side_effect=[1,1.25]))
+        self.assertEqual(caught.exception.label,'adb-command')
+        row = json.loads(output.getvalue())
+        self.assertEqual((row['command'],row['category'],row['exit_code'],row['elapsed_ms']),('input-method','remote-exit',7,250))
+        self.assertNotIn('PRIVATE',output.getvalue())
+        run.assert_called_once_with(['adb','-s','PRIVATE_SERIAL','shell','dumpsys','input_method'],capture_output=True,timeout=25)
+
+    def test_composite_failing_substage_is_fixed_and_ambiguous_marker_is_unobserved(self):
+        for phase in ('window','state','method'):
+            err = ('PRIVATE\nKHOR_IME_FAILURE_V1:'+phase+':9\n').encode()
+            row = ime.adb_failure_summary('initial-context',subprocess.CompletedProcess([],9,b'PRIVATE',err),.3)
+            self.assertEqual(row['substage'],phase)
+            self.assertNotIn('PRIVATE',json.dumps(row))
+        for err in (b'KHOR_IME_FAILURE_V1:identity:9\n', b'KHOR_IME_FAILURE_V1:method:0\n',
+                    b'KHOR_IME_FAILURE_V1:method:9999\n', b'KHOR_IME_FAILURE_V1:method:1\n'*2):
+            self.assertEqual(ime.adb_failure_summary('initial-context',subprocess.CompletedProcess([],1,b'',err),0)['substage'],'unobserved')
+
+    def test_error_categories_are_fixed_and_permissions_keep_original_failure(self):
+        for text,kind in [(b'Permission denied','permission'),(b'error: device offline','device-offline'),
+                (b'no devices/emulators found','device-missing'),(b'error: closed','transport-closed'),
+                (b'error: timed out','service-timeout'),(b'PRIVATE_ARBITRARY_TEXT','remote-exit')]:
+            with self.subTest(kind=kind):
+                row=ime.adb_failure_summary('input-method',subprocess.CompletedProcess([],1,b'',text),0)
+                self.assertEqual(row['category'],kind)
+        normal_dump=ime.adb_failure_summary('input-method',subprocess.CompletedProcess([],1,b'normal field: closed device offline',b'PRIVATE'),0)
+        self.assertEqual(normal_dump['category'],'remote-exit')
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure) as caught:
+            ime.adb_command('unused',('shell','dumpsys','window'),run=Mock(return_value=subprocess.CompletedProcess([],1,b'',b'Permission denied')))
+        self.assertEqual(caught.exception.label,'adb-permission')
+
+    def test_timeout_launch_and_signal_have_no_second_call_or_private_exception_text(self):
+        for error,kind in [(subprocess.TimeoutExpired(['PRIVATE'],25,output=b'PRIVATE',stderr=b'PRIVATE'),'timeout'),
+                (OSError('PRIVATE'),'launch')]:
+            run=Mock(side_effect=error); output=io.StringIO()
+            with contextlib.redirect_stdout(output),self.assertRaises(type(error)):
+                ime.adb_command('PRIVATE',('shell','dumpsys','input_method'),run=run,clock=Mock(side_effect=[0,25]))
+            self.assertEqual(json.loads(output.getvalue())['category'],kind)
+            self.assertNotIn('PRIVATE',output.getvalue());run.assert_called_once()
+        row=ime.adb_failure_summary('other',subprocess.CompletedProcess([],-9,b'',b''),0)
+        self.assertEqual((row['category'],row['exit_code']),('signal',-9))
+
+    def test_success_is_unchanged_silent_and_not_retried(self):
+        output=io.StringIO();run=Mock(return_value=subprocess.CompletedProcess([],0,b'  exact-data\n',b''))
+        with contextlib.redirect_stdout(output):
+            value=ime.adb_command('unused',('shell','run-as',PACKAGE,'cat','files/system-ime.json'),run=run)
+        self.assertEqual(value,'exact-data');self.assertEqual(output.getvalue(),'');run.assert_called_once()
+
+    def test_pre_touch_method_failure_remains_visible_and_cannot_reach_a_touch(self):
+        for failure in ('adb-command','adb-permission'):
+            adb=Mock(side_effect=EvidenceFailure(failure));output=io.StringIO()
+            row=SystemImeControls.activity_state(bytes=1,events=1)
+            with contextlib.redirect_stdout(output),self.assertRaises(EvidenceFailure) as caught:
+                tap_ime_key(adb,Mock(),lambda r:True,Mock(return_value=row),SystemImeControls.target('b'),
+                    'system.keyboard/.LatinIME','b')
+            self.assertEqual(caught.exception.label,failure)
+            reports=[json.loads(line) for line in output.getvalue().splitlines()]
+            report=next(r for r in reports if r.get('evidence')=='pre-touch-b')
+            self.assertEqual(report['ownership'],dict(verified=False,status=failure))
+            self.assertEqual(report['state']['bytes'],1)
+            adb.assert_called_once_with('shell','dumpsys','input_method')
+
+    def test_composite_command_stops_at_the_first_failed_read_without_executing_later_reads(self):
+        # Exercise only the fixed shell structure with local synthetic functions;
+        # no adb/device/system service is invoked by this pure test.
+        if sys.platform == 'win32':self.skipTest('POSIX shell structure')
+        adb=Mock(return_value=SystemImeControls().initial_context_frame())
+        ime.initial_context(adb);command=adb.call_args.args[1]
+        command=command.replace('dumpsys window','probe window').replace('run-as '+PACKAGE+' cat files/system-ime.json','probe state').replace('dumpsys input_method','probe method')
+        for phase,earlier in [('window',[]),('state',['window']),('method',['window','state'])]:
+            prefix="probe() { printf '%s\\n' \"$1\"; [ \"$1\" != "+phase+" ]; }; "
+            result=subprocess.run(['/bin/sh','-c',prefix+command],capture_output=True,check=False)
+            self.assertEqual(result.returncode,1)
+            self.assertIn(('KHOR_IME_FAILURE_V1:'+phase+':1').encode(),result.stderr)
+            observed=[line for line in result.stdout.decode().splitlines() if line in ('window','state','method')]
+            self.assertEqual(observed,earlier+[phase])
+
+
 if __name__ == '__main__': unittest.main()

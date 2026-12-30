@@ -135,3 +135,65 @@ refusal, general overflow and keyboard/readonly rejection, unchanged absolute
 deadline, and changed-rotation/geometry controls. The coordinator must still
 compile the aligned owned probe and run the original real emulator gate; no
 Android compiler, ADB or real emulator was used in this source-only increment.
+
+## #179 independent three-sample classification
+
+This test-only increment is based on `e1282b0d6`; Android sources are identical
+to the prior rebuild baseline. It changes diagnostics, not keyboard acceptance,
+selected connection, retries, command timeout or the original gate budget.
+
+The three isolated AVD samples failed at distinct boundaries:
+
+* Initial second tree: tree 155.509 ms, post-tree composite 303.658 ms, with
+  1486.417 ms remaining. The first tree's ownership was confirmed. The composite
+  failed before a usable context was returned, so the old log cannot identify
+  whether window dump, owned state file or input-method dump failed.
+* Initial first tree: creations 1 to 3, retirements/close callbacks 0 to 2,
+  visibility true to false. Lifecycle and explicit authorization-reset counters
+  were unchanged. This is an actual selected-connection replacement and remains
+  an immediate failure; it is not a visibility-only pending sample.
+* Before b: a had one accepted byte/event. Focus and the owned activity report
+  succeeded; the final input-method query failed before b was touched. The
+  existing evidence whitelist incorrectly collapsed its `adb-command` status to
+  `unobserved`, concealing the boundary rather than proving ownership loss.
+
+Failed ADB operations now emit one fixed diagnostic with command family, error
+category, bounded exit status, elapsed time and bounded output sizes. No argv,
+serial, package/IME identity, system output excerpt, private path or exception
+text is exported. The existing combined post-tree shell keeps its same ordered
+three reads and single transport, but emits a fixed stderr marker naming only
+its first failed substage. It still stops there and cannot consume a later
+successful read. Permission, offline/missing device, closed transport, signal,
+service timeout, launch error and generic remote exit remain separate categories;
+unknown error text stays generic. The original gate's failure labels are retained.
+Pre-touch ownership evidence can now explicitly report the fixed command failure;
+none of these statuses can become verified or authorize a tap.
+
+Source inspection found one owned long-lived instrumentation observer, not a new
+observer per tree. Queries clear its accessibility cache and retrieve windows
+and nodes; they perform no click, IME restart or selected-connection replacement.
+Each query sends an owned request file and polls the atomically replaced owned
+report; initial startup alone checks report existence. Per-key validation still
+uses fresh window/state/input-method reads around both trees and immediately
+before its sole touch. Combining those reads could reduce ADB process startups,
+but the composite itself failed in the first sample, so no such optimization is
+claimed to fix the cause before the failing subcommand is measured.
+
+`TerminalView.resetEditor` restarts IMM only on the existing explicit authority,
+hold, clear/lifecycle/revocation or sink-failure boundaries. Their counters did
+not move in the replacement sample. The test Activity does call `isActive(view)`
+and `isAcceptingText()` while reporting every 100 ms. Android 16's public
+[InputMethodManager source](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/view/inputmethod/InputMethodManager.java)
+shows both call `checkFocus()`: this can advance input setup if served and next
+served views differ; it returns without doing so when they agree. Thus those
+queries are not universally passive, but the current evidence does not identify
+that branch or prove they caused the observed replacement. No query or guard
+was removed, and no different connection is accepted based on this hypothesis.
+
+Direct and discovery execution each pass 67 pure controls, including sensitive
+output suppression, all three composite-failure boundaries, no later read after
+failure, no second ADB invocation, unchanged success/timeout behavior, explicit
+pre-touch command failure with no touch, and the original object/focus/ownership/
+visibility/freshness negatives. No ADB, AVD, compiler or Android framework was
+run locally. The coordinator runs the original emulator command once on the
+aligned candidate; a rerun pass alone is still not a root-cause fix.
