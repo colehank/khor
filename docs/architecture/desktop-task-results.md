@@ -231,3 +231,21 @@ Selection is resolved from the currently authorized page and invokes the
 same Context lookup handler as a real row click. Keep synthetic fixtures
 small so the intended row can be verified by the independent task store
 fixture; discovery sorting is by exact Task ID, not creation time.
+
+### Foreground discovery renewal
+
+While its page remains visible, the list coalesces one same-page read at a
+time, starting halfway through its five-second proof. A successful response
+receives only its own issue-time deadline. It can replace the page only
+before the previous proof expires; a late reply cannot reopen it. Expiry,
+editing, navigation and visibility loss drop the response receiver. Manual
+page selection discards any earlier refresh. A denied or changed authority
+clears only this list; a transient refresh failure retains the original
+proof until its original deadline, without renewing it.
+
+Discovery has lower dispatch priority than ordinary task reads and terminal
+operations. An arriving terminal command, attachment or task query cancels
+an in-flight metadata read before proceeding. No terminal Input is cancelled
+or replayed. The list may therefore expire under sustained terminal traffic;
+use an explicit discovery when ready. A discovery failure does not retire an
+existing terminal or clear independently authorized progress or body views.

@@ -5,11 +5,23 @@ pub(super) struct Request {
     pub deadline: Instant,
     pub reply: oneshot::Sender<Result<Vec<TaskRef>, Failure>>,
 }
+struct Pending {
+    deadline: Instant,
+    accept_until: Instant,
+    after: Option<TaskRef>,
+    reply: oneshot::Receiver<Result<Vec<TaskRef>, Failure>>,
+}
+struct Page {
+    until: Instant,
+    refresh_at: Instant,
+    after: Option<TaskRef>,
+    rows: Vec<TaskRef>,
+}
 #[derive(Default)]
 pub(super) struct List {
     pub queue: Option<mpsc::Sender<Request>>,
-    pending: Option<(Instant, oneshot::Receiver<Result<Vec<TaskRef>, Failure>>)>,
-    visible: Option<(Instant, Vec<TaskRef>)>,
+    pending: Option<Pending>,
+    visible: Option<Page>,
     pub notice: &'static str,
 }
 impl List {
@@ -27,74 +39,97 @@ impl List {
     pub fn rows(&self, now: Instant) -> &[TaskRef] {
         self.visible
             .as_ref()
-            .filter(|(until, _)| now < *until)
-            .map(|(_, rows)| rows.as_slice())
+            .filter(|page| now < page.until)
+            .map(|page| page.rows.as_slice())
             .unwrap_or(&[])
     }
     pub fn start(&mut self, now: Instant) {
         self.page(now, None);
     }
     pub fn next(&mut self, now: Instant) {
-        let after = self.rows(now).last().cloned();
-        if after.is_some() {
-            self.page(now, after);
+        if let Some(after) = self.rows(now).last().cloned() {
+            self.page(now, Some(after));
         }
     }
     fn page(&mut self, now: Instant, after: Option<TaskRef>) {
-        if self.busy() {
+        self.clear();
+        self.issue(now, after, now + BUDGET);
+    }
+    fn issue(&mut self, now: Instant, after: Option<TaskRef>, accept_until: Instant) {
+        if self.pending.is_some() {
             return;
         }
-        self.visible = None;
         let (reply, receiver) = oneshot::channel();
         let deadline = now + BUDGET;
         if self.queue.as_ref().is_some_and(|queue| {
             queue
                 .try_send(Request {
-                    after,
+                    after: after.clone(),
                     deadline,
                     reply,
                 })
                 .is_ok()
         }) {
-            self.pending = Some((deadline, receiver));
-            self.notice = "正在核实授权任务";
+            self.pending = Some(Pending {
+                deadline,
+                accept_until,
+                after,
+                reply: receiver,
+            });
+            if self.visible.is_none() {
+                self.notice = "正在核实授权任务";
+            }
         } else {
             self.notice = "任务发现暂不可用";
         }
     }
     pub fn tick(&mut self, now: Instant) -> bool {
-        if self
-            .visible
-            .as_ref()
-            .is_some_and(|(until, _)| now >= *until)
-        {
-            self.visible = None;
+        if self.visible.as_ref().is_some_and(|page| now >= page.until) {
+            self.clear();
             self.notice = "任务列表核验已到期，请重新发现";
             return true;
         }
-        let Some((deadline, receiver)) = &mut self.pending else {
-            return false;
-        };
-        let until = *deadline;
-        if now >= until {
-            self.clear();
-            self.notice = "任务发现已到期，请重试";
-            return true;
-        }
-        match receiver.try_recv() {
-            Ok(Ok(rows)) => {
-                self.visible = Some((until, rows));
+        if let Some(pending) = &mut self.pending {
+            if now >= pending.accept_until || now >= pending.deadline {
                 self.pending = None;
-                self.notice = "仅列出当前获准查看的任务";
-                true
+                self.notice = "任务发现已到期，请重试";
+                return true;
             }
-            Ok(Err(_)) | Err(oneshot::error::TryRecvError::Closed) => {
-                self.clear();
-                self.notice = "无法核实任务列表，请检查授权或执行端版本";
-                true
+            match pending.reply.try_recv() {
+                Ok(Ok(rows)) => {
+                    let pending = self.pending.take().unwrap();
+                    self.visible = Some(Page {
+                        until: pending.deadline,
+                        refresh_at: pending.deadline - BUDGET / 2,
+                        after: pending.after,
+                        rows,
+                    });
+                    self.notice = "仅列出当前获准查看的任务";
+                    return true;
+                }
+                Ok(Err(Failure::Denied | Failure::Changed | Failure::Invalid)) => {
+                    self.clear();
+                    self.notice = "任务列表授权已失效，请重新发现";
+                    return true;
+                }
+                Ok(Err(Failure::Unavailable)) | Err(oneshot::error::TryRecvError::Closed) => {
+                    self.pending = None;
+                    self.notice = "无法核实任务列表，请检查授权或执行端版本";
+                    return true;
+                }
+                Err(oneshot::error::TryRecvError::Empty) => {}
             }
-            Err(oneshot::error::TryRecvError::Empty) => false,
         }
+        if self.pending.is_none()
+            && let Some(page) = &mut self.visible
+            && now >= page.refresh_at
+        {
+            let after = page.after.clone();
+            let until = page.until;
+            page.refresh_at = now + BUDGET / 2;
+            self.issue(now, after, until);
+        }
+        false
     }
 }
 fn negotiated_store(value: &serde_json::Value, target: &str) -> Result<String, Failure> {
@@ -222,5 +257,97 @@ mod tests {
             .unwrap();
         assert!(list.tick(now + BUDGET));
         assert!(list.rows(now + BUDGET).is_empty());
+    }
+    #[test]
+    fn fresh_same_page_proof_renews_but_late_proof_cannot_reopen_expired_page() {
+        let (queue, mut requests) = mpsc::channel(1);
+        let mut list = List {
+            queue: Some(queue),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        list.start(now);
+        requests
+            .try_recv()
+            .unwrap()
+            .reply
+            .send(Ok(Vec::new()))
+            .unwrap();
+        assert!(list.tick(now));
+        assert!(!list.tick(now + BUDGET / 2));
+        let refresh = requests.try_recv().unwrap();
+        assert!(refresh.after.is_none());
+        refresh.reply.send(Ok(Vec::new())).unwrap();
+        assert!(list.tick(now + BUDGET / 2));
+        assert!(list.active());
+        list.tick(now + BUDGET);
+        let late = requests.try_recv().unwrap();
+        assert!(list.tick(now + BUDGET + BUDGET / 2));
+        assert!(late.reply.send(Ok(Vec::new())).is_err());
+        assert!(!list.active());
+    }
+    #[test]
+    fn refresh_failure_keeps_only_original_unexpired_proof() {
+        let (queue, mut requests) = mpsc::channel(1);
+        let mut list = List {
+            queue: Some(queue),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let task = TaskRef {
+            node: "node".into(),
+            store: "store".into(),
+            task: "task".into(),
+        };
+        list.start(now);
+        requests
+            .try_recv()
+            .unwrap()
+            .reply
+            .send(Ok(vec![task.clone()]))
+            .unwrap();
+        list.tick(now);
+        list.tick(now + BUDGET / 2);
+        requests
+            .try_recv()
+            .unwrap()
+            .reply
+            .send(Err(Failure::Unavailable))
+            .unwrap();
+        list.tick(now + BUDGET / 2);
+        assert_eq!(list.rows(now + BUDGET / 2), &[task]);
+        list.tick(now + BUDGET);
+        assert!(!list.active());
+    }
+    #[test]
+    fn explicit_page_change_discards_old_refresh_and_denial_clears_only_list() {
+        let (queue, mut requests) = mpsc::channel(1);
+        let mut list = List {
+            queue: Some(queue),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let task = TaskRef {
+            node: "node".into(),
+            store: "store".into(),
+            task: "task".into(),
+        };
+        list.start(now);
+        requests
+            .try_recv()
+            .unwrap()
+            .reply
+            .send(Ok(vec![task.clone()]))
+            .unwrap();
+        list.tick(now);
+        list.tick(now + BUDGET / 2);
+        let old = requests.try_recv().unwrap();
+        list.next(now + BUDGET / 2);
+        assert!(old.reply.send(Ok(vec![task.clone()])).is_err());
+        let next = requests.try_recv().unwrap();
+        assert_eq!(next.after, Some(task));
+        next.reply.send(Err(Failure::Denied)).unwrap();
+        list.tick(now + BUDGET / 2);
+        assert!(!list.active());
     }
 }

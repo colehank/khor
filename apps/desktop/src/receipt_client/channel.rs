@@ -270,17 +270,6 @@ impl Settings {
             // select, never an Input in flight when progress becomes due.
             let request = tokio::select! {
                 biased;
-                Some(request)=discoveries.recv()=>{
-                    if !request.reply.is_closed() {
-                        let result=timeout(request.deadline.saturating_duration_since(Instant::now()),self.discover(request.after, &mut channel, request.deadline)).await.unwrap_or(Err(Failure::Unavailable));
-                        if matches!(result, Err(Failure::Unavailable | Failure::Changed)) {
-                            session=None; lease=None;
-                            if let Some(route)=channel.take(){route.close().await;}
-                        }
-                        let _=request.reply.send(result);
-                    }
-                    continue;
-                }
                 Some(opened)=sessions.recv()=>{session=Some(opened);continue;}
                 request=queue.recv()=>request,
                 command=shell::Connection::recv(&mut session)=>{
@@ -297,6 +286,35 @@ impl Settings {
                             continue;
                         }
                         Turn::Closed => break,
+                    }
+                }
+                Some(discovery)=discoveries.recv()=>{
+                    if discovery.reply.is_closed() {continue;}
+                    enum Next { Done(Result<Vec<TaskRef>,Failure>), Open(shell::Connection), Read(Option<Request>), Terminal(shell::Command) }
+                    // A read-only metadata query can be cancelled before any
+                    // queued user operation; no Input is ever cancelled here.
+                    let next=tokio::select! {
+                        biased;
+                        Some(command)=shell::Connection::recv(&mut session)=>Next::Terminal(command),
+                        Some(opened)=sessions.recv()=>Next::Open(opened),
+                        request=queue.recv()=>Next::Read(request),
+                        result=timeout(discovery.deadline.saturating_duration_since(Instant::now()),self.discover(discovery.after,&mut channel,discovery.deadline))=>Next::Done(result.unwrap_or(Err(Failure::Unavailable))),
+                    };
+                    match next {
+                        Next::Done(result)=>{let _=discovery.reply.send(result);continue;}
+                        Next::Open(opened)=>{session=Some(opened);continue;}
+                        Next::Read(request)=>request,
+                        Next::Terminal(command)=>{
+                            let turn=if let Some(link)=&mut session {
+                                self.terminal_turn(link,channel.as_ref(),command,&mut queue,&mut lease).await
+                            } else {Turn::Finished(false)};
+                            match turn {
+                                Turn::Finished(live)=>{if !live {session=None;} continue;}
+                                Turn::Deferred(request,live)=>{if !live {session=None;} Some(*request)}
+                                Turn::Retire=>{session=None;lease=None;if let Some(route)=channel.take(){route.close().await;}continue;}
+                                Turn::Closed=>break,
+                            }
+                        }
                     }
                 }
                 _=tokio::time::sleep(Duration::from_secs(7)),if channel.is_some()=>{
