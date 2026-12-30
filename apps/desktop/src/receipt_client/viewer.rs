@@ -27,6 +27,7 @@ struct Follow {
 /// The view owns its input field. Losing visibility or changing the field
 /// drops the receiver, so even a late reply cannot repopulate a new query.
 pub struct Viewer {
+    discovery: discovery::List,
     target: DeviceId,
     terminal: shell::Port,
     queue: mpsc::Sender<Request>,
@@ -44,6 +45,8 @@ impl Viewer {
     pub fn new(settings: Settings) -> Result<Self, &'static str> {
         let (queue, requests) = mpsc::channel(1);
         let mut viewer = Self::with_queue(settings.target, queue);
+        let (discovery, discoveries) = mpsc::channel(1);
+        viewer.discovery.queue = Some(discovery);
         let (port, sessions) = mpsc::channel(1);
         viewer.terminal.queue = Some(port);
         std::thread::Builder::new()
@@ -53,7 +56,7 @@ impl Viewer {
                     .enable_all()
                     .build()
                 {
-                    runtime.block_on(settings.serve(requests, sessions));
+                    runtime.block_on(settings.serve(requests, sessions, discoveries));
                     runtime.shutdown_timeout(Duration::from_secs(1));
                 }
             })
@@ -64,6 +67,7 @@ impl Viewer {
     fn with_queue(target: DeviceId, queue: mpsc::Sender<Request>) -> Self {
         Self {
             target,
+            discovery: Default::default(),
             terminal: Default::default(),
             queue,
             revision: 0,
@@ -78,6 +82,7 @@ impl Viewer {
     }
 
     pub fn clear(&mut self) {
+        self.discovery.clear();
         self.terminal.close();
         self.pending = None;
         self.follow = None;
@@ -114,6 +119,24 @@ impl Viewer {
         self.terminal.tick(active, now)
     }
 
+    pub fn discover(&mut self, now: Instant) {
+        self.discovery.start(now);
+    }
+    pub fn discover_next(&mut self, now: Instant) {
+        self.discovery.next(now);
+    }
+    pub fn discovering(&self) -> bool {
+        self.discovery.busy()
+    }
+    pub fn discovery_active(&self) -> bool {
+        self.discovery.active()
+    }
+    pub fn discovered(&self, now: Instant) -> &[TaskRef] {
+        self.discovery.rows(now)
+    }
+    pub fn discovery_notice(&self) -> &'static str {
+        self.discovery.notice
+    }
     pub fn reading(&self) -> bool {
         self.pending.as_ref().is_some_and(|p| p.explicit)
     }
@@ -297,7 +320,7 @@ impl Viewer {
             _ => None,
         };
         let event = self.terminal.tick(active, now);
-        changed || event
+        self.discovery.tick(now) || changed || event
     }
     fn progress_step(&mut self, revision: u64, now: Instant) -> bool {
         let mut changed = self.revision != revision;

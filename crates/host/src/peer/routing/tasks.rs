@@ -477,14 +477,22 @@ impl PeerHost {
             let principal = host.task_principal(peer)?;
             let result = match action {
                 TaskAction::Discover { after } => {
+                    let record: PairRecord = host.store.read_record()?.ok_or("pairing record missing")?;
+                    record.validate(host.id)?;
+                    let mut admitted = std::collections::BTreeMap::new();
+                    admitted.insert(host.id.to_string(), "owner".to_string());
+                    for device in &record.peers {
+                        let admission = record.admissions.get(device).ok_or("routing admission missing")?;
+                        admitted.insert(device.clone(), durable::fingerprint(&("task-admission-v1", device, admission))?);
+                    }
                     let refs = store.discover(&principal, after.as_ref(), |creator| {
-                        let Ok(device) = creator.device.parse::<DeviceId>() else { return false; };
-                        if device == host.id { return creator.admission == "owner"; }
-                        host.paired_admission(device).ok().flatten().is_some_and(|admission| {
-                            durable::fingerprint(&("task-admission-v1", device.to_string(), admission))
-                                .is_ok_and(|current| current == creator.admission)
-                        })
+                        admitted.get(&creator.device) == Some(&creator.admission)
                     })?;
+                    let current: PairRecord = host.store.read_record()?.ok_or("pairing record missing")?;
+                    current.validate(host.id)?;
+                    if current.peers != record.peers || current.admissions != record.admissions {
+                        return Err(durable::Error::NotVisible.into());
+                    }
                     serde_json::to_value(refs)?
                 },
                 TaskAction::BindSession { binding } => {

@@ -1,5 +1,6 @@
 //! Receipt viewer and explicit control of existing authorized terminals. No task creation, reconciliation, execution or grants.
 mod channel;
+mod discovery;
 mod local_state;
 mod shell;
 #[cfg(test)]

@@ -191,6 +191,29 @@ whose creator was revoked and re-paired. Discovery reads only the existing
 bounded task-head key range, so pre-existing stores need no schema rewrite;
 private definitions, artifacts, sessions and Run rows are not scanned.
 
-This protocol foundation does not yet add a desktop discovery control.
+Choose **发现授权任务** on the existing remote Task pane to list the first
+64 currently authorized references from the selected execution node. Titles
+contain only a compact Task identifier. Select a row to open the original
+Task via the existing Context reader, with no copied JSON or Run ID. Use
+**下一页任务** for the next page. An expired page requires a fresh discovery.
+The optional explicit-reference field continues to support older execution
+nodes. Discovery is foreground-only, serialized with existing reads and
+terminal operations, bounded to five seconds from issue, and discarded on
+editing or loss of visibility. An error affects the list notice only.
+
 Remote verification for this change: `cargo test --locked -p khor-task-store
 --test records` and `cargo check --locked -p khor-host --features tasks`.
+
+Additional checks: `cargo test --locked -p khor-host --features tasks --lib discovery_rechecks`,
+`cargo test --locked -p khor-desktop --features task-results --lib discovery`.
+On macOS also build `cargo build --locked -p khor-desktop --features task-results`.
+Use disposable three-device identities (phone creator, execution node, second
+reader). Create a Task with no Run from the phone, explicitly grant progress
+visibility on the execution node, disconnect the phone, discover and select
+it on the second desktop. Check original reference and revision, current
+Shell read binding, separately granted body preview, and progress withdrawal.
+Then revoke/re-pair the creator and verify discovery omits the old Task.
+No new task, run, input, grant or review may be created by these reads.
+Native rendering, live discovery across physical devices and WAN behavior
+still require the coordinator's remote acceptance; source tests alone do
+not establish them.

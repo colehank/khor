@@ -361,8 +361,14 @@ impl Store {
         let mut visible = Vec::new();
         // The store's existing admission limit bounds this index to 10,000
         // heads. Do not walk revisions, runs, artifacts or private definitions.
+        let lower = after
+            .map(|task| std::ops::Bound::Excluded(format!("task:{}", task.task)))
+            .unwrap_or_else(|| std::ops::Bound::Included("task:".to_owned()));
         for row in records
-            .range("task:".."task;")
+            .range::<&str>((
+                lower.as_ref().map(|key| key.as_str()),
+                std::ops::Bound::Excluded("task;"),
+            ))
             .map_err(|_| Error::Corrupt)?
         {
             let (key, value) = row.map_err(|_| Error::Corrupt)?;
@@ -372,9 +378,6 @@ impl Store {
             let head: Head = serde_json::from_slice(value.value()).map_err(|_| Error::Corrupt)?;
             if key.value() != format!("task:{}", head.task.task) {
                 return Err(Error::Corrupt);
-            }
-            if after.is_some_and(|after| head.task.task <= after.task) {
-                continue;
             }
             match self.head(&records, &meta, principal, &head.task) {
                 Ok(head) if admitted(&head.creator) => {

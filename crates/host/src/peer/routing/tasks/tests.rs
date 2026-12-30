@@ -338,3 +338,79 @@ fn only_validated_removal_returns_explicit_task_denial() {
     std::fs::remove_file(pairs).unwrap();
     assert_eq!(read().state, "unknown");
 }
+
+#[tokio::test]
+async fn discovery_rechecks_reader_and_creator_admissions() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("host");
+    let host = PeerHost::initialize(&data).unwrap();
+    let creator = PeerHost::initialize(&root.path().join("creator")).unwrap();
+    let reader = PeerHost::initialize(&root.path().join("reader")).unwrap();
+    host.set_pair(creator.id, true).unwrap();
+    host.set_pair(reader.id, true).unwrap();
+    let path = data.join("tasks");
+    host.initialize_tasks(&path).unwrap();
+    let endpoint = Arc::new(
+        host.bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap()
+            .enable_routing(),
+    );
+    let host = host
+        .with_routing(endpoint.clone())
+        .unwrap()
+        .with_tasks(&path)
+        .unwrap();
+    let generation = host
+        .tasks
+        .as_ref()
+        .unwrap()
+        .store
+        .identity()
+        .generation
+        .clone();
+    let result = host
+        .task_action(
+            Some(creator.id),
+            TaskAction::Submit {
+                store: generation,
+                request: "phone-create".into(),
+                definition: Definition {
+                    goal: "private goal".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let submission: khor_task_store::Submission = serde_json::from_value(result).unwrap();
+    let task = submission.progress.task;
+    let discover = || TaskAction::Discover { after: None };
+    assert_eq!(
+        host.task_action(Some(reader.id), discover()).await.unwrap(),
+        json!([])
+    );
+    host.task_action(
+        None,
+        TaskAction::ProgressAccess {
+            task: task.clone(),
+            allowed: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        host.task_action(Some(reader.id), discover()).await.unwrap(),
+        json!([task.clone()])
+    );
+    host.set_pair(creator.id, false).unwrap();
+    host.set_pair(creator.id, true).unwrap();
+    assert_eq!(
+        host.task_action(Some(reader.id), discover()).await.unwrap(),
+        json!([])
+    );
+    host.set_pair(reader.id, false).unwrap();
+    assert!(host.task_action(Some(reader.id), discover()).await.is_err());
+    drop(host);
+    endpoint.close().await;
+}

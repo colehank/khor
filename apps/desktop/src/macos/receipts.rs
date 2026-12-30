@@ -236,6 +236,48 @@ impl Pane {
         }
         view.lookup(&field.text(), field.revision(), Instant::now());
         cx.notify();
+        self.start_timer(window, cx);
+    }
+    fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(view) = &mut self.viewer {
+            view.discover(Instant::now());
+        }
+        self.start_timer(window, cx);
+        cx.notify();
+    }
+    fn discover_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(view) = &mut self.viewer {
+            view.discover_next(Instant::now());
+        }
+        self.start_timer(window, cx);
+        cx.notify();
+    }
+    fn select_discovered(
+        &mut self,
+        task: &khor_workbench::durable::TaskRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .viewer
+            .as_ref()
+            .ok()
+            .is_some_and(|view| view.discovered(Instant::now()).contains(task))
+        {
+            return;
+        }
+        let Ok(text) = serde_json::to_string(task) else {
+            return;
+        };
+        let revision = self.input.read(cx).revision();
+        let changed = self.input.update(cx, |field, cx| {
+            field.replace_if_revision(revision, text, window, cx)
+        });
+        if changed {
+            self.lookup(window, cx);
+        }
+    }
+    fn start_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let executor = cx.background_executor().clone();
         self.timer = Some(cx.spawn_in(window, async move |weak, cx| {
             loop {
@@ -267,7 +309,7 @@ impl Pane {
                                 }
                                 cx.notify();
                             }
-                            view.observing()
+                            view.observing() || view.discovery_active()
                         })
                     })
                     .ok()

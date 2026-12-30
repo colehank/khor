@@ -252,6 +252,7 @@ impl Settings {
         self,
         mut queue: mpsc::Receiver<Request>,
         mut sessions: mpsc::Receiver<shell::Connection>,
+        mut discoveries: mpsc::Receiver<discovery::Request>,
     ) {
         let mut channel = None;
         let mut session = None;
@@ -261,6 +262,13 @@ impl Settings {
             // select, never an Input in flight when progress becomes due.
             let request = tokio::select! {
                 biased;
+                Some(request)=discoveries.recv()=>{
+                    if !request.reply.is_closed() {
+                        let result=timeout(request.deadline.saturating_duration_since(Instant::now()),self.discover(request.after, request.deadline)).await.unwrap_or(Err(Failure::Unavailable));
+                        let _=request.reply.send(result);
+                    }
+                    continue;
+                }
                 Some(opened)=sessions.recv()=>{session=Some(opened);continue;}
                 request=queue.recv()=>request,
                 command=shell::Connection::recv(&mut session)=>{

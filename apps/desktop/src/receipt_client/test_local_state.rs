@@ -144,7 +144,7 @@ fn reader(gated: bool) -> Reader {
                 .enable_all()
                 .build()
                 .unwrap();
-            runtime.block_on(settings.serve(requests, session_requests));
+            runtime.block_on(settings.serve(requests, session_requests, mpsc::channel(1).1));
             let _ = closed.send(());
             runtime.shutdown_timeout(Duration::from_secs(1));
         });
@@ -174,7 +174,7 @@ fn reader(gated: bool) -> Reader {
             .enable_all()
             .build()
             .unwrap();
-        runtime.block_on(settings.serve(requests, session_requests));
+        runtime.block_on(settings.serve(requests, session_requests, mpsc::channel(1).1));
         let _ = closed.send(());
         runtime.shutdown_timeout(Duration::from_secs(1));
     });
