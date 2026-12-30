@@ -4,6 +4,8 @@ mod business_evidence;
 #[cfg(feature = "peer-relay")]
 mod fallback;
 mod lease;
+#[cfg(all(test, unix))]
+mod metadata_test_probe;
 #[cfg(feature = "peer-relay")]
 mod read_choice;
 mod read_completion;
@@ -1320,12 +1322,18 @@ impl PeerHost {
             let node = self.id;
             #[cfg(feature = "peer-relay")]
             let forwarding = self.forward_enforcement()?;
+            #[cfg(all(test, unix))]
+            let metadata_probe = metadata_test_probe::current();
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 if Instant::now() >= deadline || !live.load(std::sync::atomic::Ordering::Acquire) {
                     return error("session lock wait expired or cancelled");
                 }
                 let record: PairRecord = store.read_record()?.ok_or("not paired")?;
+                #[cfg(all(test, unix))]
+                if let Some(probe) = &metadata_probe {
+                    probe.block(metadata_test_probe::Stage::Record);
+                }
                 record.validate(node)?;
                 #[cfg(feature = "peer-relay")]
                 if let Some(check) = &forwarding {
@@ -1457,6 +1465,8 @@ impl PeerHost {
                 false
             }
         };
+        #[cfg(all(test, unix))]
+        let metadata_probe = metadata_test_probe::current();
         let value = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _session = session_lock;
@@ -1466,6 +1476,11 @@ impl PeerHost {
             local::qa_input_trace!(trace_operation(&request.action), ServerAuthorizeBegin);
             if store.identity()?.id() != node {
                 return error("identity changed");
+            }
+            #[cfg(all(test, unix))]
+            if let Some(probe) = &metadata_probe {
+                probe.block(metadata_test_probe::Stage::Identity);
+                probe.next_io(metadata_test_probe::Stage::Identity);
             }
             let snapshot_started = Instant::now();
             let record: PairRecord = store.read_record()?.ok_or("not paired")?;
@@ -1483,6 +1498,11 @@ impl PeerHost {
             let grant = record.terminals[index].clone();
             #[cfg(feature = "peer-relay")]
             if let Some(check) = &forwarding { check.check_terminal(&grant.id)?; }
+            #[cfg(all(test, unix))]
+            if let Some(probe) = &metadata_probe {
+                probe.block(metadata_test_probe::Stage::Grant);
+                probe.next_io(metadata_test_probe::Stage::Grant);
+            }
             let current = session(&gateway.runtime, &request.scope.session)?;
             if current.generation != request.scope.generation {
                 return error("stale generation");
@@ -2600,6 +2620,9 @@ impl TerminalClient {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    mod metadata_expiry {
+        include!("terminal/metadata_expiry_tests.rs");
+    }
     mod read_lock_regression {
         include!("terminal/read_lock_regression.rs");
     }
