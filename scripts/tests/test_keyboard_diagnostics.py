@@ -7,6 +7,18 @@ from khor_lab import mobile
 
 
 class KeyboardDiagnosticsTest(unittest.TestCase):
+    def test_handoff_keeps_transient_grid_changes_without_recording_session_data(self):
+        samples = {}
+        up = {'cols': 46, 'rows': 19, 'lease': 'private'}
+        self.assertTrue(mobile.unchanged_terminal_sizes(samples, [up], [up]))
+        self.assertEqual(samples, {})
+        for rows in [19, 42]:
+            with self.subTest(rows=rows):
+                observed = [up, dict(up, rows=rows), up]
+                self.assertFalse(mobile.unchanged_terminal_sizes(samples, [up], observed))
+                self.assertEqual(samples, {'pty_mismatch': {'before': [[46, 19]],
+                                                            'after': [[46, 19], [46, rows], [46, 19]]}})
+
     def test_success_is_preserved(self):
         samples = {}
         mobile.capture_keyboard_diagnostic(samples, 'after_error', lambda: {'mode': 'none'})

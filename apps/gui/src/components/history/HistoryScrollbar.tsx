@@ -63,6 +63,12 @@ export function HistoryScrollbar({ scroller, controls, history, entries, total, 
     observer.observe(view);
     observer.observe(rail);
     if (child) observer.observe(child);
+    // A virtual range may commit after our scroll sample with unchanged
+    // column height. Watch only direct row mounts, never nested streaming
+    // text or per-scroll transforms. The turn rail shares this frame read.
+    const rows = view.querySelector('[data-history-body] > [data-virtual-list]');
+    const mounted = new MutationObserver(schedule);
+    if (rows) mounted.observe(rows, { childList: true });
     // The initial thumb is positioned before paint. Later page commits join
     // the turn rail's shared RAF instead of forcing layout in each commit.
     update(historyViewport(view, reading.current.latest, reading.current.entries));
@@ -76,7 +82,7 @@ export function HistoryScrollbar({ scroller, controls, history, entries, total, 
     view.addEventListener('scroll', schedule, { passive: true });
     return () => {
       if (refresh.current === changed) refresh.current = () => {};
-      cancel(); observer.disconnect(); view.removeEventListener('scroll', schedule);
+      mounted.disconnect(); cancel(); observer.disconnect(); view.removeEventListener('scroll', schedule);
     };
   }, [scroller]);
   useLayoutEffect(() => { refresh.current(); }, [scroller, total, entries, older, latest]);

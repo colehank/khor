@@ -50,7 +50,9 @@ let server, browser, serverLog = '';
 
 async function startPreview() {
   if (process.env.QUALITY_URL) return;
-  const config = { configFile: join(gui, 'scripts/quality-preview.vite.ts'), cacheDir: join(out, 'vite-cache'), server: { host: '127.0.0.1', port, strictPort: true } };
+  // The attachment and prefetch probes create temporary pages during the
+  // run. Their file events must not reload a live keyboard/scroll scenario.
+  const config = { configFile: join(gui, 'scripts/quality-preview.vite.ts'), cacheDir: join(out, 'vite-cache'), server: { host: '127.0.0.1', port, strictPort: true, hmr: false } };
   server = spawn(process.execPath, ['--input-type=module', '-e', `
     import { createServer } from 'vite';
     const server = await createServer(JSON.parse(process.argv[1]));
@@ -524,6 +526,20 @@ async function chatCase(page, kind, evidence, phase = 'tail') {
   evidence.anchor = anchor;
   if (phase === 'input-history') return inputDuringResize(page, selector, evidence);
   const anchorOffset = () => page.getByText(anchor.text, { exact: true }).evaluate((node, selector) => node.getBoundingClientRect().top - document.querySelector(selector).getBoundingClientRect().top, selector);
+  if (kind === 'acp') {
+    // Model a late passive restoration of the old tail, after the wheel has
+    // settled. No second gesture or click has asked to leave the paragraph.
+    evidence.passiveTail = await page.locator(selector).evaluate(box => {
+      const before = box.scrollTop;
+      box.scrollTop = box.scrollHeight;
+      return { before, attempted: box.scrollTop };
+    });
+    assert(evidence.passiveTail.attempted > evidence.passiveTail.before + 200);
+    await frames(page, 5);
+    evidence.afterPassiveTail = await anchorOffset();
+    assert(Math.abs(evidence.afterPassiveTail - anchor.offset) <= 2,
+      `Passive tail restoration moved the reading line from ${anchor.offset} to ${evidence.afterPassiveTail}`);
+  }
   await keyboard(page, 300, evidence, 'historyOpenFrames');
   evidence.historyOpen = await anchorOffset();
   assert(Math.abs(evidence.historyOpen - anchor.offset) <= 2, 'Keyboard opening keeps the historical paragraph anchored');

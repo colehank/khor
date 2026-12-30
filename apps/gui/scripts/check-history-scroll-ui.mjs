@@ -325,6 +325,26 @@ try{
      });
      assert(samples.every(({drift,gap})=>Math.abs(drift)<=1&&Math.abs(gap)<=1),
        'A resize must keep the reading line fixed and adjacent rows together on the first frame: '+JSON.stringify(samples));
+     // A streamed record can change again in the next animation frame,
+     // before the virtualizer consumes the previous ResizeObserver entry.
+     const burst=await view.evaluate(async el=>{
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      const item=index=>el.querySelector('[data-measure-item="'+index+'"]');
+      const rect=index=>item(index).getBoundingClientRect();
+      const top=rect(50).top, samples=[];
+      await frame();
+      for(const height of [110,50,150,70,50]){
+       item(49).style.height=height+'px';
+       item(52).style.height=height+'px';
+       // Read before the next frame's observer correction can hide a bad paint.
+       await frame();
+       samples.push({drift:rect(50).top-top,gap:rect(53).top-rect(52).bottom});
+      }
+      return samples;
+     });
+     writeFileSync(join(evidence,name+'-burst.json'),JSON.stringify(burst));
+     assert(burst.every(({drift,gap})=>Math.abs(drift)<=1&&Math.abs(gap)<=1),
+       'Streaming row changes must not replay stale heights: '+JSON.stringify(burst));
      const hidden=await view.evaluate(async el=>{
       const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
       const item=el.querySelector('[data-measure-item="52"]');
@@ -766,10 +786,28 @@ try{
      await page.mouse.up();
      await until(()=>scroll.evaluate(el=>el.textContent.includes('Message 511')&&el.scrollHeight>=2*el.clientHeight),'A thin destination gains a viewport of reading room');
      assert.equal(await page.evaluate(()=>window.__scrollWire.seeks.length),1);
+     await until(async()=>await bar.getAttribute('data-dragging')===null,'The drag preview has cleared');
      await until(async()=>{
       const placed=await thumb.boundingBox(),target=box.y+box.height*.25;
       return placed && placed.y<=target+2 && placed.y+placed.height>=target-2;
      },'The destination is within the thumb representing the visible source range');
+     // A range commit can mount the destination after the scroll sample,
+     // without a second scroll or a change to the list's reserved height.
+     // Reproduce that ordering while keeping the original positioned node.
+     await frame(page);
+     const landing=await scroll.evaluateHandle(el=>{
+      const row=el.querySelector('[data-history-row][data-history-start="511000"]');
+      const parent=row.parentNode,next=row.nextSibling;
+      row.remove();
+      el.dispatchEvent(new Event('scroll'));
+      return ()=>parent.insertBefore(row,next);
+     });
+     await until(async()=>{const r=await thumb.boundingBox();return r&&r.y+r.height<box.y+box.height*.25-2;},
+       'A partial mounted range excludes the destination');
+     await landing.evaluate(restore=>{restore();});
+     await until(async()=>{const r=await thumb.boundingBox(),y=box.y+box.height*.25;return r&&r.y<=y+2&&r.y+r.height>=y-2;},
+       'A late destination row refreshes the thumb without another scroll');
+     await landing.dispose();
      // Hide rows 0–127 for this seek only. A late prefetch from the previous
      // position may still arrive before either side of the page:64 boundary.
      await page.evaluate(()=>{window.__scrollWire.blankSeek=[];});

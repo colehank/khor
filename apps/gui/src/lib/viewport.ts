@@ -199,10 +199,26 @@ export function waitForKeyboardReturn(done: () => void): () => void {
   };
   const check = () => {
     window.clearTimeout(settled);
-    if (keyboardCover()) settled = window.setTimeout(finish, SETTLED_MS);
+    // A keyboard animation can pause on a partial frame for longer than
+    // SETTLED_MS. Releasing there would expand the reader, then shrink it
+    // again when the keyboard reaches the panel's original height.
+    const cover = keyboardCover();
+    if (cover > 0 && cover + SLACK >= (held ?? 0)) {
+      settled = window.setTimeout(finish, SETTLED_MS);
+    }
   };
-  // A hardware keyboard (or a denied focus request) may never show one.
-  const timeout = window.setTimeout(finish, 1_500);
+  // On a busy WKWebView the original field can regain focus more than
+  // 1.5 s before the first viewport resize. Allow one extra interval only
+  // while that request is still pending. A real resize can finish sooner.
+  const field = document.activeElement;
+  const fallback = 1_500;
+  let timeout = window.setTimeout(() => {
+    if (!keyboardCover() && field === document.activeElement && field?.getAttribute("inputmode") === "text") {
+      timeout = window.setTimeout(finish, fallback);
+    } else {
+      finish();
+    }
+  }, fallback);
   vv?.addEventListener("resize", check);
   check();
   return stop;

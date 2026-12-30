@@ -125,12 +125,18 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     directDomUpdates: positioned,
     ...(positioned && {
       measureElement: (row, entry, instance) => {
-        const height = measureElement(row, entry, instance);
+        const measured = measureElement(row, entry, instance);
+        if (!entry && measured) return measured;
+        const index = instance.indexFromElement(row);
+        const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
+        // ResizeObserver entries are delivered a frame late. The mutation
+        // batch below may already have measured a newer version of this row.
+        // Recheck only a conflicting size, keeping the common path layout-free.
+        const height = entry && cached !== undefined && measured !== cached ? row.offsetHeight : measured;
         // A hidden tab has no layout boxes. Preserve its measurements while
         // still allowing a visible, intentionally empty record to shrink to 0.
         if (height || row.getClientRects().length) return height;
-        const index = instance.indexFromElement(row);
-        return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index);
+        return cached ?? instance.options.estimateSize(index);
       },
     }),
     // TanStack writes initialOffset when attaching its scroll element. A

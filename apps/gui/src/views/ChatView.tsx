@@ -1510,6 +1510,7 @@ export function ChatView({
   const jumpHistoryMatch = (hit: Pick<FindHit, "entry" | "before">) => {
     cancelScrollSeek();
     resetHistoryPrefetch();
+    beginPageLayout("navigate");
     following.current = false; readingLatest.current = false;
     historyAnchor.current = null;
     setTurnArrival(null);
@@ -1992,6 +1993,7 @@ export function ChatView({
   const jumpHistoryTurn = useCommittedCallback((turn: TurnLocation) => {
     cancelScrollSeek();
     resetHistoryPrefetch();
+    beginPageLayout("navigate");
     following.current = false; readingLatest.current = false;
     historyAnchor.current = null; historyMatch.current = null; resumeReading.current = null;
     setMatchedEntry(null);
@@ -2155,7 +2157,7 @@ export function ChatView({
     resetHistoryPrefetch();
     const controller = new AbortController();
     seeking.current = controller;
-    const ticket = beginPageLayout();
+    const ticket = beginPageLayout("navigate");
     const current = () => !controller.signal.aborted && historyView.current === view && ticket === capturePositionTicket();
     try {
       const before = await view.seek(cursor, fraction, controller.signal);

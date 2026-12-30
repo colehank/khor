@@ -126,18 +126,32 @@ function TraceCollapsibleTrigger({
   )
 }
 
+// Radix keeps the content shell mounted. Only its inner body mounts on
+// opening. Arm the height animation for that opening alone so changing the
+// motion preference cannot replay every expanded item in the transcript.
+function startTraceOpening(body: HTMLDivElement | null) {
+  if (!body) return
+  body.parentElement?.toggleAttribute("data-opening", !window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+}
+
 function TraceCollapsibleContent({
   className,
+  onAnimationEnd,
   children,
   ...props
 }: Omit<React.ComponentProps<typeof CollapsibleContent>, "asChild">) {
   return (
     <CollapsibleContent
       data-slot="trace-collapsible-content"
-      className="min-w-0 overflow-hidden motion-reduce:animate-none [--radix-accordion-content-height:var(--radix-collapsible-content-height)] data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up"
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.removeAttribute("data-opening")
+        onAnimationEnd?.(event)
+      }}
+      className="min-w-0 overflow-hidden motion-reduce:animate-none [--radix-accordion-content-height:var(--radix-collapsible-content-height)] data-[state=open]:data-opening:animate-accordion-down data-[state=closed]:animate-accordion-up"
       {...props}
     >
       <div
+        ref={startTraceOpening}
         data-slot="trace-collapsible-content-inner"
         className={cn(
           "mt-2 mb-1 ml-[calc(var(--gap-in)-1px)] min-w-0 border-l pr-1 pl-4 leading-relaxed wrap-break-word text-muted-foreground",
