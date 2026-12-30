@@ -375,3 +375,99 @@ fn qa_denial_proof_distinguishes_body_refusal_from_timeout_and_resets_on_new_rea
     lab.ui.clear();
     assert!(!lab.ui.body_denied() && !lab.ui.progress_denied());
 }
+
+#[test]
+fn task_refusal_preserves_only_independently_confirmed_unexpired_discovery() {
+    for discovery_first in [true, false] {
+        let mut lab = Lab::new();
+        lab.read();
+        let (queue, mut discoveries) = mpsc::channel(1);
+        lab.ui.discovery.queue = Some(queue);
+        if discovery_first {
+            lab.ui.discover(lab.now);
+            assert!(
+                discoveries
+                    .try_recv()
+                    .unwrap()
+                    .reply
+                    .send(Ok(Vec::new()))
+                    .is_ok()
+            );
+            lab.ui.tick(1, lab.now);
+            assert!(lab.ui.discovery_confirmed(lab.now));
+        }
+        let request = lab.next();
+        assert!(request.response.send(Err(Failure::Denied)).is_ok());
+        lab.ui.tick(1, lab.now);
+        if !discovery_first {
+            lab.ui.discover(lab.now);
+            assert!(
+                discoveries
+                    .try_recv()
+                    .unwrap()
+                    .reply
+                    .send(Ok(Vec::new()))
+                    .is_ok()
+            );
+            lab.ui.tick(1, lab.now);
+        }
+        assert!(lab.ui.progress_denied());
+        assert!(lab.ui.progress(lab.now).is_none());
+        assert!(lab.ui.discovery_confirmed(lab.now));
+        assert!(lab.ui.discovered(lab.now).is_empty());
+        assert!(!lab.ui.discovery_confirmed(lab.now + BUDGET));
+        lab.ui.clear();
+        assert!(!lab.ui.discovery_confirmed(lab.now));
+    }
+}
+
+#[test]
+fn task_refusal_filters_its_row_without_forging_empty_proof_or_accepting_old_reply() {
+    let mut lab = Lab::new();
+    lab.read();
+    let original = lab.run.artifacts[0].reference.task.clone();
+    let mut other = original.clone();
+    other.task = "task-z".into();
+    let (queue, mut discoveries) = mpsc::channel(1);
+    lab.ui.discovery.queue = Some(queue);
+    lab.ui.discover(lab.now);
+    let initial = discoveries.try_recv().unwrap();
+    assert!(
+        initial
+            .reply
+            .send(Ok(vec![original.clone(), other.clone()]))
+            .is_ok()
+    );
+    lab.ui.tick(1, lab.now);
+    let request = lab.next();
+    let stale = discoveries.try_recv().unwrap();
+    assert!(request.response.send(Err(Failure::Denied)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert_eq!(lab.ui.discovered(lab.now), std::slice::from_ref(&other));
+    assert!(
+        !lab.ui.discovery_confirmed(lab.now),
+        "local filtering is not a new server-confirmed page"
+    );
+    assert!(stale.reply.send(Ok(vec![original, other.clone()])).is_err());
+    let fresh = discoveries.try_recv().unwrap();
+    assert!(fresh.reply.send(Ok(vec![other.clone()])).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(lab.ui.discovery_confirmed(lab.now));
+    assert_eq!(lab.ui.discovered(lab.now), &[other]);
+}
+
+#[test]
+fn changed_local_authority_still_discards_discovery_and_its_pending_reply() {
+    let mut lab = Lab::new();
+    lab.read();
+    let (queue, mut discoveries) = mpsc::channel(1);
+    lab.ui.discovery.queue = Some(queue);
+    lab.ui.discover(lab.now);
+    let discovery = discoveries.try_recv().unwrap();
+    let request = lab.next();
+    assert!(request.response.send(Err(Failure::Changed)).is_ok());
+    lab.ui.tick(1, lab.now);
+    assert!(discovery.reply.send(Ok(Vec::new())).is_err());
+    assert!(!lab.ui.discovery_confirmed(lab.now));
+    assert!(lab.ui.progress(lab.now).is_none());
+}
