@@ -97,79 +97,79 @@ impl List {
         }
     }
 }
+fn negotiated_store(value: &serde_json::Value, target: &str) -> Result<String, Failure> {
+    let identity = value.get("identity").ok_or(Failure::Invalid)?;
+    let node = identity
+        .get("node")
+        .and_then(|v| v.as_str())
+        .ok_or(Failure::Invalid)?;
+    let generation = identity
+        .get("generation")
+        .and_then(|v| v.as_str())
+        .ok_or(Failure::Invalid)?;
+    if node != target
+        || identity.get("version").and_then(|v| v.as_u64()) != Some(2)
+        || !durable::valid_id(generation)
+        || value.get("task_discovery").and_then(|v| v.as_u64()) != Some(1)
+    {
+        return Err(Failure::Invalid);
+    }
+    Ok(generation.to_owned())
+}
 impl Settings {
     pub(super) async fn discover(
         &self,
         after: Option<TaskRef>,
+        channel: &mut Option<Channel>,
         deadline: Instant,
     ) -> Result<Vec<TaskRef>, Failure> {
-        let host = self.check_within(deadline).await?;
-        let endpoint = host
-            .bind_address(self.bind)
-            .await
-            .map_err(|_| Failure::Unavailable)?;
-        let result = async {
-            let client = host
-                .routing_connect_address(&endpoint, self.target, self.hint)
-                .await
-                .map_err(|_| Failure::Unavailable)?;
-            let result = async {
-                let info = client.task(&TaskAction::Info).await;
-                confirmed(&info)?;
-                let value = info.value.ok_or(Failure::Invalid)?;
-                let identity = value.get("identity").ok_or(Failure::Invalid)?;
-                let node = identity
-                    .get("node")
-                    .and_then(|v| v.as_str())
-                    .ok_or(Failure::Invalid)?;
-                let generation = identity
-                    .get("generation")
-                    .and_then(|v| v.as_str())
-                    .ok_or(Failure::Invalid)?;
-                if node != self.target()
-                    || !durable::valid_id(generation)
-                    || value.get("task_discovery").and_then(|v| v.as_u64()) != Some(1)
-                {
-                    return Err(Failure::Invalid);
-                }
-                self.check_within(deadline).await?;
-                let reply = client
-                    .task(&TaskAction::Discover {
-                        after: after.clone(),
-                    })
-                    .await;
-                confirmed(&reply)?;
-                let refs: Vec<TaskRef> =
-                    serde_json::from_value(reply.value.ok_or(Failure::Invalid)?)
-                        .map_err(|_| Failure::Invalid)?;
-                if after.as_ref().is_some_and(|after| {
-                    after.node != node
-                        || after.store != generation
-                        || refs.first().is_some_and(|first| first.task <= after.task)
-                }) || refs.len() > 64
-                    || refs.iter().any(|r| {
-                        r.node != node || r.store != generation || !durable::valid_id(&r.task)
-                    })
-                    || refs.windows(2).any(|pair| pair[0].task >= pair[1].task)
-                {
-                    return Err(Failure::Invalid);
-                }
-                self.check_within(deadline).await?;
-                Ok(refs)
-            }
+        self.open_channel(channel, deadline).await?;
+        let client = &channel.as_ref().ok_or(Failure::Unavailable)?.client;
+        let info = client.task(&TaskAction::Info).await;
+        confirmed(&info)?;
+        let value = info.value.ok_or(Failure::Invalid)?;
+        let generation = negotiated_store(&value, &self.target())?;
+        let node = self.target();
+        self.check_within(deadline).await?;
+        let reply = client
+            .task(&TaskAction::Discover {
+                after: after.clone(),
+            })
             .await;
-            client.close();
-            result
+        confirmed(&reply)?;
+        let refs: Vec<TaskRef> = serde_json::from_value(reply.value.ok_or(Failure::Invalid)?)
+            .map_err(|_| Failure::Invalid)?;
+        if after.as_ref().is_some_and(|after| {
+            after.node != node
+                || after.store != generation
+                || refs.first().is_some_and(|first| first.task <= after.task)
+        }) || refs.len() > 64
+            || refs
+                .iter()
+                .any(|r| r.node != node || r.store != generation || !durable::valid_id(&r.task))
+            || refs.windows(2).any(|pair| pair[0].task >= pair[1].task)
+        {
+            return Err(Failure::Invalid);
         }
-        .await;
-        let _ = timeout(Duration::from_secs(1), endpoint.close()).await;
-        result
+        self.check_within(deadline).await?;
+        Ok(refs)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn negotiation_requires_explicit_capability_and_selected_store_identity() {
+        let mut info =
+            serde_json::json!({"identity":{"node":"node","generation":"store","version":2}});
+        assert_eq!(negotiated_store(&info, "node"), Err(Failure::Invalid));
+        info["task_discovery"] = serde_json::json!(1);
+        assert_eq!(negotiated_store(&info, "node"), Ok("store".into()));
+        assert_eq!(negotiated_store(&info, "other"), Err(Failure::Invalid));
+        info["task_discovery"] = serde_json::json!(2);
+        assert_eq!(negotiated_store(&info, "node"), Err(Failure::Invalid));
+    }
     #[test]
     fn cleared_and_expired_lists_cannot_accept_late_replies() {
         let (queue, mut requests) = mpsc::channel(1);

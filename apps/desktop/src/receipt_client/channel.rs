@@ -3,22 +3,12 @@ mod turn;
 use turn::{ContextLease, Turn};
 
 impl Settings {
-    async fn read(
+    pub(super) async fn open_channel(
         &self,
-        query: Query,
         channel: &mut Option<Channel>,
         deadline: Instant,
-    ) -> Response {
-        #[cfg(test)]
-        if query.locator.run.is_none()
-            && let Some(gate) = &self.test_read_gate
-        {
-            gate.context_started();
-        }
+    ) -> Result<(), Failure> {
         let host = self.check_within(deadline).await?;
-        if query.locator.task.node != self.target() {
-            return Err(Failure::Invalid);
-        }
         if let Some(old) = channel.take_if(|c| !c.client.task_channel_open(self.target)) {
             old.close().await;
         }
@@ -38,6 +28,24 @@ impl Settings {
                 context: None,
             });
         }
+        Ok(())
+    }
+    async fn read(
+        &self,
+        query: Query,
+        channel: &mut Option<Channel>,
+        deadline: Instant,
+    ) -> Response {
+        #[cfg(test)]
+        if query.locator.run.is_none()
+            && let Some(gate) = &self.test_read_gate
+        {
+            gate.context_started();
+        }
+        if query.locator.task.node != self.target() {
+            return Err(Failure::Invalid);
+        }
+        self.open_channel(channel, deadline).await?;
         let connection = channel.as_mut().ok_or(Failure::Unavailable)?;
         let client = &connection.client;
         self.check_within(deadline).await?;
@@ -264,7 +272,11 @@ impl Settings {
                 biased;
                 Some(request)=discoveries.recv()=>{
                     if !request.reply.is_closed() {
-                        let result=timeout(request.deadline.saturating_duration_since(Instant::now()),self.discover(request.after, request.deadline)).await.unwrap_or(Err(Failure::Unavailable));
+                        let result=timeout(request.deadline.saturating_duration_since(Instant::now()),self.discover(request.after, &mut channel, request.deadline)).await.unwrap_or(Err(Failure::Unavailable));
+                        if matches!(result, Err(Failure::Unavailable | Failure::Changed)) {
+                            session=None; lease=None;
+                            if let Some(route)=channel.take(){route.close().await;}
+                        }
                         let _=request.reply.send(result);
                     }
                     continue;
