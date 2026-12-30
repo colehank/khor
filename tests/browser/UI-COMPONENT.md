@@ -62,3 +62,23 @@ fixture uses only its existing private synthetic loopback target/proxies and
 same component; it is not a physical mouse/scroll gesture, pixel screenshot,
 GPUI complete-window test or physical network change proof. This opt-in is a
 component acceptance run for the remote executor, never executed on MacLab.
+
+## Native stopped-ticket GREEN
+
+The lifecycle fix adds one private stopped-ticket flag. transportLost retires it
+and clears expected navigation **before** stopLoading, so even a synchronous
+cancellation callback cannot become another current page failure. Repeated stop
+is idempotent. The shared load() guard rejects a stopped ticket, including later
+content-rule compilation completion; it does not turn that completion into a
+new navigation. Existing explicit replace() clears the flag only after all old
+mount/readiness/new-ticket/origin checks succeed. No network/authority logic,
+proxy configuration, hard/soft timeout, public API, app layout or appearance is
+changed. The original WebView/DOM remain attached and the stale delegate guards
+continue rejecting old view/navigation identities.
+
+Run the frozen RED78f069854 separately before this GREEN, then all three native
+component cases, existing model/pipe tests and the opt-in retained viewport test.
+The MacLab checks are Python controls/AST and diff only; actual Swift/WebKit
+compilation and behavior remain the executor's independent validation. No native
+success, pixel rendering, true network recovery or physical device result is
+claimed from the source checks.

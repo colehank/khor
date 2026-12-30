@@ -48,6 +48,7 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
     private var expected: WKNavigation?
     private var retired: WKWebView?
     private var mounted = true
+    private var navigationStopped = false
     private var rulesReady = false
     private var siteError = false
 
@@ -163,17 +164,21 @@ final class BrowserViewController: NSViewController, WKNavigationDelegate, WKUID
         // view identity fences them too, including a retry of the identical URL.
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self; webView.uiDelegate = self
-        desired = url; ticket = next; load()
+        // Only this explicitly validated new ticket may resume a stopped page.
+        desired = url; ticket = next; navigationStopped = false; load()
     }
     private func load() {
-        guard mounted, rulesReady else { return }
+        // Rules may finish after transportLost. Completion is not a new user
+        // navigation and cannot revive the stopped ticket.
+        guard mounted, rulesReady, !navigationStopped else { return }
         siteError = false; event(.loading(ticket))
         expected = webView.load(URLRequest(url: desired))
     }
     /// Retains the selected URL and rendered document; it never reloads or switches exit.
     func transportLost() {
-        guard mounted else { return }
-        webView.stopLoading(); expected = nil; event(.exitUnconfirmed(ticket))
+        guard mounted, !navigationStopped else { return }
+        navigationStopped = true; expected = nil
+        webView.stopLoading(); event(.exitUnconfirmed(ticket))
     }
     func close() {
         guard mounted else { return }; mounted = false
