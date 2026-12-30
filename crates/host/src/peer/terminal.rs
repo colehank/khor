@@ -256,9 +256,14 @@ struct Writer {
     connection: usize,
     view: View,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ViewLease {
+    until: Instant,
+    instance: u64,
+}
 struct TrackedConnection {
     connection: khor_network::p2p::Connection,
-    views: BTreeMap<View, Instant>,
+    views: BTreeMap<View, ViewLease>,
     pending: bool,
     retiring: bool,
 }
@@ -270,6 +275,8 @@ struct WriteEpoch {
 }
 #[derive(Default)]
 struct Registry {
+    // Allocator only: freshness compares the individual view, never this counter.
+    next_view_instance: u64,
     writers: BTreeMap<String, Writer>,
     connections: BTreeMap<usize, TrackedConnection>,
     // Bounded by current grants. Retained after disconnect, cleared on detach.
@@ -287,14 +294,25 @@ impl Registry {
         if tracked.views.len() == 256 && !tracked.views.contains_key(&view) {
             return error("terminal view capacity reached");
         }
-        tracked.views.insert(view, Instant::now() + lease::LIFETIME);
+        let instance = self
+            .next_view_instance
+            .checked_add(1)
+            .ok_or("view instance space exhausted")?;
+        self.next_view_instance = instance;
+        tracked.views.insert(
+            view,
+            ViewLease {
+                until: Instant::now() + lease::LIFETIME,
+                instance,
+            },
+        );
         Ok(())
     }
     fn prune_expired(&mut self, now: Instant) {
         let mut expired = Vec::new();
         for (id, connection) in &mut self.connections {
-            connection.views.retain(|view, until| {
-                if *until > now {
+            connection.views.retain(|view, lease| {
+                if lease.until > now {
                     true
                 } else {
                     expired.push((*id, view.clone()));
@@ -315,12 +333,13 @@ impl Registry {
     }
     fn scope_due(&self, connection: usize, scope: &Scope, grant: Option<&str>) -> bool {
         self.connections.get(&connection).is_some_and(|c| {
-            c.views.iter().any(|(view, until)| {
+            c.views.iter().any(|(view, lease)| {
                 view.session == scope.session
                     && view.generation == scope.generation
                     && view.attachment == scope.attachment
                     && Some(view.grant.as_str()) == grant
-                    && until.saturating_duration_since(Instant::now()) <= Duration::from_secs(60)
+                    && lease.until.saturating_duration_since(Instant::now())
+                        <= Duration::from_secs(60)
             })
         })
     }
@@ -340,7 +359,7 @@ impl Registry {
                         && view.attachment == scope.attachment
                         && Some(view.grant.as_str()) == grant
                 })
-                .map(|(_, until)| *until)
+                .map(|(_, lease)| lease.until)
         })
     }
     fn retire(&mut self, previous: Writer) -> Option<khor_network::p2p::Connection> {
@@ -1286,15 +1305,15 @@ impl PeerHost {
             // A valid existing read view may keep reading after writer fencing.
             // It cannot renew the expired or replaced write view.
             let view = View::new(&scope, &current.id, peer, owned);
-            let until = registry
+            let lease = registry
                 .connections
                 .get_mut(&connection)
                 .and_then(|c| c.views.get_mut(&view))
                 .ok_or("lease view ended or writer replaced")?;
             if extend {
-                *until = Instant::now() + lease::LIFETIME;
+                lease.until = Instant::now() + lease::LIFETIME;
             }
-            let renewed_until = *until;
+            let renewed_until = lease.until;
             if extend
                 && owned
                 && let Some(epoch) = registry.write_epochs.get_mut(&current.id)
@@ -1642,7 +1661,7 @@ impl PeerHost {
                     }
                     active.add_view(connection, view.clone(), false)?;
                     if let Some(until)=inherited_until {
-                        *active.connections.get_mut(&connection).and_then(|c|c.views.get_mut(&view)).ok_or("recovery view missing")?=until;
+                        active.connections.get_mut(&connection).and_then(|c|c.views.get_mut(&view)).ok_or("recovery view missing")?.until=until;
                     }
                     let epoch_until=active.write_deadline(connection,&request.scope,Some(&grant.id)).ok_or("writer recovery lease missing")?;
                     // The per-session lock protects the check and commit. No
@@ -3026,13 +3045,14 @@ mod tests {
                 })
                 .map(|(id, _)| *id)
                 .unwrap();
-            *registry
+            registry
                 .connections
                 .get_mut(&reader_connection)
                 .unwrap()
                 .views
                 .get_mut(&View::new(&scope("alpha"), &grant, lab.caller.id, false))
-                .unwrap() = Instant::now() + Duration::from_secs(10);
+                .unwrap()
+                .until = Instant::now() + Duration::from_secs(10);
         }
         let before_writer = lab
             .owner
@@ -3119,13 +3139,14 @@ mod tests {
         {
             let mut registry = lab.owner.terminal.as_ref().unwrap().active.lock().unwrap();
             let old = View::new(&scope("alpha"), &grant, lab.caller.id, true);
-            *registry
+            registry
                 .connections
                 .get_mut(&server_connection)
                 .unwrap()
                 .views
                 .get_mut(&old)
-                .unwrap() = Instant::now() - Duration::from_secs(1);
+                .unwrap()
+                .until = Instant::now() - Duration::from_secs(1);
         }
         assert!(connection.keep_alive().await.unwrap());
         assert!(
@@ -3898,16 +3919,20 @@ mod tests {
             );
             let owner = registry.writers["alpha"].connection;
             let wanted = View::new(&scope("alpha"), &grant, lab.caller.id, true);
-            assert_eq!(registry.connections[&owner].views[&wanted], original_until);
+            assert_eq!(
+                registry.connections[&owner].views[&wanted].until,
+                original_until
+            );
             registry.write_epochs.get_mut(&grant).unwrap().until =
                 Instant::now() - Duration::from_secs(1);
-            *registry
+            registry
                 .connections
                 .get_mut(&owner)
                 .unwrap()
                 .views
                 .get_mut(&wanted)
-                .unwrap() = Instant::now() - Duration::from_secs(1);
+                .unwrap()
+                .until = Instant::now() - Duration::from_secs(1);
         }
         let late = lab.client().await;
         assert!(

@@ -7,6 +7,10 @@ enum GuardRace {
     ViewAba,
     OriginalLeaseExpired,
     OwnerLost,
+    SameInstanceRenewal,
+    ImplicitSameInstance,
+    UnrelatedGrant,
+    InstanceExhaustion,
 }
 async fn original_guard(race: GuardRace) {
     let lab = Lab::new().await;
@@ -30,7 +34,7 @@ async fn original_guard(race: GuardRace) {
             lab.caller.id,
             write,
         );
-        let until = registry.connections[&connection].views[&key];
+        let until = registry.connections[&connection].views[&key].until;
         let captured = Instant::now();
         let observed = if matches!(race, GuardRace::OriginalLeaseExpired) {
             until + Duration::from_secs(1)
@@ -58,22 +62,50 @@ async fn original_guard(race: GuardRace) {
                             .remove(&key);
                         registry.add_view(connection, key.clone(), false).unwrap();
                         // Same absolute deadline does not prove the same instance.
-                        *registry
+                        registry
                             .connections
                             .get_mut(&connection)
                             .unwrap()
                             .views
                             .get_mut(&key)
-                            .unwrap() = until;
+                            .unwrap()
+                            .until = until;
+                    }
+                    GuardRace::SameInstanceRenewal => {
+                        registry
+                            .connections
+                            .get_mut(&connection)
+                            .unwrap()
+                            .views
+                            .get_mut(&key)
+                            .unwrap()
+                            .until = until + Duration::from_secs(60);
+                    }
+                    GuardRace::ImplicitSameInstance => {
+                        let before = registry.connections[&connection].views[&key];
+                        registry.add_view(connection, key.clone(), true).unwrap();
+                        assert_eq!(registry.connections[&connection].views[&key], before);
+                    }
+                    GuardRace::UnrelatedGrant => {
+                        let other =
+                            View::new(&scope("beta"), "unrelated-test-grant", lab.caller.id, false);
+                        registry.add_view(connection, other, false).unwrap();
+                    }
+                    GuardRace::InstanceExhaustion => {
+                        let before = registry.connections[&connection].views[&key];
+                        registry.next_view_instance = u64::MAX;
+                        assert!(registry.add_view(connection, key.clone(), false).is_err());
+                        assert_eq!(registry.connections[&connection].views[&key], before);
                     }
                     GuardRace::OriginalLeaseExpired => {
-                        *registry
+                        registry
                             .connections
                             .get_mut(&connection)
                             .unwrap()
                             .views
                             .get_mut(&key)
-                            .unwrap() = observed + lease::LIFETIME;
+                            .unwrap()
+                            .until = observed + lease::LIFETIME;
                     }
                 }
             },
@@ -85,7 +117,13 @@ async fn original_guard(race: GuardRace) {
     lab.connections(0).await;
     lab.finish().await;
     match race {
-        GuardRace::Healthy => assert!(outcome.is_ok(), "unchanged original view was denied"),
+        GuardRace::Healthy
+        | GuardRace::SameInstanceRenewal
+        | GuardRace::ImplicitSameInstance
+        | GuardRace::UnrelatedGrant
+        | GuardRace::InstanceExhaustion => {
+            assert!(outcome.is_ok(), "continuous original view was denied")
+        }
         GuardRace::ViewAba => assert!(
             outcome.is_err(),
             "recreated view was accepted as the original completion authority"
@@ -115,4 +153,21 @@ async fn original_read_owner_loss_remains_a_denial() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unchanged_original_read_view_remains_valid() {
     original_guard(GuardRace::Healthy).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_view_instance_renewal_keeps_original_read_valid() {
+    original_guard(GuardRace::SameInstanceRenewal).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn implicit_read_does_not_replace_the_existing_view_instance() {
+    original_guard(GuardRace::ImplicitSameInstance).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unrelated_grant_view_changes_do_not_invalidate_original_read() {
+    original_guard(GuardRace::UnrelatedGrant).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_instance_exhaustion_does_not_wrap_or_replace_a_live_view() {
+    original_guard(GuardRace::InstanceExhaustion).await;
 }
