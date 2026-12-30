@@ -24,6 +24,16 @@ def note_failure(report, stage, error):
                         'error':name if name in ERRORS else 'OtherError'})
 
 
+def safe_failure_details(report):
+    # Reports can come from nested fixtures. Export only the same finite enums,
+    # never arbitrary fields, exception text, paths, DTOs or process identity.
+    details=report.get('failure_details')
+    if not isinstance(details,list):return []
+    return [{'stage':entry['stage'],'error':entry['error']} for entry in details[:64]
+        if isinstance(entry,dict) and isinstance(entry.get('stage'),str) and entry['stage'] in STAGES
+        and isinstance(entry.get('error'),str) and entry['error'] in ERRORS]
+
+
 class FixtureCleanup:
     def __init__(self, runtime, node, host, *, anchor=None):
         self.root=Path(runtime).absolute()
@@ -113,8 +123,11 @@ class FixtureCleanup:
         try:self._save(report,path)
         except Exception as error:note_failure(report,'report_publish',error)
         if report['failures']:
+            details=safe_failure_details(report)
             print(json.dumps({'fixture_cleanup_failed':True,'confirmed':report['confirmed'],
-                              'ended':report['ended'],'failure_count':len(report['failures'])}),file=sys.stderr)
+                              'ended':report['ended'],'failure_count':len(report['failures']),
+                              'failure_details':details,
+                              'unclassified_failure_count':max(0,len(report['failures'])-len(details))}),file=sys.stderr)
 
     def cleanup(self, timeout=12):
         report=dict(registered=len(self.specs),confirmed=0,ended=0,not_accepted=0,
