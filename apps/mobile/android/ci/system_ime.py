@@ -151,12 +151,21 @@ def automation_target(row, request, *, emit=True):
                 'virtual-keys-missing', 'key-description-unsupported', 'key-disabled-or-invisible',
                 'observer-connect-failed', 'observer-configure-failed', 'observer-query-failed',
                 'editor-window-missing', 'editor-window-ambiguous', 'editor-node-missing',
-                'editor-node-ambiguous', 'editor-node-disabled-or-invisible',
+                'editor-node-ambiguous', 'editor-node-disabled-or-invisible', 'editor-instance-changed', 'editor-initial-phase-ended',
                 'observer-not-enabled', 'observer-cache-unavailable', 'observer-tree-busy', 'qwerty-incomplete',
                 'qwerty-ambiguous', 'qwerty-invalid-bounds', 'qwerty-case-unsupported', 'qwerty-key-covered', 'qwerty-window-shape'}
     if request not in ('editor', 'editor-readonly', 'a', 'b', 'space'): fail('observer-protocol')
     if not isinstance(row, dict) or row.get('request') != request: fail('observer-protocol')
     if row.get('status') != 'key-ready':
+        if emit and request.startswith('editor') and row.get('status') == 'key-outside-window':
+            geometry = {}
+            for name in ('key', 'window'):
+                value = row.get(name)
+                if (isinstance(value, list) and len(value) == 4 and
+                        all(type(v) is int and 0 <= v <= 16384 for v in value)):
+                    geometry[name] = value
+            print(json.dumps(dict(scope='system-latin-input-only', evidence='editor-geometry-rejected',
+                                  request=request, geometry=geometry)), flush=True)
         if row.get('geometry_mode') == 'gboard-observed-qwerty' and emit:
             print(json.dumps(dict(scope='system-latin-input-only', evidence='gboard-selection-failed',
                                   state=gboard_diagnostics(row))), flush=True)
@@ -184,16 +193,63 @@ def automation_target(row, request, *, emit=True):
 
 
 def prepare_editor(query, request, deadline, *, clock=time.monotonic, pause=time.sleep):
-    """Wait for the observer's editor tree using the existing absolute budget."""
-    while clock() < deadline:
-        row = query()
-        if clock() >= deadline: break
-        if (isinstance(row, dict) and row.get('request') == request and
-                row.get('status') in ('editor-window-missing', 'editor-node-missing', 'observer-tree-busy')):
-            pause(min(.15, max(0, deadline - clock())))
-            continue
-        return automation_target(row, request)
-    fail('editor-readiness-timeout')
+    """Observe initial layout before its one touch; never accept out-of-window geometry."""
+    if request not in ('editor','editor-readonly'):fail('observer-protocol')
+    started=clock();observations=waits=0
+    previous=anchor=None
+    def rectangle(value):
+        return (isinstance(value,list) and len(value)==4 and all(type(v) is int and 0<=v<=16384 for v in value)
+                and value[0]<value[2] and value[1]<value[3])
+    def vertical(first,second):
+        return (first[0]==second[0] and first[2]==second[2] and first[3]-first[1]==second[3]-second[1]
+                and abs(first[1]-second[1])<=16)
+    try:
+        while clock()<deadline:
+            observations+=1;row=query()
+            if clock()>=deadline:break
+            if (isinstance(row,dict) and row.get('request')==request and
+                    row.get('status') in ('editor-window-missing','editor-node-missing','observer-tree-busy')):
+                previous=None
+                pause(min(.15,max(0,deadline-clock())))
+                continue
+            initial=request=='editor'
+            pending=initial and isinstance(row,dict) and row.get('status')=='editor-startup-layout'
+            if initial and isinstance(row,dict) and row.get('status') in ('key-ready','editor-startup-layout'):
+                if row.get('editor_identity_confirmed') is not True or row.get('window_focused') is not True:
+                    fail('editor-instance-changed')
+                if (row.get('request')!=request or row.get('provider')!='terminal-view'
+                        or not rectangle(row.get('key')) or not rectangle(row.get('window'))
+                        or type(row.get('display')) is not int or row['display']!=0
+                        or type(row.get('rotation')) is not int or row['rotation'] not in (0,1,2,3)
+                        or row.get('touch_exploration') is not False):fail('observer-protocol')
+                signature=(tuple(row['key']),tuple(row['window']),row['display'],row['rotation'])
+                if anchor is None:anchor=signature
+                if (signature[2:]!=anchor[2:] or not vertical(anchor[0],signature[0])
+                        or not vertical(anchor[1],signature[1])):fail('editor-layout-unstable')
+                if pending:
+                    key,frame=row['key'],row['window']
+                    if (key[0]!=frame[0] or key[2]!=frame[2] or key[3]-key[1]!=frame[3]-frame[1]
+                            or not 0<abs(key[1]-frame[1])<=16):fail('key-outside-window')
+                    waits+=1;previous=None
+                    pause(min(.15,max(0,deadline-clock())))
+                    continue
+                # The original visibility, bounds, provider and display checks
+                # remain authoritative. Only two identical valid trees may tap.
+                automation_target(row,request,emit=False)
+                if previous==signature:
+                    if clock()>=deadline:break
+                    return automation_target(row,request)
+                previous=signature
+                pause(min(.15,max(0,deadline-clock())))
+                continue
+            return automation_target(row,request)
+        fail('editor-readiness-timeout')
+    finally:
+        now=clock()
+        print(json.dumps(dict(scope='system-latin-input-only',evidence='editor-readiness-timing',
+            request=request,observations=observations,startup_waits=waits,
+            elapsed_ms=round((now-started)*1000,3),remaining_ms=round(max(0,deadline-now)*1000,3),
+            deadline_exhausted=now>=deadline)),flush=True)
 
 
 def geometry_proof(row):
@@ -456,27 +512,78 @@ def continuous_automation(adb, serial, keyboard, deadline):
                 process.wait()
 
 
-def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection):
+def require_activity_focus(window):
+    if not any('mCurrentFocus=' in line and PACKAGE in line and 'SystemImeActivity' in line for line in window.splitlines()):
+        fail('activity-focus')
+
+
+def initial_context(adb):
+    """Same three ordered post-tree reads, one fixed shell transport startup."""
+    markers=('KHOR_IME_WINDOW_V1','KHOR_IME_STATE_V1','KHOR_IME_METHOD_V1','KHOR_IME_END_V1')
+    command=("set -eu; printf '%s\\n' '"+markers[0]+"'; dumpsys window; "
+             "printf '\\n%s\\n' '"+markers[1]+"'; run-as "+PACKAGE+" cat files/system-ime.json; "
+             "printf '\\n%s\\n' '"+markers[2]+"'; dumpsys input_method; "
+             "printf '\\n%s\\n' '"+markers[3]+"'")
+    raw=adb('shell',command)
+    if not isinstance(raw,str):fail('initial-context-protocol')
+    lines=raw.splitlines()
+    if not lines or lines[0]!=markers[0] or lines[-1]!=markers[-1]:fail('initial-context-protocol')
+    if any(lines.count(marker)!=1 for marker in markers):fail('initial-context-protocol')
+    positions=[lines.index(marker) for marker in markers]
+    if positions!=sorted(positions):fail('initial-context-protocol')
+    parts=['\n'.join(lines[start+1:end]).strip('\n') for start,end in zip(positions,positions[1:])]
+    if any(not part for part in parts):fail('initial-context-protocol')
+    try:row=json.loads(parts[1])
+    except (ValueError,TypeError):fail('initial-context-protocol')
+    if not isinstance(row,dict):fail('initial-context-protocol')
+    return parts[0],row,parts[2]
+
+
+def initial_change_summary(before, after, *, object_changed=False):
+    """Bounded diagnostics only; never changes an acceptance decision."""
+    before=before if isinstance(before,dict) else {}
+    after=after if isinstance(after,dict) else {}
+    def changed(keys):
+        if any(type(before.get(key)) is not int or type(after.get(key)) is not int for key in keys):
+            return 'unobserved'
+        return any(before[key]!=after[key] for key in keys)
+    visible=(before['ime_visible']!=after['ime_visible'] if type(before.get('ime_visible')) is bool
+             and type(after.get('ime_visible')) is bool else 'unobserved')
+    return dict(input_object_changed=object_changed is True,
+                lifecycle_changed=changed(('resume','pause','stop')),
+                authorization_scope_reset=changed(('authorize_reset_calls','hold_reset_calls','clear_reset_calls','sink_reset_calls')),
+                visibility_changed=visible)
+
+
+def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection, *, context=None, deadline=None, baseline=None):
     """Before any key only: align the real tree with the already pinned connection.
 
     Pending samples never count as stable trees. No tap, editor restart, new
     connection, retry after input, or deadline exists in this read-only barrier.
     """
+    started=time.monotonic() if context is not None else None
     tree = observer('keyboard')
+    tree_finished=time.monotonic() if context is not None else None
     row, focus_verified, pending = None, False, False
     ownership = dict(verified=False, status='unobserved')
     rejected = True
+    object_changed = False
     try:
-        focused()
+        if context is None:
+            focused()
+            row = snapshot()
+            method = None
+        else:
+            window,row,method=context()
+            require_activity_focus(window)
         focus_verified = True
-        row = snapshot()
         if (row.get('stage') != 'tap-editor'
                 or any(row.get(key) is not True for key in ('focused', 'ime_active', 'accepting'))
                 or row.get('readonly') is not False or type(row.get('ime_visible')) is not bool
                 or any(type(row.get(key)) is not int or row[key] != expected
                        for key, expected in (('bytes', 0), ('events', 0), ('resume', 1), ('pause', 0), ('stop', 0)))):
             fail('ime-connection-changed')
-        method = adb('shell', 'dumpsys', 'input_method')
+        if context is None:method = adb('shell', 'dumpsys', 'input_method')
         # Never let an unbound IME conceal a replaced/missing served connection.
         if connection is None or connection.original is None: fail('input-connection-unconfirmed')
         connection.check(method)
@@ -492,14 +599,21 @@ def initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, con
         rejected = False
         return tree
     except EvidenceFailure as error:
+        object_changed = error.label == 'input-connection-changed'
         if error.label in ('ime-user-unconfirmed', 'ime-binding-unconfirmed', 'ime-binding-ambiguous',
                            'ime-ownership', 'input-connection-unconfirmed', 'input-connection-changed'):
             ownership = dict(verified=False, status=error.label)
         raise
     finally:
-        if pending or rejected:
-            report_evidence('initial-ime-rejected' if rejected else 'initial-ime-preparing', row,
-                            focus_verified=focus_verified, ownership=ownership)
+        if context is not None:
+            now=time.monotonic()
+            print(json.dumps(dict(scope='system-latin-input-only',evidence='initial-observation-timing',
+                tree_ms=round((tree_finished-started)*1000,3),post_tree_ms=round((now-tree_finished)*1000,3),
+                remaining_ms=round(max(0,deadline-now)*1000,3) if deadline is not None else None,
+                deadline_exhausted=now>=deadline if deadline is not None else None,
+                changes_since_focus_ready=initial_change_summary(baseline,row,object_changed=object_changed))),flush=True)
+        report_evidence('initial-ime-rejected' if rejected else 'initial-ime-preparing' if pending else 'initial-ime-confirmed', row,
+                        focus_verified=focus_verified, ownership=ownership)
 
 
 
@@ -577,7 +691,8 @@ def evidence_summary(row):
                          ('finish_calls', 10000), ('key_calls', 10000),
                          *[(name,10000) for name in ('commit_retired_calls','commit_invalid_calls',
                            'submit_context_calls','empty_calls','native_rejected_calls','sink_rejected_calls',
-                           'accepted_calls','editor_created_calls','editor_retired_calls','close_calls')]):
+                           'accepted_calls','editor_created_calls','editor_retired_calls','close_calls',
+                           'authorize_reset_calls','hold_reset_calls','clear_reset_calls','sink_reset_calls')]):
         if key.endswith('_calls') and key not in row: continue
         value = row.get(key)
         result[key] = value if type(value) is int and 0 <= value <= maximum else 'out-of-range'
@@ -586,7 +701,7 @@ def evidence_summary(row):
 
 def report_evidence(point, row, *, focus_verified=None, ownership=None):
     allowed = {'after-a', 'after-b', 'after-space', 'exact-timeout', 'activity-failed',
-               'initial-ime-preparing', 'initial-ime-rejected'}
+               'initial-ime-preparing', 'initial-ime-rejected', 'initial-ime-confirmed', 'initial-focus-ready'}
     allowed |= {prefix + key for prefix in ('before-windows-', 'pre-touch-') for key in ('a', 'b', 'space')}
     report = dict(scope='system-latin-input-only', evidence=point if point in allowed else 'unknown',
                   state=evidence_summary(row))
@@ -615,6 +730,14 @@ def exact_failure(row):
     return 'exact-evidence-inconsistent'
 
 
+def require_activity_report(row):
+    stage = row.get('stage', '') if isinstance(row, dict) else ''
+    if not isinstance(stage, str): fail('activity-report-malformed')
+    if stage.startswith('FAIL-'):
+        report_evidence('activity-failed', row)
+        fail('activity-' + stage[5:] if stage[5:] in ACTIVITY_FAILURES else 'activity-rejected')
+
+
 def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout', *, clock=time.monotonic, pause=time.sleep):
     end = clock() + seconds
     row = None
@@ -626,11 +749,7 @@ def wait_state(snapshot, predicate, seconds=15, failure='stage-evidence-timeout'
             pause(.1); continue
         except ValueError:
             fail('activity-report-malformed')
-        stage = row.get('stage', '') if isinstance(row, dict) else ''
-        if not isinstance(stage, str): fail('activity-report-malformed')
-        if stage.startswith('FAIL-'):
-            report_evidence('activity-failed', row)
-            fail('activity-' + stage[5:] if stage[5:] in ACTIVITY_FAILURES else 'activity-rejected')
+        require_activity_report(row)
         # Blocking run-as/ADB and predicate work share the original deadline.
         # Even exact bytes observed after it cannot make the gate green.
         if clock() >= end: break
@@ -686,12 +805,19 @@ def main():
         return wait_state(snapshot, predicate, seconds, failure)
     def focused():
         window = adb('shell', 'dumpsys', 'window')
-        if not any('mCurrentFocus=' in line and PACKAGE in line and 'SystemImeActivity' in line for line in window.splitlines()):
-            fail('activity-focus')
+        require_activity_focus(window)
     def tap_editor(request='editor'):
         focused()
-        x, y = prepare_editor(lambda: (focused(), observer(request))[1], request, deadline)
-        focused()
+        def before_touch():
+            focused()
+            if request=='editor':
+                row=snapshot();require_activity_report(row)
+                if (row['stage']!='tap-editor' or row['readonly'] is not False
+                        or any(row[key]!=value for key,value in (('bytes',0),('events',0),('resume',1),('pause',0),('stop',0)))):
+                    fail('ime-connection-changed')
+        x, y = prepare_editor(lambda: (before_touch(), observer(request))[1], request, deadline)
+        before_touch()
+        if time.monotonic()>=deadline:fail('editor-readiness-timeout')
         adb('shell', 'input', 'touchscreen', 'tap', str(x), str(y))
     mark('install-owned-probe')
     with owned_probe(adb, args.apk):
@@ -704,7 +830,8 @@ def main():
             tap_editor()
             focus_until = min(deadline, time.monotonic() + 15)
             live = lambda r: r['focused'] and r['ime_active'] and r['accepting'] and r['ime_visible']
-            wait(live, seconds=max(0, focus_until - time.monotonic()), failure='focus-ime-connection-timeout')
+            focus_ready=wait(live, seconds=max(0, focus_until - time.monotonic()), failure='focus-ime-connection-timeout')
+            report_evidence('initial-focus-ready',focus_ready)
             before_separator = None
             connection = InputConnectionGuard()
             method = adb('shell', 'dumpsys', 'input_method')
@@ -713,11 +840,13 @@ def main():
             mark('keyboard-tree-ready')
             def initial_tree(request):
                 if request != 'keyboard': fail('observer-protocol')
-                return initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection)
+                return initial_keyboard_observation(adb, focused, snapshot, observer, keyboard, connection,
+                    context=lambda:initial_context(adb),deadline=focus_until,baseline=focus_ready)
             prepared = prepare_keyboard(initial_tree, focus_until, family=family)
             geometry = KeyboardGeometryGuard(prepared)
             for key in ('a', 'b', 'space'):
                 mark('tap-' + key)
+                require_activity_report(snapshot())
                 focused()
                 before_windows = wait(live, failure='focus-ime-connection-timeout')
                 method = adb('shell', 'dumpsys', 'input_method')
@@ -728,7 +857,9 @@ def main():
                 if key == 'space': before_separator = snapshot()['bytes']
                 tap_ime_key(adb, focused, live, snapshot, lambda: observer(key), keyboard, key, connection, geometry,
                             deadline=deadline, family=family)
-                report_evidence('after-' + key, snapshot())
+                after = snapshot()
+                report_evidence('after-' + key, after)
+                require_activity_report(after)
             mark('exact-submission')
             committed = wait(lambda r: r['stage'] == 'committed' and r['bytes'] == 3 and r['events'] > 0, failure='exact-commit-timeout')
             connection.check(adb('shell', 'dumpsys', 'input_method'))

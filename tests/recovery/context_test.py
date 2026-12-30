@@ -38,4 +38,5 @@ assert 'DO_NOT_PUBLISH' not in json.dumps(summary)
 # Run the bootstrap evidence regressions through this existing CI entry point.
 # A separate process keeps unittest discovery isolated and propagates failure.
 subprocess.run([sys.executable, '-B', '-S', str(Path(__file__).with_name('case_runner_test.py'))], check=True)
+subprocess.run([sys.executable, '-B', '-S', str(Path(__file__).with_name('cleanup_context_test.py'))], check=True)
 print(json.dumps({'failure_context':True,'private_and_untrusted_fields_removed':True,'original_checks_unchanged':True}))
