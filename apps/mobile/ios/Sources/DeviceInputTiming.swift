@@ -137,18 +137,16 @@ final class DeviceInputTiming {
         now = 5; timing.confirmed(batch)
         now = 6; let empty = timing.readBegan(original)
         // Empty/failed Reads never call fed; an unrelated refresh is no sample.
-        _ = timing.presented(original)
-        guard timing.snapshot().rows.first?.frame_applied_us == nil else { throw TerminalError.invalidFrame }
+        guard !timing.presented(original), timing.snapshot().rows.first?.frame_applied_us == nil else { throw TerminalError.invalidFrame }
         now = 7; timing.fed(empty, readEnded: 7)
-        _ = timing.presented(other)
-        guard timing.snapshot().rows.first?.frame_applied_us == nil else { throw TerminalError.invalidFrame }
-        now = 8; timing.presented(original)
-        guard let row = timing.snapshot().rows.first, row.commit_first_us == 1,
+        guard !timing.presented(other), timing.snapshot().rows.first?.frame_applied_us == nil else { throw TerminalError.invalidFrame }
+        now = 8
+        guard timing.presented(original), let row = timing.snapshot().rows.first, row.commit_first_us == 1,
               row.enqueue_first_us == 2, row.pump_begin_us == 3, row.input_return_us == 4,
               row.confirmed_us == 5, row.read_begin_us == 6, row.read_end_us == 7,
               row.vt_feed_us == 7, row.frame_applied_us == 8 else { throw TerminalError.invalidFrame }
-        now = 9; timing.presented(original)
-        guard timing.snapshot().rows.first?.frame_applied_us == 8 else { throw TerminalError.invalidFrame }
+        now = 9
+        guard !timing.presented(original), timing.snapshot().rows.first?.frame_applied_us == 8 else { throw TerminalError.invalidFrame }
         let interrupted = DeviceInputTiming(clock: { now })
         let first = UUID(), second = UUID()
         for id in [first, second] {
@@ -159,8 +157,7 @@ final class DeviceInputTiming {
         let read = interrupted.readBegan(original)
         interrupted.fed(read, readEnded: now)
         interrupted.localViewportChange(original)
-        _ = interrupted.presented(original)
-        guard interrupted.snapshot().rows.allSatisfy({ $0.frame_applied_us == nil && $0.shared_read_batches == 2 }),
+        guard !interrupted.presented(original), interrupted.snapshot().rows.allSatisfy({ $0.frame_applied_us == nil && $0.shared_read_batches == 2 }),
               interrupted.snapshot().interrupted_presentations == 1 else { throw TerminalError.invalidFrame }
         interrupted.interrupt(original)
         interrupted.confirmed(first)
