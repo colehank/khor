@@ -172,3 +172,34 @@ separate session. Cleanup reaps owned leaders and descendants, attempts every
 cleanup even after a failure, and rejects forced/unconfirmed shutdowns. Pointer
 assertions wait for completed down/up dispatch counts, so merely acknowledging
 a command while the window is inactive cannot satisfy a click check.
+
+### Workspace picker PNG publication ordering
+
+The picker script keeps the same original 60-second editor-completion window
+for both the closed-editor report and the workbench image. Before withdrawing
+workspace discovery, it now requires the same authorized picker epoch, expected
+row kinds, one task, no active editor, positive glyph count, `image_ready=true`
+and a fully published PNG, then verifies decoding with the same frozen desktop
+binary. It sends no extra screenshot request and uses no system recording.
+
+Image encoding is asynchronous. A 33-byte same-directory `.part` file is only
+PNG signature/header, not a published screenshot; editor close and pointer
+command acknowledgements cannot stand in for image completion. The script must
+not enter cleanup and terminate the owned process while that original encode
+is pending. Timeout/early exit diagnostics contain only bounded booleans and
+part counts/bytes, not private paths or raw image data. The original deadline
+is shared, never restarted. Epoch changes fail instead of accepting a different
+workspace frame.
+
+After this barrier, the existing discovery revocation, retained old rows,
+blocked real pointer click, unchanged task count and exact owner file assertions
+still run. Launch this real-window fixture under its original foreground SSH
+context: a `nohup` process may inherit ignored SIGINT and fail the existing
+normal-exit assertion. That independent signal-context issue is not treated as
+an image fix or permission to ignore forced cleanup. Terminal-engine metadata
+is outside this script-only change.
+
+Pure checks: `python3 -B -m unittest discover -s tests/editor -p 'test_*.py'`.
+They cover delayed publication, incomplete header, deadline, changed epoch and
+process exit; they do not launch a GUI or replace the coordinator's same-binary
+real-window acceptance.

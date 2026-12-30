@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+from workspace_image import wait_capture, complete_png
 
 if not __debug__:
     raise RuntimeError('assertions must be enabled')
@@ -78,8 +79,8 @@ def stop(child):
     return not forced
 
 
-def wait_report(report, child, condition, within=40):
-    deadline = time.monotonic() + within
+def wait_report(report, child, condition, within=40, deadline=None):
+    deadline = min(time.monotonic()+within,deadline) if deadline is not None else time.monotonic()+within
     while time.monotonic() < deadline:
         assert child.poll() is None, 'desktop exited; see owned stderr log'
         try:
@@ -156,9 +157,19 @@ try:
     state = command(1, {'click': 0}, pointers=1)
     assert state['task_count'] == 0
     command(2, {'click': 1}, pointers=2)
-    state = wait_report(report, child, lambda value: value.get('result') == '编辑窗口已关闭', within=60)
+    editor_deadline=time.monotonic()+60
+    state = wait_report(report, child, lambda value: value.get('result') == '编辑窗口已关闭', within=60,deadline=editor_deadline)
     assert state['task_count'] == 1 and not state['workspace']['editor_active']
     assert (repo / 'one.txt').read_text() == '界面验收\nkhor-editor-sample\n'
+    # Image encoding and no-clobber publication run asynchronously after the
+    # editor task completes. Keep the owned desktop and original authority alive
+    # until the SAME original 60-second window confirms completed publication.
+    image=root/'authorized'/'workbench.png'
+    state=wait_capture(report,child,image,editor_deadline,state['workspace']['epoch'])
+    verified=subprocess.run([desktop,'--verify-image',str(image)],capture_output=True,
+                            timeout=max(.001,editor_deadline-time.monotonic()),env=fixture_env)
+    assert verified.returncode==0, 'owned workbench PNG decode verification failed'
+    assert time.monotonic()<editor_deadline, 'original editor/image deadline expired'
     run(peer, 'workspace-discovery', owner, 'repo', vid, 'off')
     command(3, {'refresh': True})
     state = wait_report(report, child, lambda value: value.get('workspace', {}).get('error'))
@@ -168,7 +179,7 @@ try:
     state = wait_report(report, child, lambda value: value['command_serial'] >= 4)
     assert state['task_count'] == 1 and not state['workspace']['editor_active']
     assert (repo / 'one.txt').read_text() == '界面验收\nkhor-editor-sample\n'
-    assert (root / 'authorized' / 'workbench.png').read_bytes().endswith(b'IEND\xaeB`\x82')
+    assert complete_png(image), 'previously confirmed owned PNG disappeared or changed'
 finally:
     cleanup_errors = []
     for child in reversed(children):
