@@ -41,6 +41,14 @@ class CleanupTests(unittest.TestCase):
         target=os.getpid()+1000000
         with patch('fixture_cleanup.Path.read_text',side_effect=FileNotFoundError),patch('fixture_cleanup.Path.lstat',side_effect=FileNotFoundError):
             with self.assertRaises(RuntimeError):FixtureCleanup._stamp(target)
+
+    def test_proc_permissions_and_wrong_or_malformed_identity_stay_failed(self):
+        target=os.getpid()+1000000
+        with patch('fixture_cleanup.Path.read_text',side_effect=PermissionError('PRIVATE_SENTINEL')):
+            with self.assertRaises(PermissionError):FixtureCleanup._stamp(target)
+        for raw in (self.proc_stat(target+1),'malformed',self.proc_stat(target).replace('12345','0')):
+            with self.subTest(kind='identity'),patch('fixture_cleanup.Path.read_text',return_value=raw):
+                with self.assertRaises(RuntimeError):FixtureCleanup._stamp(target)
     def test_publish_keeps_the_existing_safe_failure_stage_visible(self):
         with tempfile.TemporaryDirectory() as parent:
             fixture,_=self.fixture(parent)

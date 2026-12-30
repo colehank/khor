@@ -106,8 +106,21 @@ class FixtureCleanup:
     @staticmethod
     def _stamp(pid):
         if type(pid) is not int or pid<=0:raise RuntimeError('invalid fixture process')
-        try:fields=(Path('/proc')/str(pid)/'stat').read_text().rsplit(')',1)[1].split()
-        except FileNotFoundError:return None
+        try:raw=(Path('/proc')/str(pid)/'stat').read_text()
+        except (FileNotFoundError,ProcessLookupError):
+            # Linux can open proc/stat successfully and then return ESRCH on
+            # read after the owned process exits. This error alone is not exit
+            # proof: first verify procfs, then independently prove PID absence.
+            if pid==os.getpid() or FixtureCleanup._stamp(os.getpid()) is None:
+                raise RuntimeError('procfs unavailable') from None
+            try:(Path('/proc')/str(pid)).lstat()
+            except FileNotFoundError:return None
+            raise RuntimeError('fixture process exit not verified') from None
+        head,separator,tail=raw.rpartition(') ')
+        fields=tail.split()
+        if (len(raw)>4096 or not separator or not head.startswith(str(pid)+' (')
+                or len(fields)<20 or not fields[19].isdigit() or int(fields[19])<=0):
+            raise RuntimeError('invalid fixture proc identity')
         return None if fields[0]=='Z' else fields[19]
 
     def _save(self, report, path):
