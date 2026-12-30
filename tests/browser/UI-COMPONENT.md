@@ -82,3 +82,28 @@ The MacLab checks are Python controls/AST and diff only; actual Swift/WebKit
 compilation and behavior remain the executor's independent validation. No native
 success, pixel rendering, true network recovery or physical device result is
 claimed from the source checks.
+
+## Explicit Retry before native rules are ready: independent RED
+
+The production BrowserClient accepts an explicit Retry and rechecks its original
+scope before sending reconnect. The old native replace() rejected rulesReady=false,
+which could kill the renderer during otherwise valid early UI initialization.
+This is separate from transport and does not justify granting a new scope.
+
+Run the component probe's new early-retry case on this frozen RED. It constructs
+the actual borrowed Controller but deterministically does not start its rule
+compilation, retires the old ticket, then supplies a same-origin explicit new
+ticket. Expected RED: early_retry_rejected. The GREEN must stage that explicit
+intent and load only its new ticket when the same immutable-origin/controller
+rules are ready. It exits synchronously at that loading callback, before actual
+WKWebView.load, and has one fixed five-second component-test ceiling. There is
+no target request, external service or real authorization grant in this control.
+
+```sh
+"$PROBE" early-retry "$PROBE_LAB"
+```
+
+Current production loading callbacks only enqueue pipe records and cannot
+synchronously invoke stop/close/replace; browser-embed is a separate no-navigation
+spike. Thus a reentrant loading handler is not claimed as a reproduced current
+product path. Existing UI identity/expiry guards and all no-replay tests remain.
