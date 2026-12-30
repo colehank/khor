@@ -2,6 +2,8 @@
 import base64
 import io
 import json
+import re
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -125,6 +127,126 @@ class DelayedControls(unittest.TestCase):
         process = Process(timeout=True)
         with self.assertRaises(RuntimeError): qa.stop(process)
         self.assertTrue(process.terminated and process.killed)
+
+    def test_native_selection_matches_the_original_frozen_pin(self):
+        selection = qa.creator_selection('creator', 'executor', dict(id='shell', generation='generation'),
+                                         dict(resource='file', generation='file-generation'))
+        source = (qa.ROOT / 'apps/mobile/ios/Tests/DetachedTests.swift').read_text()
+        attachment = re.search(r'pin.selection.attachment == "([^"]+)"', source).group(1)
+        self.assertEqual(selection['attachment'], attachment)
+        self.assertEqual(selection['attachment'], 'mobile-view')
+        self.assertEqual((selection['bind'], selection['hint']), ('relay', 'relay'))
+        self.assertTrue(selection['write'])
+
+    def test_native_failure_keeps_only_fixed_step_and_is_saved_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'detached-result').write_text('FAIL pin')
+            with patch.object(qa, 'exercise', side_effect=RuntimeError('private diagnostic must not escape')), \
+                 self.assertRaises(qa.NativeFailure) as captured:
+                qa.native_exercise('owned', root, {}, {}, 'submit')
+            record = qa.failure_record(captured.exception, 'native_submit')
+            qa.save_failure(root, record)
+            self.assertEqual(record['native_step'], 'pin')
+            self.assertEqual(record['native_result'], 'failed')
+            class Simulator:
+                def close(self): raise RuntimeError('private simulator error')
+            with patch.object(qa, 'stop', side_effect=TimeoutError('private process error')):
+                closed = qa.cleanup_owned(Simulator(), object(), object())
+            record.update(closed); qa.save_failure(root, record)
+            saved = json.loads((root / 'outer-failure.json').read_text())
+            self.assertEqual(saved['phase'], 'native_submit')
+            self.assertEqual(saved['native_step'], 'pin')
+            self.assertTrue(all(saved[key] for key in ('simulator_cleanup_failed','reader_cleanup_failed','executor_cleanup_failed')))
+            self.assertFalse(saved['cleanup_confirmed'])
+            self.assertNotIn('private', json.dumps(saved))
+
+    def test_native_unknown_step_and_command_failure_do_not_expose_text_or_claim_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'detached-result').write_text('FAIL private data not a fixed step')
+            self.assertEqual(qa.native_status(root), dict(native_result='failed', native_step='unrecognized'))
+            (root / 'detached-result').write_text('PASS')
+            error = subprocess.CalledProcessError(1, ['xcrun','simctl','terminate','private-id'])
+            with patch.object(qa, 'exercise', side_effect=error), self.assertRaises(qa.NativeFailure) as captured:
+                qa.native_exercise('owned', root, {}, {}, 'submit')
+            self.assertEqual(captured.exception.observation['native_command'], 'terminate')
+            self.assertFalse(qa.failure_record(captured.exception, 'native_submit')['passed'])
+            self.assertNotIn('private-id', json.dumps(captured.exception.observation))
+
+    def test_creator_acceptance_before_get_remains_valid_without_another_window(self):
+        class Entered:
+            def __init__(self): self.calls = 0
+            def is_set(self): self.calls += 1; return self.calls >= 2
+        original = dict(event='creator_stopped', accepted={'original':True}, terminated=True)
+        with patch.object(qa.select, 'select', return_value=([io.StringIO()],[],[])), \
+             patch.object(qa, 'receive', return_value=original) as receive:
+            observed = qa.wait_creator(Entered(), [0], ['/detached'], io.StringIO(), clock=lambda:1)
+        self.assertEqual(observed, original)
+        receive.assert_called_once()
+        class Never:
+            def is_set(self): return False
+        with patch.object(qa.select, 'select', return_value=([io.StringIO()],[],[])), \
+             patch.object(qa, 'receive', side_effect=EOFError()), self.assertRaises(EOFError):
+            qa.wait_creator(Never(), [], [], io.StringIO(), clock=lambda:1)
+        class AlreadyEntered:
+            def is_set(self): return True
+        with patch.object(qa.select, 'select', return_value=([io.StringIO()],[],[])), \
+             patch.object(qa, 'receive', return_value=original) as receive:
+            self.assertEqual(qa.wait_creator(AlreadyEntered(), [0], ['/detached'], io.StringIO(), clock=lambda:1), original)
+        receive.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            qa.wait_creator(AlreadyEntered(), [0], ['/detached'], io.StringIO(), clock=lambda:13)
+
+    def test_actual_outer_saves_native_failure_before_a_failing_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory); root = parent / 'owned'; container = parent / 'app'
+            class Sim:
+                device = None
+                model = 'synthetic'
+                app = 'synthetic-app'
+                def call(self, action, *args):
+                    if action == 'create': return '00000000-0000-0000-0000-000000000001'
+                    if action == 'get_app_container': return str(container)
+                    return ''
+                def close(self): raise RuntimeError('synthetic cleanup problem')
+            class Local:
+                def __init__(self, bins, location, store, origin, **fields):
+                    self.root, self.store, self.network = location, store, location / 'network.json'
+                def run(self, name, action, *args):
+                    if action == 'init':
+                        self.store.mkdir(mode=0o700, parents=True)
+                        return dict(id='reader' if self.root.name == 'reader' else 'creator')
+                    if action == '--network':
+                        return dict(entries=[dict(kind='file', resource='file', generation='file-generation')])
+                    return {}
+            owner = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO())
+            def receive(stream, event, *args):
+                if event == 'executor_ready': return dict(node='executor')
+                if event == 'creator_ready': return dict(node='executor', session=dict(id='shell', generation='generation'), route={})
+                raise AssertionError('unexpected stage')
+            def exercise(sim, docs, *args, **fields):
+                (docs / 'detached-result').write_text('FAIL pin')
+                raise RuntimeError('private native payload')
+            def cleanup(*args):
+                saved = json.loads((root / 'outer-failure.json').read_text())
+                self.assertEqual(saved['native_step'], 'pin')
+                self.assertEqual(saved['phase'], 'native_submit')
+                return dict(simulator_cleanup_failed=True, reader_cleanup_failed=False, executor_cleanup_failed=True)
+            args = SimpleNamespace(command=['--','synthetic-child'], root=root, bins=parent,
+                app=parent/'unused-app', model='synthetic', relay_origin='https://relay.invalid',
+                minimum_gap=65, maximum_gap=300)
+            with patch.object(qa, 'Simulator', return_value=Sim()), patch.object(qa, 'CLI', Local), \
+                 patch.object(qa.subprocess, 'Popen', return_value=owner), patch.object(qa, 'receive', side_effect=receive), \
+                 patch.object(qa, 'send'), patch.object(qa, 'actor_id', side_effect=lambda value:value), \
+                 patch.object(qa, 'exercise', side_effect=exercise), patch.object(qa, 'cleanup_owned', side_effect=cleanup), \
+                 patch.object(qa.signal, 'signal'), self.assertRaises(qa.NativeFailure):
+                qa.outer(args)
+            saved = json.loads((root / 'outer-failure.json').read_text())
+            self.assertEqual(saved['native_step'], 'pin')
+            self.assertTrue(saved['executor_cleanup_failed'])
+            self.assertNotIn('private', json.dumps(saved))
+            self.assertFalse((root / 'delayed-summary.json').exists())
 
     def test_help_bootstrap_needs_no_product_binary_or_sdk(self):
         result = subprocess.run([sys.executable, '-BS', str(Path(qa.__file__)), '--help'],

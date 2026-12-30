@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -36,6 +37,107 @@ FORBIDDEN = {'bytes_base64', 'body', 'token', 'secret', 'private_key', 'admissio
 def require(value):
     if not value:
         raise RuntimeError('fixed delayed handoff invariant')
+
+
+ATTACHMENT = 'mobile-view'  # Existing DetachedTests pin, not a new attachment.
+NATIVE_STEPS = frozenset({'pin', 'fresh', 'bound', 'authorized route', 'preview invalidated',
+    'acknowledge', 'recover', 'revoked terminal', 'local receipt journal', 'live receipt',
+    'original artifact page without terminal authority', 'artifact refusal',
+    'copy verified Run reference', 'retire pending reference verification'})
+
+
+class NativeFailure(RuntimeError):
+    def __init__(self, observation):
+        super().__init__('native fixture did not complete')
+        self.observation = observation
+
+
+def native_status(docs):
+    try:
+        descriptor = os.open(docs / 'detached-result', os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, 'rb') as source:
+            info = os.fstat(source.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                    and not info.st_mode & 0o022 and info.st_size <= 128)
+            value = source.read(129).decode('utf-8')
+        if value == 'PASS': return dict(native_result='passed', native_step='none')
+        if value.startswith('FAIL '):
+            step = value[5:]
+            return dict(native_result='failed', native_step=step if step in NATIVE_STEPS else 'unrecognized')
+        return dict(native_result='invalid', native_step='unobserved')
+    except FileNotFoundError:
+        return dict(native_result='missing', native_step='unobserved')
+    except Exception:
+        return dict(native_result='unreadable', native_step='unobserved')
+
+
+def native_exercise(sim, docs, selection, route, phase, **fields):
+    start = time.monotonic()
+    try:
+        return exercise(sim, docs, selection, route, phase, **fields)
+    except Exception as error:
+        observation = native_status(docs)
+        observation['native_elapsed_ms'] = max(0, int((time.monotonic() - start) * 1000))
+        operation = 'unobserved'
+        command = getattr(error, 'cmd', None)
+        if isinstance(command, (tuple, list)) and len(command) >= 3 and command[1] == 'simctl':
+            if command[2] in {'launch', 'terminate'}: operation = command[2]
+        observation['native_command'] = operation
+        raise NativeFailure(observation) from None
+
+
+def creator_selection(actor, node, session, document):
+    return dict(actor=actor, node=node, session=session['id'], generation=session['generation'],
+        attachment=ATTACHMENT, write=True, bind='relay', hint='relay',
+        file=dict(resource=document['resource'], generation=document['generation']))
+
+
+def wait_creator(entered, started, counts, stream, *, clock=time.monotonic):
+    # Observe EOF/abort even when the native pin failed before issuing any GET.
+    # No product requests or renewal: only these two owned fixture signals.
+    end = clock() + 100
+    stopped = None
+    while clock() < end:
+        if entered.is_set():
+            original_hold(started, counts, clock())
+            end = min(end, started[0] + 12)
+            if stopped is not None: return stopped
+        if select.select([stream], [], [], min(.05, max(0, end - clock())))[0]:
+            require(stopped is None)
+            stopped = receive(stream, 'creator_stopped', max(0, end - clock()))
+    raise TimeoutError('original creator/GET coordination deadline')
+
+
+def save_failure(root, report):
+    FixtureCleanup._directory(root)
+    temporary = root / ('.outer-failure-' + uuid4().hex)
+    try:
+        private_json(temporary, report)
+        os.replace(temporary, root / 'outer-failure.json')
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def failure_record(error, phase):
+    result = dict(passed=False, phase=phase, cleanup_confirmed=False,
+        failure_kind=('native_fixture' if isinstance(error, NativeFailure) else
+            'timeout' if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) else
+            'role_eof' if isinstance(error, EOFError) else 'fixture_or_channel'))
+    if isinstance(error, NativeFailure): result.update(error.observation)
+    return result
+
+
+def cleanup_owned(sim, reading, owner):
+    result = dict(simulator_closed=False, reader_reaped=False, executor_reaped=False,
+        simulator_cleanup_failed=False, reader_cleanup_failed=False, executor_cleanup_failed=False)
+    for name, action in [('simulator', sim.close), ('reader', lambda:stop(reading)),
+                         ('executor', lambda:stop(owner))]:
+        try:
+            action()
+            result[name + ('_closed' if name == 'simulator' else '_reaped')] = True
+        except Exception:
+            result[name + '_cleanup_failed'] = True
+    return result
 
 
 def safe_channel(value):
@@ -148,9 +250,7 @@ def executor(args):
             send(sys.stdout, 'creator_ready', node=fixture.node_id,
                  session={key: fixture.session[key] for key in ('id', 'generation')},
                  route=choice)
-            require(entered.wait(100))
-            original_hold(started, counts, time.monotonic())
-            stopped = receive(sys.stdin, 'creator_stopped', max(0, started[0] + 12 - time.monotonic()))
+            stopped = wait_creator(entered, started, counts, sys.stdin)
             require(stopped.get('terminated') is True)
             accepted = stopped['accepted']
             task = task_reference(accepted['task'], fixture.node_id, generation)
@@ -319,6 +419,8 @@ def outer(args):
     sim = Simulator(str(args.app), args.model)
     owner = reading = None
     cleanup = False
+    failure = None
+    final = None
     try:
         owner = subprocess.Popen(args.command[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, text=True)
@@ -355,18 +457,16 @@ def outer(args):
         catalog = cli.run('khor-route', '--network', cli.network, 'catalog', cli.store, 'relay', node, 'relay')
         document = next(row for row in catalog['entries'] if row['kind'] == 'file')
         session = prepared['session']
-        selection = dict(actor=actor, node=node, session=session['id'], generation=session['generation'],
-            attachment='delayed-native', write=True, bind='relay', hint='relay',
-            file=dict(resource=document['resource'], generation=document['generation']))
+        selection = creator_selection(actor, node, session, document)
         private_json(support / 'mobile-selection.json', selection)
         PHASE = 'native_submit'
-        exercise(sim.device, docs, selection, prepared['route'], 'submit')
+        native_exercise(sim.device, docs, selection, prepared['route'], 'submit')
         accepted = native_json(docs / 'accepted.json')
         send(owner.stdin, 'creator_stopped', accepted=accepted, terminated=True)
         target = receive(owner.stdout, 'prepare_original', 100)['target']
         (support / 'mobile-selection.json').unlink()
         PHASE = 'native_prepare'
-        exercise(sim.device, docs, selection, prepared['route'], 'creator', creator_target=target)
+        native_exercise(sim.device, docs, selection, prepared['route'], 'creator', creator_target=target)
         native = native_json(docs / 'creator-accepted.json')
         send(owner.stdin, 'creator_prepared', prepared=native, terminated=True)
         sim.close(); sim.device = None
@@ -395,17 +495,26 @@ def outer(args):
         final = receive(owner.stdout, 'executor_closed', 30)['report']
         require(owner.wait(timeout=15) == 0 and final.get('passed') is True and final.get('cleanup_confirmed') is True)
         cleanup = True
-        private_json(args.root / 'delayed-summary.json', dict(final, owned_simulator_closed=True))
-        print(json.dumps(final), flush=True)
+    except Exception as error:
+        failure = failure_record(error, PHASE)
+        # Save the actual original failure before any potentially slow cleanup.
+        try: save_failure(args.root, failure)
+        except Exception: pass
+        raise
     finally:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(number, signal.SIG_IGN)
-        try:
-            sim.close()
-        finally:
-            try: stop(reading)
-            finally: stop(owner)
-        if not cleanup:
-            private_json(args.root / 'outer-failure.json', dict(passed=False, phase=PHASE, cleanup_confirmed=False))
+        closed = cleanup_owned(sim, reading, owner)
+        cleanup_failed = any(value for key, value in closed.items() if key.endswith('_failed'))
+        if failure is not None or cleanup_failed or not cleanup:
+            record = failure or dict(passed=False, phase=PHASE, cleanup_confirmed=False,
+                                     failure_kind='cleanup')
+            record.update(closed)
+            try: save_failure(args.root, record)
+            except Exception: pass
+        if cleanup_failed and failure is None:
+            raise RuntimeError('owned cleanup was not confirmed')
+    private_json(args.root / 'delayed-summary.json', dict(final, owned_simulator_closed=True))
+    print(json.dumps(final), flush=True)
 
 
 def main():

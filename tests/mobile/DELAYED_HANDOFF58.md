@@ -149,3 +149,32 @@ Source-only controls start no product, SDK, Simulator or connection:
 python3 -BS -m unittest discover -s tests/mobile -p test_delayed_handoff.py
 python3 -BS -m unittest discover -s tests/mobile -p 'test_*.py'
 ```
+
+## First ordinary run and fixture correction
+
+The coordinator's first d59a run reached the owned Simulator, executor identity,
+pairing and catalog. The outer process failed at native_submit and did not retain
+outer-failure.json. The independently observed executor later confirmed cleanup,
+zero GETs and one End. These remain a failed original sample, not a product or
+Relay failure verdict; the removed Simulator's native FAIL step was not retained.
+
+Source comparison identified an incompatible fixture attachment: the original
+DetachedTests pin requires mobile-view, while this coordinator supplied a new
+value. The coordinator now uses the original attachment and selection shape;
+the native guard, permissions, Relay policy and deadlines are unchanged. A pure
+control compares the actual selection builder with the frozen native pin.
+
+Native failures now retain only the closed native-step vocabulary and measured
+elapsed milliseconds before deleting the owned Simulator. Unknown status suffixes,
+command arguments and exception payloads are discarded. A failed launch/terminate
+is separately classified and cannot become a successful offline observation.
+The outer failure is saved before cleanup, then updated with each local role's
+close/reap result even when another close fails. A reaped bridge adapter alone
+never proves remote cleanup. Success is published only after cleanup returns.
+
+The executor's bounded creator/GET wait also observes channel closure before GET
+entry. A legitimate original accepted/stopped event may arrive first and is kept
+once while awaiting GET within the same original 100s window. Once GET enters,
+its original 12s hold still applies. A readable pipe is not itself a failure;
+EOF, invalid/duplicate events and the unchanged deadline remain failures. No
+operation is replayed, and normal raw channel interfaces remain unchanged.
