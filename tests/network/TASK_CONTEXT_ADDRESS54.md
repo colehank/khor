@@ -91,3 +91,41 @@ adds `task_context` and `task_context_original_owner_intact`. Acceptance require
 both original `passed`/cleanup assertions and every Task proof, not either one.
 This source-only increment has not itself been executed against product
 binaries; independent Linux evidence is required.
+
+## Independent Linux acceptance record (2026-12-31)
+
+The coordinator ran the frozen `802251e86` driver and matching normal artifacts.
+Private evidence labels below are relative to its `resume-1557` evidence root;
+no raw identities, action files, paths or terminal contents are copied here.
+`driver.sha` matches all five checked-in driver/forwarder files. The recorded
+binary/gate manifest is identical across the following runs and `taskbuild55`;
+the SHA-256 of that `bins.sha` manifest is
+`4b23617f3fd64c5f512257d6b629081adca4e3cb7e150d448abfe20abed26934`.
+The recorded normal build and eight pure controls both exited zero.
+
+| Evidence | Actual result retained |
+| --- | --- |
+| `troll55/wp43/context55a` plus `context55b` | First batch, split as one case plus eight: **8/9**. The single IPv4 rebind in `a` passed. In `b`, IPv6 identifier stable failed in setup: `bind_session` observation took 5015.956 ms and was rejected by the original five-second bound. It submitted zero terminal inputs; cleanup errors were empty. The failure is retained, not converted into migration evidence. |
+| `tcontext55c/wp43/context55c` | Subsequent complete **9/9**, each case status zero, original owner/receipt and Task observer assertions true, cleanup errors empty. This does not erase the earlier preparation failure. |
+
+The six stable/rebind cases returned the original primary-connection business
+Read in 22.697–112.502 ms and retained the original Node/Host/Shell/receipt and
+single successful input effect. Their separate post-withdrawal input attempts
+were denied. All three blackholes passed the **expected negative** contract:
+no business reply within the unchanged five-second Read window (recorded end
+observation 5003.699–5004.892 ms), rather than a recovered or successful Read.
+
+Every case in the complete run also passed 18 independent Task observations:
+one original Task submission/binding, no Run or terminal input by that observer,
+read-only Context, original binding denial after terminal withdrawal, and
+Context/binding denial after Task progress withdrawal despite live terminal
+read permission. Owner-only management confirmed the original progress/store.
+This is a bound draft's progress and authorization proof, not Run execution.
+The Task observer still calls the original authority directly; its successful
+queries do **not** traverse or repair the changed/blackholed PTY carrier.
+
+This records real synthetic Linux application processes in an owned isolated
+namespace. It is not a physical iPhone, NIC/Wi-Fi transition, public-Relay or
+phone UI acceptance, and does not satisfy G1's separate return criterion.
+No source, deadline, test condition or frozen artifact was changed for this
+record; only the coordinator's existing local evidence was read.
