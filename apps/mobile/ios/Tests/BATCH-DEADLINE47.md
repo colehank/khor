@@ -108,3 +108,51 @@ a controlled actor, not physical lock-screen, network-path or iPhone evidence.
 The four retained controls include a maximum-size paste payload, a UTF-8 Chinese
 commit, controls and accepted-prefix order; SimulatorTests retains its UIKit
 marked-text boundary. No system clipboard is read or written.
+
+## Explicit Simulator journal retention
+
+On the authorized acceptance/build host, use the existing explicit mode:
+
+```sh
+bash apps/mobile/ios/build.sh remote-device-qa-test
+```
+
+Only that mode passes `--device-qa` to the existing remote runner. Before its
+owned Simulator is terminated/deleted, the runner requires and saves the
+synthetic App's `device-qa.json` and `device-qa-capture.json` beside its existing
+evidence. Ordinary remote-test and all manual iPhone/device-qa workflows retain
+their prior requirements. No physical device or user container is inspected.
+The existing 50 s wait, eight native controls, one real Shell effect, authority
+withdrawal and cleanup stay unchanged.
+
+The source must be an owned single-link regular file opened without following
+symlinks, at most 65536 bytes. Duplicate keys, unknown/body fields, invalid
+enums/types/bounds, excessive rows and empty/missing snapshots fail explicitly.
+The shared offline `device_journal` validator owns the content-free schema.
+Only validated fixed fields/counts/times are written, exclusively with mode0600;
+an earlier artifact is never overwritten. Native failure remains primary: a
+valid bounded snapshot is retained when possible, otherwise a fixed capture
+failure category is saved without raw rejected text. If native acceptance
+passed but required capture failed, that distinction is recorded and the runner
+still fails its explicit capture requirement.
+
+The snapshot includes the real remote section and controlled-actor sections.
+It may be rotated, sampled or older than the latest asynchronous flush. It does
+not establish original receipt identity, dispatch association, physical route,
+key-to-pixel latency or complete history; the original executor receipt/effect
+proof stays independent. The metadata labels it owned-Simulator/synthetic and
+snapshot-only. This is not phone performance evidence.
+
+Pure controls (no App, Simulator, network or product process):
+
+```sh
+python3 -BS -m unittest discover -s apps/mobile/ios/Tests -p device_qa_capture_test.py
+python3 -BS -m unittest discover -s apps/mobile/ios/Tests -p slow_input_summary_test.py
+python3 -BS -m unittest discover -s tests/mobile -p test_device_journal.py
+bash -n apps/mobile/ios/build.sh
+```
+
+The frozen capture RED is `ae0c49d14`: two precise failures plus the ordinary-mode
+positive. Its candidate has seven capture controls, six slow-summary controls
+and five shared-schema controls passing source-only; native execution remains
+the coordinator's separate validation.

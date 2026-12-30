@@ -209,6 +209,9 @@ class Simulator:
 
 def provider(args):
     fixture = Fixture(args.bins, args.root, listen=args.listen, origin=args.relay_origin)
+    # Both the native Swift line and the ordinary phone Return use this exact
+    # TaskRef command with CR, not the standalone fixture's shorter LF command.
+    fixture.expected_input = MOBILE_LINE.encode()
     simulator = Simulator(args.sim_app, args.model) if args.sim_app else None
     serial = 0
     def rpc(action):
@@ -274,6 +277,7 @@ def provider(args):
         expected = (str(fixture.session["shell_pid"]) + "X").encode()
         wait_for(lambda: small_bytes(fixture.lab.root / "desktop-proof") == expected)
         receipt = desktop_receipt(fixture.lab, fixture.session, sequence)
+        fixture.expected_input = MOBILE_LINE.encode() + (DESKTOP_LINE + "\r").encode()
         if fixture.verify() != count + 1:
             raise RuntimeError("unexpected additional desktop input")
         emit("receipt_verified")

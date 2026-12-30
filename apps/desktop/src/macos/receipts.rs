@@ -27,16 +27,20 @@ impl Desktop {
         command: &serde_json::Value,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if !window.is_window_active() || !window.is_visible() || self.results.is_none() {
-            return;
-        }
-        if matches!(command["action"].as_str(), Some("lookup" | "discover")) {
-            self.show_receipt(window, cx);
-        }
-        if let Some(pane) = &self.receipt {
-            pane.update(cx, |view, cx| view.qa_action(command, window, cx));
-        }
+    ) -> bool {
+        crate::qa::dispatch_receipt(
+            self.results.is_some(),
+            window.is_window_active(),
+            window.is_visible(),
+            || {
+                if matches!(command["action"].as_str(), Some("lookup" | "discover")) {
+                    self.show_receipt(window, cx);
+                }
+                if let Some(pane) = &self.receipt {
+                    pane.update(cx, |view, cx| view.qa_action(command, window, cx));
+                }
+            },
+        )
     }
 
     pub(super) fn receipt_link(

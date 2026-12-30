@@ -50,6 +50,11 @@ fixture convention; this is not a new onboarding/pair-confirmation test.
    create a Task, bind the existing Shell and open it. One synthetic input writes
    the Shell PID and one `X`, then prints the existing GUI fixture marker. The
    marker is split in the command, so an echoed command cannot satisfy it.
+   Before either provider branch starts, its own Fixture pins this exact
+   `MOBILE_LINE` plus CR contract. It does not inherit the standalone device
+   fixture's shorter command/LF contract, mutate that default, or accept an
+   alternate newline after failure. Original ordered receipt/digest, one-effect,
+   permission and deadline checks remain unchanged.
 2. The production reference formatter exports only `{node,store,task}`, without
    a Run, binding, grant or command. The provider pins its executor/current Store,
    confirms revision 1/no Run and the original Host/Shell/receipts. It creates no
@@ -67,6 +72,11 @@ fixture convention; this is not a new onboarding/pair-confirmation test.
 5. The executor's real current highwater supplies the desktop request number.
    The provider queries only that original receipt, requiring exact generation,
    SHA-256 of the GUI line+CR and delivered state, plus original PID+one X.
+   Only after that real desktop receipt and effect match does its declared
+   complete input stream include both the mobile line and desktop line+CR.
+   The mobile-only checks before transfer are not extended early, and an invalid
+   desktop receipt cannot extend the contract. The original receipt verifier
+   still requires the complete ordered original stream without extra keys.
    Neither mobile sequence 100 nor desktop sequence 2 is assumed. Mobile's
    initial receipt bytes and session record must remain unchanged.
 6. Withdrawing desktop control must clear the real window's Context/viewport/
@@ -109,6 +119,10 @@ All operator files below belong only to this newly created provider directory
    then exclusively create `operator-ready`. The phone clipboard is local-only
    with 60s expiry; do not assume or enable Universal Clipboard. The controller
    cannot observe this copy/keyboard action and does not report it as automated.
+   Return is the App's ordinary CR commit; do not type a literal backslash-r or
+   backslash-n or press a second Return. Ordinary standalone phone controls
+   already declare their own short command+CR; headless controls retain their
+   separate LF contract. None is normalized into another after a failure.
 3. The desktop automatically opens in read-only mode. After public `observed`,
    the provider revokes the phone. Confirm the actual phone is retired/rejected
    and cannot send on the old binding; do not resend the original command.
