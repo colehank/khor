@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from network_common_layers import reviewed
 
 ROOT=Path(__file__).resolve().parents[3]
 spec=importlib.util.spec_from_file_location('vendor_policy',ROOT/'tools/architecture/vendor_policy.py')
@@ -18,7 +19,7 @@ SCOPE={'src/connection/mod.rs','src/connection/paths.rs','src/connection/stats.r
        'src/tests/mod.rs','src/connection/ack_source_contract.rs','src/tests/ack_source.rs'}
 
 
-def layers(proof=PROOF,row=ROW):
+def _layers(proof,row):
     policy.require(row['patches']==[proof['prior_patch'],proof['patch']], 'ACK source layer order changed')
     for path,expected in ((proof['prior_patch'],proof['prior_patch_sha256']),
                           (proof['patch'],proof['patch_sha256'])):
@@ -30,14 +31,17 @@ def layers(proof=PROOF,row=ROW):
     policy.require(changed==SCOPE,'ACK source escaped reviewed local metadata/test scope')
 
 
+def layers(proof=PROOF,row=ROW):
+    with reviewed(policy,row,proof['patch']) as (prepared,_):_layers(proof,prepared)
+
+
 class SourceControls(unittest.TestCase):
     def test_exact_layers_and_existing_registry_reconstruction(self):
         layers();policy.check_sources(ROW);policy.reconstruct_upstream(ROW);policy.check_audit()
     def test_ack_layer_alone_reverses_to_exact_prior_770_tree_and_reapplies(self):
-        with tempfile.TemporaryDirectory(prefix='khor-ack-source-') as temporary:
-            copy=Path(temporary)/'source';shutil.copytree(policy.local(ROW['path']),copy)
+        with reviewed(policy,ROW,PROOF['patch']) as (prepared,copy):
             patch=policy.local(PROOF['patch'])
-            for reverse,expected in ((True,PROOF['baseline_files']),(False,ROW['files'])):
+            for reverse,expected in ((True,PROOF['baseline_files']),(False,prepared['files'])):
                 options=['--reverse'] if reverse else []
                 subprocess.run(['git','apply','--unidiff-zero','--check',*options,str(patch)],cwd=copy,check=True,capture_output=True)
                 subprocess.run(['git','apply','--unidiff-zero',*options,str(patch)],cwd=copy,check=True,capture_output=True)

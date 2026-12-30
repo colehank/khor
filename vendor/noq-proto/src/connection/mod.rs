@@ -99,8 +99,12 @@ use spaces::{
     OpenStatus, PacketNumberSpace, PacketSpace, SendableFrames, SentPacket, ThinRetransmits,
 };
 
+mod ack_observer;
+pub use ack_observer::{AckRttObserver, AckRttObserverFactory, AckRttSignal};
 mod stats;
-pub use stats::{AckRttSample, ConnectionStats, FrameStats, PathStats, UdpStats};
+pub use stats::{
+    AckObservationInstant, AckRttSample, ConnectionStats, FrameStats, PathStats, UdpStats,
+};
 #[cfg(test)]
 pub(crate) mod ack_source_contract;
 
@@ -262,6 +266,7 @@ pub struct Connection {
     datagrams: DatagramState,
     /// Path level statistics.
     path_stats: PathStatsMap,
+    ack_observer: Option<AckRttObserver>,
     /// Accumulated stats of all discarded paths.
     ///
     /// The connection-level stats returned by [`Self::stats`] are the sum of the stats of
@@ -376,7 +381,12 @@ impl Connection {
         #[cfg(test)]
         let crypto_state = crypto_state.with_key_phase_size(config.initial_key_phase_size);
 
+        let ack_observer = config
+            .ack_rtt_observer_factory
+            .as_ref()
+            .and_then(|factory| factory.build());
         let mut this = Self {
+            ack_observer,
             endpoint_config,
             crypto_state,
             handshake_cid: local_cid,
@@ -2715,6 +2725,11 @@ impl Connection {
     pub fn path_stats(&mut self, path_id: PathId) -> Option<PathStats> {
         let path = self.paths.get(&path_id)?;
         let mut stats = self.path_stats.get(path_id).unwrap_or_default();
+        stats.ack_observer_id = self
+            .ack_observer
+            .as_ref()
+            .map(|observer| observer.source_id);
+        stats.ack_observer_scope = self.ack_observer.as_ref().map(|observer| observer.scope_id);
         stats.rtt = path.data.rtt.get();
         stats.ack_rtt_sample = stats
             .ack_rtt_sample
@@ -3117,6 +3132,9 @@ impl Connection {
                         ack_processed_at: now,
                         rtt: adjusted_rtt,
                     });
+                    if let Some(observer) = &self.ack_observer {
+                        observer.signal.publish();
+                    }
                 }
             }
         }

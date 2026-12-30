@@ -211,6 +211,9 @@ impl core::fmt::Debug for FrameStats {
     }
 }
 
+/// Platform monotonic clock used by ACK source timestamps (no conversion on reads).
+pub type AckObservationInstant = Instant;
+
 /// One real, retained-packet, post-handshake ACK-based RTT observation.
 ///
 /// This is local metadata only. Its sequence and generation are scoped to this
@@ -231,7 +234,7 @@ pub struct AckRttSample {
 }
 
 /// Statistics related to a transmission path.
-#[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
+#[derive(derive_more::Debug, Default, Copy, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PathStats {
     /// Current best estimate of this connection's latency (round-trip-time).
@@ -240,6 +243,11 @@ pub struct PathStats {
     /// this PathId is replaced by another native path generation. Reading this
     /// snapshot never refreshes its sequence or timestamps.
     pub ack_rtt_sample: Option<AckRttSample>,
+    /// Endpoint-local observer registration, absent by default and never a peer identity.
+    pub ack_observer_id: Option<core::num::NonZeroU64>,
+    /// Local registration scope, used only to reject a different observer factory.
+    #[debug(skip)]
+    pub ack_observer_scope: Option<usize>,
     /// Statistics about datagrams and bytes sent on this path.
     pub udp_tx: UdpStats,
     /// Statistics about datagrams and bytes received on this path.
@@ -351,6 +359,8 @@ impl core::ops::Add<PathStats> for ConnectionStats {
         let PathStats {
             rtt: _,
             ack_rtt_sample: _,
+            ack_observer_id: _,
+            ack_observer_scope: _,
             udp_tx,
             udp_rx,
             frame_tx,
@@ -390,6 +400,8 @@ impl core::ops::AddAssign<PathStats> for ConnectionStats {
         let PathStats {
             rtt: _,
             ack_rtt_sample: _,
+            ack_observer_id: _,
+            ack_observer_scope: _,
             udp_tx: path_udp_tx,
             udp_rx: path_udp_rx,
             frame_tx: path_frame_tx,

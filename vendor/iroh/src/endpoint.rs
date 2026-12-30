@@ -40,6 +40,10 @@ pub mod transports {
     //!
     //! </div>
 
+    pub use super::socket::ack_observation::{
+        AckMeasurement, AckObservationRegistry, FreshAckPair, PathAckObservation,
+        PathObservationSource,
+    };
     pub use super::socket::{
         remote_map::{PathSelection, PathSelectionContext, PathSelectionData, PathSelector},
         transports::{
@@ -47,6 +51,7 @@ pub mod transports {
             custom::{CustomEndpoint, CustomSender, CustomTransport},
         },
     };
+    pub use noq_proto::AckObservationInstant;
 }
 
 use self::hooks::EndpointHooksList;
@@ -254,7 +259,10 @@ impl Builder {
             server_config: tls_config.make_server_config(self.keylog)?,
             client_config: tls_config.make_client_config(self.keylog)?,
             tls_config,
-            transport_config: self.transport_config.clone(),
+            transport_config: match self.path_selector.ack_observation_registry() {
+                Some(registry) => self.transport_config.clone().with_ack_observer(registry),
+                None => self.transport_config.clone(),
+            },
             relay_pool_recovery: self.relay_pool_recovery,
             token_key,
             token_store: Arc::new(noq::TokenMemoryCache::default()),

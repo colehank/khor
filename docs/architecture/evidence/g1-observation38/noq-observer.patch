@@ -1,0 +1,222 @@
+diff --git a/src/config/transport.rs b/src/config/transport.rs
+index bfa3b0876..03d2c141c 100644
+--- a/src/config/transport.rs
++++ b/src/config/transport.rs
+@@ -3,2 +2,0 @@ use alloc::borrow::ToOwned;
+-#[cfg(feature = "qlog")]
+-use std::path::Path;
+@@ -10,0 +9,2 @@ use core::{
++#[cfg(feature = "qlog")]
++use std::path::Path;
+@@ -62,0 +63 @@ pub struct TransportConfig {
++    pub(crate) ack_rtt_observer_factory: Option<Arc<dyn crate::AckRttObserverFactory>>,
+@@ -382,0 +384,10 @@ impl TransportConfig {
++    /// Opt in to one local nonblocking wake slot per connection. Disabled by default.
++    /// Factory setup may allocate; ACK processing only signals the fixed slot.
++    pub fn ack_rtt_observer_factory(
++        &mut self,
++        factory: Option<Arc<dyn crate::AckRttObserverFactory>>,
++    ) -> &mut Self {
++        self.ack_rtt_observer_factory = factory;
++        self
++    }
++
+@@ -617,0 +629 @@ impl Default for TransportConfig {
++            ack_rtt_observer_factory: None,
+@@ -667,0 +680 @@ impl fmt::Debug for TransportConfig {
++            ack_rtt_observer_factory: _,
+diff --git a/src/connection/ack_observer.rs b/src/connection/ack_observer.rs
+new file mode 100644
+index 000000000..3b7b95851
+--- /dev/null
++++ b/src/connection/ack_observer.rs
+@@ -0,0 +1,118 @@
++//! Optional local wake slot. No user callback runs in ACK processing.
++use alloc::sync::Arc;
++use core::{
++    fmt::Debug,
++    num::NonZeroU64,
++    sync::atomic::{AtomicBool, Ordering},
++    task::Waker,
++};
++
++/// A single coalescing wake slot for one live connection. The supplied executor
++/// waker must schedule work, never run observer code inline. No sample is stored
++/// here: consumers read the real generation-tagged PathStats after waking.
++#[derive(derive_more::Debug)]
++pub struct AckRttSignal {
++    pending: AtomicBool,
++    enabled: AtomicBool,
++    #[debug(skip)]
++    waker: Waker,
++}
++impl AckRttSignal {
++    /// Construct once during connection setup, not per ACK.
++    pub fn new(waker: Waker) -> Self {
++        Self {
++            pending: AtomicBool::new(false),
++            enabled: AtomicBool::new(true),
++            waker,
++        }
++    }
++    pub(super) fn publish(&self) {
++        if self.enabled.load(Ordering::Acquire) && !self.pending.swap(true, Ordering::AcqRel) {
++            if self.enabled.load(Ordering::Acquire) {
++                self.waker.wake_by_ref();
++            } else {
++                self.pending.store(false, Ordering::Release);
++            }
++        }
++    }
++    /// Clear before reading snapshots, so an ACK racing with the read leaves a
++    /// new pending wake rather than being lost after the read.
++    pub fn take_pending(&self) -> bool {
++        self.pending.swap(false, Ordering::AcqRel)
++    }
++    /// Retire this subscription permanently. Old publishers cannot revive it.
++    pub fn stop(&self) {
++        self.enabled.store(false, Ordering::Release);
++        self.pending.store(false, Ordering::Release);
++        self.waker.wake_by_ref();
++    }
++    /// Whether a genuine source publication is waiting for the consumer.
++    pub fn is_pending(&self) -> bool {
++        self.pending.load(Ordering::Acquire)
++    }
++    /// Whether this subscription has not been permanently retired.
++    pub fn is_enabled(&self) -> bool {
++        self.enabled.load(Ordering::Acquire)
++    }
++}
++
++/// Connection-local registration produced once by an explicitly installed factory.
++#[derive(derive_more::Debug)]
++pub struct AckRttObserver {
++    /// Factory-local registration ID, unique for that factory's lifetime.
++    pub source_id: NonZeroU64,
++    /// Local factory scope token; never serialized or interpreted as authority.
++    #[debug(skip)]
++    pub scope_id: usize,
++    /// The one fixed, coalescing wake slot for this native connection.
++    pub signal: Arc<AckRttSignal>,
++}
++/// Setup-only factory. No factory or application callback is called per ACK.
++/// IDs must be unique within this factory's lifetime; no global state is needed.
++pub trait AckRttObserverFactory: Debug + Send + Sync {
++    /// Construct once during connection setup, or return None on local capacity exhaustion.
++    fn build(&self) -> Option<AckRttObserver>;
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use alloc::task::Wake;
++    use core::sync::atomic::AtomicUsize;
++    #[derive(Default)]
++    struct Count(AtomicUsize);
++    impl Wake for Count {
++        fn wake(self: Arc<Self>) {
++            self.0.fetch_add(1, Ordering::Relaxed);
++        }
++    }
++    #[test]
++    fn silent_slot_has_no_wake_and_a_burst_has_one_pending_wake() {
++        let count = Arc::new(Count::default());
++        let signal = AckRttSignal::new(Waker::from(count.clone()));
++        assert_eq!(count.0.load(Ordering::Relaxed), 0);
++        assert!(!signal.take_pending());
++        for _ in 0..1024 {
++            signal.publish();
++        }
++        assert_eq!(count.0.load(Ordering::Relaxed), 1);
++        assert!(signal.take_pending());
++        assert!(!signal.take_pending());
++        signal.publish();
++        assert_eq!(count.0.load(Ordering::Relaxed), 2);
++    }
++    #[test]
++    fn a_retired_slot_cannot_be_rearmed_by_old_publishers() {
++        let count = Arc::new(Count::default());
++        let signal = AckRttSignal::new(Waker::from(count.clone()));
++        signal.publish();
++        signal.stop();
++        let before = count.0.load(Ordering::Relaxed);
++        for _ in 0..1024 {
++            signal.publish();
++        }
++        assert!(!signal.is_enabled());
++        assert!(!signal.take_pending());
++        assert_eq!(count.0.load(Ordering::Relaxed), before);
++    }
++}
+diff --git a/src/connection/mod.rs b/src/connection/mod.rs
+index d66cbf41b..a73b383cb 100644
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -101,0 +102,2 @@ use spaces::{
++mod ack_observer;
++pub use ack_observer::{AckRttObserver, AckRttObserverFactory, AckRttSignal};
+@@ -103 +105,3 @@ mod stats;
+-pub use stats::{AckRttSample, ConnectionStats, FrameStats, PathStats, UdpStats};
++pub use stats::{
++    AckObservationInstant, AckRttSample, ConnectionStats, FrameStats, PathStats, UdpStats,
++};
+@@ -264,0 +269 @@ pub struct Connection {
++    ack_observer: Option<AckRttObserver>,
+@@ -378,0 +384,4 @@ impl Connection {
++        let ack_observer = config
++            .ack_rtt_observer_factory
++            .as_ref()
++            .and_then(|factory| factory.build());
+@@ -379,0 +389 @@ impl Connection {
++            ack_observer,
+@@ -2717,0 +2728,5 @@ impl Connection {
++        stats.ack_observer_id = self
++            .ack_observer
++            .as_ref()
++            .map(|observer| observer.source_id);
++        stats.ack_observer_scope = self.ack_observer.as_ref().map(|observer| observer.scope_id);
+@@ -3119,0 +3135,3 @@ impl Connection {
++                    if let Some(observer) = &self.ack_observer {
++                        observer.signal.publish();
++                    }
+diff --git a/src/connection/stats.rs b/src/connection/stats.rs
+index cebcd1842..561e300a9 100644
+--- a/src/connection/stats.rs
++++ b/src/connection/stats.rs
+@@ -213,0 +214,3 @@ impl core::fmt::Debug for FrameStats {
++/// Platform monotonic clock used by ACK source timestamps (no conversion on reads).
++pub type AckObservationInstant = Instant;
++
+@@ -234 +237 @@ pub struct AckRttSample {
+-#[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
++#[derive(derive_more::Debug, Default, Copy, Clone, PartialEq, Eq)]
+@@ -242,0 +246,5 @@ pub struct PathStats {
++    /// Endpoint-local observer registration, absent by default and never a peer identity.
++    pub ack_observer_id: Option<core::num::NonZeroU64>,
++    /// Local registration scope, used only to reject a different observer factory.
++    #[debug(skip)]
++    pub ack_observer_scope: Option<usize>,
+@@ -353,0 +362,2 @@ impl core::ops::Add<PathStats> for ConnectionStats {
++            ack_observer_id: _,
++            ack_observer_scope: _,
+@@ -392,0 +403,2 @@ impl core::ops::AddAssign<PathStats> for ConnectionStats {
++            ack_observer_id: _,
++            ack_observer_scope: _,
+diff --git a/src/lib.rs b/src/lib.rs
+index edd9a46ef..5f3db33cf 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -57,6 +57,6 @@ pub use crate::connection::{
+-    AckRttSample, Chunk, Chunks, ClosePathError, ClosedPath, ClosedStream, Connection,
+-    ConnectionError, ConnectionStats, Datagrams, Event, FinishError, FrameStats,
+-    MultipathNotNegotiated, NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId,
+-    PathStats, PathStatus, ReadError, ReadableError, RecvStream, RttEstimator, SendDatagramError,
+-    SendStream, SetPathStatusError, ShouldTransmit, StreamAffinity, StreamEvent, Streams, UdpStats,
+-    WriteError,
++    AckObservationInstant, AckRttObserver, AckRttObserverFactory, AckRttSample, AckRttSignal,
++    Chunk, Chunks, ClosePathError, ClosedPath, ClosedStream, Connection, ConnectionError,
++    ConnectionStats, Datagrams, Event, FinishError, FrameStats, MultipathNotNegotiated,
++    NetworkChangeHint, PathAbandonReason, PathError, PathEvent, PathId, PathStats, PathStatus,
++    ReadError, ReadableError, RecvStream, RttEstimator, SendDatagramError, SendStream,
++    SetPathStatusError, ShouldTransmit, StreamAffinity, StreamEvent, Streams, UdpStats, WriteError,

@@ -1,0 +1,739 @@
+diff --git a/src/endpoint.rs b/src/endpoint.rs
+index 0c3827ae1..d5c08bfe3 100644
+--- a/src/endpoint.rs
++++ b/src/endpoint.rs
+@@ -42,0 +43,4 @@ pub mod transports {
++    pub use super::socket::ack_observation::{
++        AckMeasurement, AckObservationRegistry, FreshAckPair, PathAckObservation,
++        PathObservationSource,
++    };
+@@ -49,0 +54 @@ pub mod transports {
++    pub use noq_proto::AckObservationInstant;
+@@ -257 +262,4 @@ impl Builder {
+-            transport_config: self.transport_config.clone(),
++            transport_config: match self.path_selector.ack_observation_registry() {
++                Some(registry) => self.transport_config.clone().with_ack_observer(registry),
++                None => self.transport_config.clone(),
++            },
+diff --git a/src/endpoint/quic.rs b/src/endpoint/quic.rs
+index 5bd9485e5..8871e6b82 100644
+--- a/src/endpoint/quic.rs
++++ b/src/endpoint/quic.rs
+@@ -146,0 +147,8 @@ impl QuicTransportConfig {
++    pub(crate) fn with_ack_observer(
++        self,
++        factory: Arc<dyn noq_proto::AckRttObserverFactory>,
++    ) -> Self {
++        let mut config = (*self.0).clone();
++        config.ack_rtt_observer_factory(Some(factory));
++        Self(Arc::new(config))
++    }
+diff --git a/src/socket.rs b/src/socket.rs
+index 6ac8980d4..9264f2445 100644
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -90,0 +91 @@ use crate::{
++pub(crate) mod ack_observation;
+diff --git a/src/socket/ack_observation.rs b/src/socket/ack_observation.rs
+new file mode 100644
+index 000000000..1246b7a77
+--- /dev/null
++++ b/src/socket/ack_observation.rs
+@@ -0,0 +1,402 @@
++//! Opt-in ACK identity, bounded confirmation evidence and connection-local wakes.
++//! No policy, probes, global registry or timer runs here by default.
++#![cfg_attr(not(feature = "unstable-custom-transports"), allow(unreachable_pub))]
++use noq_proto::{
++    AckObservationInstant as Instant, AckRttObserver, AckRttObserverFactory, AckRttSample,
++    AckRttSignal, PathId,
++};
++use std::{
++    collections::{BTreeMap, VecDeque},
++    num::NonZeroU64,
++    sync::{
++        Arc, Mutex, Weak,
++        atomic::{AtomicU64, Ordering},
++    },
++    task::{Wake, Waker},
++    time::Duration,
++};
++use tokio::sync::Notify;
++
++/// Opaque observation identity: registration, live connection, PathId and generation.
++#[derive(derive_more::Debug, Clone, Copy, PartialEq, Eq)]
++pub struct PathObservationSource {
++    #[debug(skip)]
++    scope: usize,
++    registration: NonZeroU64,
++    #[debug(skip)]
++    connection: usize,
++    path: PathId,
++    generation: u64,
++}
++/// One genuine ACK observation bound to its exact live local source.
++#[derive(Debug, Clone, Copy)]
++pub struct PathAckObservation {
++    /// Opaque registration, connection, path and native generation identity.
++    pub source: PathObservationSource,
++    /// Verbatim packet-send/ACK-processing measurement supplied by Noq.
++    pub sample: AckMeasurement,
++}
++/// A verbatim copy of one genuine Noq source snapshot, never synthesized from counters.
++#[derive(Debug, Clone, Copy)]
++pub struct AckMeasurement {
++    /// Monotonic sample sequence scoped to this connection and path.
++    pub sequence: u64,
++    /// Native generation of the packet used by the RTT estimator.
++    pub path_generation: u64,
++    /// Actual transmission time of the sampled retained packet.
++    pub sent_at: Instant,
++    /// Actual ACK processing time; reading the observation does not refresh it.
++    pub ack_processed_at: Instant,
++    /// This sample's RTT with the existing estimator's ACK-delay correction.
++    pub rtt: Duration,
++}
++impl PathAckObservation {
++    pub(crate) fn new(
++        scope: usize,
++        registration: NonZeroU64,
++        connection: usize,
++        path: PathId,
++        sample: AckRttSample,
++    ) -> Self {
++        Self {
++            source: PathObservationSource {
++                scope,
++                registration,
++                connection,
++                path,
++                generation: sample.path_generation,
++            },
++            sample: AckMeasurement {
++                sequence: sample.sequence,
++                path_generation: sample.path_generation,
++                sent_at: sample.sent_at,
++                ack_processed_at: sample.ack_processed_at,
++                rtt: sample.rtt,
++            },
++        }
++    }
++}
++
++/// Two distinct post-decision observations per bound source, in the historical
++/// eight-point/two-second window. This validates provenance, not quality gain.
++#[derive(Debug)]
++pub struct FreshAckPair {
++    decision: Instant,
++    sources: [PathObservationSource; 2],
++    samples: [VecDeque<AckMeasurement>; 2],
++    last: [u64; 2],
++}
++impl FreshAckPair {
++    /// Bind a new confirmation to the decision time and two exact source identities.
++    pub fn new(decision: Instant, from: PathObservationSource, to: PathObservationSource) -> Self {
++        Self {
++            decision,
++            sources: [from, to],
++            samples: [VecDeque::with_capacity(8), VecDeque::with_capacity(8)],
++            last: [0; 2],
++        }
++    }
++    /// Accept at most one genuine post-decision sample and report provenance readiness.
++    /// Wrong sources, old sends, duplicate sequences and stale timestamps add no evidence.
++    pub fn observe(&mut self, observation: PathAckObservation, now: Instant) -> bool {
++        let Some(index) = self
++            .sources
++            .iter()
++            .position(|source| *source == observation.source)
++        else {
++            return false;
++        };
++        let sample = observation.sample;
++        if sample.path_generation != observation.source.generation
++            || sample.sequence <= self.last[index]
++            || sample.sent_at <= self.decision
++            || sample.sent_at > sample.ack_processed_at
++            || sample.ack_processed_at > now
++            || now.duration_since(sample.ack_processed_at) > Duration::from_secs(2)
++        {
++            return false;
++        }
++        self.last[index] = sample.sequence;
++        let samples = &mut self.samples[index];
++        if samples
++            .back()
++            .is_some_and(|prior| prior.ack_processed_at >= sample.ack_processed_at)
++        {
++            return false;
++        }
++        if samples.len() == 8 {
++            samples.pop_front();
++        }
++        samples.push_back(sample);
++        self.ready(now)
++    }
++    /// A lifecycle owner must pass current live sources before using a ready
++    /// decision. Closed, replaced, revoked or expired subscriptions are absent.
++    pub fn ready_for(
++        &self,
++        now: Instant,
++        current: impl IntoIterator<Item = PathObservationSource>,
++    ) -> bool {
++        let mut present = [false; 2];
++        for source in current {
++            for (index, bound) in self.sources.iter().enumerate() {
++                present[index] |= source == *bound;
++            }
++        }
++        present[0] && present[1] && self.ready(now)
++    }
++    /// Source provenance only. This does not assert that either owner is still live.
++    pub fn ready(&self, now: Instant) -> bool {
++        if now < self.decision + Duration::from_secs(2)
++            || now >= self.decision + Duration::from_secs(4)
++        {
++            return false;
++        }
++        self.samples.iter().all(|samples| {
++            samples
++                .iter()
++                .filter(|sample| {
++                    sample.ack_processed_at <= now
++                        && now.duration_since(sample.ack_processed_at) <= Duration::from_secs(2)
++                })
++                .count()
++                >= 2
++        })
++    }
++}
++
++#[derive(Debug)]
++struct RegistryInner {
++    next: AtomicU64,
++    sources: Mutex<BTreeMap<NonZeroU64, (Weak<AckRttSignal>, Weak<SourceWake>)>>,
++}
++/// Endpoint-owned factory/registry, explicitly opted into by a custom selector.
++/// Registry locks occur only during setup, binding and disposal, never per ACK.
++#[derive(Debug, Clone)]
++pub struct AckObservationRegistry(Arc<RegistryInner>);
++impl Default for AckObservationRegistry {
++    fn default() -> Self {
++        Self(Arc::new(RegistryInner {
++            next: AtomicU64::new(1),
++            sources: Mutex::new(BTreeMap::new()),
++        }))
++    }
++}
++#[derive(Debug)]
++pub(crate) struct SourceWake {
++    notify: Notify,
++    registry: Weak<RegistryInner>,
++    id: NonZeroU64,
++}
++impl Wake for SourceWake {
++    fn wake(self: Arc<Self>) {
++        self.notify.notify_one();
++    }
++    fn wake_by_ref(self: &Arc<Self>) {
++        self.notify.notify_one();
++    }
++}
++impl Drop for SourceWake {
++    fn drop(&mut self) {
++        if let Some(registry) = self.registry.upgrade() {
++            registry.sources.lock().unwrap().remove(&self.id);
++        }
++    }
++}
++impl AckRttObserverFactory for AckObservationRegistry {
++    fn build(&self) -> Option<AckRttObserver> {
++        let mut next = self.0.next.load(Ordering::Acquire);
++        let id = loop {
++            let incremented = next.checked_add(1)?;
++            match self.0.next.compare_exchange_weak(
++                next,
++                incremented,
++                Ordering::AcqRel,
++                Ordering::Acquire,
++            ) {
++                Ok(_) => break NonZeroU64::new(next)?,
++                Err(current) => next = current,
++            }
++        };
++        let source = Arc::new(SourceWake {
++            notify: Notify::new(),
++            registry: Arc::downgrade(&self.0),
++            id,
++        });
++        let signal = Arc::new(AckRttSignal::new(Waker::from(source.clone())));
++        self.0
++            .sources
++            .lock()
++            .unwrap()
++            .insert(id, (Arc::downgrade(&signal), Arc::downgrade(&source)));
++        Some(AckRttObserver {
++            source_id: id,
++            scope_id: Arc::as_ptr(&self.0) as usize,
++            signal,
++        })
++    }
++}
++impl AckObservationRegistry {
++    pub(crate) fn bind(&self, id: NonZeroU64, scope: usize) -> Option<AckRegistration> {
++        if scope != Arc::as_ptr(&self.0) as usize {
++            return None;
++        }
++        let registry = self.0.sources.lock().unwrap();
++        let (signal, source) = registry.get(&id)?;
++        let signal = signal.upgrade()?;
++        if !signal.is_enabled() {
++            return None;
++        }
++        Some(AckRegistration {
++            id,
++            signal,
++            source: source.upgrade()?,
++            queued: false,
++        })
++    }
++}
++#[derive(Debug)]
++pub(crate) struct AckRegistration {
++    pub(crate) id: NonZeroU64,
++    pub(crate) signal: Arc<AckRttSignal>,
++    source: Arc<SourceWake>,
++    pub(crate) queued: bool,
++}
++impl AckRegistration {
++    pub(crate) fn wait(
++        &mut self,
++    ) -> impl std::future::Future<Output = NonZeroU64> + Send + 'static + use<> {
++        self.queued = true;
++        let source = self.source.clone();
++        let signal = self.signal.clone();
++        let id = self.id;
++        async move {
++            if signal.is_enabled() {
++                source.notify.notified().await;
++            }
++            id
++        }
++    }
++}
++impl Drop for AckRegistration {
++    fn drop(&mut self) {
++        self.signal.stop();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn observation(
++        source: usize,
++        sequence: u64,
++        sent: Instant,
++        received: Instant,
++    ) -> PathAckObservation {
++        PathAckObservation {
++            source: PathObservationSource {
++                scope: 42,
++                registration: NonZeroU64::new(source as u64).unwrap(),
++                connection: source,
++                path: PathId::ZERO,
++                generation: 0,
++            },
++            sample: AckMeasurement {
++                sequence,
++                path_generation: 0,
++                sent_at: sent,
++                ack_processed_at: received,
++                rtt: Duration::from_millis(20),
++            },
++        }
++    }
++    #[test]
++    fn two_postdecision_sources_confirm_only_after_the_original_two_seconds() {
++        let decision = Instant::now();
++        let from = observation(1, 1, decision, decision).source;
++        let to = observation(2, 1, decision, decision).source;
++        let mut pair = FreshAckPair::new(decision, from, to);
++        for n in [1, 2] {
++            for source in [1, 2] {
++                let sent = decision + Duration::from_millis(n * 500);
++                let received = sent + Duration::from_millis(20);
++                assert!(!pair.observe(observation(source, n, sent, received), received));
++            }
++        }
++        assert!(pair.ready(decision + Duration::from_secs(2)));
++        assert!(pair.ready_for(decision + Duration::from_secs(2), [from, to]));
++        assert!(!pair.ready_for(decision + Duration::from_secs(2), [from]));
++        assert!(!pair.ready_for(decision + Duration::from_secs(2), []));
++        assert!(!pair.ready(decision + Duration::from_secs(4)));
++    }
++    #[test]
++    fn old_send_delayed_read_duplicates_and_replaced_sources_never_confirm() {
++        let decision = Instant::now();
++        let from = observation(1, 1, decision, decision).source;
++        let to = observation(2, 1, decision, decision).source;
++        let mut pair = FreshAckPair::new(decision, from, to);
++        let now = decision + Duration::from_secs(2);
++        let sample = observation(
++            1,
++            1,
++            decision + Duration::from_millis(100),
++            decision + Duration::from_millis(200),
++        );
++        assert!(!pair.observe(sample, now));
++        assert!(!pair.observe(sample, now));
++        assert!(!pair.observe(
++            observation(2, 2, decision - Duration::from_millis(1), now),
++            now
++        ));
++        let mut replaced = observation(2, 3, decision + Duration::from_millis(500), now);
++        replaced.source.generation = 1;
++        assert!(!pair.observe(replaced, now));
++        assert!(!pair.observe(
++            observation(3, 4, decision + Duration::from_millis(500), now),
++            now
++        ));
++        assert!(!pair.ready(now));
++        assert!(!pair.ready(now + Duration::from_secs(3)));
++    }
++    #[tokio::test]
++    async fn registry_is_local_and_drop_retires_the_subscription() {
++        let registry = AckObservationRegistry::default();
++        let observer = registry.build().unwrap();
++        let mut registration = registry
++            .bind(observer.source_id, observer.scope_id)
++            .unwrap();
++        assert!(
++            registry
++                .bind(observer.source_id, observer.scope_id.wrapping_add(1))
++                .is_none()
++        );
++        let foreign = AckObservationRegistry::default();
++        assert!(
++            foreign
++                .bind(observer.source_id, observer.scope_id)
++                .is_none()
++        );
++        assert!(
++            std::future::poll_fn(|cx| {
++                let future = registration.wait();
++                tokio::pin!(future);
++                std::task::Poll::Ready(std::future::Future::poll(future.as_mut(), cx).is_pending())
++            })
++            .await
++        );
++        drop(registration);
++        assert!(!observer.signal.is_enabled());
++        assert!(
++            registry
++                .bind(observer.source_id, observer.scope_id)
++                .is_none()
++        );
++        drop(observer);
++        assert!(registry.0.sources.lock().unwrap().is_empty());
++        let exhausted = AckObservationRegistry::default();
++        exhausted.0.next.store(u64::MAX, Ordering::Release);
++        assert!(exhausted.build().is_none());
++        let other = AckObservationRegistry::default();
++        assert!(other.0.sources.lock().unwrap().is_empty());
++    }
++}
+diff --git a/src/socket/remote_map/remote_state.rs b/src/socket/remote_map/remote_state.rs
+index 1054eb5e4..4c9e28d50 100644
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -38,0 +39 @@ use crate::{
++    socket::ack_observation::{AckObservationRegistry, AckRegistration, PathAckObservation},
+@@ -80,0 +82,2 @@ const MAX_DATAGRAM_SEND_TASKS: usize = 16;
++// Observer-only cap. Exhaustion retires observation, never a data connection.
++const MAX_ACK_OBSERVERS: usize = 16;
+@@ -136,0 +140,7 @@ struct State {
++    ack_wakes: Option<
++        FuturesUnorderedBounded<
++            Pin<Box<dyn std::future::Future<Output = (ConnId, std::num::NonZeroU64)> + Send>>,
++        >,
++    >,
++    ack_at: Option<Instant>,
++    ack_pending: Vec<(ConnId, std::num::NonZeroU64)>,
+@@ -189,0 +200 @@ impl RemoteStateActor {
++        let observe_acks = path_selector.ack_observation_registry().is_some();
+@@ -198,0 +210,7 @@ impl RemoteStateActor {
++                ack_wakes: observe_acks.then(|| FuturesUnorderedBounded::new(MAX_ACK_OBSERVERS)),
++                ack_at: None,
++                ack_pending: if observe_acks {
++                    Vec::with_capacity(MAX_ACK_OBSERVERS)
++                } else {
++                    Vec::new()
++                },
+@@ -282,0 +301,5 @@ impl RemoteStateActor {
++            let ack_timer = match self.state.ack_at {
++                Some(when) => MaybeFuture::Some(time::sleep_until(when)),
++                None => MaybeFuture::None,
++            };
++            n0_future::pin!(ack_timer);
+@@ -317,0 +341,4 @@ impl RemoteStateActor {
++                Some(Some((id, source))) = maybe_next(self.state.ack_wakes.as_mut()), if self.state.ack_wakes.as_ref().is_some_and(|wakes| !wakes.is_empty()) => {
++                    self.handle_ack_wake(id, source);
++                }
++                _ = &mut ack_timer => { self.handle_ack_samples(); }
+@@ -474,0 +502,27 @@ impl RemoteStateActor {
++        // Opt-in, setup-only registry binding. Default selectors have no factory,
++        // slot, notification future or sample timer.
++        let observers_available = self
++            .connections
++            .values()
++            .filter(|state| {
++                state
++                    .ack
++                    .as_ref()
++                    .is_some_and(|registration| registration.signal.is_enabled())
++            })
++            .count()
++            < MAX_ACK_OBSERVERS;
++        let mut ack = observers_available
++            .then(|| {
++                self.state
++                    .path_selector
++                    .ack_observation_registry()
++                    .and_then(|registry| {
++                        let stats = conn.path_stats(PathId::ZERO)?;
++                        registry.bind(stats.ack_observer_id?, stats.ack_observer_scope?)
++                    })
++            })
++            .flatten();
++        if let Some(registration) = ack.as_mut() {
++            self.state.queue_ack_wait(conn_id, registration);
++        }
+@@ -483,0 +538,2 @@ impl RemoteStateActor {
++                ack,
++                ack_seen: Default::default(),
+@@ -950,0 +1007,4 @@ impl RemoteStateActor {
++        self.state.ack_pending.retain(|(id, _)| *id != conn_id);
++        if self.state.ack_pending.is_empty() {
++            self.state.ack_at = None;
++        }
+@@ -956,0 +1017,119 @@ impl RemoteStateActor {
++    fn handle_ack_wake(&mut self, id: ConnId, source: std::num::NonZeroU64) {
++        let Some(state) = self.connections.get_mut(&id) else {
++            return;
++        };
++        let Some(registration) = state
++            .ack
++            .as_mut()
++            .filter(|registration| registration.id == source)
++        else {
++            return;
++        };
++        registration.queued = false;
++        if !registration.signal.is_enabled() {
++            return;
++        }
++        if registration.signal.is_pending() {
++            let entry = (id, source);
++            if !self.state.ack_pending.contains(&entry) {
++                if self.state.ack_pending.len() == MAX_ACK_OBSERVERS {
++                    registration.signal.stop();
++                    return;
++                }
++                self.state.ack_pending.push(entry);
++            }
++            self.state
++                .ack_at
++                .get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
++        } else {
++            self.state.queue_ack_wait(id, registration);
++        }
++    }
++
++    fn handle_ack_samples(&mut self) {
++        self.state.ack_at = None;
++        let mut changed = false;
++        let mut pending = std::mem::take(&mut self.state.ack_pending);
++        for (id, source) in pending.drain(..) {
++            let Some(state) = self.connections.get_mut(&id) else {
++                continue;
++            };
++            let Some(registration) = state
++                .ack
++                .as_mut()
++                .filter(|registration| registration.id == source)
++            else {
++                continue;
++            };
++            if !registration.signal.is_enabled() {
++                continue;
++            }
++            // Clear first: a racing ACK must leave its own subsequent wake.
++            if registration.signal.take_pending() {
++                if let Some(conn) = state
++                    .handle
++                    .upgrade()
++                    .filter(|conn| conn.close_reason().is_none())
++                {
++                    for (path, tuple) in &mut state.paths {
++                        let Some(native) = conn.path(*path).filter(|path| path.status().is_ok())
++                        else {
++                            continue;
++                        };
++                        let Some(before) = conn
++                            .path_stats(*path)
++                            .and_then(|stats| stats.ack_rtt_sample)
++                        else {
++                            continue;
++                        };
++                        let Some(current) = native
++                            .network_path()
++                            .ok()
++                            .and_then(|tuple| self.state.mapped_addrs.to_transport_tuple(&tuple))
++                        else {
++                            continue;
++                        };
++                        let Some(stats) = conn.path_stats(*path) else {
++                            continue;
++                        };
++                        if stats.ack_observer_id != Some(registration.id)
++                            || native.status().is_err()
++                        {
++                            continue;
++                        }
++                        if let Some(sample) = stats.ack_rtt_sample {
++                            // The native generation cannot return to an old value.
++                            // Bracket tuple lookup by snapshots from that same generation.
++                            if sample.path_generation != before.path_generation {
++                                continue;
++                            }
++                            if *tuple != current {
++                                state.ack_seen.remove(path);
++                                continue;
++                            }
++                            let key = (sample.path_generation, sample.sequence);
++                            if state.ack_seen.get(path) != Some(&key) {
++                                state.ack_seen.insert(*path, key);
++                                changed = true;
++                            }
++                        }
++                    }
++                    state
++                        .ack_seen
++                        .retain(|path, _| state.paths.contains_key(path));
++                }
++            }
++            if !registration.queued {
++                self.state.queue_ack_wait(id, registration);
++            }
++        }
++        self.state.ack_pending = pending;
++        // A timer or obsolete wake never supplies evidence. Only a new genuine
++        // source snapshot can reenter an explicitly opted-in selector.
++        if changed {
++            let context =
++                PathSelectionContext::new(self.state.selected_path.as_ref(), &self.connections);
++            self.state.path_selector.observe_ack_samples(&context);
++        }
++    }
++
+@@ -1038,0 +1218,10 @@ impl RemoteStateActor {
++            if let Some(state) = self.connections.get_mut(&conn_id) {
++                state.ack_seen.clear();
++                // Lost topology events invalidate this observer only. Do not
++                // guess topology or replace/close an authenticated connection.
++                state.ack.take();
++            }
++            self.state.ack_pending.retain(|(id, _)| *id != conn_id);
++            if self.state.ack_pending.is_empty() {
++                self.state.ack_at = None;
++            }
+@@ -1353,0 +1543,15 @@ impl State {
++    fn queue_ack_wait(&mut self, id: ConnId, registration: &mut AckRegistration) {
++        let Some(wakes) = self.ack_wakes.as_mut() else {
++            registration.signal.stop();
++            return;
++        };
++        let wait = registration.wait();
++        let future: Pin<
++            Box<dyn std::future::Future<Output = (ConnId, std::num::NonZeroU64)> + Send>,
++        > = Box::pin(async move { (id, wait.await) });
++        if wakes.try_push(future).is_err() {
++            registration.queued = false;
++            registration.signal.stop();
++        }
++    }
++
+@@ -1879,0 +2084,2 @@ struct ConnectionState {
++    ack: Option<AckRegistration>,
++    ack_seen: FxHashMap<PathId, (u64, u64)>,
+@@ -2016 +2222,15 @@ impl<'a> PathSelectionContext<'a> {
+-                            PathSelectionData::live(addr, *path_id, conn.clone())
++                            PathSelectionData::live(
++                                addr,
++                                *path_id,
++                                conn.clone(),
++                                state
++                                    .ack
++                                    .as_ref()
++                                    .filter(|registration| registration.signal.is_enabled())
++                                    .and_then(|_| {
++                                        state
++                                            .ack_seen
++                                            .get(path_id)
++                                            .map(|(generation, _)| *generation)
++                                    }),
++                            )
+@@ -2043,0 +2264 @@ enum StatsSource {
++        observed_generation: Option<u64>,
+@@ -2056,0 +2278 @@ impl<'a> PathSelectionData<'a> {
++        observed_generation: Option<u64>,
+@@ -2060 +2282,5 @@ impl<'a> PathSelectionData<'a> {
+-            source: StatsSource::Live { path_id, conn },
++            source: StatsSource::Live {
++                path_id,
++                conn,
++                observed_generation,
++            },
+@@ -2083,0 +2310,29 @@ impl<'a> PathSelectionData<'a> {
++    /// Genuine identity-bound source, available only for explicitly observed
++    /// connections. Cumulative counters and initial RTT never populate it.
++    pub fn ack_observation(&self) -> Option<PathAckObservation> {
++        match &self.source {
++            StatsSource::Live {
++                path_id,
++                conn,
++                observed_generation,
++            } => {
++                if conn.close_reason().is_some() || conn.path(*path_id)?.status().is_err() {
++                    return None;
++                }
++                let stats = conn.path_stats(*path_id)?;
++                let sample = stats.ack_rtt_sample?;
++                if Some(sample.path_generation) != *observed_generation {
++                    return None;
++                }
++                Some(PathAckObservation::new(
++                    stats.ack_observer_scope?,
++                    stats.ack_observer_id?,
++                    conn.stable_id(),
++                    *path_id,
++                    sample,
++                ))
++            }
++            #[cfg(test)]
++            StatsSource::Test(_) => None,
++        }
++    }
+@@ -2087 +2342 @@ impl<'a> PathSelectionData<'a> {
+-            StatsSource::Live { path_id, conn } => conn.path_stats(*path_id),
++            StatsSource::Live { path_id, conn, .. } => conn.path_stats(*path_id),
+@@ -2098,0 +2354,9 @@ pub trait PathSelector: Send + Sync + std::fmt::Debug + 'static {
++    /// Explicit opt-in to local, bounded ACK-source notifications. The default
++    /// supplies no observer and preserves the existing native scheduling.
++    fn ack_observation_registry(&self) -> Option<Arc<AckObservationRegistry>> {
++        None
++    }
++    /// Observe genuine ACK-source changes on the actor's bounded opt-in wake.
++    /// This callback cannot select, open or close a path. Default is no work.
++    fn observe_ack_samples(&self, _ctx: &PathSelectionContext<'_>) {}
++
