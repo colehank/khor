@@ -958,4 +958,47 @@ class InitialChangeDiagnosticsTest(unittest.TestCase):
         self.assertNotIn('private_instance',result)
 
 
+class InitialEditorLayoutRedTest(unittest.TestCase):
+    @staticmethod
+    def editor(status='key-ready',**changes):
+        row=dict(request='editor',status=status,provider='terminal-view',key=[0,0,1080,2400],
+                 window=[0,0,1080,2400],display=0,rotation=0,touch_exploration=False,
+                 editor_identity_confirmed=True,window_focused=True)
+        row.update(changes)
+        return row
+
+    def test_same_owned_initial_animation_waits_for_two_strict_stable_trees_without_touch(self):
+        now=[0.0]
+        moving=self.editor('editor-startup-layout',key=[0,3,1080,2403],window=[0,16,1080,2416])
+        observed=Mock(side_effect=[moving,self.editor(),self.editor()])
+        with contextlib.redirect_stdout(io.StringIO()):
+            point=prepare_editor(observed,'editor',1,clock=lambda:now[0],
+                pause=lambda seconds:now.__setitem__(0,now[0]+seconds))
+        self.assertEqual(point,(540,1200))
+        self.assertEqual(observed.call_count,3)
+        self.assertGreater(now[0],0)
+        self.assertLess(now[0],1)
+
+    def test_startup_label_never_allows_general_overflow_other_instance_or_ime_key(self):
+        for changed in [dict(key=[1,3,1081,2403]),dict(key=[0,3,1080,2390]),
+                        dict(key=[0,0,1080,2400],window=[0,40,1080,2440]),
+                        dict(editor_identity_confirmed=False),dict(window_focused=False),
+                        dict(display=1),dict(touch_exploration=True),dict(request='a')]:
+            query=Mock(return_value=self.editor('editor-startup-layout',**changed))
+            with self.subTest(changed=changed),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+                prepare_editor(query,changed.get('request','editor'),1,clock=lambda:0)
+            self.assertEqual(query.call_count,1)
+        for request in ('editor-readonly','a'):
+            query=Mock(return_value=self.editor('editor-startup-layout',request=request))
+            with self.subTest(request=request),self.assertRaises(EvidenceFailure):
+                prepare_editor(query,request,1,clock=lambda:0)
+            self.assertEqual(query.call_count,1)
+
+    def test_unconfirmed_ready_editor_identity_must_not_be_touched(self):
+        query=Mock(return_value=self.editor(editor_identity_confirmed=False))
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaises(EvidenceFailure):
+            prepare_editor(query,'editor',1,clock=lambda:0)
+        self.assertEqual(query.call_count,1)
+
+
 if __name__ == '__main__': unittest.main()
