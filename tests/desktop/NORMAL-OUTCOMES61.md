@@ -70,15 +70,18 @@ Receipt state unknown is distinguished from a temporarily unavailable query.
 The window report does not export the literal notice or pending intent, so a
 pending/not-sending snapshot is recorded only as that observation, not proof of
 specific rendered wording or a product deadline miss. Rapid transitions between
-reports may not be seen. No observed unknown is explicitly `not_observed`;
-a later delivered result never erases the earlier observation flags. This run
+reports may not be seen. Receipt coverage is `receipt_unknown=observed` only when an original, fully
+matched public ReceiptOffered reply actually contained unknown; otherwise it is
+`not_observed`. UI pending/not-sending rows are counted separately as
+`ui_pending_snapshots`, never promoted into Receipt coverage. A later delivered
+result never removes the earlier raw Receipt state transitions. This run
 does not deliberately obtain an unknown or replace the existing timeout controls.
 
 `window-events.json` and `result.json` are private synthetic evidence, with
 process/session/request identities and digests but no user material. Raw QA
 command/report files and logs stay private. The independent checker recomputes
 expected input digests, original receipt/effect counts, same identities, window
-and Node transitions, draft/output assertions, cleanup and unknown flags. It
+and Node transitions, draft/output assertions, cleanup and the separate Receipt/UI observations. It
 prints fixed counts and boundaries only. This is record consistency plus the
 native driver's observations, not an independent live process inspection.
 
@@ -98,7 +101,7 @@ whole QA.1 completion or paused investigations.
 python3 -BS tests/desktop/test_normal_outcomes.py
 ```
 
-Sixteen controls use synthetic in-memory records only. They cover complete normal
+Twenty-one controls use synthetic in-memory records only. They cover complete normal
 observations with unknown not observed; changed Shell; duplicate dispatch; wrong
 receipt; delivered without an effect witness; failed observation; forced close;
 fabricated unknown/pending; unchanged Node; retained natural unknown before later
@@ -124,3 +127,31 @@ legacy fallback. Request/intent mismatch, wrong generation/digest and malformed
 original metadata cannot pass. Two added method controls were first red, then
 green; sixteen controls pass. Input is never issued again and the earlier trial
 is not reclassified. Native revalidation is still required with a fresh root.
+
+
+## Receipt state, UI snapshots and nonempty handoff proof
+
+The `29631004f` native run completed four single Shell effects and one Node
+handoff. None of its four Receipt observations contained unknown. Three
+operations had transient UI pending/not-sending snapshots. The former combined
+unknown_coverage label was incorrect; these snapshots establish neither a
+product timeout nor that the user saw an unknown-result notice. Preserve that
+run as ordinary success evidence, not real unknown-response coverage.
+
+Schema 2 removes the combined label and redundant per-operation booleans.
+The summary separately reports receipt_unknown and ui_pending_snapshots.
+Each operation retains its actual Receipt envelope/state transitions, actual
+Shell effect count and ui_settled_within_window. Delivery to PTY, command effects
+and UI settlement are separate observations, not interchangeable completion.
+
+The earlier handoff event stream retained only one pair of nonempty draft counts
+because before/after identical snapshots were deduplicated. It cannot supply the
+new explicit two-sided witness. The driver now waits for both known 24-byte
+synthetic drafts before stopping Node. After the new Node answers Ping and exact
+History, each original window consumes a fresh ordinary refresh command. Separate
+handoff_before_stop and handoff_after_ready phases retain their nonempty counts
+and command serials. The verifier requires two positive equal draft counts,
+fresh after-ready command acknowledgments, both phase witnesses and the same
+window/session/Host/Shell identities. Two empty drafts, missing after-ready
+samples and stale serials fail. Old results are not rewritten or silently
+upgraded to schema 2. A fresh native run is required for this stronger witness.

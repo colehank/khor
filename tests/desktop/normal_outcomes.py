@@ -49,7 +49,7 @@ def run(args):
     os.umask(0o077);args.root.mkdir(mode=0o700);root=args.root
     (root/'home').mkdir();(root/'scratch').mkdir()
     os.environ.clear();os.environ.update(HOME=str(root/'home'),TMPDIR=str(root/'scratch'),PATH='/usr/bin:/bin',LANG='en_US.UTF-8')
-    result=dict(passed=False,failures=[],unknown_observed=False,unknown_coverage='not_observed',
+    result=dict(schema=2,passed=False,failures=[],receipt_unknown='not_observed',ui_pending_snapshots=0,
         access_revocation='separate_existing_task_results_acceptance_not_covered',operations=[],node_transitions=[])
     result['binary_sha256']={}
     for name in ('khor-desktop','khor-node','khor-session-host'):
@@ -67,7 +67,7 @@ def run(args):
                 require(all(state[key]==original[key] for key in ('session','generation','host_pid','shell_pid')))
                 require(not state['retired'])
             selected={key:state[key] for key in ('session','generation','host_pid','shell_pid','pending','sending','checking','input_bytes','cursor','retired','ready_sequence')}
-            rows.append(dict(window=window['name'],desktop_pid=window['child'].pid,**selected))
+            rows.append(dict(window=window['name'],desktop_pid=window['child'].pid,command_serial=value['command_serial'],**selected))
         record=dict(phase=phase,elapsed_seconds=time.monotonic()-started,windows=rows)
         if not events or events[-1]['phase']!=phase or events[-1]['windows']!=rows:events.append(record)
         return rows
@@ -103,29 +103,34 @@ def run(args):
         cursor=0
         for number in range(1,5):
             if number==3:
-                phase='normal_node_handoff'
+                phase='handoff_before_stop'
                 for window in windows:send(window,text='synthetic retained draft',focus=True)
-                before=observe();old=owner.pid;owner.terminate();owner.wait(timeout=4)
+                expected_draft=len('synthetic retained draft'.encode())
+                before=until(lambda:(rows:=observe()) and all(r['input_bytes']==expected_draft for r in rows) and rows)
+                old=owner.pid;owner.terminate();owner.wait(timeout=4)
                 if owner.stderr:owner.stderr.close()
                 owner=lab.start()
                 until(lambda:lab.endpoint()['pid']==owner.pid and wire(lab.endpoint(),'Ping')['ok'])
                 require(lab.call({'History':{'session':session['id']}})['session']==session)
+                phase='handoff_after_ready'
+                for window in windows:send(window,refresh=True)
                 after=until(lambda:observe())
-                require([r['input_bytes'] for r in before]==[r['input_bytes'] for r in after])
-                result['node_transitions'].append(dict(old_pid=old,new_pid=owner.pid,original_session=True,drafts_retained=True))
+                require(all(r['input_bytes']==expected_draft for r in after))
+                result['node_transitions'].append(dict(old_pid=old,new_pid=owner.pid,original_session=True,new_node_ready=True,
+                    before_draft_bytes=[r['input_bytes'] for r in before],after_draft_bytes=[r['input_bytes'] for r in after],
+                    before_command_serials=[r['command_serial'] for r in before],after_command_serials=[r['command_serial'] for r in after]))
             phase='input_'+str(number)
             for window in windows:send(window,refresh=True)
             before=until(lambda:(rows:=observe()) and all(r['ready_sequence'] and not r['pending'] for r in rows) and rows)
             index=(number-1)%2;window=windows[index];request=str(before[index]['ready_sequence'])
             operation=dict(number=number,window=window['name'],request=request,dispatches=1,
-                expected_digest=hashlib.sha256((line(number)+'\n').encode()).hexdigest(),pending_after_send_observed=False,
-                receipt_unknown_observed=False,confirmed_in_observation_window=False,receipt_observations=[])
+                expected_digest=hashlib.sha256((line(number)+'\n').encode()).hexdigest(),
+                ui_settled_within_window=False,receipt_observations=[])
             result['operations'].append(operation)
             send(window,text=line(number),focus=True,send=True)
             observation_deadline=time.monotonic()+20
             def completed():
                 rows=observe()
-                if rows[index]['pending'] and not rows[index]['sending']:operation['pending_after_send_observed']=True
                 if 'receipt_query' not in operation:
                     directory=lab.root/'sessions'/session['id']/'receipts'
                     try:
@@ -144,16 +149,17 @@ def run(args):
                     operation['receipt_observations'].append(dict(state=receipt_state,elapsed_seconds=time.monotonic()-started))
                 if receipt_state=='query_unavailable':return False
                 require(value['generation']==session['generation'] and value['digest']==operation['expected_digest'])
-                if receipt_state=='unknown':operation['receipt_unknown_observed']=True;return False
+                if receipt_state=='unknown':return False
                 operation['receipt']=value
                 operation['receipt_envelope']=reply['value']
                 text=(lab.root/'effects.log').read_text()
                 if len(text.splitlines())<number:return False
                 effects(text,number,session['shell_pid'])
+                operation['actual_effect_count']=number
                 if rows[index]['pending'] or rows[index]['input_bytes']!=0:return False
                 require(rows[1-index]['input_bytes']==before[1-index]['input_bytes'])
                 if time.monotonic()>=observation_deadline:return False
-                operation.update(receipt=value,confirmed_in_observation_window=True,actual_effect_count=number,other_draft_retained=True)
+                operation.update(receipt=value,ui_settled_within_window=True,other_draft_retained=True)
                 return True
             until(completed,before=observation_deadline)
             output=lab.until_text(session,f"OUTCOME-{number} {session['shell_pid']}\r\n",cursor);cursor=output['next']
@@ -181,12 +187,13 @@ def run(args):
             try:
                 lab.cleanup();result['cleanup']=json.loads((lab.root/'fixture-cleanup.json').read_text())
             except Exception as error:result['failures'].append(dict(phase='runtime_cleanup',kind=type(error).__name__))
-        result['unknown_observed']=any(r['receipt_unknown_observed'] or r['pending_after_send_observed'] for r in result['operations'])
-        result['unknown_coverage']='natural_observation_only_not_forced' if result['unknown_observed'] else 'not_observed'
+        result['receipt_unknown']='observed' if any(row['state']=='unknown' for op in result['operations'] for row in op['receipt_observations']) else 'not_observed'
+        result['ui_pending_snapshots']=sum(row['pending'] and not row['sending'] for event in events if event['phase'].startswith('input_')
+            for row in event['windows'] if any(op['window']==row['window'] and event['phase']=='input_'+str(op['number']) for op in result['operations']))
         result['passed']=not result['failures'] and len(result['operations'])==4 and result.get('normal_window_close') is True
         (root/'window-events.json').write_text(json.dumps(events,indent=2)+'\n')
         (root/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-    print(json.dumps(dict(passed=result['passed'],operations=len(result['operations']),unknown_coverage=result['unknown_coverage'],access_revocation=result['access_revocation'])))
+    print(json.dumps(dict(passed=result['passed'],delivered_inputs=sum(op.get('receipt',{}).get('state')=='delivered' for op in result['operations']),shell_effects=result.get('final_effects'),receipt_unknown=result['receipt_unknown'],ui_pending_snapshots=result['ui_pending_snapshots'],access_revocation=result['access_revocation'])))
     return result
 
 
