@@ -213,13 +213,37 @@ impl Screen {
         lines
     }
 
-    /// The last `max_lines` lines of the screen, joined.
-    fn tail(&self, max_lines: usize) -> String {
+    fn last_rows(&self, max_lines: usize) -> Vec<String> {
         let mut lines = self.visible();
         if lines.len() > max_lines {
             lines.drain(..lines.len() - max_lines);
         }
-        lines.join("\n")
+        lines
+    }
+
+    /// The last `max_lines` lines of the screen, joined.
+    fn tail(&self, max_lines: usize) -> String {
+        self.last_rows(max_lines).join("\n")
+    }
+
+    /// Visible output above the lower input box. Both the status detector
+    /// and transcript corroboration must exclude the user's unsent draft.
+    pub fn output_before_prompt(&self, max_lines: usize) -> Vec<String> {
+        let mut lines = self.last_rows(max_lines);
+        let top = lines
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, line)| {
+                let text = line.trim();
+                !text.is_empty() && text.chars().all(|c| c == '─')
+            })
+            .nth(1)
+            .map(|(index, _)| index);
+        if let Some(index) = top {
+            lines.truncate(index);
+        }
+        lines
     }
 
     /// The most recent block of output above the agent's input box.
@@ -239,25 +263,7 @@ impl Screen {
     /// evidence available that matching the raw byte stream was never
     /// going to work.
     fn above_prompt(&self, max_lines: usize) -> String {
-        let all: Vec<String> = self
-            .tail(max_lines)
-            .split('\n')
-            .map(str::to_owned)
-            .collect();
-
-        let mut lines = all.clone();
-        let mut borders = 0;
-        for i in (0..all.len()).rev() {
-            let t = all[i].trim();
-            if !t.is_empty() && t.chars().all(|c| c == '─') {
-                borders += 1;
-                if borders == 2 {
-                    lines = all[..i].to_vec();
-                    break;
-                }
-            }
-        }
-
+        let mut lines = self.output_before_prompt(max_lines);
         while lines.last().is_some_and(|l| {
             let t = l.trim();
             t.is_empty() || t == "❯" || is_rule(t)

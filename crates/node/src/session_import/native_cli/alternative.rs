@@ -107,13 +107,24 @@ impl Builtin {
         }
     }
 
-    fn argv(&self, id: &str) -> Result<Vec<String>, String> {
+    fn argv(&self, id: &str, root: &Path, cwd: &Path) -> Result<Vec<String>, String> {
         if !valid_id(id) {
             return Err(MISSING.into());
         }
         let bin = self.bin.clone().ok_or(MISSING)?;
         Ok(match self.name {
-            "codex" => vec![bin, "resume".into(), id.into()],
+            "codex" => {
+                let mut args = vec![bin, "resume".into(), id.into()];
+                // The launch UUID becomes stale on /new or /resume. Ask this
+                // built-in client to report its actual selection instead.
+                if id.len() == 36
+                    && crate::codex_terminal::metadata_title(id)
+                    && crate::recognition::default_codex_title(root, cwd)
+                {
+                    args.extend(["-c".into(), r#"tui.terminal_title=["thread-id"]"#.into()]);
+                }
+                args
+            }
             "claude" => vec![bin, "--resume".into(), id.into()],
             // Do not inherit a previously selected Claude or Codex kernel.
             "dsh" => vec![
@@ -338,7 +349,7 @@ impl Node {
             }
             (
                 vendor.terminal(&row.native_id),
-                vendor.argv(&row.native_id)?,
+                vendor.argv(&row.native_id, self.root(), cwd)?,
                 vendor.name,
             )
         };
@@ -514,7 +525,52 @@ mod tests {
     }
 
     #[test]
+    fn codex_import_tracks_selection_only_with_default_titles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cwd = root.join("project/src");
+        let config = root.join(".codex/config.toml");
+        let project = root.join("project/.codex/config.toml");
+        for dir in [&cwd, config.parent().unwrap(), project.parent().unwrap()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let vendor = Builtin {
+            name: "codex",
+            profile: "profile".into(),
+            bin: Some("codex".into()),
+        };
+        let id = "019fd755-e465-7aaa-8aaa-bbbbbbbbbbbb";
+        let argv = || vendor.argv(id, root, &cwd).unwrap();
+        let default = [
+            "codex",
+            "resume",
+            id,
+            "-c",
+            r#"tui.terminal_title=["thread-id"]"#,
+        ];
+        assert_eq!(argv(), default);
+        assert!(!config.exists());
+        std::fs::write(&config, "[tui]\nstatus_line=['model']\n").unwrap();
+        assert_eq!(argv(), default);
+        for file in [&project, &config] {
+            for text in [
+                "[tui]\nterminal_title=[]\n",
+                "[tui]\nterminal_title=['project']\n",
+                "[tui]\nterminal_title=['thread-id']\n",
+                "profile='work'\n",
+                "invalid [",
+            ] {
+                std::fs::write(file, text).unwrap();
+                assert_eq!(argv(), ["codex", "resume", id]);
+                assert_eq!(std::fs::read_to_string(file).unwrap(), text);
+            }
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+
+    #[test]
     fn builtin_argv_preserves_original_id_and_never_accepts_an_option() {
+        let tmp = tempfile::tempdir().unwrap();
         for (name, args) in [
             ("claude", vec!["--resume", "id-1"]),
             ("codex", vec!["resume", "id-1"]),
@@ -525,9 +581,10 @@ mod tests {
                 profile: "profile".into(),
                 bin: Some("vendor program".into()),
             };
-            assert_eq!(vendor.argv("id-1").unwrap()[1..], args);
-            assert!(vendor.argv("--latest").is_err());
-            assert!(vendor.argv("id 2").is_err());
+            let argv = |id| vendor.argv(id, tmp.path(), tmp.path());
+            assert_eq!(argv("id-1").unwrap()[1..], args);
+            assert!(argv("--latest").is_err());
+            assert!(argv("id 2").is_err());
         }
     }
 }

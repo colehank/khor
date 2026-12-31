@@ -705,6 +705,18 @@ pub(crate) fn newest_said(
     before: Option<&Heard>,
     parse: fn(&str) -> Vec<Utterance>,
 ) -> Option<Heard> {
+    read_newest(path, before, |bytes| {
+        Some(said_in(bytes, parse, khor_core::plain))
+    })
+}
+
+/// Search complete records in bounded windows. The reader may stop on
+/// invalid evidence (None) or ask for an older window (Some(None)).
+pub(super) fn read_newest(
+    path: &Path,
+    before: Option<&Heard>,
+    mut read_speech: impl FnMut(&[u8]) -> Option<Option<String>>,
+) -> Option<Heard> {
     use std::io::{Read, Seek, SeekFrom};
     const FIRST: u64 = 64 * 1024;
     /// Past this much bookkeeping a row reads as saying nothing yet,
@@ -722,10 +734,12 @@ pub(crate) fn newest_said(
     // one still being written fails to parse and reads as absent — but
     // the next look starts at its head again.
     let whole = |buf: &[u8]| buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-    if let Some(b) = before.filter(|b| b.upto <= len) {
+    // After a long gap, resuming the cursor could load gigabytes in one
+    // poll. Fall back to the same bounded tail search as a first read.
+    if let Some(b) = before.filter(|b| b.upto <= len && len - b.upto <= MOST) {
         let buf = read(b.upto, len)?;
         let end = whole(&buf);
-        let said = said_in(&buf, parse).or_else(|| b.said.clone());
+        let said = read_speech(&buf)?.or_else(|| b.said.clone());
         return Some(Heard {
             said,
             upto: b.upto + end as u64,
@@ -755,7 +769,7 @@ pub(crate) fn newest_said(
             said,
             upto: upto.unwrap_or(0),
         };
-        if let Some(said) = said_in(&buf[head..], parse) {
+        if let Some(said) = read_speech(&buf[head..])? {
             return Some(heard(Some(said)));
         }
         if start == len.saturating_sub(MOST) {
@@ -767,20 +781,25 @@ pub(crate) fn newest_said(
 }
 
 /// The newest sentence in a run of whole lines.
-fn said_in(bytes: &[u8], parse: fn(&str) -> Vec<Utterance>) -> Option<String> {
+pub(super) fn said_in(
+    bytes: &[u8],
+    parse: fn(&str) -> Vec<Utterance>,
+    plain_agent: impl Fn(&str) -> String,
+) -> Option<String> {
     parse(&String::from_utf8_lossy(bytes))
         .into_iter()
         .rev()
         .find_map(|u| {
-            let text = match &u {
-                Utterance::User(t) | Utterance::Agent(t) => t.as_str(),
+            let (user, text) = match &u {
+                Utterance::User(t) => (true, t.as_str()),
+                Utterance::Agent(t) => (false, t.as_str()),
                 // Codex preserves the phase of public replies in a text block.
                 // Reasoning summaries use the same container but aren't speech.
-                Utterance::Content { block, .. }
+                Utterance::Content { user, block }
                     if block["type"] == "text"
                         && block["_meta"]["io.khor.message"]["kind"] != "reasoning_summary" =>
                 {
-                    block["text"].as_str()?
+                    (*user, block["text"].as_str()?)
                 }
                 Utterance::Thought(_)
                 | Utterance::Compaction(_)
@@ -791,7 +810,12 @@ fn said_in(bytes: &[u8], parse: fn(&str) -> Vec<Utterance>) -> Option<String> {
             };
             // Strip Markdown before folding lines. Blank items between tool
             // calls leave the previous preview intact.
-            let preview = khor_core::preview(&khor_core::plain(text));
+            let plain = if user {
+                khor_core::plain(text)
+            } else {
+                plain_agent(text)
+            };
+            let preview = khor_core::preview(&plain);
             khor_core::says_something(&preview).then_some(preview)
         })
 }
@@ -1460,6 +1484,17 @@ mod tests {
         }
         std::fs::write(&path, &text).unwrap();
         assert_eq!(newest_said(&path, None, utterances_of).unwrap().said, None);
+
+        // A large append after a cached observation must have the same
+        // memory bound as a cold read. The newest record fits in one window.
+        append(&said_line("assistant", "latest after a large append"));
+        let tail = read_newest(&path, Some(&fresh), |bytes| {
+            assert!(bytes.len() <= 64 * 1024, "read {} bytes", bytes.len());
+            Some(said_in(bytes, utterances_of, khor_core::plain))
+        })
+        .unwrap();
+        assert_eq!(tail.said.as_deref(), Some("latest after a large append"));
+        assert_eq!(tail.upto, std::fs::metadata(&path).unwrap().len());
     }
 
     /// **A bounded read must not lose the whole file to its own

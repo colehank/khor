@@ -329,6 +329,8 @@ pub struct Sighting {
 pub struct Sweep {
     /// Writer-owned root threads eligible for native terminal selection.
     pub terminal_threads: Vec<String>,
+    /// Exact files whose headers and writer locks were checked in this sweep.
+    pub terminal_rollouts: std::collections::BTreeMap<String, PathBuf>,
     /// Owned writer ids with no rollout file yet; require native selection.
     pub pending_threads: Vec<String>,
     pub rows: Vec<Sighting>,
@@ -424,6 +426,7 @@ pub struct Findings {
     pub codex_title_root: Option<PathBuf>,
     /// Codex writer-owned root thread ids; subagents are excluded.
     pub codex_threads: Vec<String>,
+    pub codex_rollouts: std::collections::BTreeMap<String, PathBuf>,
     pub codex_pending: Vec<String>,
     pub rows: Vec<Found>,
     /// Multiplexer sessions, still to be checked against what else is
@@ -444,6 +447,7 @@ impl Findings {
     fn absorb(&mut self, vendor: &'static str, other: Sweep) {
         if vendor == codex::VENDOR {
             self.codex_threads.extend(other.terminal_threads);
+            self.codex_rollouts.extend(other.terminal_rollouts);
             self.codex_pending.extend(other.pending_threads);
         }
         self.rows

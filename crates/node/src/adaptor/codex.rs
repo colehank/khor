@@ -401,6 +401,41 @@ impl Codex {
         })
     }
 
+    /// Only live roots are relevant to a terminal. Query their full IDs on
+    /// one read-only connection rather than reading the history title index.
+    pub(crate) fn terminal_names(
+        &self,
+        ids: &[String],
+    ) -> Option<std::collections::HashMap<String, (String, String)>> {
+        use rusqlite::OptionalExtension;
+        if ids.is_empty() {
+            return None;
+        }
+        let db = self.state_databases().next()?;
+        let mut stmt = db
+            .prepare(
+                "SELECT cwd, substr(coalesce(nullif(trim(name), ''), title, ''), 1, 49)
+                 FROM threads WHERE id = ?1",
+            )
+            .or_else(|_| {
+                db.prepare(
+                    "SELECT cwd, substr(coalesce(title, ''), 1, 49) FROM threads WHERE id = ?1",
+                )
+            })
+            .ok()?;
+        let mut names = std::collections::HashMap::new();
+        for id in ids {
+            if let Some(name) = stmt
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()
+                .ok()?
+            {
+                names.insert(id.clone(), name);
+            }
+        }
+        Some(names)
+    }
+
     /// Official append-only name index: the newest complete update wins.
     /// https://github.com/openai/codex/blob/main/codex-rs/rollout/src/session_index.rs
     pub(crate) fn stored_titles(&self) -> std::collections::HashMap<String, String> {
@@ -601,8 +636,73 @@ impl Codex {
     /// reading of the lines, and the same cache.
     pub fn last_said(&self, leaf: &str) -> Option<String> {
         let path = self.rollout_of_leaf(leaf)?;
+        Self::last_said_at(path)
+    }
+
+    pub(crate) fn last_said_at(path: PathBuf) -> Option<String> {
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-        super::claude::heard_last(path, mtime, utterances_of)
+        super::claude::cached_heard(path, (mtime, None), |path, before| {
+            super::claude::read_newest(path, before, |bytes| Some(sidebar_said(path, bytes)))
+        })
+    }
+
+    /// An older host may still be showing the preceding message when a
+    /// reply lands. Check only the last public utterance as of the frame,
+    /// and only if a newer one accounts for the mismatch.
+    pub(crate) fn said_at_snapshot(path: &Path, at_ms: i64, latest: &str) -> Option<String> {
+        let slot = state_cache(path);
+        let metadata = std::fs::metadata(path).ok()?;
+        if let Some(saved) = slot.snapshot.lock().ok()?.as_ref()
+            && saved.at_ms == at_ms
+            && saved.latest == latest
+            && same_rollout(&saved.metadata, &metadata)
+            && saved.metadata.len() == metadata.len()
+            && saved.metadata.modified().ok()? == metadata.modified().ok()?
+        {
+            return saved.said.clone();
+        }
+        // Share the preview reader's 64 KiB starting window and 16 MiB
+        // ceiling. A single tool result can span many small windows.
+        let mut newer = false;
+        let said = super::claude::read_newest(path, None, |window| {
+            for line in String::from_utf8_lossy(window).lines().rev() {
+                let Ok(record) = serde_json::from_str::<StateRecord>(line) else {
+                    continue;
+                };
+                if record.kind != "event_msg"
+                    || !matches!(
+                        record.payload.kind.as_str(),
+                        "agent_message" | "user_message" | "item_completed"
+                    )
+                {
+                    continue;
+                }
+                let Some(said) = sidebar_said(path, line.as_bytes()) else {
+                    continue;
+                };
+                let when = record
+                    .timestamp?
+                    .parse::<jiff::Timestamp>()
+                    .ok()?
+                    .as_millisecond();
+                if when <= at_ms {
+                    return newer.then_some(Some(said));
+                }
+                if !newer && said != latest {
+                    return None;
+                }
+                newer = true;
+            }
+            Some(None)
+        })
+        .and_then(|reading| reading.said);
+        *slot.snapshot.lock().ok()? = Some(SnapshotSpeech {
+            at_ms,
+            metadata,
+            latest: latest.to_owned(),
+            said: said.clone(),
+        });
+        said
     }
 
     /// Only active, unpacked records may supply a writer. Random IDs also
@@ -1020,6 +1120,39 @@ fn public_diagnostic(payload: &serde_json::Value) -> Option<super::claude::Utter
     })
 }
 
+/// Codex paints these standalone links as paths relative to the project.
+/// Format them before clipping the sidebar line, without changing replay.
+fn sidebar_said(path: &Path, bytes: &[u8]) -> Option<String> {
+    fn citation(line: &str) -> Option<&str> {
+        let (file, purpose) = line
+            .strip_prefix(":codex-file-citation{path=\"")?
+            .strip_suffix("\"}")?
+            .split_once("\" purpose=\"")?;
+        (!file.is_empty() && !purpose.is_empty() && !file.contains('"') && !purpose.contains('"'))
+            .then_some(file)
+    }
+    super::claude::said_in(bytes, utterances_of, |text| {
+        if !text.contains(":codex-file-citation{") {
+            return khor_core::plain(text);
+        }
+        let cwd = std::cell::LazyCell::new(|| read_meta(path).and_then(|m| m.cwd));
+        text.lines()
+            .map(|line| {
+                let Some(file) = citation(line) else {
+                    return khor_core::plain(line);
+                };
+                cwd.as_deref()
+                    .and_then(|root| Path::new(file).strip_prefix(root).ok())
+                    .and_then(Path::to_str)
+                    .filter(|relative| !relative.is_empty())
+                    .unwrap_or(file)
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
 /// Only source-proven public message semantics travel with the visible block.
 fn public_message(text: String, phase: Option<&str>, id: Option<&str>) -> super::claude::Utterance {
     use super::claude::Utterance;
@@ -1388,6 +1521,9 @@ impl Codex {
             }
             let reading = discovered_state(&rollout.path, rollout.started_ms);
             let (word, at_ms) = reading.unwrap_or((State::Idle, rollout.started_ms));
+            sweep
+                .terminal_rollouts
+                .insert(meta.session_id.clone(), rollout.path);
             sweep.terminal_threads.push(meta.session_id.clone());
             sweep.rows.push(Sighting {
                 state_pending: reading.is_none(),
@@ -1902,9 +2038,17 @@ impl StateCache {
     }
 }
 
+struct SnapshotSpeech {
+    at_ms: i64,
+    metadata: std::fs::Metadata,
+    latest: String,
+    said: Option<String>,
+}
+
 #[derive(Default)]
 struct StateSlot {
     cache: std::sync::Mutex<StateCache>,
+    snapshot: std::sync::Mutex<Option<SnapshotSpeech>>,
     scanning: std::sync::atomic::AtomicBool,
 }
 
@@ -3252,6 +3396,81 @@ mod current {
             codex.sweep(&base).rows[0].pids.is_empty(),
             "a desktop thread is not the terminal's"
         );
+    }
+
+    #[test]
+    fn sidebar_renders_codex_file_citations_before_clipping_only_the_display_text() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("history.jsonl");
+        let cwd = tmp.path().join("workspace");
+        let relative = "reports/最终版本/summary.pdf";
+        let directive = format!(
+            r#":codex-file-citation{{path="{}" purpose="result"}}"#,
+            cwd.join(relative).display()
+        );
+        let answer = format!("已完成所有核对。\n\n{directive}\n\n请查看。");
+        let mut file = std::fs::File::create(&path).unwrap();
+        let header = serde_json::json!({"type":"session_meta","payload":{"id":"test","cwd":cwd}});
+        writeln!(file, "{header}").unwrap();
+        let first = serde_json::json!({
+            "timestamp":"2026-12-31T07:29:03Z","type":"event_msg",
+            "payload": {"type": "item_completed", "item": {
+                "type": "AgentMessage", "phase": "final_answer",
+                "content": [{"type": "Text", "text": answer}]
+            }}
+        });
+        writeln!(file, "{first}").unwrap();
+        let expected = format!("已完成所有核对。 {relative} 请查看。");
+        assert_eq!(Codex::last_said_at(path.clone()), Some(expected.clone()));
+        let next = serde_json::json!({
+            "timestamp":"2026-12-31T07:29:13Z","type":"event_msg",
+            "payload":{"type":"user_message","message":"Follow up"}
+        });
+        writeln!(file, "{next}").unwrap();
+        let at = "2026-12-31T07:29:08Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        assert_eq!(
+            Codex::said_at_snapshot(&path, at, "Follow up"),
+            Some(expected)
+        );
+        let original = utterances_of(&first.to_string());
+        assert!(
+            matches!(&original[..], [Utterance::Content { block, .. }] if block["text"] == answer)
+        );
+    }
+
+    #[test]
+    fn sidebar_frame_can_precede_a_large_tool_result_and_several_replies() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("messages.jsonl");
+        let mut file = std::fs::File::create(&path).unwrap();
+        let at = "2026-12-31T07:29:03Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        let say = |time, text| {
+            serde_json::json!({
+                "type":"event_msg","timestamp":time,"payload":{"type":"agent_message","message":text}
+            })
+        };
+        writeln!(file, "{}", say("2026-12-31T07:25:47Z", "already on screen")).unwrap();
+        let tool = serde_json::json!({
+            "type": "response_item",
+            "payload": {"type": "function_call_output", "output": "x".repeat(3 * 1024 * 1024)}
+        });
+        writeln!(file, "{tool}").unwrap();
+        writeln!(file, "{}", say("2026-12-31T07:29:10Z", "progress")).unwrap();
+        writeln!(file, "{}", say("2026-12-31T07:29:12Z", "latest")).unwrap();
+        assert_eq!(
+            Codex::said_at_snapshot(&path, at, "latest").as_deref(),
+            Some("already on screen")
+        );
+        assert!(Codex::said_at_snapshot(&path, at + 11_000, "latest").is_none());
+        assert!(Codex::said_at_snapshot(&path, at, "unrelated").is_none());
     }
 
     #[test]

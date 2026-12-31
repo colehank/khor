@@ -880,6 +880,18 @@ impl crate::Node {
             }
             return Ok(offer);
         }
+        // A hosted TUI can appear as a shell while its current agent thread
+        // is unknown. Confirm the terminal independently of thread selection.
+        // A live terminal needs neither a GUI recovery nor a new shell.
+        if meta.kind == khor_core::kind::TUI
+            && crate::host::host_file_path(&directory).is_file()
+            && self
+                .live
+                .owns_agent_endpoint(id, &crate::adaptor::Procs::snapshot())
+        {
+            offer.execution = Execution::Live;
+            return Ok(offer);
+        }
         if meta.kind != khor_core::kind::GUI {
             offer.reason = Some("this execution kind cannot be recovered here".into());
             return Ok(offer);

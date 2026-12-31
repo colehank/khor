@@ -551,6 +551,32 @@ fn codex_reads_a_pending_question_over_a_running_turn() {
 }
 
 #[test]
+fn codex_compact_question_overrides_interrupt_until_answered() {
+    for count in ["? 1 question", "? 2 questions"] {
+        let lines = [
+            "Working · esc to interrupt",
+            count,
+            "    ⇧← to answer",
+            "",
+            "────────────────",
+            "› Ask Codex to do anything",
+            "────────────────",
+        ];
+        assert_eq!(word("codex", &lines, Word::Busy), Word::Waiting);
+    }
+    for line in ["? 1 question", "⇧← to answer", "Working on 2 questions"] {
+        assert_eq!(
+            word("codex", &[line, "esc to interrupt"], Word::Waiting),
+            Word::Busy
+        );
+    }
+    assert_eq!(
+        word("codex", &["› Ask Codex to do anything"], Word::Waiting),
+        Word::Idle
+    );
+}
+
+#[test]
 fn codex_is_busy_while_it_offers_a_way_to_interrupt() {
     let lines = ["Thinking...", "esc to interrupt"];
     assert_eq!(word("codex", &lines, Word::Idle), Word::Busy);
