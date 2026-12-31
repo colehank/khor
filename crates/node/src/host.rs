@@ -270,7 +270,8 @@ pub fn host_error_path(dir: &Path) -> PathBuf {
 /// `commands.json`, every [`RING_SAVE_EVERY`] while something was written
 /// and on its way out (its child's end, or SIGTERM). Overwritten whole,
 /// through a temporary name and a rename, so a reader never sees half a
-/// file. A live session never reads it: its host serves the ring.
+/// file. A live attachment gets the ring from the host. A sidebar poll
+/// can corroborate a Codex preview from this snapshot without attaching.
 pub fn ring_file_path(dir: &Path) -> PathBuf {
     dir.join("ring.bin")
 }

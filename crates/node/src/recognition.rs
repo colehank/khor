@@ -181,6 +181,25 @@ fn id_title(doc: &DocumentMut) -> bool {
         .and_then(Item::as_array)
         .is_some_and(|a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("thread-id"))
 }
+
+/// Only Khor's own resume command may request a per-process title. An
+/// explicit title (including []), a profile or an unreadable layer wins.
+pub(crate) fn default_codex_title(root: &Path, cwd: &Path) -> bool {
+    let config = config_path(root);
+    let project = cwd.ancestors().map(|dir| dir.join(".codex/config.toml"));
+    std::iter::once(config.clone())
+        .chain(project.filter(|path| path != &config))
+        .all(|path| match read(&path) {
+            Ok(None) => !path.is_symlink(),
+            Ok(Some(text)) => parse(&text).is_ok_and(|doc| {
+                doc.get("profile").is_none()
+                    && doc.get("tui").is_none_or(Item::is_table_like)
+                    && title(&doc).is_none()
+            }),
+            Err(_) => false,
+        })
+}
+
 /// Read every sweep: changing native settings must invalidate an earlier binding.
 #[cfg(test)]
 fn native_title(home: &Path) -> bool {

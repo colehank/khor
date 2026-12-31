@@ -201,6 +201,16 @@ case = "fold"
 pattern = '(do you want|would you like)[\s\S]*?\n+[\s\S]*?\byes\b'
 then = "waiting"
 
+# Codex leaves the interrupt hint visible below a pending question.
+# Require both lines of the compact prompt before overriding it.
+[[vendor.rule]]
+scope = "tail"
+lines = 15
+test = "regex"
+case = "exact"
+pattern = '(?m)^[ \t]*\? [1-9][0-9]* questions?[ \t]*\n[ \t]*⇧← to answer[ \t]*$'
+then = "waiting"
+
 [[vendor.rule]]
 scope = "tail"
 lines = 30

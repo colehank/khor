@@ -31,6 +31,7 @@ use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use crate::adaptor::Discovery;
 
 mod activity;
+mod codex_sidebar;
 pub(crate) mod mode_switch;
 pub(crate) mod naming;
 pub(crate) mod proc_identity;
@@ -2191,6 +2192,26 @@ impl LiveKind {
             .filter(|(_, r)| r.row.kind.0 == khor_core::kind::TUI && !r.row.dead)
             .filter_map(|(i, r)| Some((i, sweep.procs.subtree(&[r.host_child?]))))
             .collect();
+        let codex = crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(&self.root));
+        let mut unbound_rows = Vec::new();
+        let mut direct_codex = std::collections::BTreeMap::new();
+        let mut names = None;
+        for (index, holds) in &hosted_holds {
+            if !holds.iter().any(|p| unbound.contains(p)) {
+                continue;
+            }
+            let host = &registered[*index];
+            if codex_sidebar::direct(host, holds, &sweep) {
+                let names = names.get_or_insert_with(|| {
+                    codex
+                        .terminal_names(&sweep.codex_threads)
+                        .unwrap_or_default()
+                });
+                direct_codex.insert(*index, codex_sidebar::reading(host, &sweep, names));
+            } else {
+                unbound_rows.push(*index);
+            }
+        }
         let mut sources = naming::Sources::default();
         let need_sources = registered
             .iter()
@@ -2279,6 +2300,15 @@ impl LiveKind {
                 let native_claude = found.category == crate::adaptor::claude::VENDOR
                     && out[seat].kind.0 == khor_core::kind::TUI
                     && !out[seat].dead;
+                // Codex records a running turn while its client is waiting
+                // for approval. Only the terminal can see that prompt.
+                if category == crate::adaptor::codex::VENDOR
+                    && out[seat].kind.0 == khor_core::kind::TUI
+                    && raw[seat] == State::Blocked
+                    && (sighting.state_pending || sighting.word == State::Busy)
+                {
+                    continue;
+                }
                 if guessed.contains(&&id) || other_reporter || native_claude {
                     let (state, unread) =
                         settle_done(sighting.word, sighting.at_ms, watermark(&id.0));
@@ -2596,11 +2626,6 @@ impl LiveKind {
         let mut folded_bridges: Vec<SessionId> = Vec::new();
         let mut worn: Vec<(SessionId, SessionId)> = Vec::new();
         let mut forms: Vec<(usize, Form)> = Vec::new();
-        let mut unbound_rows: Vec<usize> = hosted_holds
-            .iter()
-            .filter(|(_, holds)| holds.iter().any(|p| unbound.contains(p)))
-            .map(|(i, _)| *i)
-            .collect();
         for (h, host) in hosts.into_iter().enumerate() {
             // Prefer the pane actually in front. A background pane must not
             // change the current terminal's category or erase its preview.
@@ -2837,8 +2862,11 @@ impl LiveKind {
             .collect();
         vendor_leaves.extend(learned);
         let claude = crate::adaptor::claude::Claude::at(crate::adaptor::claude_home(&self.root));
-        let codex = crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(&self.root));
         for (index, r) in out.iter_mut().enumerate() {
+            if let Some(display) = direct_codex.remove(&index) {
+                codex_sidebar::apply(r, &mut raw[index], display, watermark(&r.id.0));
+                continue;
+            }
             let has_journal = registered.get(index).is_some_and(|row| row.has_journal);
             // **An agent row never says its screen's bottom line**
             // (SESS-BRIEF 1d): that line is the program's chrome, not
@@ -3103,9 +3131,8 @@ impl LiveKind {
                 r.dead = false;
             }
         }
-        // Only a bound conversation wears the agent's form. Without one,
-        // keep a usable shell and its own command reading, never another
-        // thread's state, preview or unread.
+        // Shell and tmux seats need a binding to become agent rows.
+        // A directly hosted Codex already has its own agent identity.
         for k in unbound_rows {
             let row = &mut out[k];
             row.term = true;
@@ -5539,6 +5566,43 @@ mod tests {
     }
 
     #[test]
+    fn hosted_tui_recovery_reports_the_live_terminal_without_offering_a_restart() {
+        use khor_core::recovery::{RecoveryAction, RecoveryExecution};
+        let root = tempfile::tempdir().unwrap();
+        let node = crate::Node::open(root.path().to_path_buf()).unwrap();
+        let id = sid("tui/active-agent");
+        let host_pid = std::process::id();
+        node.live
+            .register(&id, "tui", "fixture", Some(host_pid), Some("codex"))
+            .unwrap();
+        let dir = node.live.dir_of(&id).unwrap();
+        let read = || {
+            let offer = node
+                .session_recovery_here(node.device(), &id, None)
+                .unwrap();
+            assert_eq!(offer.action, RecoveryAction::None);
+            assert!(offer.native.is_none());
+            offer.execution
+        };
+        assert_eq!(read(), RecoveryExecution::Unknown, "registration alone");
+        let child = FakeHost::up();
+        let host = crate::host::HostFile {
+            port: 1,
+            cookie: "fixture".into(),
+            host_pid,
+            child_pid: child.pid(),
+        };
+        fs::write(
+            crate::host::host_file_path(&dir),
+            serde_json::to_vec(&host).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(read(), RecoveryExecution::Live);
+        drop(child);
+        assert_eq!(read(), RecoveryExecution::Unknown, "lost child");
+    }
+
+    #[test]
     fn input_capability_requires_current_host_and_child_ownership() {
         use crate::adaptor::{Proc, Procs};
         let root = tmp("input-owner");
@@ -6870,7 +6934,310 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn default_daemon_client_keeps_category_without_borrowing_thread_state() {
+    fn hosted_codex_sidebar_follows_the_displayed_turn_without_claiming_its_writer() {
+        use crate::adaptor::{Discovery, Procs, id_for};
+        use crate::host::{RING_FORM_SNAPSHOT, RingFile, write_ring_file};
+        use std::io::Write;
+
+        let root = tmp("hosted-codex-sidebar");
+        let day = root.join(".codex/sessions/2026/08/06");
+        let locks = root.join(".codex/thread-writer-locks");
+        fs::create_dir_all(&day).unwrap();
+        fs::create_dir_all(&locks).unwrap();
+        fs::File::create(locks.join(".coordination.lock")).unwrap();
+        let db = rusqlite::Connection::open(root.join(".codex/state_5.sqlite")).unwrap();
+        db.execute(
+            "CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, name TEXT, title TEXT)",
+            [],
+        )
+        .unwrap();
+        let a = "019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa";
+        let b = "019fd755-e465-7aaa-8aaa-bbbbbbbbbbbb";
+        let name = "当前的工作".repeat(12);
+        let title = format!("{}... | project", name.chars().take(45).collect::<String>());
+        let question = "请核实本轮所有结果并给出完整的对比";
+        let answer = "所有本轮结果均已核实，可以查看对比了";
+        let rollout = |uuid| day.join(format!("rollout-2026-08-06T21-49-18-{uuid}.jsonl"));
+        let mut writers = Vec::new();
+        for (uuid, name, message) in [
+            (a, "previous", "An unrelated previous response"),
+            (b, name.as_str(), question),
+        ] {
+            db.execute(
+                "INSERT INTO threads VALUES(?1, '/w/project', ?2, ?2)",
+                [uuid, name],
+            )
+            .unwrap();
+            let mut file = fs::File::create(rollout(uuid)).unwrap();
+            for event in [
+                serde_json::json!({
+                    "type": "session_meta",
+                    "payload": {"id": uuid, "cwd": "/w/project", "originator": "codex-tui"}
+                }),
+                serde_json::json!({
+                    "timestamp": "2026-08-06T21:49:20Z", "type": "event_msg",
+                    "payload": {"type": "task_started"}
+                }),
+                serde_json::json!({
+                    "timestamp": "2026-08-06T21:49:20Z", "type": "event_msg",
+                    "payload": {"type": "user_message", "message": message}
+                }),
+            ] {
+                writeln!(file, "{event}").unwrap();
+            }
+            let lock = fs::File::create(locks.join(format!("{uuid}.lock"))).unwrap();
+            lock.try_lock().unwrap();
+            writers.push(lock);
+        }
+        let host = FakeHost::up();
+        let mut child = proc_under(700, "codex", host.pid());
+        child.1.cwd = Some("/w/project".into());
+        let client = || vec!["codex".to_string(), "resume".into(), a.into()];
+        let procs = Procs::of([child.clone()]).with_commands([(700, client())]);
+        let k = kind_at(&root).discovering(Arc::new(Discovery::at(&root).with_procs(procs)));
+        let id = sid("tui/0123456789abcdef01234567");
+        k.register(
+            &id,
+            "tui",
+            "My imported terminal",
+            Some(host.pid()),
+            Some("codex"),
+        )
+        .unwrap();
+        k.learn_place(&id, Path::new("/w/project")).unwrap();
+        let dir = k.dir_of(&id).unwrap();
+        host.serve(&dir, 700);
+        k.write_state(&dir, State::Idle, None, Source::Screen)
+            .unwrap();
+        fs::write(dir.join("last.txt"), "100% context left").unwrap();
+        let select = |title: &str, screen: &str| {
+            crate::commands::write_saved(
+                &dir,
+                &crate::commands::Saved {
+                    doing: khor_core::Doing {
+                        title: Some(title.to_owned()),
+                        full_screen: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+            write_ring_file(
+                &dir,
+                &RingFile {
+                    form: RING_FORM_SNAPSHOT,
+                    cols: 90,
+                    rows: 24,
+                    at_ms: now_ms() as u64,
+                    bytes: format!("\x1b[0m{screen}\r\n› Ask anything\r\n  100% context left")
+                        .into_bytes(),
+                },
+            )
+            .unwrap();
+        };
+        let sidebar = |seen| {
+            k.rows_listed(|_| seen, |s| s == id.0)
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap()
+        };
+        select(&format!("⠧ {title}"), &format!("› {question}"));
+        let row = sidebar(0);
+        assert_eq!(row.kind.0, "tui");
+        assert_eq!(row.category.as_deref(), Some("codex"));
+        assert_eq!(row.title, "My imported terminal");
+        assert!(row.term && !row.dead && row.doing.unwrap().command.is_none());
+        assert_eq!(row.last.as_deref(), Some(question));
+        assert_eq!(row.state.unwrap().state, State::Busy);
+        // The real client alternates the two title frames while a turn
+        // waits for input. The rollout still only says task_started.
+        for prefix in ["[ ! ] Action Required | ", "[ . ] Action Required | "] {
+            k.write_state(&dir, State::Busy, None, Source::Screen)
+                .unwrap();
+            select(&format!("{prefix}{title}"), &format!("› {question}"));
+            let waiting = sidebar(0);
+            assert_eq!(waiting.state.unwrap().state, State::Blocked);
+            assert_eq!(waiting.unread, 0);
+            assert_eq!(waiting.last.as_deref(), Some(question));
+        }
+        select(&title, &format!("› {question}"));
+        assert_eq!(sidebar(0).state.unwrap().state, State::Busy);
+        k.write_state(&dir, State::Blocked, None, Source::Screen)
+            .unwrap();
+        assert_eq!(sidebar(0).state.unwrap().state, State::Blocked);
+        k.write_state(&dir, State::Idle, None, Source::Screen)
+            .unwrap();
+        let frame = crate::host::read_ring_file(&dir).unwrap();
+        let reply_ms = frame.at_ms as i64 + 1;
+        let reply_time = jiff::Timestamp::from_millisecond(reply_ms)
+            .unwrap()
+            .to_string();
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(rollout(b))
+            .unwrap();
+        for event in [
+            serde_json::json!({
+                "timestamp": reply_time, "type": "event_msg",
+                "payload": {"type": "item_completed", "item": {
+                    "type": "AgentMessage", "phase": "final_answer",
+                    "content": [{"type": "Text", "text": answer}]
+                }}
+            }),
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {"type": "function_call_output", "output": "no tool output in the sidebar"}
+            }),
+            serde_json::json!({
+                "timestamp": reply_time, "type": "event_msg", "payload": {"type": "task_complete"}
+            }),
+        ] {
+            writeln!(file, "{event}").unwrap();
+        }
+        let early = sidebar(0);
+        assert_eq!(
+            early.last.as_deref(),
+            Some(answer),
+            "native response arrived before the next terminal snapshot"
+        );
+        assert_eq!(early.state.unwrap().state, State::Done);
+        select(&title, &format!("• {answer}"));
+        let row = sidebar(0);
+        assert_eq!(row.last.as_deref(), Some(answer));
+        assert_eq!((row.state.unwrap().state, row.unread), (State::Done, 1));
+        let seen = k.shown_stamp(&id, |s| s == id.0).unwrap();
+        assert!(seen >= row.state.unwrap().at.0 as i64);
+        let read = sidebar(seen);
+        assert_eq!((read.state.unwrap().state, read.unread), (State::Idle, 0));
+        assert_eq!(read.last.as_deref(), Some(answer));
+        k.write_state(&dir, State::Blocked, None, Source::Reported)
+            .unwrap();
+        assert_eq!(
+            sidebar(0).state.unwrap().state,
+            State::Blocked,
+            "an explicit host report outranks display-only evidence"
+        );
+        k.write_state(&dir, State::Idle, None, Source::Screen)
+            .unwrap();
+        assert_eq!(k.vendor_leaf_of(&id), None);
+        assert!(k.sighting_of(&id_for(b)).unwrap().1.is_empty());
+        let (_, activity) = k.import_rows(|s| s == id.0);
+        assert_eq!(activity.owner("codex", b), None);
+
+        // /new can leave both writers running. Even an old snapshot or
+        // an old verified leaf must not put the old conversation back.
+        k.follow_vendor_leaf(&id, &clean_leaf(a)).unwrap();
+        let visible = format!("• {answer}");
+        for (current, frame) in [
+            ("project", visible.as_str()),
+            (&title, "other content"),
+            ("previous | project", &visible),
+            (&title, &format!("command output • {answer}")),
+            (&title, &format!("• {answer}并不是这条消息")),
+            (&title, &format!("• {answer}\r\n  这行仍是上一段的内容")),
+            (
+                &title,
+                &format!("────────────────\r\n› {answer}\r\n────────────────"),
+            ),
+            (&title, &format!("› {question}")),
+        ] {
+            select(current, frame);
+            let row = sidebar(0);
+            assert_eq!((row.state.unwrap().state, row.unread), (State::Idle, 0));
+            assert!(row.last.is_none(), "wrong speech: {frame:?}");
+            assert_eq!(row.category.as_deref(), Some("codex"));
+        }
+        // Neither a snapshot from an earlier host nor a replay stream
+        // provides a view of this process's current screen.
+        select(&title, &visible);
+        let mut stale = crate::host::read_ring_file(&dir).unwrap();
+        let current_time = stale.at_ms;
+        stale.at_ms = 1;
+        write_ring_file(&dir, &stale).unwrap();
+        assert!(sidebar(0).last.is_none());
+        stale.at_ms = current_time;
+        stale.form = crate::host::RING_FORM_REPLAY;
+        write_ring_file(&dir, &stale).unwrap();
+        assert!(sidebar(0).last.is_none());
+        fs::write(crate::host::ring_file_path(&dir), [0xc1]).unwrap();
+        assert!(sidebar(0).last.is_none());
+
+        select(&title, &visible);
+        let nested = proc_under(701, "codex", 700);
+        let both =
+            Procs::of([child.clone(), nested]).with_commands([(700, client()), (701, client())]);
+        let with_procs =
+            |procs| kind_at(&root).discovering(Arc::new(Discovery::at(&root).with_procs(procs)));
+        let with_client = |procs| {
+            with_procs(procs)
+                .rows(|_| 0)
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap()
+        };
+        let ambiguous = with_client(both.clone());
+        assert_eq!(ambiguous.kind.0, "shell");
+        assert!(ambiguous.last.is_none());
+        assert_eq!(
+            with_client(both.with_suspended([701])).last.as_deref(),
+            Some(answer)
+        );
+
+        db.execute(
+            "UPDATE threads SET cwd = '/other/project' WHERE id = ?1",
+            [b],
+        )
+        .unwrap();
+        assert!(sidebar(0).last.is_none());
+        db.execute("UPDATE threads SET cwd = '/w/project' WHERE id = ?1", [b])
+            .unwrap();
+        db.execute("UPDATE threads SET name = ?1 WHERE id = ?2", [&name, a])
+            .unwrap();
+        select(&title, &format!("• {answer}"));
+        assert!(
+            sidebar(0).last.is_none(),
+            "colliding truncated names are ambiguous"
+        );
+
+        // Earlier Codex databases only have the original title column.
+        db.execute("ALTER TABLE threads DROP COLUMN name", [])
+            .unwrap();
+        assert_eq!(sidebar(0).last.as_deref(), Some(answer));
+
+        // Khor-built imports can use native selection. It follows /resume
+        // even if an older screen still shows the other thread's message.
+        let mut argv = client();
+        argv.extend([
+            "-c".to_string(),
+            r#"tui.terminal_title=["thread-id"]"#.to_string(),
+        ]);
+        let native = Procs::of([child]).with_commands([(700, argv)]);
+        let selected = with_procs(native);
+        let selected_row = || {
+            selected
+                .rows(|_| 0)
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap()
+        };
+        select(a, "• stale");
+        assert_eq!(
+            selected_row().last.as_deref(),
+            Some("An unrelated previous response")
+        );
+        k.write_state(&dir, State::Blocked, None, Source::Screen)
+            .unwrap();
+        assert_eq!(selected_row().state.unwrap().state, State::Blocked);
+        select(b, "• stale");
+        let switched = selected_row();
+        assert_eq!(switched.last.as_deref(), Some(answer));
+        assert_eq!(switched.state.unwrap().state, State::Done);
+        assert_eq!(switched.doing.unwrap().title, None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unbound_codex_in_a_shell_keeps_the_command_without_borrowing_thread_state() {
         use crate::adaptor::{Discovery, Proc, Procs};
         use std::io::Write;
 
@@ -6921,12 +7288,17 @@ mod tests {
             2,
             "unbound terminal and loaded thread have separate identities"
         );
-        let terminal = rows.iter().find(|r| r.id == id).unwrap();
-        assert_eq!(terminal.kind.0, khor_core::kind::TUI);
-        assert_eq!(terminal.category.as_deref(), Some("codex"));
-        assert!(!terminal.state_known());
-        assert!(terminal.last.is_none());
-        assert_eq!(terminal.unread, 0);
+        let assert_shell = |terminal: &Session| {
+            assert_eq!(terminal.kind.0, khor_core::kind::SHELL);
+            assert_eq!(terminal.category.as_deref(), Some("shell"));
+            assert_eq!(terminal.state.unwrap().state, State::Busy);
+            let doing = terminal.doing.as_ref().unwrap();
+            assert!(doing.running);
+            assert_eq!(doing.command.as_deref(), Some("codex"));
+            assert!(terminal.last.is_none());
+            assert_eq!(terminal.unread, 0);
+        };
+        assert_shell(rows.iter().find(|r| r.id == id).unwrap());
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(file, "{}\n{}",
             serde_json::json!({"type":"event_msg","payload":{"type":"agent_message","message":"latest answer"}}),
@@ -6935,10 +7307,7 @@ mod tests {
         drop(file);
         for _ in 0..2 {
             let rows = k.rows(|_| 0);
-            let terminal = rows.iter().find(|r| r.id == id).unwrap();
-            assert!(!terminal.state_known());
-            assert!(terminal.last.is_none());
-            assert_eq!(terminal.unread, 0);
+            assert_shell(rows.iter().find(|r| r.id == id).unwrap());
             let thread = rows.iter().find(|r| r.id != id).unwrap();
             assert_eq!(thread.last.as_deref(), Some("latest answer"));
             assert_eq!(
@@ -6962,8 +7331,7 @@ mod tests {
         }
         let rows = k.rows(|_| 0);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].category.as_deref(), Some("codex"));
-        assert!(!rows[0].state_known());
+        assert_shell(&rows[0]);
         assert!(!rows[0].dead, "losing the writer does not end the client");
     }
 
