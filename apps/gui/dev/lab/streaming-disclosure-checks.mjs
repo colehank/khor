@@ -29,8 +29,12 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
     // Keep the real streamed chunks, but let the test decide when the turn seals.
     // On a busy runner it can otherwise archive between finding and opening the group.
     const id='gui/ai-elements-review';
-    await api('__ai_preview/runtime-hold',{hold:true});
-    const prompt='保留工具阅读位置';await page.locator('[data-chat-input]').fill(prompt);await page.locator('[data-chat-send]:not([aria-hidden="true"])').click();await page.locator('[data-chat-stop]:not([aria-hidden="true"]):visible').waitFor();
+    // The input mounts after the async Lab bootstrap installs its fixture transport.
+    const prompt='保留工具阅读位置';
+    await page.locator('[data-chat-input]').fill(prompt);
+    assert.equal(await api('__ai_preview/runtime-hold',{hold:true}),true,'Lab must hold completion before sending');
+    await page.locator('[data-chat-send]:not([aria-hidden="true"])').click();
+    await page.locator('[data-chat-stop]:not([aria-hidden="true"]):visible').waitFor();
     const note=(sessionUpdate,rest)=>({kind:'note',update:{update:{sessionUpdate,...rest}}});
     await api('__ai_preview/acp',{id,frames:[note('user_message_chunk',{content:{type:'text',text:prompt}}),...['inspection-a','inspection-b'].map(toolCallId=>note('tool_call',{toolCallId,title:toolCallId,kind:'execute',status:'completed',rawInput:{command:'fixture inspection'},content:[{type:'content',content:{type:'text',text:Array.from({length:100},(_,i)=>'inspection line '+i).join('\n')}}]}))]});
     trigger=page.locator('[data-chat-activity]:has([data-chat-activity-preview="inspection-b"]) [data-chat-older-tools]');
@@ -38,7 +42,7 @@ export async function checkStreamingDisclosures(browser,{port,report,engine}){
      await page.getByText('检查输出与复制按钮。',{exact:false}).last().waitFor({state:'attached'});
      const stop=page.locator('[data-chat-stop]:not([aria-hidden="true"]):visible');
      assert(await stop.isVisible(),'The inspected turn must still be streaming before completion');
-     await api('__ai_preview/runtime-finish',{id});
+     assert.equal(await api('__ai_preview/runtime-finish',{id}),true,'Lab must acknowledge completion');
      await stop.waitFor({state:'hidden'});
     };
    }
