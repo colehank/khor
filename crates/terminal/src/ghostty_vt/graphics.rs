@@ -186,6 +186,27 @@ mod tests {
     const PNG: &[u8] = b"\x1b_Ga=T,t=d,f=100,c=2,r=1,q=2,i=49408,m=0,C=1;iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQvUAD3kDfRVnCwAAAAAASUVORK5CYII=\x1b\\";
 
     #[test]
+    fn preview_click_requires_a_live_tracking_grid() {
+        let mut t = GhosttyEngine::new(120, 36).unwrap();
+        assert!(t.primary_click(7, 8).is_none());
+        t.feed_in_epoch(b"\x1b[?1003h\x1b[?1006h", Some(1));
+        assert!(t.set_cell_pixels(17, 33));
+        assert_eq!(t.primary_click(7, 8).unwrap(), b"\x1b[<0;8;9M\x1b[<0;8;9m");
+        assert_eq!(
+            t.primary_click(119, 35).unwrap(),
+            b"\x1b[<0;120;36M\x1b[<0;120;36m"
+        );
+        assert!(t.primary_click(120, 35).is_none());
+        assert!(t.primary_click(119, 36).is_none());
+        t.feed_in_epoch(&[b'\n'; 50], Some(1));
+        t.scroll(3);
+        assert!(t.primary_click(7, 8).is_none());
+        t.scroll_to_bottom();
+        t.feed_in_epoch(b"\x1b[?1003l", Some(1));
+        assert!(t.primary_click(7, 8).is_none());
+    }
+
+    #[test]
     fn codex_png_split_across_reads_scales_and_deletes() {
         let mut t = GhosttyEngine::new(40, 8).unwrap();
         assert!(t.set_cell_pixels(9, 19));

@@ -23,6 +23,7 @@ struct TerminalFrame {
         let bold, cursor: Bool
     }
 
+    let generation: UInt64
     let columns, lines: Int
     let applicationCursor, bracketedPaste, alternateScreen: Bool
     let cells: [Cell]
@@ -67,6 +68,7 @@ struct TerminalFrame {
         guard frame.generation != 0, frame.byte_count <= 4 * 1024 * 1024,
               (2...512).contains(frame.columns), (1...256).contains(frame.lines)
         else { throw TerminalError.invalidFrame }
+        generation = frame.generation
         columns = Int(frame.columns)
         lines = Int(frame.lines)
         applicationCursor = frame.flags & 1 != 0

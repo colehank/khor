@@ -1328,6 +1328,9 @@ impl Render for SessionView {
                     .on_mouse_down(gpui::MouseButton::Left,cx.listener(|this,_,window,cx|{
                         if this.raw.has_controller() && !this.host_exited {window.focus(&this.raw_input.read(cx).focus_handle(cx),cx);}
                     }))
+                    .on_click(cx.listener(move |this, event, window, cx| {
+                        this.grid_click(event, cell, window, cx);
+                    }))
                     .when_some(self.grid.as_ref(), |view, grid| {
                         view.child(crate::grid_output::render(grid.frame(), cell, colors, window, cx))
                     })

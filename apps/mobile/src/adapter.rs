@@ -251,6 +251,14 @@ where
         Ok(true)
     }
 
+    /// Encode only. The native host submits the result through normal user input.
+    pub fn primary_click(&self, column: usize, row: usize) -> Option<Vec<u8>> {
+        if self.connection != MobileConnectionState::Ready || self.access != MobileAccess::Control {
+            return None;
+        }
+        self.terminal.engine().primary_click(column, row)
+    }
+
     /// Local display metrics only. Never resize a host or change controller state here.
     pub fn set_cell_pixels(&mut self, width: u32, height: u32) -> bool {
         self.terminal.engine_mut().set_cell_pixels(width, height)

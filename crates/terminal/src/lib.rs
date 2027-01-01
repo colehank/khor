@@ -94,6 +94,11 @@ pub struct GridSnapshot {
 /// Backend-neutral terminal state used by workbench views.
 pub trait TerminalEngine {
     fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>>;
+    /// Encode one primary click, zero-based in the live viewport, if the
+    /// foreground application requested mouse reporting. Never writes to a PTY.
+    fn primary_click(&self, _column: usize, _row: usize) -> Option<Vec<u8>> {
+        None
+    }
     fn application_cursor(&self) -> bool;
     fn snapshot(&self) -> GridSnapshot;
     /// Text and pixels must refer to the same viewport generation.

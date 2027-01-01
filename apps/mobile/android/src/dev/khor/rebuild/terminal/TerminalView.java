@@ -51,7 +51,9 @@ final class TerminalView extends View {
     private boolean active, ready, write, held;
     private TerminalInput editor;
     private TerminalInput.Generation inputGeneration = new TerminalInput.Generation();
-    private float anchorY;
+    private float anchorY, anchorX;
+    private Binding tapOwner;
+    private long frameGeneration;
     private boolean dragged;
 
     TerminalView(Context context) {
@@ -154,6 +156,7 @@ final class TerminalView extends View {
     }
 
     private void resetEditor(int observation) {
+        tapOwner = null;
         observeInput(observation); // Optional counter only, before any boundary mutation.
         TerminalInput.Generation previous = inputGeneration;
         inputGeneration = new TerminalInput.Generation();
@@ -193,6 +196,10 @@ final class TerminalView extends View {
         if (value.isEmpty()) { observeInput(7); return true; }
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 1024) return false;
+        return send(bytes);
+    }
+
+    private boolean send(byte[] bytes) {
         byte[] accepted = Ghostty.input(handle, binding.authority, bytes);
         if (accepted == null) observeInput(8);
         else if (sink.enqueue(binding, accepted)) { observeInput(10); return true; }
@@ -315,6 +322,7 @@ final class TerminalView extends View {
         cells.clear();
         try {
             if (frame == null) throw new IllegalArgumentException("stale frame");
+            frameGeneration = capture[0];
             readImages(capture[0], capture[1]);
             ByteBuffer data = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
             while (data.hasRemaining()) {
@@ -369,6 +377,8 @@ final class TerminalView extends View {
         if (!ready || held) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                tapOwner = write ? binding : null;
+                anchorX = event.getX();
                 anchorY = event.getY();
                 dragged = false;
                 return true;
@@ -381,7 +391,21 @@ final class TerminalView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!dragged) performClick();
+                Binding owner = tapOwner;
+                tapOwner = null;
+                if (!dragged && owner != null && owner == binding && active && write) {
+                    float x = event.getX(), y = event.getY();
+                    if (x < 0 || y < 0 || (int)(x / advance) != (int)(anchorX / advance)
+                            || (int)(y / line) != (int)(anchorY / line)) return true;
+                    byte[] click = Ghostty.click(handle, owner.authority, frameGeneration,
+                            (int)(x / advance), (int)(y / line));
+                    if (click != null) send(click);
+                    else performClick();
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                tapOwner = null;
                 return true;
             default:
                 return false;

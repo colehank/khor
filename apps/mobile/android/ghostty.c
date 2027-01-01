@@ -113,6 +113,15 @@ JNIEXPORT jbyteArray API(frame)(ARGS, jlong h, jlong a, jboolean dark, jlongArra
     return result;
 }
 
+JNIEXPORT jbyteArray API(click)(ARGS, jlong h, jlong a, jlong g, jint col, jint row) {
+    if (col < 0 || row < 0) return NULL;
+    KhorMobilePage page = khor_mobile_primary_click(h, a, g, (uint32_t)col, (uint32_t)row);
+    if (page.code || !page.count || page.count > sizeof(page.bytes)) return NULL;
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize)page.count);
+    if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)page.count, (const jbyte *)page.bytes);
+    return bytes;
+}
+
 JNIEXPORT jint API(metrics)(ARGS, jlong h, jlong a, jint w, jint height) {
     return khor_mobile_cell_pixels(h, a, (uint32_t)w, (uint32_t)height);
 }

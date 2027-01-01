@@ -197,6 +197,15 @@ final class TerminalSession {
         }
     }
 
+    func primaryClick(column: UInt32, row: UInt32, generation: UInt64, for current: TerminalBinding) -> Data? {
+        guard binding == current, active, state == .ready(.control), inputCorrection == nil else { return nil }
+        var click = khor_mobile_primary_click(handle, current.authority, generation, column, row)
+        let count = Int(click.count)
+        guard click.code == KHOR_MOBILE_OK, count > 0,
+              count <= MemoryLayout.size(ofValue: click.bytes) else { return nil }
+        return withUnsafeBytes(of: &click.bytes) { Data($0.prefix(count)) }
+    }
+
     func send(_ input: Data, for current: TerminalBinding) throws {
         try ensureReady(current)
         guard state == .ready(.control) else { throw TerminalError.staleBinding }

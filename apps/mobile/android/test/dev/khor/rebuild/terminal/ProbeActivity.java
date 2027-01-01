@@ -203,6 +203,15 @@ public final class ProbeActivity extends Activity {
             view.lifecycle(true);
             ticket[0] = view.attach(71, true, (binding, bytes) -> binding == ticket[0] && delivered.add(bytes));
             check(ticket[0] != null, "ic-attach");
+            check(view.receive(ticket[0], "\033[?1003h\033[?1006h".getBytes(StandardCharsets.US_ASCII)), "tap-track");
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent tap = MotionEvent.obtain(0, 0, action, 1f, 1f, 0);
+                try { check(view.onTouchEvent(tap), "tap-event"); }
+                finally { tap.recycle(); }
+            }
+            check(delivered.size() == 1 && Arrays.equals(delivered.remove(0),
+                    "\033[<0;1;1M\033[<0;1;1m".getBytes(StandardCharsets.US_ASCII)), "tap-bytes");
+            check(view.receive(ticket[0], "\033[?1003l\033[?1006l".getBytes(StandardCharsets.US_ASCII)), "tap-reset");
             InputConnection served = view.onCreateInputConnection(new EditorInfo());
             InputConnection candidate = view.onCreateInputConnection(new EditorInfo());
             check(served != null && candidate != null && served != candidate, "ic-candidates");

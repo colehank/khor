@@ -117,6 +117,44 @@ impl TerminalEngine for GhosttyEngine {
         }
     }
 
+    fn primary_click(&self, column: usize, row: usize) -> Option<Vec<u8>> {
+        use ghostty_vt::mouse::{Action, Button, Encoder, EncoderSize, Event, Position};
+        if column >= self.columns || row >= self.lines {
+            return None;
+        }
+        let terminal = self.terminal.borrow();
+        let scroll = terminal.scrollbar().ok()?;
+        if scroll.offset < scroll.total.saturating_sub(scroll.len) {
+            return None;
+        }
+        let [cell_width, cell_height] = self.cell;
+        let mut encoder = Encoder::new().ok()?;
+        encoder
+            .set_options_from_terminal(&terminal)
+            .set_size(EncoderSize {
+                screen_width: self.columns as u32 * cell_width,
+                screen_height: self.lines as u32 * cell_height,
+                cell_width,
+                cell_height,
+                padding_top: 0,
+                padding_bottom: 0,
+                padding_left: 0,
+                padding_right: 0,
+            });
+        let mut event = Event::new().ok()?;
+        event.set_button(Some(Button::Left)).set_position(Position {
+            x: (column as f32 + 0.5) * cell_width as f32,
+            y: (row as f32 + 0.5) * cell_height as f32,
+        });
+        let mut bytes = Vec::with_capacity(48);
+        for action in [Action::Press, Action::Release] {
+            encoder
+                .encode_to_vec(event.set_action(action), &mut bytes)
+                .ok()?;
+        }
+        (!bytes.is_empty()).then_some(bytes)
+    }
+
     fn application_cursor(&self) -> bool {
         self.terminal.borrow().mode(Mode::DECCKM).unwrap_or(false)
     }

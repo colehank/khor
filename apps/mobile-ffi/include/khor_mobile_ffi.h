@@ -79,6 +79,8 @@ typedef struct KhorMobileImage {
 
 KhorMobileImage khor_mobile_image(uint64_t handle, uint64_t authority, uint64_t generation, uint32_t index);
 KhorMobilePage khor_mobile_image_page(uint64_t handle, uint64_t authority, uint64_t generation, uint32_t index, uint32_t page);
+/* Encode only. Submit nonempty bytes through the normal input path. */
+KhorMobilePage khor_mobile_primary_click(uint64_t handle, uint64_t authority, uint64_t generation, uint32_t column, uint32_t row);
 int32_t khor_mobile_cell_pixels(uint64_t handle, uint64_t authority, uint32_t width, uint32_t height);
 
 typedef struct KhorMobileTheme {

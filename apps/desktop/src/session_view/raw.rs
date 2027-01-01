@@ -463,6 +463,52 @@ impl SessionView {
         }
         cx.notify();
     }
+    pub(super) fn grid_click(
+        &mut self,
+        event: &gpui::ClickEvent,
+        cell: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let gpui::ClickEvent::Mouse(click) = event else {
+            return;
+        };
+        if !self.active
+            || !self.grid_open
+            || self.records_open
+            || self.grid_loading
+            || self.host_exited
+            || self.stream != StreamState::Live
+            || !self.raw.ready()
+            || self.raw.resize_pending
+            || click.down.modifiers != Default::default()
+            || click.up.modifiers != Default::default()
+            || !self.raw_events.is_empty()
+        {
+            return;
+        }
+        let origin = self.grid_scroll.bounds().origin + self.grid_scroll.offset();
+        let location = |position: gpui::Point<gpui::Pixels>| {
+            let x = f32::from(position.x - origin.x) / cell;
+            let y = f32::from(position.y - origin.y) / (BODY * 1.4);
+            (x >= 0. && y >= 0.).then_some((x as usize, y as usize))
+        };
+        let Some((column, row)) = location(click.up.position) else {
+            return;
+        };
+        if location(click.down.position) != Some((column, row)) {
+            return;
+        }
+        if let Some(bytes) = self
+            .grid
+            .as_ref()
+            .and_then(|grid| grid.primary_click(column, row))
+        {
+            // A click must never be replayed under a replacement controller.
+            self.queue_device(bytes, window, cx);
+        }
+    }
+
     pub(super) fn observe_raw_viewport(&mut self, cell: f32, pixels: [u16; 2]) {
         if !self.raw.has_controller() {
             return;

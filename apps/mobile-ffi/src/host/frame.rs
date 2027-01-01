@@ -322,6 +322,47 @@ pub extern "C" fn khor_mobile_image_page(
     out
 }
 
+/// Encode a tap against a visible, writable capture. No transport side effects.
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_mobile_primary_click(
+    handle: u64,
+    authority: u64,
+    generation: u64,
+    column: u32,
+    row: u32,
+) -> KhorMobilePage {
+    let mut page = KhorMobilePage {
+        code: KHOR_MOBILE_OK,
+        count: 0,
+        bytes: [0; PAGE_BYTES],
+    };
+    if let Err(code) = with_session(handle, |session| {
+        check_visible(session, authority)?;
+        if session.adapter.access() != MobileAccess::Control
+            || session
+                .frame
+                .as_ref()
+                .is_none_or(|f| f.generation != generation)
+        {
+            return Err(KHOR_MOBILE_REJECTED);
+        }
+        if let Some(bytes) = session.adapter.primary_click(column as usize, row as usize) {
+            let output = page
+                .bytes
+                .get_mut(..bytes.len())
+                .ok_or(KHOR_MOBILE_REJECTED)?;
+            output.copy_from_slice(&bytes);
+            page.count = bytes.len() as u32;
+        }
+        Ok(())
+    })
+    .flatten()
+    {
+        page.code = code;
+    }
+    page
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn khor_mobile_cell_pixels(
     handle: u64,
@@ -381,6 +422,31 @@ mod tests {
                 KHOR_MOBILE_OK
             );
         }
+    }
+
+    #[test]
+    fn tap_is_encoded_only_for_the_current_controller_frame() {
+        let h = khor_mobile_create(40, 8);
+        assert_eq!(khor_mobile_attach(h, 17), KHOR_MOBILE_OK);
+        feed(h, b"\x1b[?1003h\x1b[?1006h");
+        let capture = || khor_mobile_frame(h, 17, 1).generation;
+        let click = |generation| khor_mobile_primary_click(h, 17, generation, 7, 3);
+        assert_ne!(click(capture()).code, KHOR_MOBILE_OK);
+        assert_eq!(
+            khor_mobile_set_access_for(h, 17, KHOR_MOBILE_CONTROL),
+            KHOR_MOBILE_OK
+        );
+        let generation = capture();
+        let result = click(generation);
+        assert_eq!(result.code, KHOR_MOBILE_OK);
+        assert_eq!(
+            &result.bytes[..result.count as usize],
+            b"\x1b[<0;8;4M\x1b[<0;8;4m"
+        );
+        feed(h, b"\x1b[?1003l");
+        assert_ne!(click(generation).code, KHOR_MOBILE_OK);
+        assert_eq!(click(capture()).count, 0);
+        khor_mobile_destroy(h);
     }
 
     #[test]
