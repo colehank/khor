@@ -153,6 +153,23 @@ try:
     expected='界é'+'x'*200
     wait(lambda:(root/'controlled.rs').read_text().startswith(expected))
     wait(lambda:not state(wide)['grid']['alternate'])
+    if report(wide)['terminal_engine'] == 'libghostty-vt':
+        # A real shell writes a six-pixel PNG through the existing PTY. The
+        # second observer must see it without taking control or sending input.
+        (root/'kitty-show').write_bytes(
+            b'\x1b[2J\x1b[H\x1b_Ga=T,t=d,f=100,i=23001,c=9,r=2,q=2,C=1;'
+            b'iVBORw0KGgoAAAANSUhEUgAAAAYAAAABCAIAAAByq0inAAAAEElEQVR4nGP4z8AARAxIFAA42gX7AwcIlwAAAABJRU5ErkJggg=='
+            b'\x1b\\\x1b[4;1H')
+        (root/'kitty-delete').write_bytes(b'\x1b_Ga=d,d=I,i=23001,q=2;\x1b\\')
+        for action,count in [('show',1),('delete',0)]:
+            command(wide,raw_text='cat kitty-'+action)
+            command(wide,raw_key='enter')
+            wait(lambda:all(state(window)['grid']['images']==count for window in windows))
+            image=root/f'kitty-{action}.png'
+            command(wide,capture_image=str(image))
+            wait(lambda:report(wide)['image_ready'] and image.exists())
+            extra_images.append(image)
+        assert not state(narrow)['raw_control']['held']
     command(wide,raw_text='printf RAW >>raw-effects.txt');command(wide,raw_key='enter')
     wait(lambda:(root/'raw-effects.txt').read_bytes()==b'RAW')
     proxy.deny.set();wait(lambda:not state(wide)['raw_control']['ready'])
@@ -247,5 +264,9 @@ finally:
             except subprocess.TimeoutExpired:node.kill();node.wait(timeout=5)
     if errors:raise errors[0]
 for image in [window['image'] for window in windows]+extra_images:subprocess.run([bins/'khor-desktop','--verify-image',image],check=True,timeout=15)
+if (root/'kitty-show').exists():
+    subprocess.run(['xcrun','swift',Path(__file__).with_name('kitty-pixels.swift'),
+                    root/'kitty-show.png',root/'kitty-delete.png'],check=True,timeout=90)
+    observations['kitty_png_pixels_and_delete']=True
 result={'passed':True,**observations,'decoded_images':len(windows)+len(extra_images)}
 (root/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

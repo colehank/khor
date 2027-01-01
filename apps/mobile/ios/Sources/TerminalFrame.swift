@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum TerminalError: Error {
     case rejected(Int32)
@@ -22,16 +23,52 @@ struct TerminalFrame {
         let bold, cursor: Bool
     }
 
+    let generation: UInt64
     let columns, lines: Int
     let applicationCursor, bracketedPaste, alternateScreen: Bool
     let cells: [Cell]
 
-    init(handle: UInt64, authority: UInt64, dark: Bool) throws {
+    struct Sprite {
+        let plane: UInt32
+        let image: CGImage
+        let source, target: CGRect
+    }
+    let sprites: [Sprite]
+    let textures: [UInt64: CGImage]
+
+    private static func readImage(handle: UInt64, authority: UInt64, generation: UInt64,
+                                  index: UInt32, info: KhorMobileImage) throws -> CGImage {
+        let width = Int(info.width), height = Int(info.height)
+        guard (1...4096).contains(width), (1...4096).contains(height),
+              width * height <= 2_500_000 else { throw TerminalError.invalidFrame }
+        let size = width * height * 4
+        var bytes = Data(capacity: size)
+        var number: UInt32 = 0
+        while bytes.count < size {
+            var page = khor_mobile_image_page(handle, authority, generation, index, number)
+            try requireSuccess(page.code)
+            let n = Int(page.count)
+            guard n == min(MemoryLayout.size(ofValue: page.bytes), size - bytes.count)
+            else { throw TerminalError.invalidFrame }
+            withUnsafeBytes(of: &page.bytes) { bytes.append(contentsOf: $0.prefix(n)) }
+            number += 1
+        }
+        guard let provider = CGDataProvider(data: bytes as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8,
+                bitsPerPixel: 32, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
+                decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { throw TerminalError.invalidFrame }
+        return image
+    }
+
+    init(handle: UInt64, authority: UInt64, dark: Bool, previous: TerminalFrame? = nil) throws {
         let frame = khor_mobile_frame(handle, authority, dark ? 1 : 0)
         try requireSuccess(frame.code)
         guard frame.generation != 0, frame.byte_count <= 4 * 1024 * 1024,
               (2...512).contains(frame.columns), (1...256).contains(frame.lines)
         else { throw TerminalError.invalidFrame }
+        generation = frame.generation
         columns = Int(frame.columns)
         lines = Int(frame.lines)
         applicationCursor = frame.flags & 1 != 0
@@ -50,6 +87,29 @@ struct TerminalFrame {
             index += 1
         }
         cells = try Self.decode(bytes, columns: columns, lines: lines)
+        let count = frame.flags >> 8
+        guard count <= 512 else { throw TerminalError.invalidFrame }
+        var visible = [Sprite]()
+        var cache = [UInt64: CGImage]()
+        for i in 0..<count {
+            let info = khor_mobile_image(handle, authority, frame.generation, i)
+            try requireSuccess(info.code)
+            let image: CGImage
+            if let existing = cache[info.pixels_id] ?? previous?.textures[info.pixels_id] {
+                image = existing
+            } else {
+                image = try Self.readImage(handle: handle, authority: authority, generation: frame.generation,
+                                           index: i, info: info)
+            }
+            cache[info.pixels_id] = image
+            visible.append(Sprite(plane: info.plane, image: image,
+                source: CGRect(x: CGFloat(info.sx), y: CGFloat(info.sy),
+                               width: CGFloat(info.sw), height: CGFloat(info.sh)),
+                target: CGRect(x: CGFloat(info.x), y: CGFloat(info.y),
+                               width: CGFloat(info.w), height: CGFloat(info.h))))
+        }
+        sprites = visible
+        textures = cache
     }
 
     static func decode(_ bytes: Data, columns: Int, lines: Int) throws -> [Cell] {

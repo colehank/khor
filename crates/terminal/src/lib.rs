@@ -47,6 +47,40 @@ pub struct GridCell {
     pub cursor: bool,
 }
 
+/// Owned RGBA8. The terminal invalidates borrowed pixels on the next write.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImagePlane {
+    BelowBackground,
+    BelowText,
+    AboveText,
+}
+
+/// A viewport-relative placement, in the engine's cell pixel coordinate system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub picture: std::sync::Arc<Picture>,
+    pub plane: ImagePlane,
+    pub cell: [u32; 2],
+    pub origin: [i32; 2],
+    pub offset: [u32; 2],
+    pub size: [u32; 2],
+    pub source: [u32; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalFrame {
+    pub grid: GridSnapshot,
+    pub images: Vec<Placement>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridSnapshot {
     pub rows: Vec<Vec<GridCell>>,
@@ -60,11 +94,26 @@ pub struct GridSnapshot {
 /// Backend-neutral terminal state used by workbench views.
 pub trait TerminalEngine {
     fn feed_in_epoch(&mut self, bytes: &[u8], authority: Option<u64>) -> Vec<Vec<u8>>;
+    /// Encode one primary click, zero-based in the live viewport, if the
+    /// foreground application requested mouse reporting. Never writes to a PTY.
+    fn primary_click(&self, _column: usize, _row: usize) -> Option<Vec<u8>> {
+        None
+    }
     fn application_cursor(&self) -> bool;
     fn snapshot(&self) -> GridSnapshot;
+    /// Text and pixels must refer to the same viewport generation.
+    fn frame(&self) -> TerminalFrame {
+        TerminalFrame {
+            grid: self.snapshot(),
+            images: Vec::new(),
+        }
+    }
     /// Positive lines visit older history; negative lines return toward live output.
     fn scroll(&mut self, lines: i32);
     fn scroll_to_bottom(&mut self);
     fn resize(&mut self, columns: usize, lines: usize) -> bool;
+    fn set_cell_pixels(&mut self, _width: u32, _height: u32) -> bool {
+        false
+    }
     fn dimensions(&self) -> (usize, usize);
 }

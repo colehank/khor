@@ -2,7 +2,11 @@ package dev.khor.rebuild.terminal;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Canvas;
+import java.util.HashMap;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.InputType;
@@ -33,6 +37,9 @@ final class TerminalView extends View {
     }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final ArrayList<Sprite> sprites = new ArrayList<>();
+    private HashMap<Long, Bitmap> textures = new HashMap<>();
     private final ArrayList<Cell> cells = new ArrayList<>();
     private final boolean dark;
     private final int paper, accent;
@@ -44,7 +51,9 @@ final class TerminalView extends View {
     private boolean active, ready, write, held;
     private TerminalInput editor;
     private TerminalInput.Generation inputGeneration = new TerminalInput.Generation();
-    private float anchorY;
+    private float anchorY, anchorX;
+    private Binding tapOwner;
+    private long frameGeneration;
     private boolean dragged;
 
     TerminalView(Context context) {
@@ -139,12 +148,15 @@ final class TerminalView extends View {
     private void clear() {
         ready = write = held = false;
         cells.clear();
+        sprites.clear();
+        textures.clear();
         dragged = false;
         resetEditor(16); // clear/lifecycle/revocation boundary
         invalidate();
     }
 
     private void resetEditor(int observation) {
+        tapOwner = null;
         observeInput(observation); // Optional counter only, before any boundary mutation.
         TerminalInput.Generation previous = inputGeneration;
         inputGeneration = new TerminalInput.Generation();
@@ -184,6 +196,10 @@ final class TerminalView extends View {
         if (value.isEmpty()) { observeInput(7); return true; }
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 1024) return false;
+        return send(bytes);
+    }
+
+    private boolean send(byte[] bytes) {
         byte[] accepted = Ghostty.input(handle, binding.authority, bytes);
         if (accepted == null) observeInput(8);
         else if (sink.enqueue(binding, accepted)) { observeInput(10); return true; }
@@ -223,6 +239,11 @@ final class TerminalView extends View {
         if (getWidth() == 0 || getHeight() == 0) return true;
         int cols = Math.max(2, Math.min(512, (int)(getWidth() / advance)));
         int lines = Math.max(1, Math.min(256, (int)(getHeight() / line)));
+        if (Ghostty.metrics(handle, binding.authority, Math.min(127, Math.max(1, Math.round(advance))),
+                Math.min(255, Math.max(1, Math.round(line)))) != 0) {
+            revoke(binding);
+            return false;
+        }
         if (columns == cols && rows == lines) return true;
         if (sink != null) sink.boundary(binding);
         if (Ghostty.resize(handle, binding.authority, cols, lines) != 0) {
@@ -254,11 +275,55 @@ final class TerminalView extends View {
         }
     }
 
+    private static final class Sprite {
+        final Bitmap bitmap;
+        final Rect source;
+        final RectF target;
+        final int plane;
+        Sprite(Bitmap bitmap, long[] info, RectF target) {
+            this.bitmap = bitmap;
+            this.target = target;
+            plane = (int)info[1];
+            source = new Rect((int)info[4], (int)info[5], (int)(info[4]+info[6]), (int)(info[5]+info[7]));
+        }
+    }
+
+    private void readImages(long generation, long count) {
+        if (count < 0 || count > 512) throw new IllegalArgumentException("invalid image count");
+        sprites.clear();
+        if (count == 0) { textures.clear(); return; }
+        HashMap<Long, Bitmap> visible = new HashMap<>();
+        for (int i = 0; i < count; i++) {
+            float[] rect = new float[4];
+            long[] info = Ghostty.image(handle, binding.authority, generation, i, rect);
+            if (info == null) throw new IllegalArgumentException("stale image placement");
+            Bitmap bitmap = visible.get(info[0]);
+            if (bitmap == null) bitmap = textures.get(info[0]);
+            if (bitmap == null) {
+                int[] pixels = Ghostty.pixels(handle, binding.authority, generation, i);
+                if (pixels == null) throw new IllegalArgumentException("stale image pixels");
+                bitmap = Bitmap.createBitmap(pixels, (int)info[2], (int)info[3], Bitmap.Config.ARGB_8888);
+            }
+            visible.put(info[0], bitmap);
+            sprites.add(new Sprite(bitmap, info, new RectF(rect[0]*advance, rect[1]*line,
+                    (rect[0]+rect[2])*advance, (rect[1]+rect[3])*line)));
+        }
+        textures = visible;
+    }
+
+    private void drawImages(Canvas canvas, int plane) {
+        for (Sprite image : sprites) if (image.plane == plane)
+            canvas.drawBitmap(image.bitmap, image.source, image.target, bitmapPaint);
+    }
+
     private boolean snapshot() {
-        byte[] frame = Ghostty.frame(handle, binding.authority, dark);
+        long[] capture = new long[2];
+        byte[] frame = Ghostty.frame(handle, binding.authority, dark, capture);
         cells.clear();
         try {
             if (frame == null) throw new IllegalArgumentException("stale frame");
+            frameGeneration = capture[0];
+            readImages(capture[0], capture[1]);
             ByteBuffer data = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
             while (data.hasRemaining()) {
                 if (data.remaining() < 16) throw new IllegalArgumentException("truncated frame");
@@ -277,16 +342,22 @@ final class TerminalView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (!ready) return;
+        drawImages(canvas, 0);
         for (Cell cell : cells) {
             float left = cell.x * advance, top = cell.y * line;
             if (cell.background != paper || cell.cursor) {
                 paint.setColor(cell.cursor ? accent : cell.background);
                 canvas.drawRect(left, top, left + cell.width * advance, top + line, paint);
             }
+        }
+        drawImages(canvas, 1);
+        for (Cell cell : cells) {
+            float left = cell.x * advance, top = cell.y * line;
             paint.setColor(cell.cursor ? paper : cell.color);
             paint.setFakeBoldText(cell.bold);
             canvas.drawText(cell.text, left, top + baseline, paint);
         }
+        drawImages(canvas, 2);
     }
 
     @Override public boolean performClick() {
@@ -306,6 +377,8 @@ final class TerminalView extends View {
         if (!ready || held) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                tapOwner = write ? binding : null;
+                anchorX = event.getX();
                 anchorY = event.getY();
                 dragged = false;
                 return true;
@@ -318,7 +391,21 @@ final class TerminalView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!dragged) performClick();
+                Binding owner = tapOwner;
+                tapOwner = null;
+                if (!dragged && owner != null && owner == binding && active && write) {
+                    float x = event.getX(), y = event.getY();
+                    if (x < 0 || y < 0 || (int)(x / advance) != (int)(anchorX / advance)
+                            || (int)(y / line) != (int)(anchorY / line)) return true;
+                    byte[] click = Ghostty.click(handle, owner.authority, frameGeneration,
+                            (int)(x / advance), (int)(y / line));
+                    if (click != null) send(click);
+                    else performClick();
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                tapOwner = null;
                 return true;
             default:
                 return false;

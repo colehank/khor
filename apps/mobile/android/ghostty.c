@@ -93,9 +93,13 @@ rejected:
     return NULL;
 }
 
-JNIEXPORT jbyteArray API(frame)(ARGS, jlong h, jlong a, jboolean dark) {
+JNIEXPORT jbyteArray API(frame)(ARGS, jlong h, jlong a, jboolean dark, jlongArray capture) {
     KhorMobileFrame frame = khor_mobile_frame(h, a, dark);
     if (frame.code || frame.byte_count > 4 * 1024 * 1024 || !frame.generation) return NULL;
+    if (!capture || (*env)->GetArrayLength(env, capture) != 2) return NULL;
+    jlong meta[] = {(jlong)frame.generation, (jlong)(frame.flags >> 8)};
+    (*env)->SetLongArrayRegion(env, capture, 0, 2, meta);
+    if ((*env)->ExceptionCheck(env)) return NULL;
     jbyteArray result = (*env)->NewByteArray(env, (jsize)frame.byte_count);
     if (!result) return NULL;
     for (uint32_t offset = 0, i = 0; offset < frame.byte_count; i++) {
@@ -105,6 +109,55 @@ JNIEXPORT jbyteArray API(frame)(ARGS, jlong h, jlong a, jboolean dark) {
         (*env)->SetByteArrayRegion(env, result, offset, page.count, (const jbyte *)page.bytes);
         if ((*env)->ExceptionCheck(env)) return NULL;
         offset += page.count;
+    }
+    return result;
+}
+
+JNIEXPORT jbyteArray API(click)(ARGS, jlong h, jlong a, jlong g, jint col, jint row) {
+    if (col < 0 || row < 0) return NULL;
+    KhorMobilePage page = khor_mobile_primary_click(h, a, g, (uint32_t)col, (uint32_t)row);
+    if (page.code || !page.count || page.count > sizeof(page.bytes)) return NULL;
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize)page.count);
+    if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)page.count, (const jbyte *)page.bytes);
+    return bytes;
+}
+
+JNIEXPORT jint API(metrics)(ARGS, jlong h, jlong a, jint w, jint height) {
+    return khor_mobile_cell_pixels(h, a, (uint32_t)w, (uint32_t)height);
+}
+
+JNIEXPORT jlongArray API(image)(ARGS, jlong h, jlong a, jlong g, jint i, jfloatArray dest) {
+    KhorMobileImage image = khor_mobile_image(h, a, g, i);
+    if (image.code || !dest || (*env)->GetArrayLength(env, dest) != 4) return NULL;
+    jfloat rect[] = {image.x, image.y, image.w, image.h};
+    (*env)->SetFloatArrayRegion(env, dest, 0, 4, rect);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    jlong meta[] = {(jlong)image.pixels_id, image.plane, image.width, image.height,
+                    image.sx, image.sy, image.sw, image.sh};
+    jlongArray result = (*env)->NewLongArray(env, 8);
+    if (result) (*env)->SetLongArrayRegion(env, result, 0, 8, meta);
+    return result;
+}
+
+JNIEXPORT jintArray API(pixels)(ARGS, jlong h, jlong a, jlong g, jint i) {
+    KhorMobileImage image = khor_mobile_image(h, a, g, i);
+    if (image.code || !image.width || !image.height || image.width > 4096 ||
+        image.height > 4096 || image.width * image.height > 2500000) return NULL;
+    uint32_t count = image.width * image.height;
+    jintArray result = (*env)->NewIntArray(env, (jsize)count);
+    if (!result) return NULL;
+    for (uint32_t offset = 0, n = 0; offset < count; n++) {
+        KhorMobilePage page = khor_mobile_image_page(h, a, g, i, n);
+        if (page.code || !page.count || page.count % 4 || page.count > sizeof page.bytes ||
+            page.count / 4 > count - offset) return NULL;
+        jint argb[sizeof page.bytes / 4];
+        for (uint32_t j = 0; j < page.count / 4; ++j) {
+            const uint8_t *p = page.bytes + j * 4;
+            argb[j] = (jint)(((uint32_t)p[3] << 24) | (p[0] << 16) | (p[1] << 8) | p[2]);
+        }
+        (*env)->SetIntArrayRegion(env, result, (jsize)offset, (jsize)(page.count / 4), argb);
+        if ((*env)->ExceptionCheck(env)) return NULL;
+        offset += page.count / 4;
     }
     return result;
 }

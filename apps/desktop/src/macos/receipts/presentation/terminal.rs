@@ -113,7 +113,7 @@ impl Pane {
         &self,
         selected: &VisibleSession,
         colors: Palette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let mut panel = section(colors);
@@ -184,7 +184,7 @@ impl Pane {
         if !screen.notice().is_empty() {
             panel = panel.child(caption(colors).child(screen.notice()));
         }
-        if let Some(grid) = screen.snapshot(now) {
+        if let Some(grid) = screen.frame(now) {
             let font = window.text_system().resolve_font(&gpui::font("Menlo"));
             let cell = window
                 .text_system()
@@ -197,7 +197,7 @@ impl Pane {
                     .w_full()
                     .min_w_0()
                     .overflow_x_scroll()
-                    .child(crate::grid_output::render(grid, cell, colors)),
+                    .child(crate::grid_output::render(grid, cell, colors, window, cx)),
             );
         }
         if screen.can_check(now) {

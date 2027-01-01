@@ -48,13 +48,11 @@ browser = ["khor-host/p2p", "dep:tokio", "dep:tempfile", "dep:url"]
 ghostty-vt = ["khor-terminal/ghostty-vt"]
 # Explicit behavioral fallback; explicit ghostty-vt wins when both are selected.
 alacritty-compat = ["dep:alacritty_terminal"]
-qa = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+qa = ["gpui/test-support", "gpui_platform/test-support", "image/png"]
 
 [target.'cfg(target_os = "macos")'.dependencies.image]
 version = "0.25.10"
 default-features = false
-features = ["png"]
-optional = true
 
 [dependencies.tokio]
 version = "1"

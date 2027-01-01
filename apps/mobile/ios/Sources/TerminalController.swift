@@ -6,6 +6,7 @@ final class TerminalController: UIViewController {
     let canvas = TerminalCanvas()
     let input = TerminalInput()
     private let status = UILabel()
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(focus(_:)))
     private var remoteStatus = RemoteStatus.idle
     private let unsentMessage = "这一笔未送出，后续输入已暂停。系统不会补发，请确认后自行检查并修正命令。"
     private let retryActionID = UIAction.Identifier("terminal.retry")
@@ -56,7 +57,6 @@ final class TerminalController: UIViewController {
             stack.bottomAnchor.constraint(equalTo: keyboard.topAnchor),
             controlHeight
         ])
-        let tap = UITapGestureRecognizer(target: self, action: #selector(focus))
         canvas.addGestureRecognizer(tap)
         canvas.onScroll = { [weak self] lines in self?.scroll(lines) }
         input.onCommit = { [weak self] binding, bytes in self?.send(bytes, binding) }
@@ -132,6 +132,9 @@ final class TerminalController: UIViewController {
     }
 
     private func reset() {
+        // Do not finish a gesture begun on a previous binding.
+        tap.isEnabled = false
+        tap.isEnabled = session.state == .ready(.control)
         onBindingChanged?()
         if onRetry == nil || session.state != .reconnecting { canvas.clear() }
         geometry = nil
@@ -188,8 +191,20 @@ final class TerminalController: UIViewController {
         controls.addArrangedSubview(button)
     }
 
-    @objc private func focus() {
-        if session.state == .ready(.control) { input.becomeFirstResponder() }
+    @objc private func focus(_ gesture: UITapGestureRecognizer) {
+        guard session.state == .ready(.control), let binding = session.binding else { return }
+        let point = gesture.location(in: canvas)
+        let cell = canvas.cellSize
+        if let frame = canvas.viewport, cell.width > 0, cell.height > 0,
+           point.x >= 0, point.y >= 0,
+           point.x < CGFloat(frame.columns) * cell.width, point.y < CGFloat(frame.lines) * cell.height,
+           let bytes = session.primaryClick(column: UInt32(point.x / cell.width),
+                                            row: UInt32(point.y / cell.height),
+                                            generation: frame.generation, for: binding) {
+            send(bytes, binding)
+            return
+        }
+        input.becomeFirstResponder()
     }
 
     private func send(_ bytes: Data, _ binding: TerminalBinding) {
@@ -239,7 +254,11 @@ final class TerminalController: UIViewController {
         redrawScheduled = false
         guard let binding = session.binding, case .ready = session.state else { return }
         do {
-            let viewport = try session.frame(for: binding, dark: dark)
+            let scale = canvas.traitCollection.displayScale
+            try session.setCellPixels(UInt32(min(127, max(1, (canvas.cellSize.width * scale).rounded()))),
+                                      UInt32(min(255, max(1, (canvas.cellSize.height * scale).rounded()))),
+                                      for: binding)
+            let viewport = try session.frame(for: binding, dark: dark, previous: canvas.viewport)
             canvas.display(viewport)
 #if KHOR_DEVICE_QA
             if DeviceQA.inputTiming.presented(binding) { DeviceQA.inputTimingChanged() }

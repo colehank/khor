@@ -3,15 +3,108 @@ use crate::appearance::*;
 use gpui::{
     Bounds, Pixels, Rgba, ShapedLine, TextRun, canvas, fill, font, point, prelude::*, px, rgb, size,
 };
-use khor_desktop::terminal_grid::{CellFlags, GridSnapshot, TerminalColor};
+use khor_desktop::terminal_grid::{CellFlags, TerminalColor};
+
+use khor_terminal::{ImagePlane, Picture, Placement};
+use std::{collections::HashMap, sync::Arc};
+
+fn texture(picture: &Picture) -> Arc<gpui::RenderImage> {
+    let mut bgra = picture.rgba.clone();
+    for pixel in bgra.as_chunks_mut::<4>().0.iter_mut() {
+        pixel.swap(0, 2);
+    }
+    let buffer = image::RgbaImage::from_raw(picture.width, picture.height, bgra)
+        .expect("validated terminal RGBA");
+    Arc::new(gpui::RenderImage::new([image::Frame::new(buffer)]))
+}
+
+struct Sprite {
+    placement: Placement,
+    data: Arc<gpui::RenderImage>,
+}
+
+fn sprites(images: Vec<Placement>, window: &mut gpui::Window, cx: &mut gpui::App) -> Vec<Sprite> {
+    let mut frames = HashMap::new();
+    images
+        .into_iter()
+        .map(|placement| {
+            let generation = placement.picture.generation;
+            let data = frames.entry(generation).or_insert_with(|| {
+                // Pixel generations are unique across screens. Drop the atlas entry
+                // when its last consecutive frame leaves this view.
+                let state = window.use_keyed_state(("terminal-image", generation), cx, |_, cx| {
+                    cx.on_release(|image: &mut Arc<gpui::RenderImage>, app| {
+                        app.drop_image(image.clone(), None);
+                    })
+                    .detach();
+                    texture(&placement.picture)
+                });
+                state.read(cx).clone()
+            });
+            Sprite {
+                placement,
+                data: data.clone(),
+            }
+        })
+        .collect()
+}
+
+fn paint_plane(
+    sprites: &[Sprite],
+    plane: ImagePlane,
+    grid: Bounds<Pixels>,
+    cell: f32,
+    line: f32,
+    window: &mut gpui::Window,
+) {
+    for sprite in sprites.iter().filter(|s| s.placement.plane == plane) {
+        let p = &sprite.placement;
+        let sx = cell / p.cell[0] as f32;
+        let sy = line / p.cell[1] as f32;
+        let x = grid.left() + px(p.origin[0] as f32 * cell + p.offset[0] as f32 * sx);
+        let y = grid.top() + px(p.origin[1] as f32 * line + p.offset[1] as f32 * sy);
+        let w = p.size[0] as f32 * sx;
+        let h = p.size[1] as f32 * sy;
+        let target = Bounds::new(point(x, y), size(px(w), px(h))).intersect(&grid);
+        let dx = w / p.source[2] as f32;
+        let dy = h / p.source[3] as f32;
+        let image = Bounds::new(
+            point(
+                x - px(p.source[0] as f32 * dx),
+                y - px(p.source[1] as f32 * dy),
+            ),
+            size(
+                px(p.picture.width as f32 * dx),
+                px(p.picture.height as f32 * dy),
+            ),
+        );
+        let _ = window.paint_image(
+            target,
+            image,
+            gpui::Corners::default(),
+            sprite.data.clone(),
+            0,
+            false,
+        );
+    }
+}
 
 struct PaintedCell {
     bounds: Bounds<Pixels>,
     background: Rgba,
+    opaque: bool,
     line: Option<ShapedLine>,
 }
 
-pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoElement {
+pub fn render(
+    frame: khor_terminal::TerminalFrame,
+    cell: f32,
+    colors: Palette,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> impl IntoElement {
+    let images = sprites(frame.images, window, cx);
+    let snapshot = frame.grid;
     let width = snapshot.columns as f32 * cell;
     let line_height = BODY * 1.4;
     let height = snapshot.rows.len() as f32 * line_height;
@@ -94,6 +187,9 @@ pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoEl
                             size(px(value.width as f32 * cell), px(line_height)),
                         ),
                         background,
+                        opaque: value.background != TerminalColor::Background
+                            || value.cursor
+                            || value.flags.contains(CellFlags::INVERSE),
                         line,
                     });
                     column = next;
@@ -101,9 +197,32 @@ pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoEl
             }
             painted
         },
-        move |_, cells, window, cx| {
+        move |bounds, cells, window, cx| {
+            if !images.is_empty() {
+                window.paint_quad(fill(bounds, colors.canvas));
+                paint_plane(
+                    &images,
+                    ImagePlane::BelowBackground,
+                    bounds,
+                    cell,
+                    line_height,
+                    window,
+                );
+            }
+            for value in &cells {
+                if value.opaque || images.is_empty() {
+                    window.paint_quad(fill(value.bounds, value.background));
+                }
+            }
+            paint_plane(
+                &images,
+                ImagePlane::BelowText,
+                bounds,
+                cell,
+                line_height,
+                window,
+            );
             for value in cells {
-                window.paint_quad(fill(value.bounds, value.background));
                 if let Some(line) = value.line {
                     let _ = line.paint(
                         value.bounds.origin,
@@ -115,6 +234,14 @@ pub fn render(snapshot: GridSnapshot, cell: f32, colors: Palette) -> impl IntoEl
                     );
                 }
             }
+            paint_plane(
+                &images,
+                ImagePlane::AboveText,
+                bounds,
+                cell,
+                line_height,
+                window,
+            );
         },
     )
     .flex_none()
@@ -158,6 +285,22 @@ fn indexed(value: usize, colors: Palette) -> Option<Rgba> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_texture_swaps_red_and_blue_without_changing_source_or_alpha() {
+        let picture = Picture {
+            width: 2,
+            height: 1,
+            generation: 1,
+            rgba: vec![31, 127, 251, 226, 255, 0, 0, 255],
+        };
+        let image = texture(&picture);
+        assert_eq!(
+            image.as_bytes(0).unwrap(),
+            &[251, 127, 31, 226, 0, 0, 255, 255]
+        );
+        assert_eq!(picture.rgba[0], 31);
+    }
+
     fn luminance(value: Rgba) -> f64 {
         let component = |value: f32| {
             let value = f64::from(value);

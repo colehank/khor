@@ -14,6 +14,7 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 pub(super) struct CachedFrame {
     generation: u64,
     bytes: Vec<u8>,
+    images: Vec<khor_mobile::Placement>,
 }
 
 #[repr(C)]
@@ -149,13 +150,19 @@ pub extern "C" fn khor_mobile_frame(handle: u64, authority: u64, dark: u8) -> Kh
         check_visible(session, authority)?;
         session.frame = None;
         let snapshot = session.adapter.snapshot();
+        let images = snapshot.images;
         let flags = u32::from(snapshot.grid.application_cursor)
             | (u32::from(snapshot.grid.bracketed_paste) << 1)
-            | (u32::from(snapshot.grid.alternate_screen) << 2);
+            | (u32::from(snapshot.grid.alternate_screen) << 2)
+            | ((images.len() as u32) << 8);
         let bytes = encode(snapshot.grid, theme(dark, 0).palette)?;
         let byte_count = bytes.len() as u32;
         let generation = next_id(&NEXT_GENERATION).ok_or(KHOR_MOBILE_INTERNAL_ERROR)?;
-        session.frame = Some(CachedFrame { generation, bytes });
+        session.frame = Some(CachedFrame {
+            generation,
+            bytes,
+            images,
+        });
         Ok(KhorMobileFrame {
             code: KHOR_MOBILE_OK,
             columns: snapshot.columns as u32,
@@ -208,6 +215,173 @@ pub extern "C" fn khor_mobile_frame_page(
     page
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct KhorMobileImage {
+    pub code: i32,
+    pub plane: u32,
+    pub pixels_id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub sx: u32,
+    pub sy: u32,
+    pub sw: u32,
+    pub sh: u32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+fn with_placement<R>(
+    handle: u64,
+    authority: u64,
+    generation: u64,
+    index: u32,
+    read: impl FnOnce(&khor_mobile::Placement) -> Result<R, i32>,
+) -> Result<R, i32> {
+    with_session(handle, |session| {
+        check_visible(session, authority)?;
+        let frame = session
+            .frame
+            .as_ref()
+            .filter(|f| f.generation == generation)
+            .ok_or(KHOR_MOBILE_STALE_AUTHORITY)?;
+        read(
+            frame
+                .images
+                .get(index as usize)
+                .ok_or(KHOR_MOBILE_NOT_FOUND)?,
+        )
+    })
+    .flatten()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_mobile_image(
+    handle: u64,
+    authority: u64,
+    generation: u64,
+    index: u32,
+) -> KhorMobileImage {
+    use khor_mobile::ImagePlane;
+    with_placement(handle, authority, generation, index, |p| {
+        let [sx, sy, sw, sh] = p.source;
+        Ok(KhorMobileImage {
+            code: KHOR_MOBILE_OK,
+            plane: match p.plane {
+                ImagePlane::BelowBackground => 0,
+                ImagePlane::BelowText => 1,
+                ImagePlane::AboveText => 2,
+            },
+            pixels_id: p.picture.generation,
+            width: p.picture.width,
+            height: p.picture.height,
+            sx,
+            sy,
+            sw,
+            sh,
+            x: p.origin[0] as f32 + p.offset[0] as f32 / p.cell[0] as f32,
+            y: p.origin[1] as f32 + p.offset[1] as f32 / p.cell[1] as f32,
+            w: p.size[0] as f32 / p.cell[0] as f32,
+            h: p.size[1] as f32 / p.cell[1] as f32,
+        })
+    })
+    .unwrap_or_else(|code| KhorMobileImage {
+        code,
+        ..Default::default()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_mobile_image_page(
+    handle: u64,
+    authority: u64,
+    generation: u64,
+    index: u32,
+    page: u32,
+) -> KhorMobilePage {
+    let mut out = KhorMobilePage {
+        code: KHOR_MOBILE_OK,
+        count: 0,
+        bytes: [0; PAGE_BYTES],
+    };
+    if let Err(code) = with_placement(handle, authority, generation, index, |p| {
+        let bytes = p
+            .picture
+            .rgba
+            .chunks(PAGE_BYTES)
+            .nth(page as usize)
+            .ok_or(KHOR_MOBILE_NOT_FOUND)?;
+        out.bytes[..bytes.len()].copy_from_slice(bytes);
+        out.count = bytes.len() as u32;
+        Ok(())
+    }) {
+        out.code = code;
+    }
+    out
+}
+
+/// Encode a tap against a visible, writable capture. No transport side effects.
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_mobile_primary_click(
+    handle: u64,
+    authority: u64,
+    generation: u64,
+    column: u32,
+    row: u32,
+) -> KhorMobilePage {
+    let mut page = KhorMobilePage {
+        code: KHOR_MOBILE_OK,
+        count: 0,
+        bytes: [0; PAGE_BYTES],
+    };
+    if let Err(code) = with_session(handle, |session| {
+        check_visible(session, authority)?;
+        if session.adapter.access() != MobileAccess::Control
+            || session
+                .frame
+                .as_ref()
+                .is_none_or(|f| f.generation != generation)
+        {
+            return Err(KHOR_MOBILE_REJECTED);
+        }
+        if let Some(bytes) = session.adapter.primary_click(column as usize, row as usize) {
+            let output = page
+                .bytes
+                .get_mut(..bytes.len())
+                .ok_or(KHOR_MOBILE_REJECTED)?;
+            output.copy_from_slice(&bytes);
+            page.count = bytes.len() as u32;
+        }
+        Ok(())
+    })
+    .flatten()
+    {
+        page.code = code;
+    }
+    page
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn khor_mobile_cell_pixels(
+    handle: u64,
+    authority: u64,
+    width: u32,
+    height: u32,
+) -> i32 {
+    with_session(handle, |session| {
+        check_visible(session, authority)?;
+        if !session.adapter.set_cell_pixels(width, height) {
+            return Err(KHOR_MOBILE_INVALID_ARGUMENT);
+        }
+        session.frame = None;
+        Ok(KHOR_MOBILE_OK)
+    })
+    .flatten()
+    .unwrap_or_else(|code| code)
+}
+
 fn scroll(handle: u64, authority: u64, action: TouchAction) -> i32 {
     with_session(handle, |session| {
         check_visible(session, authority)?;
@@ -248,6 +422,74 @@ mod tests {
                 KHOR_MOBILE_OK
             );
         }
+    }
+
+    #[test]
+    fn tap_is_encoded_only_for_the_current_controller_frame() {
+        let h = khor_mobile_create(40, 8);
+        assert_eq!(khor_mobile_attach(h, 17), KHOR_MOBILE_OK);
+        feed(h, b"\x1b[?1003h\x1b[?1006h");
+        let capture = || khor_mobile_frame(h, 17, 1).generation;
+        let click = |generation| khor_mobile_primary_click(h, 17, generation, 7, 3);
+        assert_ne!(click(capture()).code, KHOR_MOBILE_OK);
+        assert_eq!(
+            khor_mobile_set_access_for(h, 17, KHOR_MOBILE_CONTROL),
+            KHOR_MOBILE_OK
+        );
+        let generation = capture();
+        let result = click(generation);
+        assert_eq!(result.code, KHOR_MOBILE_OK);
+        assert_eq!(
+            &result.bytes[..result.count as usize],
+            b"\x1b[<0;8;4M\x1b[<0;8;4m"
+        );
+        feed(h, b"\x1b[?1003l");
+        assert_ne!(click(generation).code, KHOR_MOBILE_OK);
+        assert_eq!(click(capture()).count, 0);
+        khor_mobile_destroy(h);
+    }
+
+    #[test]
+    fn pixels_are_scoped_to_one_visible_capture() {
+        let h = khor_mobile_create(40, 8);
+        assert_eq!(khor_mobile_attach(h, 17), KHOR_MOBILE_OK);
+        assert_eq!(khor_mobile_cell_pixels(h, 17, 10, 20), KHOR_MOBILE_OK);
+        feed(h, b"\x1b_Ga=T,f=24,s=1,v=1,c=2,r=1,i=9,q=2;/wAA\x1b\\");
+        let frame = khor_mobile_frame(h, 17, 1);
+        assert_eq!(frame.flags >> 8, 1);
+        let image = khor_mobile_image(h, 17, frame.generation, 0);
+        assert_eq!(image.code, KHOR_MOBILE_OK);
+        assert_eq!(
+            (image.width, image.height, image.w, image.h),
+            (1, 1, 2., 1.)
+        );
+        let page = khor_mobile_image_page(h, 17, frame.generation, 0, 0);
+        assert_eq!(page.count, 4);
+        assert_eq!(&page.bytes[..4], &[255, 0, 0, 255]);
+        assert_ne!(
+            khor_mobile_image_page(h, 18, frame.generation, 0, 0).code,
+            KHOR_MOBILE_OK
+        );
+        assert_ne!(
+            khor_mobile_image_page(h, 17, frame.generation, 0, 1).code,
+            KHOR_MOBILE_OK
+        );
+        feed(h, b"!");
+        assert_ne!(
+            khor_mobile_image(h, 17, frame.generation, 0).code,
+            KHOR_MOBILE_OK
+        );
+        let next = khor_mobile_frame(h, 17, 1);
+        assert_eq!(
+            khor_mobile_image(h, 17, next.generation, 0).pixels_id,
+            image.pixels_id
+        );
+        assert_eq!(khor_mobile_set_lifecycle(h, 1), KHOR_MOBILE_OK);
+        assert_ne!(
+            khor_mobile_image_page(h, 17, next.generation, 0, 0).code,
+            KHOR_MOBILE_OK
+        );
+        khor_mobile_destroy(h);
     }
 
     #[test]

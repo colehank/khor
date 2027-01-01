@@ -152,6 +152,11 @@ impl LocalSessions {
     ) -> Result<Creation> {
         self.confirm_root()?;
         let start = Start {
+            ghostty_terminfo: if home.is_none() {
+                crate::terminal_grid::terminfo_dir()
+            } else {
+                None
+            },
             request: khor_protocol::token().map_err(|_| ReadFailure::Unconfirmed)?,
             cwd: cwd.0.text(),
             program: program.0.text(),

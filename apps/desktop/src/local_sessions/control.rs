@@ -170,6 +170,15 @@ impl SessionHandle {
         columns: u16,
         rows: u16,
     ) -> Result<TerminalGeometry> {
+        self.resize_with_cell(controller, columns, rows, None)
+    }
+    pub fn resize_with_cell(
+        &self,
+        controller: &ControllerHandle,
+        columns: u16,
+        rows: u16,
+        cell_pixels: Option<[u16; 2]>,
+    ) -> Result<TerminalGeometry> {
         if !self.same_controller(&controller.intent) {
             return Err(ReadFailure::Revoked);
         }
@@ -183,6 +192,7 @@ impl SessionHandle {
                 proof: controller.proof.clone(),
                 columns,
                 rows,
+                cell_pixels,
             })?)
             .map_err(|_| ReadFailure::Unconfirmed)?;
         if actual.columns != columns || actual.rows != rows {

@@ -15,6 +15,7 @@ pub use alacritty::Grid;
 mod selected {
     use super::TerminalEngine;
     pub const NAME: &str = "libghostty-vt";
+    pub use khor_terminal::ghostty_vt::terminfo_dir;
     pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
         khor_terminal::ghostty_vt::GhosttyEngine::new(columns, lines)
             .map(|engine| Box::new(engine) as Box<dyn TerminalEngine>)
@@ -27,11 +28,15 @@ mod selected {
 mod selected {
     use super::{Grid, TerminalEngine};
     pub const NAME: &str = "alacritty";
+    pub fn terminfo_dir() -> Option<String> {
+        None
+    }
     pub fn new_engine(columns: usize, lines: usize) -> Option<Box<dyn TerminalEngine>> {
         Grid::new(columns, lines).map(|grid| Box::new(grid) as Box<dyn TerminalEngine>)
     }
 }
 pub use selected::new_engine;
+pub use selected::terminfo_dir;
 
 pub const fn engine_name() -> &'static str {
     selected::NAME

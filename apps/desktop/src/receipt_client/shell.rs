@@ -219,6 +219,10 @@ impl Screen {
         self.visible
     }
 
+    pub fn frame(&self, now: Instant) -> Option<khor_terminal::TerminalFrame> {
+        self.ready(now).then(|| self.grid.frame())
+    }
+
     pub fn snapshot(&self, now: Instant) -> Option<GridSnapshot> {
         self.ready(now).then(|| self.grid.snapshot())
     }

@@ -4,7 +4,17 @@
 //! owns no PTY, identity, authorization, or transport state. Device replies
 //! are returned to the caller, which applies Khor's authority epoch policy.
 
+mod graphics;
+
 use std::cell::RefCell;
+
+pub fn terminfo_dir() -> Option<String> {
+    ghostty_vt::terminfo::dir()
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()
+}
 
 use ghostty_vt::render::{CellIterator, RowIterator};
 use ghostty_vt::screen::CellWide;
@@ -20,6 +30,8 @@ use crate::{CellFlags, GridCell, GridSnapshot, TerminalColor, TerminalEngine};
 /// through its own write policy.
 pub struct GhosttyEngine {
     terminal: RefCell<Terminal>,
+    cell: [u32; 2],
+    images: RefCell<graphics::Images>,
     render_state: RefCell<RenderState>,
     columns: usize,
     lines: usize,
@@ -32,13 +44,21 @@ impl GhosttyEngine {
         if !(2..=512).contains(&columns) || !(1..=256).contains(&lines) {
             return None;
         }
-        let terminal = Terminal::new(TerminalOptions {
+        graphics::install().then_some(())?;
+        let mut terminal = Terminal::new(TerminalOptions {
             cols: columns.try_into().ok()?,
             rows: lines.try_into().ok()?,
             max_scrollback: 10_000_000,
         })
         .ok()?;
+        graphics::configure(&mut terminal)?;
+        let cell = [8, 16];
+        terminal
+            .resize(columns as u16, lines as u16, cell[0], cell[1])
+            .ok()?;
         Some(Self {
+            cell,
+            images: RefCell::default(),
             terminal: RefCell::new(terminal),
             render_state: RefCell::new(RenderState::new().ok()?),
             columns,
@@ -97,11 +117,53 @@ impl TerminalEngine for GhosttyEngine {
         }
     }
 
+    fn primary_click(&self, column: usize, row: usize) -> Option<Vec<u8>> {
+        use ghostty_vt::mouse::{Action, Button, Encoder, EncoderSize, Event, Position};
+        if column >= self.columns || row >= self.lines {
+            return None;
+        }
+        let terminal = self.terminal.borrow();
+        let scroll = terminal.scrollbar().ok()?;
+        if scroll.offset < scroll.total.saturating_sub(scroll.len) {
+            return None;
+        }
+        let [cell_width, cell_height] = self.cell;
+        let mut encoder = Encoder::new().ok()?;
+        encoder
+            .set_options_from_terminal(&terminal)
+            .set_size(EncoderSize {
+                screen_width: self.columns as u32 * cell_width,
+                screen_height: self.lines as u32 * cell_height,
+                cell_width,
+                cell_height,
+                padding_top: 0,
+                padding_bottom: 0,
+                padding_left: 0,
+                padding_right: 0,
+            });
+        let mut event = Event::new().ok()?;
+        event.set_button(Some(Button::Left)).set_position(Position {
+            x: (column as f32 + 0.5) * cell_width as f32,
+            y: (row as f32 + 0.5) * cell_height as f32,
+        });
+        let mut bytes = Vec::with_capacity(48);
+        for action in [Action::Press, Action::Release] {
+            encoder
+                .encode_to_vec(event.set_action(action), &mut bytes)
+                .ok()?;
+        }
+        (!bytes.is_empty()).then_some(bytes)
+    }
+
     fn application_cursor(&self) -> bool {
         self.terminal.borrow().mode(Mode::DECCKM).unwrap_or(false)
     }
 
     fn snapshot(&self) -> GridSnapshot {
+        self.frame().grid
+    }
+
+    fn frame(&self) -> crate::TerminalFrame {
         let terminal = self.terminal.borrow();
         let mut render_state = self.render_state.borrow_mut();
         let Ok(snapshot) = render_state.update(&terminal) else {
@@ -197,15 +259,21 @@ impl TerminalEngine for GhosttyEngine {
             }
         }
 
-        GridSnapshot {
-            rows,
-            columns: self.columns,
-            display_offset,
-            alternate_screen: terminal
-                .active_screen()
-                .is_ok_and(|screen| screen == ghostty_vt::screen::Screen::Alternate),
-            application_cursor: terminal.mode(Mode::DECCKM).unwrap_or(false),
-            bracketed_paste: terminal.mode(Mode::BRACKETED_PASTE).unwrap_or(false),
+        crate::TerminalFrame {
+            images: self
+                .images
+                .borrow_mut()
+                .visible(&terminal, &snapshot, self.cell),
+            grid: GridSnapshot {
+                rows,
+                columns: self.columns,
+                display_offset,
+                alternate_screen: terminal
+                    .active_screen()
+                    .is_ok_and(|screen| screen == ghostty_vt::screen::Screen::Alternate),
+                application_cursor: terminal.mode(Mode::DECCKM).unwrap_or(false),
+                bracketed_paste: terminal.mode(Mode::BRACKETED_PASTE).unwrap_or(false),
+            },
         }
     }
 
@@ -228,7 +296,7 @@ impl TerminalEngine for GhosttyEngine {
         if self
             .terminal
             .borrow_mut()
-            .resize(columns as u16, lines as u16, 1, 1)
+            .resize(columns as u16, lines as u16, self.cell[0], self.cell[1])
             .is_err()
         {
             return false;
@@ -238,19 +306,41 @@ impl TerminalEngine for GhosttyEngine {
         true
     }
 
+    fn set_cell_pixels(&mut self, width: u32, height: u32) -> bool {
+        if !(1..=127).contains(&width) || !(1..=255).contains(&height) {
+            return false;
+        }
+        if self.cell == [width, height] {
+            return true;
+        }
+        if self
+            .terminal
+            .borrow_mut()
+            .resize(self.columns as u16, self.lines as u16, width, height)
+            .is_err()
+        {
+            return false;
+        }
+        self.cell = [width, height];
+        true
+    }
+
     fn dimensions(&self) -> (usize, usize) {
         (self.columns, self.lines)
     }
 }
 
-fn empty_snapshot(columns: usize, lines: usize) -> GridSnapshot {
-    GridSnapshot {
-        rows: vec![Vec::new(); lines],
-        columns,
-        display_offset: 0,
-        alternate_screen: false,
-        application_cursor: false,
-        bracketed_paste: false,
+fn empty_snapshot(columns: usize, lines: usize) -> crate::TerminalFrame {
+    crate::TerminalFrame {
+        images: Vec::new(),
+        grid: GridSnapshot {
+            rows: vec![Vec::new(); lines],
+            columns,
+            display_offset: 0,
+            alternate_screen: false,
+            application_cursor: false,
+            bracketed_paste: false,
+        },
     }
 }
 

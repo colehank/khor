@@ -33,7 +33,8 @@ pub(super) struct RawState {
     next_receipt: Instant,
     failures: u8,
     paused: bool,
-    viewport: Option<(u16, u16)>,
+    viewport: Option<(u16, u16, [u16; 2])>,
+    sent_cell: Option<[u16; 2]>,
     resize_pending: bool,
     resize_after: Instant,
 }
@@ -53,6 +54,7 @@ impl Default for RawState {
             failures: 0,
             paused: false,
             viewport: None,
+            sent_cell: None,
             resize_pending: false,
             resize_after: Instant::now(),
         }
@@ -213,6 +215,8 @@ impl SessionView {
                     }
                     match result {
                         Ok(Some(controller)) => {
+                            // Another owner may have changed only the pixel size.
+                            this.raw.sent_cell = None;
                             this.raw.confirmed = Some(controller.observed_at());
                             this.raw.controller = Some(controller);
                             this.raw.intent = None;
@@ -459,7 +463,53 @@ impl SessionView {
         }
         cx.notify();
     }
-    pub(super) fn observe_raw_viewport(&mut self, cell: f32) {
+    pub(super) fn grid_click(
+        &mut self,
+        event: &gpui::ClickEvent,
+        cell: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let gpui::ClickEvent::Mouse(click) = event else {
+            return;
+        };
+        if !self.active
+            || !self.grid_open
+            || self.records_open
+            || self.grid_loading
+            || self.host_exited
+            || self.stream != StreamState::Live
+            || !self.raw.ready()
+            || self.raw.resize_pending
+            || click.down.modifiers != Default::default()
+            || click.up.modifiers != Default::default()
+            || !self.raw_events.is_empty()
+        {
+            return;
+        }
+        let origin = self.grid_scroll.bounds().origin + self.grid_scroll.offset();
+        let location = |position: gpui::Point<gpui::Pixels>| {
+            let x = f32::from(position.x - origin.x) / cell;
+            let y = f32::from(position.y - origin.y) / (BODY * 1.4);
+            (x >= 0. && y >= 0.).then_some((x as usize, y as usize))
+        };
+        let Some((column, row)) = location(click.up.position) else {
+            return;
+        };
+        if location(click.down.position) != Some((column, row)) {
+            return;
+        }
+        if let Some(bytes) = self
+            .grid
+            .as_ref()
+            .and_then(|grid| grid.primary_click(column, row))
+        {
+            // A click must never be replayed under a replacement controller.
+            self.queue_device(bytes, window, cx);
+        }
+    }
+
+    pub(super) fn observe_raw_viewport(&mut self, cell: f32, pixels: [u16; 2]) {
         if !self.raw.has_controller() {
             return;
         }
@@ -472,6 +522,7 @@ impl SessionView {
             (f32::from(size.height) / (BODY * 1.4))
                 .floor()
                 .clamp(1., 256.) as u16,
+            pixels,
         );
         if self.raw.viewport != Some(desired) {
             self.raw.viewport = Some(desired);
@@ -485,10 +536,12 @@ impl SessionView {
         {
             return;
         }
-        let Some((columns, rows)) = self.raw.viewport else {
+        let Some((columns, rows, pixels)) = self.raw.viewport else {
             return;
         };
-        if self.grid_geometry == Some((usize::from(columns), usize::from(rows))) {
+        if self.raw.sent_cell == Some(pixels)
+            && self.grid_geometry == Some((usize::from(columns), usize::from(rows)))
+        {
             return;
         }
         let controller = self.raw.controller.clone().unwrap();
@@ -496,9 +549,9 @@ impl SessionView {
         self.raw.resize_pending = true;
         let handle = self.handle.clone();
         let epoch = self.epoch;
-        let work = cx
-            .background_executor()
-            .spawn(async move { handle.resize_terminal(&controller, columns, rows) });
+        let work = cx.background_executor().spawn(async move {
+            handle.resize_with_cell(&controller, columns, rows, Some(pixels))
+        });
         cx.spawn_in(window, async move |weak, cx| {
             let result = work.await;
             let _ = cx.update(|window, app| {
@@ -517,6 +570,7 @@ impl SessionView {
                                 (usize::from(actual.columns), usize::from(actual.rows));
                             this.grid_epoch = this.grid_epoch.saturating_add(1);
                             this.grid_info_pending = false;
+                            this.raw.sent_cell = Some(pixels);
                             this.grid_geometry = Some(dimensions);
                             if let Some(grid) = &mut this.grid {
                                 grid.resize(dimensions.0, dimensions.1);

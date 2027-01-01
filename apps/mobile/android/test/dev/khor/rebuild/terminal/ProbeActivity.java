@@ -203,6 +203,15 @@ public final class ProbeActivity extends Activity {
             view.lifecycle(true);
             ticket[0] = view.attach(71, true, (binding, bytes) -> binding == ticket[0] && delivered.add(bytes));
             check(ticket[0] != null, "ic-attach");
+            check(view.receive(ticket[0], "\033[?1003h\033[?1006h".getBytes(StandardCharsets.US_ASCII)), "tap-track");
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent tap = MotionEvent.obtain(0, 0, action, 1f, 1f, 0);
+                try { check(view.onTouchEvent(tap), "tap-event"); }
+                finally { tap.recycle(); }
+            }
+            check(delivered.size() == 1 && Arrays.equals(delivered.remove(0),
+                    "\033[<0;1;1M\033[<0;1;1m".getBytes(StandardCharsets.US_ASCII)), "tap-bytes");
+            check(view.receive(ticket[0], "\033[?1003l\033[?1006l".getBytes(StandardCharsets.US_ASCII)), "tap-reset");
             InputConnection served = view.onCreateInputConnection(new EditorInfo());
             InputConnection candidate = view.onCreateInputConnection(new EditorInfo());
             check(served != null && candidate != null && served != candidate, "ic-candidates");
@@ -240,6 +249,28 @@ public final class ProbeActivity extends Activity {
         } finally { view.close(); }
     }
 
+    /** Read back the native View, including JNI channel order and image removal. */
+    private void imagePixels() {
+        Bitmap before = draw();
+        try {
+            String png = "\033_Ga=T,t=d,f=100,i=23001,c=6,r=1,q=2,C=1;"
+                    + "iVBORw0KGgoAAAANSUhEUgAAAAYAAAABCAIAAAByq0inAAAAEElEQVR4nGP4z8AARAxIFAA42gX7AwcIlwAAAABJRU5ErkJggg==\033\\";
+            check(terminal.receive(owner, png.getBytes(StandardCharsets.US_ASCII)), "kitty-feed");
+            Bitmap frame = draw();
+            try {
+                int[] expected = {0xffff0000, 0xff00ff00, 0xff0000ff};
+                int next = 0;
+                for (int x = 0; x < frame.getWidth() && next < expected.length; x++) {
+                    if (frame.getPixel(x, 2) == expected[next]) next++;
+                }
+                check(next == expected.length, "kitty-channel-order");
+            } finally { frame.recycle(); }
+            byte[] delete = "\033_Ga=d,d=I,i=23001,q=2;\033\\".getBytes(StandardCharsets.US_ASCII);
+            check(terminal.receive(owner, delete) && matchesFrame(before) && input.isEmpty(),
+                    "kitty-delete");
+        } finally { before.recycle(); }
+    }
+
     private void begin() {
         started = true;
         phase("binding");
@@ -251,6 +282,7 @@ public final class ProbeActivity extends Activity {
             @Override public void boundary(TerminalView.Binding ticket) { orderingBoundaries++; }
         });
         check(owner != null, "attach");
+        imagePixels();
         inputConnectionGenerationControls();
         phase("ime");
         stale = terminal.onCreateInputConnection(new EditorInfo());

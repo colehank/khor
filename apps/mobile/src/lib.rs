@@ -6,7 +6,7 @@
 //! so a mobile renderer can use libghostty-vt without owning a PTY or identity.
 
 use khor_terminal::TerminalEngine;
-pub use khor_terminal::{CellFlags, GridSnapshot, TerminalColor};
+pub use khor_terminal::{CellFlags, GridSnapshot, ImagePlane, Placement, TerminalColor};
 
 pub use khor_theme::{Appearance, Color, Density, Material, Palette, Spacing, Theme};
 
@@ -101,6 +101,7 @@ pub struct MobileSnapshot {
     pub columns: usize,
     pub lines: usize,
     pub grid: GridSnapshot,
+    pub images: Vec<Placement>,
 }
 
 /// Shared state for an active mobile terminal view.
@@ -168,13 +169,15 @@ impl<E: TerminalEngine> MobileTerminal<E> {
 
     pub fn snapshot(&self) -> MobileSnapshot {
         let (columns, lines) = self.engine.dimensions();
+        let frame = self.engine.frame();
         MobileSnapshot {
             lifecycle: self.lifecycle,
             attached: self.authority.is_some(),
             authority: self.authority,
             columns,
             lines,
-            grid: self.engine.snapshot(),
+            grid: frame.grid,
+            images: frame.images,
         }
     }
 

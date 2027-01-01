@@ -39,6 +39,31 @@ mod platform {
         }
         Ok(())
     }
+    fn pty_size(cols: u16, rows: u16, cell: Option<[u16; 2]>) -> Result<PtySize> {
+        let (pixel_width, pixel_height) = match cell {
+            None => (0, 0),
+            Some([w @ 1..=127, h @ 1..=255]) if cols <= 512 && rows <= 256 => (cols * w, rows * h),
+            _ => return fail("terminal cell dimensions out of bounds"),
+        };
+        Ok(PtySize {
+            cols,
+            rows,
+            pixel_width,
+            pixel_height,
+        })
+    }
+
+    #[test]
+    fn pixel_resize_fits_the_native_pty_and_legacy_sizes_stay_unset() {
+        let legacy = pty_size(80, 24, None).unwrap();
+        assert_eq!((legacy.pixel_width, legacy.pixel_height), (0, 0));
+        let largest = pty_size(512, 256, Some([127, 255])).unwrap();
+        assert_eq!((largest.pixel_width, largest.pixel_height), (65024, 65280));
+        for cell in [[0, 16], [8, 0], [128, 16], [8, 256]] {
+            assert!(pty_size(80, 24, Some(cell)).is_err());
+        }
+    }
+
     fn geometry(master: &dyn portable_pty::MasterPty) -> Result<TerminalGeometry> {
         let size = master.get_size()?;
         Ok(TerminalGeometry {
@@ -120,16 +145,37 @@ mod platform {
         let mut current_offer = token()?;
         let controllers = Arc::new(Mutex::new(Controller::default()));
         let mut offer_control_epoch = 0;
-        let pair = native_pty_system().openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        let terminfo = start
+            .ghostty_terminfo
+            .as_deref()
+            .map(std::path::Path::new)
+            .filter(|dir| {
+                cfg!(unix)
+                    && dir.is_absolute()
+                    && dir.join("78/xterm-ghostty").is_file()
+                    && dir.join("x/xterm-ghostty").is_file()
+            });
+        let pair = native_pty_system().openpty(pty_size(80, 24, terminfo.map(|_| [8, 16]))?)?;
         let mut cmd = CommandBuilder::new(&start.program);
         cmd.args(&start.args);
         cmd.cwd(&start.cwd);
-        cmd.env("TERM", "xterm-256color");
+        if let Some(dir) = terminfo {
+            // Advertise the actual VT implementation, not the outer terminal
+            // that happened to launch the daemon.
+            cmd.env("TERM", "xterm-ghostty");
+            cmd.env("TERMINFO", dir);
+            cmd.env("COLORTERM", "truecolor");
+            for key in [
+                "TERM_PROGRAM",
+                "TERM_PROGRAM_VERSION",
+                "KITTY_WINDOW_ID",
+                "KITTY_PID",
+            ] {
+                cmd.env_remove(key);
+            }
+        } else {
+            cmd.env("TERM", "xterm-256color");
+        }
         let mut child = pair.slave.spawn_command(cmd)?;
         let mut killer = child.clone_killer();
         drop(pair.slave);
@@ -275,10 +321,10 @@ mod platform {
                                 Ok(Reply::yes(control_info(&mut controller,&proof,&session,pair.master.as_ref(),&state,&buffer,highwater)?))
                             }
                             Op::ReleaseController{proof,..}=>{controller.release(&proof,Instant::now())?;sync_control_offer(&mut controller,&mut offer_control_epoch,&mut current_offer)?;Ok(Reply::yes("controller released"))}
-                            Op::ResizeTerminal{proof,columns,rows,..}=>{
+                            Op::ResizeTerminal{proof,columns,rows,cell_pixels,..}=>{
                                 if !controller.owns(&proof,Instant::now()){return fail("current controller required for resize");}
                                 if columns==0||columns>512||rows==0||rows>256{return fail("terminal geometry out of bounds");}
-                                pair.master.resize(PtySize{cols:columns,rows,pixel_width:0,pixel_height:0})?;
+                                pair.master.resize(pty_size(columns,rows,cell_pixels)?)?;
                                 Ok(Reply::yes(geometry(pair.master.as_ref())?))
                             }
                             Op::ReceiptOffered { request, intent, .. } => {
