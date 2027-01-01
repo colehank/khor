@@ -251,6 +251,11 @@ where
         Ok(true)
     }
 
+    /// Local display metrics only. Never resize a host or change controller state here.
+    pub fn set_cell_pixels(&mut self, width: u32, height: u32) -> bool {
+        self.terminal.engine_mut().set_cell_pixels(width, height)
+    }
+
     /// Geometry queries must not materialize the entire terminal grid.
     pub fn dimensions(&self) -> (usize, usize) {
         self.terminal.engine().dimensions()

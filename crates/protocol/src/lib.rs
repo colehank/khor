@@ -47,6 +47,9 @@ pub struct Session {
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Start {
+    /// Set only by local Ghostty shell creators. Omitted for existing records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ghostty_terminfo: Option<String>,
     pub request: String,
     pub cwd: String,
     pub program: String,
@@ -236,6 +239,8 @@ pub enum Op {
         proof: ControllerProof,
         columns: u16,
         rows: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell_pixels: Option<[u16; 2]>,
     },
     InputControlled {
         session: String,
@@ -1090,6 +1095,7 @@ mod tests {
         assert!(!reply.ok);
         assert_eq!(reply.value, "access denied");
         let op = Op::Create(Start {
+            ghostty_terminfo: None,
             request: "create-id".into(),
             cwd: "private-directory".into(),
             program: "private-program".into(),

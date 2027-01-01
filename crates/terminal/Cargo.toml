@@ -14,4 +14,4 @@ ghostty-vt = ["dep:ghostty-vt"]
 
 [dependencies]
 
-ghostty-vt = { version = "0.9", default-features = false, optional = true }
+ghostty-vt = { version = "0.9", default-features = false, features = ["kitty-graphics", "png"], optional = true }

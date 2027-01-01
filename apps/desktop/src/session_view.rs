@@ -332,7 +332,8 @@ impl SessionView {
     #[cfg(feature = "qa")]
     fn update_grid_report(&mut self) {
         self.grid_report = self.grid.as_ref().map(|grid| {
-            let snapshot = grid.snapshot();
+            let frame = grid.frame();
+            let snapshot = frame.grid;
             let mut nonblank = 0; let mut wide = 0; let mut styled = 0; let mut cursor = None;
             for (row, cells) in snapshot.rows.iter().enumerate() {
                 let mut column = 0;
@@ -344,7 +345,7 @@ impl SessionView {
                     column += cell.width;
                 }
             }
-            serde_json::json!({"columns":snapshot.columns,"rows":snapshot.rows.len(),"nonblank":nonblank,"wide":wide,"styled":styled,"cursor":cursor,"alternate":snapshot.alternate_screen,"display_offset":snapshot.display_offset})
+            serde_json::json!({"images":frame.images.len(),"columns":snapshot.columns,"rows":snapshot.rows.len(),"nonblank":nonblank,"wide":wide,"styled":styled,"cursor":cursor,"alternate":snapshot.alternate_screen,"display_offset":snapshot.display_offset})
         });
     }
     fn toggle_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1226,7 +1227,17 @@ impl Render for SessionView {
             .advance(font, px(BODY), 'M')
             .map(|size| f32::from(size.width))
             .unwrap_or(BODY);
-        cx.on_next_frame(window, move |this, _, _| this.observe_raw_viewport(cell));
+        let scale = window.scale_factor();
+        let pixels = [
+            (cell * scale).round().clamp(1., 127.) as u16,
+            (BODY * 1.4 * scale).round().clamp(1., 255.) as u16,
+        ];
+        if let Some(grid) = self.grid.as_mut() {
+            grid.set_cell_pixels(u32::from(pixels[0]), u32::from(pixels[1]));
+        }
+        cx.on_next_frame(window, move |this, _, _| {
+            this.observe_raw_viewport(cell, pixels)
+        });
         let cells = ((width - GAP_ROW * 2.).max(cell) / cell.max(1.)) as usize;
         if self.row_cells != cells {
             self.lines = khor_desktop::text_output::rows(&self.plain, cells);
@@ -1318,7 +1329,7 @@ impl Render for SessionView {
                         if this.raw.has_controller() && !this.host_exited {window.focus(&this.raw_input.read(cx).focus_handle(cx),cx);}
                     }))
                     .when_some(self.grid.as_ref(), |view, grid| {
-                        view.child(crate::grid_output::render(grid.snapshot(), cell, colors))
+                        view.child(crate::grid_output::render(grid.frame(), cell, colors, window, cx))
                     })
                     .when(self.grid.is_none(), |view| view.child(div().id("unsupported-grid-geometry").p(px(GAP_ROW)).whitespace_normal().child(format!("当前终端尺寸 {}×{} 不支持网格（至少2列、1行）。原始记录保留，可返回文本查看。",self.grid_geometry.map(|value|value.0).unwrap_or(0),self.grid_geometry.map(|value|value.1).unwrap_or(0)))))
                     .into_any_element()

@@ -309,3 +309,19 @@ fn changed_program_after_publication_cannot_open_from_an_old_selection() {
     assert_eq!(fixture.creates.load(Ordering::Acquire), 1);
     assert!(!fixture.source.is_retired());
 }
+
+#[test]
+fn ghostty_terminfo_is_scoped_to_the_selected_shell_engine() {
+    let fixture = Fixture::new(0);
+    let shell = fixture.shell();
+    let hint = shell.intent.start().ghostty_terminfo.as_deref();
+    if crate::terminal_grid::engine_name() == "libghostty-vt" {
+        let dir = Path::new(hint.expect("installed terminfo"));
+        assert!(dir.is_absolute());
+        assert!(dir.join("78/xterm-ghostty").is_file());
+        assert!(dir.join("x/xterm-ghostty").is_file());
+    } else {
+        assert!(hint.is_none());
+    }
+    assert!(fixture.native().intent.start().ghostty_terminfo.is_none());
+}

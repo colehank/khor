@@ -139,3 +139,28 @@ z9 对 `fcce018e6` 的默认、显式 Ghostty、显式兼容、all-features 四�
 不修改触发器、权限、runner、私库或冻结 job 清单。
 
 本次轻量复核为选型纯控 9/9、既有路由纯控 8/8，冻结 job 核对保持通过。
+
+## Kitty Graphics 与 Codex TUI 图片
+
+桌面选中 Ghostty 时，新建本地 Shell 通过 Start 携带锁定版本的 terminfo 缓存目录。
+Host 确认绝对路径下同时有两种 ncurses 目录布局，再设置 `TERM=xterm-ghostty`、
+`TERMINFO` 和 `COLORTERM=truecolor`，并移除外层终端身份。原生 ACP、旧记录、
+资源缺失和显式兼容引擎沿用原路径。已运行的 PTY 保持原有环境，接入后需要新建
+Ghostty Shell 再启动 Codex。仅控制方的尺寸请求可附加实际字格像素，旧请求仍可省略。
+
+- 复用 libghostty-vt 的图像存储、分块解析、位置计算和层次排序。只接收 PTY 内联数据，
+  禁止按终端指令读取客户端路径、临时文件或共享内存。PNG 解码前检查尺寸，单边最多
+  4096 像素，图像存储和每帧去重后的 RGBA 数据各限 10,000,000 字节，最多呈现 512 个位置。
+  宿主纹理和解码临时内存另计。
+- 同一快照的文字和可见图片组成一帧。图片代次用作缓存键，滚动和缩放重新计算位置，
+  同 ID 替换时刷新像素。GPUI 接收 BGRA，UIKit 使用 CGImage，Android 使用 Bitmap。
+  移动 ABI 复用帧代次和授权校验，图片按 1024 字节分页。进入后台、撤权或重连后旧页失效。
+- 回放和旁观不回写设备响应。已有引擎可在同一会话重连时保留图像，重建网格只能利用
+  保留窗口内的 PTY 字节。如果传输头已滑出 1 MiB 历史，需由 TUI 重绘或重新打开预览。
+  本次只覆盖 Kitty Graphics，未增加 Sixel 或 iTerm2 图片协议。
+
+构建机上运行 `cargo test --locked -p khor-terminal --features ghostty-vt`、
+`cargo test --locked -p khor-mobile-ffi` 和桌面双引擎测试。登录 macOS 的原生验收使用
+`python3 tests/desktop/vt_native.py NEW_ROOT --bin-dir QA_BIN_DIR`。raw 用例在自有 PTY
+显示和删除 PNG，检查控制与只读两端的可见图片数，并从控制窗口的两张 QA 截图核对
+红绿蓝顺序和删除效果。另用真实 Codex TUI 打开 PNG 核对布局、滚动和返回。

@@ -302,8 +302,13 @@ final class TerminalSession {
         onFrameChanged?()
     }
 
-    func frame(for current: TerminalBinding, dark: Bool) throws -> TerminalFrame {
+    func setCellPixels(_ width: UInt32, _ height: UInt32, for current: TerminalBinding) throws {
         try ensureReady(current)
-        return try TerminalFrame(handle: handle, authority: current.authority, dark: dark)
+        try requireSuccess(khor_mobile_cell_pixels(handle, current.authority, width, height))
+    }
+
+    func frame(for current: TerminalBinding, dark: Bool, previous: TerminalFrame? = nil) throws -> TerminalFrame {
+        try ensureReady(current)
+        return try TerminalFrame(handle: handle, authority: current.authority, dark: dark, previous: previous)
     }
 }

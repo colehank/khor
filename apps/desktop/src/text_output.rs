@@ -62,4 +62,12 @@ mod tests {
         assert!(rows.iter().all(|row| row.width() <= 2));
         assert!(rows.iter().any(|row| row.contains("e\u{301}")));
     }
+
+    #[test]
+    fn kitty_payloads_are_not_projected_into_plain_text() {
+        assert_eq!(
+            project(b"before\x1b_Ga=T,f=100,i=8,m=1;iVBORw0K\x1b\\\x1b_Gm=0;Ggo=\x1b\\after"),
+            "beforeafter"
+        );
+    }
 }

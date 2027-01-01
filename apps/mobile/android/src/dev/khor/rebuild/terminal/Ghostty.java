@@ -14,7 +14,10 @@ final class Ghostty {
     static native int access(long handle, long authority, boolean control);
     static native int feed(long handle, long authority, byte[] bytes);
     static native byte[] input(long handle, long authority, byte[] bytes);
-    static native byte[] frame(long handle, long authority, boolean dark);
+    static native byte[] frame(long handle, long authority, boolean dark, long[] capture);
+    static native int metrics(long handle, long authority, int width, int height);
+    static native long[] image(long handle, long authority, long generation, int index, float[] dest);
+    static native int[] pixels(long handle, long authority, long generation, int index);
     static native int[] theme(boolean dark);
     static native int scroll(long handle, long authority, int lines);
     static native int resize(long handle, long authority, int columns, int rows);

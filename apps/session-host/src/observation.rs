@@ -829,6 +829,7 @@ mod tests {
             .unwrap()
             .to_owned();
         let start = Start {
+            ghostty_terminfo: None,
             request: "original-cli".into(),
             cwd: root.to_str().unwrap().into(),
             program: program.clone(),

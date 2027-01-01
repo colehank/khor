@@ -239,7 +239,11 @@ final class TerminalController: UIViewController {
         redrawScheduled = false
         guard let binding = session.binding, case .ready = session.state else { return }
         do {
-            let viewport = try session.frame(for: binding, dark: dark)
+            let scale = canvas.traitCollection.displayScale
+            try session.setCellPixels(UInt32(min(127, max(1, (canvas.cellSize.width * scale).rounded()))),
+                                      UInt32(min(255, max(1, (canvas.cellSize.height * scale).rounded()))),
+                                      for: binding)
+            let viewport = try session.frame(for: binding, dark: dark, previous: canvas.viewport)
             canvas.display(viewport)
 #if KHOR_DEVICE_QA
             if DeviceQA.inputTiming.presented(binding) { DeviceQA.inputTimingChanged() }

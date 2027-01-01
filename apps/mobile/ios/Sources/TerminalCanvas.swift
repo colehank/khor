@@ -79,6 +79,15 @@ final class TerminalCanvas: UIView {
         color(tokens.canvas).setFill()
         UIRectFill(rect)
         guard let viewport else { return }
+        func drawImages(_ plane: UInt32) {
+            for sprite in viewport.sprites where sprite.plane == plane {
+                let target = sprite.target.applying(CGAffineTransform(scaleX: cellSize.width, y: cellSize.height))
+                guard target.intersects(rect), let crop = sprite.image.cropping(to: sprite.source)
+                else { continue }
+                UIImage(cgImage: crop).draw(in: target)
+            }
+        }
+        drawImages(0)
         for cell in viewport.cells {
             let box = CGRect(x: CGFloat(cell.x) * cellSize.width, y: CGFloat(cell.y) * cellSize.height,
                              width: CGFloat(cell.width) * cellSize.width, height: cellSize.height)
@@ -87,12 +96,18 @@ final class TerminalCanvas: UIView {
                 color(cell.cursor ? tokens.accent : cell.background).setFill()
                 UIRectFill(box)
             }
-            if !cell.text.isEmpty {
+        }
+        drawImages(1)
+        for cell in viewport.cells where !cell.text.isEmpty {
+            let box = CGRect(x: CGFloat(cell.x) * cellSize.width, y: CGFloat(cell.y) * cellSize.height,
+                             width: CGFloat(cell.width) * cellSize.width, height: cellSize.height)
+            if box.intersects(rect) {
                 (cell.text as NSString).draw(at: box.origin, withAttributes: [
                     .font: cell.bold ? bold : regular,
                     .foregroundColor: color(cell.cursor ? tokens.canvas : cell.foreground)
                 ])
             }
         }
+        drawImages(2)
     }
 }
