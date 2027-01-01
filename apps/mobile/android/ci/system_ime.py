@@ -81,17 +81,20 @@ def adb_failure_summary(kind, result, elapsed, *, exception=None):
                 stdout_bytes=min(len(out), 2*1024*1024+1), stderr_bytes=min(len(err), 2*1024*1024+1))
 
 
-def adb_command(serial, values, *, run=subprocess.run, clock=time.monotonic):
+def adb_command(serial, values, *, run=subprocess.run, clock=time.monotonic, on_failure=None):
+    def evidence(summary):
+        print(json.dumps(dict(scope='system-latin-input-only', evidence='adb-command-failed', **summary)), flush=True)
+        if on_failure is not None:
+            try:on_failure(summary)
+            except Exception:pass # Diagnostics cannot replace the original gate failure.
     started = clock()
     try:
         result = run(['adb', '-s', serial, *values], capture_output=True, timeout=25)
     except (subprocess.TimeoutExpired, OSError) as error:
-        print(json.dumps(dict(scope='system-latin-input-only', evidence='adb-command-failed',
-            **adb_failure_summary(adb_kind(values), None, clock()-started, exception=error))), flush=True)
+        evidence(adb_failure_summary(adb_kind(values), None, clock()-started, exception=error))
         raise
     if result.returncode:
-        print(json.dumps(dict(scope='system-latin-input-only', evidence='adb-command-failed',
-            **adb_failure_summary(adb_kind(values), result, clock()-started))), flush=True)
+        evidence(adb_failure_summary(adb_kind(values), result, clock()-started))
         # Preserve the original gate decision; classification is diagnostic only.
         fail('adb-permission' if b'Permission denied' in result.stderr or b'SecurityException' in result.stderr else 'adb-command')
     if len(result.stdout) > 2 * 1024 * 1024: fail('diagnostic-size-limit')
@@ -845,9 +848,11 @@ def main():
     try: require_hosted()
     except (RuntimeError, ValueError, OSError, KeyError): fail('hosted-policy')
     if not args.apk.is_file(): fail('owned-apk-missing')
+    from host_health import from_environment
+    health=from_environment()
     mark('emulator-identity')
     def adb(*values):
-        return adb_command(args.serial, values)
+        return adb_command(args.serial, values, on_failure=health.failure if health is not None else None)
     inventory = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=10, check=True)
     devices = [line.split() for line in inventory.stdout.splitlines()[1:] if line.strip()]
     if devices != [[args.serial, 'device']] or adb('shell', 'getprop', 'ro.kernel.qemu') != '1':

@@ -5,12 +5,14 @@ from pathlib import Path
 import re
 import sys
 import subprocess
+import shlex
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
 from hosted import require_hosted
+from preview_expiry import TTL_MS, classify, grant_deadline
 from remote import adb, devices, run
 from reference_check import COPY, COPIED, FAILED, source_ready, copy_result, target_field, validate_reference, unchanged_sentinel
 
@@ -242,6 +244,55 @@ def reference_checks(node):
     close_paste_form()
 
 
+def effect_once(lab, name, value):
+    # One UI submission, never retried. Shell effects, not delivered receipts.
+    tap(visible(lambda n: n["content-desc"] == "终端")[0])
+    command = "printf " + value + " >> " + name
+    adb("shell", "input", "text", shlex.quote(command.replace(" ", "%s")))
+    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+    for _ in range(80):
+        path = lab.root / name
+        if path.is_file():
+            assert path.read_bytes() == value.encode(), "effect not exactly once"
+            return
+        time.sleep(0.15)
+    raise RuntimeError("single Shell effect unconfirmed")
+
+
+def open_preview_expiry(peer, home, actor, lab, session, source):
+    # Replace the catalog-selection setup grant BEFORE the measured preview.
+    # No grant, page, session or process mutation occurs during observation.
+    run(peer, "grant-resource", home, "file", "document", actor, TTL_MS)
+    catalog = home / "catalog.json"
+    baseline = catalog.read_bytes()
+    deadline = grant_deadline(baseline, actor, source)
+    source_bytes = source.read_bytes()
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    assert pid.isdecimal()
+    wall, mono = time.time() * 1000, time.monotonic()
+    assert wall < deadline
+    press("预览 document")
+    visible(lambda n: n["text"] == "Android UI preview")
+    assert time.time() * 1000 < deadline, "preview was not live before expiry"
+    mark("file-only-expiry-open")
+    until = mono + (deadline - wall) / 1000 + 20
+    while time.monotonic() < until:
+        observed_ms = time.time() * 1000
+        rows = snapshot()
+        now, elapsed = time.time() * 1000, (time.monotonic() - mono) * 1000
+        assert abs(now - wall - elapsed) <= 100, "clock changed during expiry"
+        assert catalog.read_bytes() == baseline and source.read_bytes() == source_bytes
+        assert adb("shell", "pidof", PACKAGE).strip() == pid, "app process changed"
+        if classify(rows, observed_ms >= deadline,
+                    crossed=observed_ms < deadline <= now):
+            history = lab.call({"History": {"session": session["id"]}})["session"]
+            assert all(history[key] == session[key] for key in ("id", "shell_pid", "host_pid"))
+            mark("file-only-expiry-cleared-original-terminal")
+            return
+        time.sleep(0.15)
+    raise RuntimeError("open preview did not clear after file expiry")
+
+
 def exercise(binary, root, references_only=False):
     peer = binary / "khor-peer"
     with devices(binary, root, tasks=True, payload=b"Android UI preview") as fixture:
@@ -316,6 +367,15 @@ def exercise(binary, root, references_only=False):
                 break
             time.sleep(0.15)
         assert (lab.root / "x").is_file()
+        effect_once(lab, "preview-x", "X")
+        open_preview_expiry(peer, home, actor, lab, session, source)
+        effect_once(lab, "preview-y", "Y")
+        assert (lab.root / "preview-x").read_bytes() == b"X"
+        assert (lab.root / "preview-y").read_bytes() == b"Y"
+        mark("file-only-expiry-effects-once")
+        # Separate fresh grant restores the ORIGINAL home/return and terminal
+        # revocation coverage; it is not evidence of natural file expiry.
+        run(peer, "grant-resource", home, "file", "document", actor, 120000)
         mark("home-and-return")
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         time.sleep(2)
@@ -332,6 +392,8 @@ def exercise(binary, root, references_only=False):
         assert any(n["text"] == "android-ui-test" for n in snapshot())
         history = lab.call({"History": {"session": session["id"]}})["session"]
         assert history["shell_pid"] == session["shell_pid"]
+        assert (lab.root / "preview-x").read_bytes() == b"X"
+        assert (lab.root / "preview-y").read_bytes() == b"Y"
         mark("recreate-workbench")
         pid = adb("shell", "pidof", PACKAGE).strip()
         assert pid.isdecimal()

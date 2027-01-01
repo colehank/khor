@@ -74,14 +74,26 @@ adb start-server
 "$emulator_bin" -avd KhorIsolated -port 5554 -accel on -no-window -no-snapshot \
     -memory 3072 -gpu swiftshader -no-audio -no-boot-anim -no-metrics -cores 2 >"$work/boot.log" 2>&1 &
 pid=$!
+export KHOR_ANDROID_HEALTH_ANCHOR="$work/host-health-owner.json"
 cleanup() {
-    if (( $? != 0 )); then
+    local original_status=$? owned_exit=unobserved
+    # Observe only our original child. No ADB command/reconnect or process scan.
+    if ! kill -0 "$pid" 2>/dev/null; then
+        if wait "$pid" 2>/dev/null; then owned_exit=0; else owned_exit=$?; fi
+    fi
+    if [[ "$owned_exit" =~ ^[0-9]+$ ]]; then
+        python3 -BS "$android/ci/host_health.py" finish --anchor "$KHOR_ANDROID_HEALTH_ANCHOR" --exit-status "$owned_exit" || true
+    else
+        python3 -BS "$android/ci/host_health.py" finish --anchor "$KHOR_ANDROID_HEALTH_ANCHOR" || true
+    fi
+    if (( original_status != 0 )); then
         # The emulator includes ADB key material in its raw startup output.
         awk '/^ERROR/{errors++} /^WARNING/{warnings++} END{print "Emulator errors=" errors+0, "warnings=" warnings+0}' "$work/boot.log" >&2
     fi
     kill "$pid" 2>/dev/null || true
 }
 trap cleanup EXIT
+python3 -BS "$android/ci/host_health.py" start --pid "$pid" --anchor "$KHOR_ANDROID_HEALTH_ANCHOR" || true
 timeout 180 adb wait-for-device
 timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
@@ -92,6 +104,7 @@ echo "Booted API=$api ABI=$abi PAGE_SIZE=$page"
 adb shell cat /proc/meminfo | awk '/^MemTotal:/ && $2 ~ /^[0-9]+$/ { print "AVD RAM target=3072 MiB, guest KiB=" $2 }'
 python3 "$android/ci/boot_guard_test.py"
 python3 "$android/ci/system_ime_test.py"
+python3 -BS "$android/ci/host_health_test.py"
 source apps/mobile/android/ci/probe.sh
 # Independent opt-in system-keyboard gate; never substitutes for the Probe.
 case "${KHOR_SYSTEM_IME_QA:-0}" in

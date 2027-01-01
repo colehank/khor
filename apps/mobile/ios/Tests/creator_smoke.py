@@ -19,7 +19,7 @@ from publisher import Publisher
 
 
 @contextmanager
-def configured_target(binary, source, expected_node):
+def configured_target(binary, source, expected_node, *, invoke=None):
     """The existing owner configures an actual isolated adapter; no new public discovery."""
     home = source.parent / 'exit'
     publisher = Publisher(source.parent / 'creator-publisher').start()
@@ -27,7 +27,9 @@ def configured_target(binary, source, expected_node):
         path = source.parent / (uuid4().hex + '.json')
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as output: json.dump(action, output)
-        return confirmed(run(binary / 'khor-task', 'admin', home, path))
+        reply = (run(binary / 'khor-task', 'admin', home, path) if invoke is None else
+                 invoke(action['action']['op'], home, path))
+        return confirmed(reply)
     try:
         admin(dict(op='coordination', action=dict(op='initialize')))
         target = admin(dict(op='delegation', action=dict(op='configure', resource='publisher',
